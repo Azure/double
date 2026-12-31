@@ -8,12 +8,14 @@
 //! output file, keeps the whole reply in `reply.md` beside the order, and reports on standard
 //! output, which carries nothing else: `{"started": true}` once the agent program is running,
 //! before it can spend, then `{"spending": UNITS}` each time the agent program shows more spent
-//! while it works, and then what the call cost as the step's spending. A run is unattended, so
-//! no one answers a reply that ends with a question, with or without a result before it. When
-//! the order lists route backs in `route_back`, the question routes back: the output is a
-//! question result that asks the step owning the answer, and the step runs again once that step
-//! answers. Otherwise the reply gives no output, and the call fails as `reply-asks-question`
-//! with the question. When the prompt went to a file, the report names the file as `prompt`.
+//! while it works, then `{"blocked": REASON}` when a line of the reply starts with `Blocked:`,
+//! with the rest of that line, and then what the call cost as the step's spending. A run is
+//! unattended, so no one answers a reply that ends with a question, with or without a result
+//! before it. When the order lists route backs in `route_back`, the question routes back: the
+//! output is a question result that asks the step owning the answer, and the step runs again
+//! once that step answers. Otherwise the reply gives no output, and the call fails as
+//! `reply-asks-question` with the question. When the prompt went to a file, the report names
+//! the file as `prompt`.
 //! An order it refuses before the agent program starts reports
 //! `{"started": false, "reason": ...}` instead, so the runner counts no attempt. Every option
 //! it doesn't know goes to the agent program unchanged. `--model-for <agent>=<model>` gives one
@@ -39,7 +41,7 @@ mod model;
 mod reply;
 
 use model::{model, without_model};
-use reply::{RouteBack, from_file, keep};
+use reply::{RouteBack, blocked, from_file, keep};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -103,6 +105,13 @@ trait Backend {
     /// and otherwise the reason no one can tell. Most agent programs print the reply whole.
     fn recover(&self, _printed: &str) -> Result<Option<Recorded>, String> {
         Ok(None)
+    }
+
+    /// Whether the agent program kept no record that its call started work, which only an agent
+    /// program that picks where it keeps such a record, and runs without `--program`, so this program launched it itself, can show.
+    /// A call that ended without a usage report and shows this spent nothing.
+    fn unstarted(&self, _program_given: bool) -> bool {
+        false
     }
 
     /// What the call spent, in billionths of a cent, or where the agent program left no report
@@ -196,6 +205,8 @@ struct Options {
     name: &'static str,
     /// The executable to start.
     program: String,
+    /// Whether `--program` gave the executable, so this program didn't launch the default.
+    program_given: bool,
     plugin: PathBuf,
     /// The cents one unit of the runner's budget stands for.
     per_unit: u64,
@@ -313,7 +324,21 @@ fn main() -> ExitCode {
     if status.success() && failure.is_none() {
         failure = keep(&reply, written.as_deref(), &call.output, &call.routes).err();
     }
-    let spent = charged(backend.as_ref(), options.per_unit, call.reserved);
+    if status.success() {
+        report_blocked(&reply);
+    }
+    let spent = if !status.success()
+        && backend.spent().is_err()
+        && backend.unstarted(options.program_given)
+    {
+        warn(&format!(
+            "{} started no session and exited with {status}, so the call is charged nothing",
+            backend.name()
+        ));
+        0
+    } else {
+        charged(backend.as_ref(), options.per_unit, call.reserved)
+    };
     match &call.prompt {
         Some(prompt) => report(&json!({ "spent": spent, "prompt": prompt })),
         None => report(&json!({ "spent": spent })),
@@ -329,6 +354,13 @@ fn main() -> ExitCode {
         .code()
         .and_then(|code| u8::try_from(code).ok())
         .map_or(ExitCode::FAILURE, ExitCode::from)
+}
+
+/// Passes on why the reply says the agent is blocked, when it does.
+fn report_blocked(reply: &str) {
+    if let Some(reason) = blocked(reply) {
+        report(&json!({ "blocked": reason }));
+    }
 }
 
 /// What the call is charged, in the runner's units: what the backend says it spent, or the
@@ -389,6 +421,7 @@ fn options(mut args: Vec<String>) -> Result<(Box<dyn Backend>, Options), String>
     let mut options = Options {
         name: backend.name(),
         program: backend.program().to_owned(),
+        program_given: false,
         plugin: PathBuf::from("factory"),
         per_unit: 10,
         models: BTreeMap::new(),
@@ -399,7 +432,10 @@ fn options(mut args: Vec<String>) -> Result<(Box<dyn Backend>, Options), String>
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--program" => options.program = value(&mut args, &arg)?,
+            "--program" => {
+                options.program = value(&mut args, &arg)?;
+                options.program_given = true;
+            }
             "--plugin-dir" => options.plugin = PathBuf::from(value(&mut args, &arg)?),
             "--cents-per-unit" => {
                 options.per_unit = value(&mut args, &arg)?
@@ -545,11 +581,18 @@ fn readable(order: &Value, prompt: Option<&Path>, result: &Path) -> BTreeSet<Pat
 }
 
 /// The directories the agent reads beyond the working directory: each input directory, or the
-/// directory holding each input file.
+/// directory holding each input file, and the same for each artifact a repair task names. The
+/// prompt gives a repair task's artifacts by path, and the output a failed check rejected holds
+/// detail the check's quoted findings leave out, such as the repairs an evaluation wrote.
 fn reachable(order: &Value) -> BTreeSet<PathBuf> {
     let inputs = order["inputs"].as_object().into_iter().flatten();
-    let inputs = inputs.filter_map(|(_, path)| path.as_str()).map(Path::new);
+    let inputs = inputs.map(|(_, path)| path);
+    let repairs = order["repairs"].as_array().into_iter().flatten();
+    let artifacts = repairs.flat_map(|repair| repair["artifacts"].as_array().into_iter().flatten());
     let mut dirs: BTreeSet<PathBuf> = inputs
+        .chain(artifacts)
+        .filter_map(Value::as_str)
+        .map(Path::new)
         .filter_map(|path| {
             if path.is_dir() {
                 Some(path)

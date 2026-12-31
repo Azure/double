@@ -92,19 +92,29 @@ With OpenSSL 3.0, the target reports `test result: ok. 5 passed`. The [certifica
 
 ## Certificate command tests
 
-The tests in the following table check the [certificate commands](cli.md#manage-the-installation-root) with programs outside the Rust toolchain, so each one builds only with a feature of `azure-double`. `cargo xtask ci` compiles them for Clippy but doesn't run them. The [Coverage workflow](continuous-integration.md#test-coverage) runs all of them. A test fails, rather than being skipped, when a program it needs is missing.
+The tests in the following table check the [certificate commands](cli.md#manage-the-installation-root) and [`cloud settings`](cli.md#print-client-settings) with programs outside the Rust toolchain, so each one builds only with a feature of `azure-double`. `cargo xtask ci` compiles them for Clippy but doesn't run them. The [Coverage workflow](continuous-integration.md#test-coverage) runs all of them except `cloud_settings_python` and `cloud_settings_javascript`. A test fails, rather than being skipped, when a program it needs is missing.
 
 | Test target | Feature | Needs | What it shows |
 |---|---|---|---|
 | [`certificate_env_curl`](../crates/azure-double/tests/certificate_env_curl.rs) | `engine` | `sh` and `curl` | curl connects with certificate checks on, using the `env` settings or the `export` file, and no trust store changes. |
 | [`certificate_env_dotnet`](../crates/azure-double/tests/certificate_env_dotnet.rs) | `engine` | `sh` and the .NET 10 SDK or later | A .NET `HttpClient` connects with the `env` settings, still trusts the system's roots, and no trust store changes. It restores no packages, so it runs without a network. |
+| [`cloud_settings_python`](../crates/azure-double/tests/cloud_settings_python.rs) | `engine` | `sh`, Python 3 with pip, the packages in its [requirements file](../crates/azure-double/tests/clients/cloud_settings_python/requirements.txt) in the directory `PIP_FIND_LINKS` names, and no network interface but loopback | A client built from the root trust line, environment, and Python section that `cloud settings` prints, unchanged, with azure-identity 1.27.1 and azure-mgmt-resource-subscriptions 1.0.0, can't validate Azure Double's authority: it asks `login.microsoftonline.com` about the authority, the request fails, and the client lists nothing, as the snippet's gap says. Python Requests from the same packages connects to Azure Double with certificate checks on with the Python section's `REQUESTS_CA_BUNDLE`, and fails the check without it. |
+| [`cloud_settings_javascript`](../crates/azure-double/tests/cloud_settings_javascript.rs) | `engine` | `sh`, Node.js and npm, the packages in its [lock file](../crates/azure-double/tests/clients/cloud_settings_javascript/package-lock.json) in npm's cache, and no network interface but loopback | A client built from the root trust line, environment, and JavaScript snippet that `cloud settings` prints, unchanged, with @azure/identity 4.14.1 and @azure/arm-resources-subscriptions 2.1.1, can't validate Azure Double's authority: it asks `login.microsoftonline.com` about the authority, the request fails, and the client lists nothing, as the snippet's gap says. |
 | [`certificate_browser_profile`](../crates/azure-double/tests/certificate_browser_profile.rs) | `engine` | `node` 22.13 or later, for `node:sqlite` | SQLite reads the database `trust --browser-profile` writes as intact and holding only the installation root, a TLS verifier that trusts only that row accepts the authority's certificate, and `trust` and `untrust` leave a database with another certificate unchanged. |
 | [`trust_store`](../crates/azure-double/tests/trust_store.rs) | `trust-store` | An Azure Linux 4 container, run as root, with TCP ports 7400 to 7404 and UDP port 53 on 127.0.0.1 free | `trust`, `untrust`, and `rotate` change the system trust store only as they say, `untrust` restores it, and `rotate` leaves one root. When the rebuild fails or is interrupted, a later command finishes it. Each of the three refuses to change the system trust store for a user other than root. `status` names the trust gap, each served name that its settings don't send to loopback, and each listener whose certificate doesn't chain to the root, and says why when it can't check root trust; it sends no DNS query and changes nothing. An IPv4-only client, for which the test looks the Queue Storage name up with `getent` and connects curl to the address it finds, reaches the listener once it has the bind address that `status` suggests. Under each addressing, `start` prints the same on a machine that's ready, with the root trusted, the resolver setting in place, and the cloud registered in a stand-in Azure CLI, as on one that isn't. While it serves and after it stops, it changes no file under `/etc` or in another trust store, no Azure CLI or PowerShell configuration, and no served name's resolution, and it runs neither client. `status` on the unready machine reports exactly the gaps that machine has. The `start` tests send each lookup that reaches DNS to a stand-in DNS server on 127.0.0.1, so none leaves the machine, whatever network the container has. |
 
-Run the first three from the repository root:
+Run `certificate_env_curl`, `certificate_env_dotnet`, and `certificate_browser_profile` from the repository root:
 
 ```shell
 cargo test --locked -p azure-double --features engine --test certificate_env_curl --test certificate_env_dotnet --test certificate_browser_profile
+```
+
+The `cloud_settings_python` and `cloud_settings_javascript` tests are built only for Linux, so run them on a Linux host or in a Linux container, and expect one passing test per target. On macOS or Windows the command can succeed after running no test. Their clients install their packages with no package index. The tests fail while the machine has a network interface other than loopback, so the client's request to `login.microsoftonline.com` never leaves the machine. Download the Python packages into a directory and fill npm's cache first, with network access, then run the tests with networking disabled, such as in a container started with `--network none`, sharing that directory and npm's cache, and with `PIP_FIND_LINKS` naming the directory:
+
+```shell
+python3 -m pip download --require-hashes -d "$HOME/.cache/azure-double-wheels" -r crates/azure-double/tests/clients/cloud_settings_python/requirements.txt
+(cd crates/azure-double/tests/clients/cloud_settings_javascript && npm ci --ignore-scripts)
+PIP_FIND_LINKS="$HOME/.cache/azure-double-wheels" cargo test --locked -p azure-double --features engine --test cloud_settings_python --test cloud_settings_javascript
 ```
 
 The `trust_store` tests change the trust store of the system they run on, so run them only inside a disposable container, never on your own machine. They refuse to run outside a container or as a user other than root, and they must run one at a time. They need no network: the test that compares where the served names resolve sends each lookup that reaches DNS to a stand-in DNS server on 127.0.0.1. Fetch the crates first, with network access, then run the tests with `--network none`, as the [trust store job](continuous-integration.md) of the CI workflow does for every pull request and every push to `main`.
@@ -160,6 +170,16 @@ AZURE_DOUBLE_LINUX_BINARY=target/release/azure-double cargo test --locked -p xta
 
 The target reports `test result: ok. 1 passed`.
 
+## Azure run's container test
+
+The [`engine_tests`](../xtask/src/acceptance_suite/azure/engine_tests.rs) module checks that a [run against Azure](run-suites-against-azure.md#the-recording) leaves no unchecked exchange behind. It builds only with the `engine` feature of `xtask`, so `cargo xtask ci` doesn't run it, and the `exchange capture` CI job does. It starts the container that a run starts, with a script that writes a synthetic exchange in the program's place, and needs no Azure. For a run that finishes, one that is refused, and one that is interrupted, it checks that the engine's log, the container's files, and the mounted folder don't hold the exchange, and that the container is removed. Run it after a change to how a run starts its test program:
+
+```shell
+DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --bin xtask engine_tests
+```
+
+The target reports `test result: ok. 1 passed`.
+
 ## Factory prompt-check tests
 
 The [factory prompt-check tests](../factory/checks/prompts/tests/prompts/support.rs) use temporary storage for inputs and reports, not executables. They run the Cargo-built `runner` directly and link the `acceptance` stand-in beside the test executable, so the workflows can run with execution disabled in the temporary directory.
@@ -168,7 +188,7 @@ The [factory prompt-check tests](../factory/checks/prompts/tests/prompts/support
 
 The pre-commit hook in [.githooks/pre-commit](../.githooks/pre-commit) runs rustfmt and Clippy at the workspace lint levels before each commit, then [cargo xtask lint --staged](xtask.md#cargo-xtask-lint-content), which checks the staged files' content, such as their final newlines. It stops the commit when any check fails. Clippy runs with the same arguments as the `clippy` step of `cargo xtask ci`. The hook checks a copy of the staged files in `target/pre-commit/staged`, so unstaged edits and untracked files don't change the result. Each commit writes only the files that changed in that copy, so Cargo rebuilds only what they affect. The first commit in a worktree builds the whole workspace. Two commits at once in one worktree aren't supported. Each worktree builds in its own `target/pre-commit` and ignores `CARGO_TARGET_DIR`, because a build directory shared with another worktree or clone can hold a newer result for the same path and hide a finding. It uses the toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml). On Windows, the hook checks the tests that compile for Windows. Platform-specific tests are left out, such as those that run shell-script stand-ins, use Unix permissions or signals, or check a Linux release target. The release-artifact tests in [xtask/src/artifact_check.rs](../xtask/src/artifact_check.rs) create symbolic links, so running them on Windows needs Developer Mode or the permission to create symbolic links.
 
-Git doesn't run hooks from a fresh clone. To turn on the hook for a clone and its linked worktrees, run this command once from the repository:
+Git doesn't run hooks from a fresh clone. If the [pull request instructions](../.github/instructions/pull-requests.instructions.md) require hook setup, run this command once from the repository to turn on the hook for the clone and its linked worktrees:
 
 ```shell
 cargo xtask hooks

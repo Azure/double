@@ -1,13 +1,16 @@
 //! The runner with the shipped `prompts` check: a build that committed its work and returned an
 //! empty scenario list is asked once for the list, and the answer that lists it passes. An agent
-//! can check its draft, and a target base with notes after the commit doesn't repeat a step.
+//! can check its draft, and a target base with notes after the commit doesn't repeat a step. Each
+//! shipped step whose prompt commits goes to an agent that can run commands.
 use crate::support::{Scratch, commit_all, head, text};
+use factory_runner::agent;
 use serde_json::{Value, json};
 use std::{
     env, fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+use yaml_rust2::YamlLoader;
 
 /// The repository this test runs from.
 fn repo() -> PathBuf {
@@ -19,6 +22,7 @@ const FILES: &[&str] = &[
     "factory/workflows/service-build.yaml",
     "factory/schemas/pack.schema.json",
     "docs/services/services.yaml",
+    "factory/protocols.yaml",
 ];
 
 /// Directories the build check reads, copied whole, relative to the repository root.
@@ -244,7 +248,7 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
     let crates = scratch.root.join("crates.json");
     fs::write(
         &crates,
-        json!({ "base": base, "commit": base, "crates": [] }).to_string(),
+        json!({ "base": base, "commit": base, "protocols": [] }).to_string(),
     )
     .unwrap();
     let registration = scratch.root.join("registration.json");
@@ -322,6 +326,186 @@ fn asks_for_the_commit(dispatch: &Value, commit: &str) {
     }
 }
 
+/// The production check-and-repair step and its production failure routing in a flow whose
+/// success ends the run and whose other step is a stand-in for build-the-fake. The step has two
+/// attempts, so a run that keeps failing it blocks.
+fn evaluation_workflow(work: &Path) -> String {
+    let production = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
+    let validation = production
+        .lines()
+        .find(|line| line.contains("--step, check-and-repair,"))
+        .unwrap()
+        .trim();
+    let step = production
+        .split("  - id: check-and-repair\n")
+        .nth(1)
+        .unwrap();
+    let step = step.split("\n  - id: ").next().unwrap();
+    let transitions = step
+        .lines()
+        .find(|line| line.trim_start().starts_with("transitions:"))
+        .unwrap()
+        .trim()
+        .replace("run-acceptance", "complete");
+    format!(
+        "name: flow
+inputs: [write-and-validate-scenarios]
+required_checks: [package]
+start: check-and-repair
+steps:
+  - id: check-and-repair
+    kind: agent
+    agent: Ellis
+    inputs: [write-and-validate-scenarios]
+    output_schema: result.schema.json
+    {validation}
+    checks: [package]
+    {transitions}
+    limits: {{ attempts: 2, minutes: 5, spending: 5 }}
+    after_interruption: {{ mode: rerun }}
+  - id: build-the-fake
+    kind: agent
+    agent: Rowan
+    inputs: [write-and-validate-scenarios]
+    output_schema: result.schema.json
+    validation: [git, hash-object, \"{{output}}\"]
+    transitions: {{ success: check-and-repair, failure: build-the-fake }}
+    limits: {{ attempts: 4, minutes: 5, spending: 5 }}
+    after_interruption: {{ mode: rerun }}
+"
+    )
+}
+
+/// An evaluation of one locked scenario that matches the evaluation schema. A `result` of
+/// `failed` is a defect in the build; the files it cites don't exist, which is a defect in the
+/// evaluation's own output.
+fn evaluation(result: &str, seed: &str) -> String {
+    json!({
+        "commit": "0".repeat(40),
+        "package": {
+            "command": "cargo test",
+            "result": "passed",
+            "image": "1".repeat(64),
+            "suite": "tests/acceptance/suite.yaml",
+            "record": "runs/flow/package.log"
+        },
+        "seed": seed,
+        "generated": [{ "scenario": "s1", "field": "name", "value": "fresh-value" }],
+        "scenarios": [{ "id": "s1", "result": result, "artifact": "runs/flow/s1.log" }],
+        "repairs": []
+    })
+    .to_string()
+}
+
+/// Runs the flow with the production check-and-repair step against the answers the stand-in gives
+/// it, and returns each work order the runner dispatched.
+fn evaluation_orders(name: &str, answers: &[String]) -> Vec<Value> {
+    let scratch = Scratch::new(name);
+    let work = scratch.work.clone();
+    copy_inputs(&work);
+    fs::write(work.join("flow.yaml"), evaluation_workflow(&work)).unwrap();
+    let scenarios = scratch.root.join("scenarios.json");
+    let locked = json!({
+        "service": "graph",
+        "awaiting_reference": false,
+        "unsupported": [],
+        "scenarios": [{ "case": { "id": "s1", "expected_result": "ok" }, "locked": true, "required": true }]
+    });
+    fs::write(&scenarios, locked.to_string()).unwrap();
+    let prompts = prompts_binary();
+    scratch.use_checks(prompts.parent().unwrap());
+    let evaluations: Vec<Value> = answers
+        .iter()
+        .map(|output| json!({ "output": output, "spent": 1 }))
+        .collect();
+    scratch.answers(&json!({
+        "check-and-repair": evaluations,
+        "build-the-fake": [{ "output": "{}", "spent": 1 }],
+    }));
+    let input = format!("write-and-validate-scenarios={}", scenarios.display());
+    let out = scratch.launch(
+        name,
+        &[
+            "--workflow",
+            "flow.yaml",
+            "--budget",
+            "20",
+            "--input",
+            &input,
+        ],
+    );
+    assert!(
+        !text(&out.stderr).contains("error"),
+        "{}",
+        text(&out.stderr)
+    );
+    scratch.dispatches()
+}
+
+/// The step and attempt number of each work order [`evaluation_orders`] returns.
+fn evaluation_route(name: &str, answers: &[String]) -> Vec<(String, u64)> {
+    evaluation_orders(name, answers)
+        .iter()
+        .map(|order| {
+            (
+                order["step"].as_str().unwrap().to_owned(),
+                order["attempt"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// A check-and-repair output whose only findings are about the evaluation's own output, a seed
+/// that isn't 16 hexadecimal digits, is checked again by the same step, which spends its own
+/// attempts, and never goes to the build.
+pub(crate) fn evaluation_output_findings_retry_check_and_repair() {
+    let bad = evaluation("passed", "2026-12-30");
+    let steps = evaluation_route("evaluation-output", &[bad.clone(), bad]);
+    let expected = [
+        ("check-and-repair".to_owned(), 1),
+        ("check-and-repair".to_owned(), 2),
+    ];
+    assert_eq!(steps, expected);
+}
+
+/// A finding that names a defect in the build, a failed scenario, sends the run to the build even
+/// when the evaluation's own files are also missing.
+pub(crate) fn build_defect_findings_still_route_to_the_build() {
+    let failed = evaluation("failed", "0123456789abcdef");
+    let steps = evaluation_route("evaluation-build-defect", &[failed]);
+    let expected = [
+        ("check-and-repair".to_owned(), 1),
+        ("build-the-fake".to_owned(), 1),
+    ];
+    assert_eq!(steps[..2], expected);
+}
+
+/// A repair the evaluation records for the builder sends the run to the build, although every
+/// scenario passed and the evaluation's own files are missing, and the build's work order carries
+/// the repair's defect and evidence.
+pub(crate) fn builder_repair_reaches_the_build_work_order() {
+    let mut evaluation: Value =
+        serde_json::from_str(&evaluation("passed", "0123456789abcdef")).unwrap();
+    let defect = "the listener ignores its port setting";
+    let principle = "P7: Tests control every input";
+    let evidence = "runs/flow/listener.log";
+    evaluation["repairs"] = json!([{ "defect": defect, "principle": principle, "role": "Rowan", "evidence": evidence }]);
+    let orders = evaluation_orders("evaluation-builder-repair", &[evaluation.to_string()]);
+    let build = &orders[1];
+    assert_eq!(build["step"], "build-the-fake", "{build}");
+    assert_eq!(build["attempt"], 1, "{build}");
+    let repair =
+        format!("repair-open: Rowan: {defect} (breaks: {principle}; evidence: {evidence})");
+    assert!(
+        build["repairs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|task| task["actual"].as_str().unwrap().contains(&repair)),
+        "{repair:?} is not in the repairs of:\n{build}"
+    );
+}
+
 /// A `target-base` input that names the commit on its first line and goes on with notes for the
 /// agents reaches the shipped check through the production crate step's command. The correct
 /// all-HTTP result passes on the first attempt instead of failing `target-base-unresolved` until
@@ -344,6 +528,11 @@ pub(crate) fn target_base_notes_do_not_repeat_the_crate_step() {
         .find(|line| line.contains(&format!("--step, {step},")))
         .unwrap()
         .trim();
+    // The flow has no official integration, so its check gets none, as a production run outside
+    // the `both` outcome gets it empty, which the check reads as absent.
+    let pair = ", --input, integrate-before-double, \"{input:integrate-before-double}\"";
+    assert!(validation.contains(pair), "{validation}");
+    let validation = validation.replace(pair, "");
     let inputs = production_inputs(&work, step);
     fs::write(
         work.join("flow.yaml"),
@@ -383,7 +572,7 @@ steps:
     ];
     let binary = prompts_binary();
     scratch.use_checks(binary.parent().unwrap());
-    let output = json!({ "base": base, "commit": base, "crates": [] }).to_string();
+    let output = json!({ "base": base, "commit": base, "protocols": [] }).to_string();
     let answer = json!({ "output": output, "spent": 1 });
     scratch.answers(&json!({ step: [answer, answer, answer] }));
     let mut args = ["--workflow", "flow.yaml", "--budget", "20"]
@@ -552,6 +741,46 @@ pub(crate) fn agent_runs_the_step_check_on_its_draft() {
     let results = status["results"].as_array().unwrap();
     assert_eq!(results.len(), 1, "{status}");
     assert_eq!(results[0]["passed"], true, "{status}");
+}
+
+/// The command a step prompt gives its agent to commit, the one every factory step commits with.
+const COMMITS: &str = "git -c core.hooksPath= commit";
+
+/// Each shipped agent step whose prompt tells its agent to commit dispatches an agent whose
+/// definition grants `shell`, since an agent without it can't run Git and returns no commit.
+pub(crate) fn steps_that_commit_go_to_an_agent_with_a_shell() {
+    let mut committing = Vec::new();
+    let mut unable = Vec::new();
+    for entry in fs::read_dir(repo().join("factory/workflows")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "yaml") {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        let workflow = &YamlLoader::load_from_str(&text).unwrap()[0];
+        let name = workflow["name"].as_str().unwrap();
+        for step in workflow["steps"].as_vec().unwrap() {
+            let (Some(id), Some(agent)) = (step["id"].as_str(), step["agent"].as_str()) else {
+                continue;
+            };
+            let prompt = repo().join(format!("factory/prompts/{name}/{id}.md"));
+            if !fs::read_to_string(prompt).unwrap().contains(COMMITS) {
+                continue;
+            }
+            committing.push(format!("{name}/{id}"));
+            let file = agent.to_lowercase();
+            let definition =
+                repo().join(format!("factory/com.github.copilot/agents/{file}.agent.md"));
+            if !agent::read(agent, &fs::read_to_string(definition).unwrap()).runs_commands() {
+                unable.push(format!("{name}/{id} dispatches {agent}"));
+            }
+        }
+    }
+    assert!(!committing.is_empty(), "no shipped step prompt commits");
+    assert!(
+        unable.is_empty(),
+        "these steps tell an agent without `shell` to commit: {unable:?}"
+    );
 }
 
 /// The heading of the production prompts' draft check section.
@@ -764,6 +993,87 @@ fn leaves_out_the_package_build(prompt: &str, package: bool) {
     let without = "leaves out `cargo xtask coverage --check`, which needs the build image";
     assert_eq!(prompt.contains(with), package, "{prompt}");
     assert_eq!(prompt.contains(without), !package, "{prompt}");
+}
+
+/// What step 2 of the build prompt says before the services page, from contract 25.
+const OWNED_FILES: &str = "\
+    Change only the service's registered `paths`, its registered `provider_crate` if it meets \
+    the rule in the [service-build workflow \
+    guide](../../../docs/factory/workflows/service-build.md), the shared files in the \
+    `shared` list in `docs/services/services.yaml`, the crate table in \
+    `docs/architecture.md`, the service's own entry and record in the portal's service \
+    catalog, and, for step 7, the service's own `spec` pin in `docs/services/services.yaml` \
+    and its own entry in `docs/services/specs.json`. The check reports `path-not-owned` for \
+    changes outside those paths, and `pin-not-owned` for a change to another service's entry \
+    or to anything else in those two files.";
+
+/// What step 2 then says from contract 25 to 53.
+const COVERAGE_TABLE_ONLY: &str = "\
+    On the services page, `docs/services.md`, change only the generated table between the \
+    `<!-- coverage:start -->` and `<!-- coverage:end -->` lines, or the check reports \
+    `table-not-owned`. If the build needs such a change, stop and describe it in your \
+    output's `documentation` instead of making it.";
+
+/// What step 2 then says from contract 54.
+const COVERAGE_TABLE_AND_OWN_ENTRY: &str = "\
+    On the services page, `docs/services.md`, make only two changes: update the generated \
+    table between the `<!-- coverage:start -->` and `<!-- coverage:end -->` lines, and remove \
+    the service's own entry under Not Emulated as step 8 says. The check reports \
+    `table-not-owned` for any other change to that page. If the build needs any other \
+    change, stop and describe it in your output's `documentation` instead of making it.";
+
+/// What step 8 adds from contract 54.
+const REMOVE_OWN_ENTRY: &str = "\
+    Remove the service from the table under Not Emulated in `docs/services.md`, if the table \
+    lists it under its name in the registry, in any case and with or without a leading \
+    `Azure` or `Microsoft`, and remove its row if no other service is left in it. Leave the \
+    other entries as they are. If the table lists the service under another name, leave that \
+    entry too, and name it in your output's `documentation`.";
+
+/// The build prompt tells a build to remove its own service from the services that aren't
+/// emulated, and a build run pinned to contract 25 or 53 keeps its earlier instruction, because
+/// its check refuses that removal.
+pub(crate) fn build_removes_its_not_emulated_entry_from_contract_54() {
+    for (run, contract, page, removal) in [
+        (
+            "shipped-build-removes-entry",
+            None,
+            COVERAGE_TABLE_AND_OWN_ENTRY,
+            Some(REMOVE_OWN_ENTRY),
+        ),
+        (
+            "shipped-build-keeps-entry",
+            Some("53"),
+            COVERAGE_TABLE_ONLY,
+            None,
+        ),
+        (
+            "shipped-build-keeps-entry-25",
+            Some("25"),
+            COVERAGE_TABLE_ONLY,
+            None,
+        ),
+    ] {
+        let scratch = Scratch::new(run);
+        let (prompt, _) = build_prompt(&scratch, run, "Rowan", contract);
+        let lines = |of: fn(&str) -> bool| -> Vec<&str> {
+            prompt
+                .lines()
+                .map(str::trim)
+                .filter(|line| of(line))
+                .collect()
+        };
+        assert_eq!(
+            lines(|line| line.starts_with("2. Change only") || line.contains("table-not-owned")),
+            [format!("2. {OWNED_FILES} {page}")],
+            "{run}"
+        );
+        assert_eq!(
+            lines(|line| line.contains("table under Not Emulated")),
+            Vec::from_iter(removal),
+            "{run}"
+        );
+    }
 }
 
 /// A build agent whose definition grants no `shell`, and a build run pinned to a contract before

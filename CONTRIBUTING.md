@@ -66,7 +66,7 @@ The factory design describes the intended design. It links to the code for each 
 | [Development tasks](docs/xtask.md) | The `cargo xtask` tasks, with their output, including `cargo xtask ci`, the standard CI suite |
 | [Releases](docs/releases.md) | Release access, version preparation, the manual GitHub-only release workflow, and failure recovery |
 | [Run the checks locally](docs/local-checks.md) | The tests that need a program outside the Rust toolchain, with what each needs and its command, and the pre-commit hook |
-| [Run acceptance suites against Azure](docs/run-suites-against-azure.md) | How a maintainer checks an acceptance suite's expected answers against Azure, what a run creates and deletes, and how to clean up after an interrupted run |
+| [Run acceptance suites against Azure](docs/run-suites-against-azure.md) | How to check an acceptance suite's expected answers against Azure, what a run creates and deletes, and how to clean up after an interrupted run |
 | [Dev container](docs/dev-container.md) | The supported development environment, how it is provisioned, and how to build it and run the checks from a terminal |
 | [Continuous integration](docs/continuous-integration.md) | What the CI workflow runs and how it isolates each job, how Dependabot proposes updates, and the branch rules for `main` |
 | [Hermetic runs](docs/hermetic-runs.md) | How `cargo xtask run` isolates resources, and how the isolated workspace and concurrent engine-host checks run |
@@ -103,29 +103,35 @@ Some changes need a step that the suite doesn't take for you:
 
 ## Check each commit
 
-The pre-commit hook in [.githooks/pre-commit](.githooks/pre-commit) runs rustfmt, Clippy, and the content rules on the staged files and stops the commit when a check fails. Git doesn't run hooks from a fresh clone, so run `cargo xtask hooks` once for each clone, before your first commit, unless yours is a [documentation-only contribution](#submitting-a-pull-request). [Pre-commit hook](docs/local-checks.md#pre-commit-hook) describes what it does when you already use hooks of your own.
+The pre-commit hook in [.githooks/pre-commit](.githooks/pre-commit) runs rustfmt, Clippy, and the content rules on the staged files and stops the commit when a check fails. Git doesn't run hooks from a fresh clone, so set up the [pre-commit hook](docs/local-checks.md#pre-commit-hook) before your first commit unless an exception in the [pull request instructions](.github/instructions/pull-requests.instructions.md) applies.
 
 ## Releases
 
-Maintainers use the [release workflow](docs/releases.md) to validate the source, update the version, generate release notes from merged pull requests, build the Linux release files and container images, and create a Git tag and a GitHub Release with the files attached.
+Maintainers use the [release workflow](docs/releases.md) to validate the source, generate release notes from merged pull requests, build the Linux release files and container images, and create a Git tag and a GitHub Release with the files attached.
 
 ## Submitting a pull request
 
 1. Fork the repository and create a branch for your change. If you have [push access](https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-repository-roles/repository-roles-for-an-organization) to `Azure/double`, create the branch there instead of in a fork.
 2. Give the change one purpose, follow the [pull request instructions](.github/instructions/pull-requests.instructions.md) on size, and update related documentation.
 3. Check spelling, Markdown rendering, and any links you add or change. Preview issue forms on GitHub when changing them.
-4. Run `cargo xtask hooks` and then [cargo xtask lint](docs/xtask.md#cargo-xtask-lint) on your committed change, and fix what they report, before you open the pull request and before each later push.
+4. Follow the [hook setup and lint rules](.github/instructions/pull-requests.instructions.md) before you open the pull request and before each later push.
 5. [Review your change with the contribution review agent](#review-your-change-with-the-contribution-review-agent), as the pull request instructions require.
 6. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/factory/README.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. If you work from a fork, target `main` and say in each description which pull request is below it; maintainers retarget stacked pull requests. Don't run `gh stack link` from a fork, because [stacked pull requests](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests) need every branch in the same repository. With push access, stack your branches in `Azure/double` and link them with `gh stack link`. When the pull request below yours merges, retarget yours to `main` and rebase. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
 7. Write a descriptive pull request title. The release workflow generates notes from merged pull requests; no separate changelog entry or follow-up push is required.
 
-A documentation-only contribution needs no build dependencies installed, so it can skip the hook setup and step 4 and leave the lint steps to CI. It still needs the contribution review, and the pull request instructions say what to do when you can't run an AI agent.
+For a documentation-only contribution, follow the [pull request instructions](.github/instructions/pull-requests.instructions.md) for when to skip hook setup and local lint. It still needs the contribution review unless it is a [format-only Markdown change](#format-only-markdown), and the pull request instructions say what to do when you can't run an AI agent. Give the source of each new or changed claim so that the reviewer can check it.
+
+### Format-only Markdown
+
+A pull request can skip step 5 if its entire diff against the base changes only the presentation of ordinary Markdown. Reflowing text or turning the same entries into a list qualifies if the reader gets the same information. Changes to meaning, link destinations, link anchors, examples, or runnable blocks do not qualify. A file on the contribution-review check's [list of rule files](docs/factory/checks/contribution-review.md#read-the-report), a file under `factory/prompts/`, and any other file that defines rules or guides automation never qualify, even for formatting edits. When in doubt, or when a reviewer disputes that the change is format-only, run the contribution review. Once a pull request has a contribution review, it can't skip step 5 again: each new head, including a rebased one, needs a fresh review.
+
+Check spelling and rendered Markdown, and compare link destinations and anchors with the base instead of requesting unchanged URLs again. Record the checks, their results, and the head and base they cover in the pull request. Before merging, the person who merges must confirm that the change qualifies. If they don't, it needs the contribution review. Other review and merge requirements still apply.
 
 ### How a pull request merges
 
-The contribution review decides whether a pull request needs a person. A pull request merges when all of these hold:
+Except for a [format-only Markdown change](#format-only-markdown), the contribution review decides whether a pull request needs a person, and the `needs human review` label [marks one that does](.github/skills/contribution-review/SKILL.md#set-the-label). A pull request merges when all of these hold:
 
-- The latest contribution review names the current head and base. Either it reports `no problems found`, or every undisputed [required finding](.github/skills/contribution-review/SKILL.md#return-the-report) is fixed, and a maintainer other than the author records a decision on each disputed required finding and answers each open question on the current head, then approves that head. [Post the report](.github/skills/contribution-review/SKILL.md#post-the-report) says which review event each result gets and who can approve.
+- For a format-only Markdown change that has no contribution review, the recorded checks pass on the current head and base, and the person who merges confirms that the change qualifies. For any other change, the latest contribution review names the current head and base. Either it reports `no problems found`, or every undisputed [required finding](.github/skills/contribution-review/SKILL.md#return-the-report) is fixed, and a maintainer other than the author records a decision on each disputed required finding and answers each open question on the current head, then approves that head. [Post the report](.github/skills/contribution-review/SKILL.md#post-the-report) says which review event each result gets and who can approve.
 - If a maintainer asked to review, that maintainer approved the current head.
 - The CLA check and the CI checks pass, and the branch is up to date with its base.
 
@@ -161,7 +167,7 @@ Run the contribution review locally, as [the steps above](#review-your-change-wi
 
 A [GitHub Agentic Workflow](https://github.github.com/gh-aw/), [contribution-review-command.md](.github/workflows/contribution-review-command.md), is a trial of the same review as a `/contribution-review` command from someone with write access. Under the repository's integrity policy it publishes nothing: the policy withholds every pull request's diff, so a deterministic job skips the agent and the command spends no AI credits. [What it can read](docs/contribution-review-workflows.md#what-it-can-read) explains why. Nothing runs automatically, so opening or updating a pull request can't spend the project's AI budget. The hosted command is unverified until the trial runs in [contribution review workflow](docs/contribution-review-workflows.md#check-the-workflow) are linked there; that page also describes what it may do and spend.
 
-If you can't run an AI agent, follow the draft procedure in the [pull request instructions](.github/instructions/pull-requests.instructions.md), and ask a maintainer to run the contribution review locally on the draft and after each push.
+If your change needs a contribution review and you can't run an AI agent, follow the draft procedure in the [pull request instructions](.github/instructions/pull-requests.instructions.md), and ask a maintainer to run the contribution review locally on the draft and after each push.
 
 After you edit the workflow, install [GitHub Agentic Workflows](https://github.github.com/gh-aw/setup/quick-start/) v1.4.8 (`gh extension install github/gh-aw --pin v1.4.8`; `gh aw version` confirms it), run `gh aw compile --strict`, and commit the regenerated `.lock.yml` file with it.
 

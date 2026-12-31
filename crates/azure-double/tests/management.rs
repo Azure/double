@@ -10,7 +10,7 @@ use serde_json::Value;
 
 /// The management operations this build declares, as the HTTP route and the command each one
 /// produces, in registry order followed by the platform management operations.
-const DECLARED: [(&str, &str, &str); 43] = [
+const DECLARED: [(&str, &str, &str); 45] = [
     ("POST", "/api/management/tenants", "tenant import"),
     ("GET", "/api/management/tenants", "tenant list"),
     ("GET", "/api/management/tenants/{tenant}", "tenant show"),
@@ -38,6 +38,16 @@ const DECLARED: [(&str, &str, &str); 43] = [
         "DELETE",
         "/api/management/tenants/{tenant}/{collection}/{id}",
         "tenant resource delete",
+    ),
+    (
+        "POST",
+        "/api/management/app-configuration/stores",
+        "app-configuration store create",
+    ),
+    (
+        "GET",
+        "/api/management/app-configuration/stores/{name}",
+        "app-configuration store show",
     ),
     (
         "POST",
@@ -314,7 +324,13 @@ fn the_listing_says_which_options_repeat() {
             }
         }
     }
-    assert_eq!(repeating, ["azure-double fault set --header"]);
+    assert_eq!(
+        repeating,
+        [
+            "azure-double app-configuration store create --grants",
+            "azure-double fault set --header"
+        ]
+    );
 }
 
 /// The group explains itself and rejects what it doesn't know, the way every group does.

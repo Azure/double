@@ -4,6 +4,7 @@ mod calls;
 mod changes;
 mod evidence;
 mod finish;
+mod halt;
 mod interruption;
 mod pins;
 mod process;
@@ -20,10 +21,8 @@ pub(crate) use progress::Progress;
 use process::{limit, outcome};
 
 use super::record::{Block, Cause, Change, Pending, Record, Route, Status, StepResult, Store};
-use crate::schema::{
-    workflow::{BLOCKED, Kind, Step, Workflow},
-    yaml,
-};
+use crate::schema::workflow::{BLOCKED, Kind, Step, Workflow};
+use factory_schemas::yaml;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -581,7 +580,7 @@ impl Run {
         };
         if result.passed && result.next == BLOCKED && result.route.is_none() {
             let bytes = bytes()?;
-            let (next, when, _, branch) = self.next_step(step, path, false, &bytes);
+            let (next, when, _, branch) = self.next_step(step, path, None, &bytes);
             if when.is_some() {
                 return Ok((next, None, when, None));
             }

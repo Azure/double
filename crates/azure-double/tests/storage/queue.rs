@@ -398,7 +398,17 @@ fn account_patch_refuses_unsupported_inputs_without_changing_metadata() {
 
 /// Creates the storage account `name` through Resource Manager, and returns its two keys.
 pub(super) fn create_account(server: &Instance, name: &str) -> Vec<Vec<u8>> {
-    Arm::new(server).create_account(name)
+    let [keys] = create_accounts(server, [name]);
+    keys
+}
+
+/// Creates the storage accounts `names` through Resource Manager, and returns the keys of each.
+pub(super) fn create_accounts<const N: usize>(
+    server: &Instance,
+    names: [&str; N],
+) -> [Vec<Vec<u8>>; N] {
+    let arm = Arm::new(server);
+    names.map(|name| arm.create_account(name))
 }
 
 #[test]
@@ -839,6 +849,10 @@ fn messages_over_64_kib_are_refused() {
     );
 }
 fn element<'a>(xml: &'a str, name: &str) -> &'a str {
+    // Azure writes a list without items as one empty element.
+    if xml.contains(&format!("<{name} />")) {
+        return "";
+    }
     xml.split_once(&format!("<{name}>"))
         .and_then(|(_, tail)| tail.split_once(&format!("</{name}>")))
         .expect("an element in the response")
@@ -866,11 +880,179 @@ fn a_queue_request_without_an_authorization_header_is_refused() {
     ] {
         let headers = [("x-ms-date", DATE), ("x-ms-version", VERSION)];
         let answer = send(server.port("queue"), method, path, &headers, b"");
-        assert_error(&answer, 401, "NoAuthenticationInformation");
-        let text = answer.text();
-        assert_eq!(element(&text, "Code"), "NoAuthenticationInformation");
+        // Azure's recorded refusal, with where a caller signs in to the tenant of the account's
+        // creator.
+        let message = "Server failed to authenticate the request. Please refer to the information in the www-authenticate header.";
+        assert_refused(&answer, 401, "NoAuthenticationInformation", message);
+        assert_eq!(
+            answer.header("www-authenticate"),
+            Some(
+                format!(
+                    "Bearer authorization_uri=http://localhost:{}/{TENANT}/oauth2/authorize \
+                     resource_id=https://storage.azure.com",
+                    server.port("authority")
+                )
+                .as_str()
+            )
+        );
     }
+    // An account that doesn't exist has no tenant to sign in to.
+    let headers = [("x-ms-date", DATE), ("x-ms-version", VERSION)];
+    let unknown = send(
+        server.port("queue"),
+        "GET",
+        "/missing?comp=list",
+        &headers,
+        b"",
+    );
+    let message = "Server failed to authenticate the request. Sign it with Shared Key, the only authorization that Azure Double accepts for Storage.";
+    assert_refused(&unknown, 401, "NoAuthenticationInformation", message);
+    assert_eq!(unknown.header("www-authenticate"), None);
     assert_eq!(request(&server, &key, "GET", metadata, "").status, 200);
+}
+
+/// The body of an answer that came in one chunk.
+fn chunked(answer: &Answer) -> String {
+    let text = String::from_utf8_lossy(&answer.body);
+    let (_, rest) = text.split_once("\r\n").expect("a chunk's size");
+    rest.strip_suffix("\r\n0\r\n\r\n")
+        .expect("the last chunk")
+        .to_owned()
+}
+
+/// Each answer has the headers and the body that Azure's answer has in
+/// `tests/acceptance/storage/azure-exchanges.json`, which the acceptance suite compares in full.
+/// This test pins the parts that the suite's patterns replace or its client doesn't send.
+#[test]
+fn queue_answers_have_the_form_of_azures_recorded_answers() {
+    const SERVER: Option<&str> = Some("Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0");
+    const START: &str = "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?>";
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    let call = |method: &str, path: &str, body: &str| request(&server, &key, method, path, body);
+    let messages = "/fixtureaccount/form/messages";
+
+    let created = call("PUT", "/fixtureaccount/form", "");
+    assert_eq!(created.status, 201);
+    assert_eq!(created.header("server"), SERVER);
+    assert_eq!(created.header("cache-control"), None);
+
+    // A list starts with a byte order mark, names the account's address, and comes in chunks.
+    let list = call("GET", "/fixtureaccount?comp=list", "");
+    assert_eq!(list.header("server"), SERVER);
+    assert_eq!(list.header("cache-control"), Some("no-cache"));
+    assert_eq!(list.header("transfer-encoding"), Some("chunked"));
+    assert_eq!(list.header("content-length"), None);
+    assert_eq!(
+        chunked(&list),
+        format!(
+            "{START}<EnumerationResults ServiceEndpoint=\"http://127.0.0.1:{}/fixtureaccount/\">\
+             <Queues><Queue><Name>form</Name></Queue></Queues><NextMarker /></EnumerationResults>",
+            server.port("queue")
+        )
+    );
+    let none = call("GET", "/fixtureaccount?comp=list&prefix=other", "");
+    assert!(
+        chunked(&none)
+            .ends_with("<Prefix>other</Prefix><Queues /><NextMarker /></EnumerationResults>")
+    );
+
+    // A queue without messages answers one empty element.
+    let empty = call("GET", messages, "");
+    assert_eq!(empty.header("cache-control"), Some("no-cache"));
+    assert_eq!(chunked(&empty), format!("{START}<QueueMessagesList />"));
+
+    // A message's text keeps its quotation marks and apostrophes, and an empty text is one
+    // empty element.
+    for (sent, read) in [
+        (
+            "&lt;it&apos;s &quot;here&quot;&gt;",
+            "<MessageText>&lt;it's \"here\"&gt;</MessageText>",
+        ),
+        ("", "<MessageText />"),
+    ] {
+        let body = format!("<QueueMessage><MessageText>{sent}</MessageText></QueueMessage>");
+        let put = call("POST", messages, &body);
+        assert_eq!(put.status, 201, "{}", put.text());
+        assert!(chunked(&put).starts_with(START));
+        let received = call("GET", messages, "");
+        let text = chunked(&received);
+        assert!(
+            text.starts_with(&format!(
+                "{START}<QueueMessagesList><QueueMessage><MessageId>"
+            )) && text.ends_with(&format!(
+                "<DequeueCount>1</DequeueCount>{read}</QueueMessage></QueueMessagesList>"
+            )),
+            "{text}"
+        );
+    }
+
+    // An error ends with the request's ID and the service's time.
+    let missing = call("GET", "/fixtureaccount/other?comp=metadata", "");
+    assert_eq!(missing.header("server"), SERVER);
+    assert_eq!(missing.header("cache-control"), None);
+    let id = missing.header("x-ms-request-id").expect("a request ID");
+    let text = String::from_utf8_lossy(&missing.body).into_owned();
+    assert!(
+        text.starts_with(&format!(
+            "{START}<Error><Code>QueueNotFound</Code>\
+             <Message>The specified queue does not exist.\nRequestId:{id}\nTime:2026-01-01T00:0"
+        )) && text.ends_with("Z</Message></Error>"),
+        "{text}"
+    );
+}
+
+/// A refused signature gets Azure's recorded answer: no service version, no client request ID,
+/// and the signature and the string that the listener signed. A signature for an account that
+/// doesn't exist is refused for the account.
+#[test]
+fn a_refused_queue_signature_has_the_form_of_azures_recorded_refusal() {
+    let server = start();
+    create_account(&server, ACCOUNT);
+    let wrong = hmac::Key::new(hmac::HMAC_SHA256, &[7; 64]);
+    let message = "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.";
+
+    let refused = request(&server, &wrong, "GET", "/fixtureaccount?comp=list", "");
+    assert_refused(&refused, 403, "AuthenticationFailed", message);
+    assert_eq!(refused.header("server"), Some("Microsoft-HTTPAPI/2.0"));
+    assert_eq!(refused.header("x-ms-version"), None, "{}", refused.head);
+    let text = refused.text();
+    for part in [
+        "</Message><AuthenticationErrorDetail>The MAC signature found in the HTTP request '",
+        "' is not the same as any computed signature. Server used following string to sign: \
+         'GET\n\n\n\n\n\n\n\n\n\n\n\nx-ms-date:Thu, 01 Jan 2026 00:00:00 GMT\n\
+         x-ms-version:2026-10-06\n/fixtureaccount/fixtureaccount\ncomp:list'.\
+         </AuthenticationErrorDetail></Error>",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+
+    // A receipt isn't one of the secrets that the refusal redacts.
+    let path = "/fixtureaccount/work/messages/1?popreceipt=c3ludGhldGlj";
+    let shown = request(&server, &wrong, "DELETE", path, "");
+    assert_refused(&shown, 403, "AuthenticationFailed", message);
+    let text = shown.text();
+    let end = "\npopreceipt:c3ludGhldGlj'.</AuthenticationErrorDetail></Error>";
+    assert!(text.contains(end), "{text}");
+
+    let claimed = request_as(
+        &server,
+        ("invalid", &wrong),
+        "GET",
+        "/fixtureaccount?comp=list",
+        "",
+    );
+    assert_refused(&claimed, 403, "AuthenticationFailed", message);
+    assert_eq!(claimed.header("server"), Some("Microsoft-HTTPAPI/2.0"));
+    assert!(
+        claimed.text().ends_with(
+            "</Message><AuthenticationErrorDetail>Cannot find the claimed account when trying to \
+             GetProperties for the account invalid.</AuthenticationErrorDetail></Error>"
+        ),
+        "{}",
+        claimed.text()
+    );
 }
 
 #[test]
@@ -1178,7 +1360,18 @@ fn query_parameters_are_checked_and_unsupported_requests_are_not_implemented() {
 #[track_caller]
 fn assert_refused(answer: &Answer, status: u16, code: &str, message: &str) {
     assert_error(answer, status, code);
-    assert_eq!(element(&answer.text(), "Message"), message);
+    // Azure ends the message with the request's ID and the service's time.
+    let text = answer.text();
+    let mut lines = element(&text, "Message").lines();
+    assert_eq!(lines.next(), Some(message));
+    let id = answer.header("x-ms-request-id").expect("a request ID");
+    assert_eq!(lines.next(), Some(format!("RequestId:{id}").as_str()));
+    assert!(
+        lines
+            .next()
+            .is_some_and(|line| line.starts_with("Time:2026-")),
+        "{text}"
+    );
 }
 
 #[track_caller]
@@ -1265,18 +1458,16 @@ fn a_queue_name_that_breaks_the_naming_rules_is_refused() {
     let keys = create_account(&server, ACCOUNT);
     let key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
     let long = "a".repeat(64);
-    for name in [
-        "Work",
-        "ab",
-        &long,
-        "work--ready",
-        "-work",
-        "work-",
-        "work_ready",
-    ] {
-        let refused = request(&server, &key, "PUT", &format!("/fixtureaccount/{name}"), "");
-        let message = "The queue name is invalid.";
-        assert_refused(&refused, 400, "InvalidResourceName", message);
+    let put = |name: &str| request(&server, &key, "PUT", &format!("/fixtureaccount/{name}"), "");
+    // Azure's recorded answer for a name of two characters.
+    for name in ["ab", &long] {
+        let message = "The specified resource name length is not within the permissible limits.";
+        assert_refused(&put(name), 400, "OutOfRangeInput", message);
+    }
+    for name in ["Work", "work--ready", "-work", "work-", "work_ready"] {
+        // Azure spells it this way.
+        let message = "The specifed resource name contains invalid characters.";
+        assert_refused(&put(name), 400, "InvalidResourceName", message);
     }
     let list = request(&server, &key, "GET", "/fixtureaccount?comp=list", "").text();
     assert_eq!(element(&list, "Queues"), "");
@@ -1301,14 +1492,30 @@ fn invalid_queue_input_is_refused() {
         assert_invalid(&call("POST", messages, body));
     }
     let text = message_body('a', 1);
-    for query in [
-        // A message can't stay hidden until it expires.
-        "messagettl=60&visibilitytimeout=60",
-        // The service clock starts in 2026, so this ends after the last date HTTP can write.
-        "messagettl=253402300799",
-    ] {
-        assert_invalid(&call("POST", &format!("{messages}?{query}"), &text));
-    }
+    // A message can't stay hidden until it expires. Azure names the parameter and the reason.
+    let hidden = call(
+        "POST",
+        &format!("{messages}?messagettl=60&visibilitytimeout=60"),
+        &text,
+    );
+    let invalid_value =
+        "Value for one of the query parameters specified in the request URI is invalid.";
+    assert_refused(&hidden, 400, "InvalidQueryParameterValue", invalid_value);
+    assert!(
+        hidden.text().ends_with(
+            "</Message><QueryParameterName>visibilitytimeout</QueryParameterName>\
+             <QueryParameterValue>60</QueryParameterValue>\
+             <Reason>messagettl must be greater than visibilitytimeout</Reason></Error>"
+        ),
+        "{}",
+        hidden.text()
+    );
+    // The service clock starts in 2026, so this ends after the last date HTTP can write.
+    assert_invalid(&call(
+        "POST",
+        &format!("{messages}?messagettl=253402300799"),
+        &text,
+    ));
     let peek = format!("{messages}?peekonly=true");
     let kept = call("GET", &peek, "").text();
     assert_eq!(element(&kept, "QueueMessagesList"), "");
@@ -1331,10 +1538,65 @@ fn invalid_queue_input_is_refused() {
     assert_invalid(&call("PUT", &format!("{update}=60"), &message_body('b', 1)));
     assert_invalid(&call("PUT", &format!("{update}=0"), "<QueueMessage>"));
     let refused = call("GET", &format!("{peek}&numofmessages=0"), "");
-    assert_error(&refused, 400, "OutOfRangeQueryParameterValue");
+    let outside = "One of the query parameters specified in the request URI is outside the permissible range.";
+    assert_refused(&refused, 400, "OutOfRangeQueryParameterValue", outside);
+    assert!(
+        refused.text().ends_with(
+            "</Message><QueryParameterName>numofmessages</QueryParameterName>\
+             <QueryParameterValue>0</QueryParameterValue><MinimumAllowed>1</MinimumAllowed>\
+             <MaximumAllowed>32</MaximumAllowed></Error>"
+        ),
+        "{}",
+        refused.text()
+    );
+    // A receipt that isn't Base64 text is refused before it is compared.
+    let malformed = call("DELETE", &format!("{message}?popreceipt=invalid"), "");
+    assert_refused(&malformed, 400, "InvalidQueryParameterValue", invalid_value);
+    assert!(
+        malformed.text().ends_with(
+            "</Message><QueryParameterName>popreceipt</QueryParameterName>\
+             <QueryParameterValue>invalid</QueryParameterValue>\
+             <Reason>Invalid pop receipt format</Reason></Error>"
+        ),
+        "{}",
+        malformed.text()
+    );
+    let update = format!("{message}?popreceipt=invalid&visibilitytimeout=0");
+    assert_refused(
+        &call("PUT", &update, ""),
+        400,
+        "InvalidQueryParameterValue",
+        invalid_value,
+    );
 
     let unchanged = call("GET", &peek, "").text();
     assert_eq!(element(&unchanged, "MessageText"), "a");
     let removed = call("DELETE", &format!("{message}?popreceipt={receipt}"), "");
     assert_eq!(removed.status, 204, "{}", removed.text());
+}
+
+/// A receipt that is Base64 text of any length, and that the service didn't give, doesn't match.
+#[test]
+fn a_receipt_the_service_did_not_give_matches_no_message() {
+    let server = start();
+    let keys = create_account(&server, ACCOUNT);
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &keys[0]);
+    let call = |method: &str, path: &str, body: &str| request(&server, &key, method, path, body);
+    let messages = "/fixtureaccount/work-ready/messages";
+    assert_eq!(call("PUT", "/fixtureaccount/work-ready", "").status, 201);
+    let sent = call("POST", messages, &message_body('a', 1)).text();
+    let missing = "The specified message does not exist.";
+    for length in [4, 28, 32, 36] {
+        let path = format!(
+            "{messages}/{}?popreceipt={}",
+            element(&sent, "MessageId"),
+            "B".repeat(length)
+        );
+        let update = call("PUT", &format!("{path}&visibilitytimeout=0"), "");
+        assert_refused(&update, 404, "MessageNotFound", missing);
+        let delete = call("DELETE", &path, "");
+        assert_refused(&delete, 404, "MessageNotFound", missing);
+    }
+    let kept = call("GET", &format!("{messages}?peekonly=true"), "").text();
+    assert_eq!(element(&kept, "MessageText"), "a");
 }

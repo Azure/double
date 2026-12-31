@@ -2,6 +2,7 @@
 
 import base64
 import datetime
+import hashlib
 import ipaddress
 import json
 import os
@@ -96,6 +97,69 @@ def local_session():
     return session
 
 
+class Exchanges:
+    """Each exchange of the running test with the vault: one request the client sent and the response
+    to it, as the client saw them, without the value of Authorization. The acceptance check and the
+    run against Azure replace the other values that a recording mustn't hold."""
+
+    def __init__(self):
+        self.vault = None
+        self.replacements = {}
+        self.exchanges = []
+
+    def record_vault(self, vault, tenant):
+        """Records the exchanges with the vault at the address `vault` from here on."""
+        self.vault = origin(vault)
+        address = urlparse(vault)
+        self.replacements = {
+            "{endpoint}": f"{address.scheme}://{address.netloc}", "{vault}": address.netloc, "{tenant}": tenant}
+
+    @staticmethod
+    def message(headers, body):
+        """A message's headers, its body's length in bytes, and its body as text. A body that isn't
+        UTF-8 is None, with the SHA-256 of its bytes."""
+        named = {name: "" if name.lower() == "authorization" else value for name, value in headers.items()}
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            text = None
+        message = {"headers": named, "length": len(body), "body": text}
+        if text is None:
+            message["digest"] = hashlib.sha256(body).hexdigest().upper()
+        return message
+
+    def record(self, request, sent, response):
+        if self.vault is None or origin(request.url) != self.vault:
+            return
+        destination = urlparse(request.url)
+        asked = self.message(request.headers, sent)
+        asked["method"] = request.method
+        asked["target"] = destination.path + ("?" + destination.query if destination.query else "")
+        answer = self.message(response.headers, response.body())
+        answer["status"] = response.status_code
+        self.exchanges.append({"request": asked, "response": answer})
+
+    def write(self):
+        """Writes the exchanges of a test that ran against Azure Double where the suite's runner
+        asked for them."""
+        file = os.environ.get("ACCEPTANCE_EXCHANGES")
+        if file:
+            Path(file).write_text(
+                json.dumps({"replacements": self.replacements, "exchanges": self.exchanges}), encoding="utf-8")
+
+
+EXCHANGES = Exchanges()
+
+
+def sent(request):
+    """The bytes of a request's body. The client sends the vault text or nothing. A sign-in request
+    holds a form, which isn't recorded."""
+    body = request.body
+    if isinstance(body, str):
+        return body.encode("utf-8")
+    return bytes(body) if isinstance(body, (bytes, bytearray)) else b""
+
+
 class Observe(RequestsTransport):
     def __init__(self, trust, session=None):
         super().__init__(session=session or local_session(), session_owner=True, connection_verify=trust)
@@ -112,7 +176,9 @@ class Observe(RequestsTransport):
             "content": bool(request.body),
         }
         self.calls.append(call)
+        body = sent(request)
         response = super().send(request, **kwargs)
+        EXCHANGES.record(request, body, response)
         call["status"] = response.status_code
         call["challenge"] = response.headers.get("WWW-Authenticate")
         call["retry_after"] = response.headers.get("Retry-After")
@@ -155,6 +221,8 @@ class Cases(unittest.TestCase):
             authority["hostCertificate"],
             sign_in=self._testMethodName.startswith("test_python_certificate"))
         self.vault, self.portal = endpoints["keyVault"], endpoints["portal"]
+        EXCHANGES.record_vault(self.vault, TENANT)
+        self.addCleanup(EXCHANGES.write)
         self.sign_in = endpoints["authority"]
         self.audience = f"https://azure-double.localhost:{urlparse(self.vault).port}"
         self.trust = str(Path(self.scratch.name) / "public-roots.pem")

@@ -40,6 +40,53 @@ class AzureAnswerTests(unittest.TestCase):
         self.assertEqual((502, ["GET 502"], 1), self.send("GET", answer(502, "<html></html>")))
 
 
+class ExchangeTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(run_azure.EXCHANGES.__init__)
+        run_azure.EXCHANGES.record_vault("https://synthetic.vault.azure.net/", "tenant")
+
+    def send(self, url, body=None):
+        observer = run_azure.ObserveAzure()
+        self.addCleanup(observer.close)
+        request = HttpRequest("PUT", url, headers={"Authorization": "Bearer token"})
+        if body is not None:
+            request.set_json_body(body)
+        answer = Mock(status_code=200, headers={"Content-Type": "application/json"},
+                      body=lambda: b'{"value":"a"}', text=lambda: '{"value":"a"}')
+        with patch.object(RequestsTransport, "send", return_value=answer):
+            observer.send(request)
+
+    def test_an_exchange_with_the_vault_is_recorded_without_the_authorization_value(self):
+        self.send("https://synthetic.vault.azure.net/secrets/a?api-version=7.5", {"value": "a"})
+
+        (exchange,) = run_azure.EXCHANGES.exchanges
+        asked, answer = exchange["request"], exchange["response"]
+        self.assertEqual("", asked.pop("headers")["Authorization"])
+        self.assertEqual({
+            "length": 14, "body": '{"value": "a"}', "method": "PUT", "target": "/secrets/a?api-version=7.5",
+        }, asked)
+        self.assertEqual({
+            "headers": {"Content-Type": "application/json"}, "length": 13, "body": '{"value":"a"}', "status": 200,
+        }, answer)
+        self.assertEqual({
+            "{endpoint}": "https://synthetic.vault.azure.net", "{vault}": "synthetic.vault.azure.net",
+            "{tenant}": "tenant",
+        }, run_azure.EXCHANGES.replacements)
+
+    def test_an_exchange_with_another_host_is_not_recorded(self):
+        self.send("https://login.microsoftonline.com/tenant/oauth2/v2.0/token")
+
+        self.assertEqual([], run_azure.EXCHANGES.exchanges)
+
+    def test_a_body_that_is_not_text_is_recorded_by_its_digest(self):
+        message = run_azure.EXCHANGES.message({}, b"\xff\xfe")
+
+        self.assertEqual({
+            "headers": {}, "length": 2, "body": None,
+            "digest": "B3D510EF04275CA8E698E5B3CBB0ECE3949EF9252F0CDC839E9EE347409A2209",
+        }, message)
+
+
 class AzureReportTests(unittest.TestCase):
     def run_case(self, empty_vault):
         def case(test):

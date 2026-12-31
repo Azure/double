@@ -17,6 +17,8 @@
 
 Azure Double lets you test Azure applications locally, with control over identity, resource state, and failure scenarios. Its goal is a small, hermetic environment that published Azure clients can use through local endpoints. For more details on its motivation, see [Why Azure Double?](docs/motivation.md).
 
+Azure Double emulates some Azure services and implements part of each API. [Services](docs/services.md) lists the emulated services and well-known services that aren't emulated, and counts the implemented operations in each API that has a pinned specification.
+
 The name comes from *test doubles*: substitutes for a dependency during testing. Azure Double focuses on **fakes**, which implement useful service behavior so an application can exercise its real interactions.
 
 ## Installation
@@ -64,6 +66,7 @@ The pages run from why to reference. Read down the list, or jump to the one you 
 | [Samples](docs/samples/contoso-dotnet.md) | Small apps that sign a user in against Azure Double with released Azure clients, each started with one command in its own dev container |
 | [Run Azure Double in a Container](docs/container-image.md) | Pin a version, check a release image against its checksums, build the image locally, and import a tenant |
 | [Run Azure Double with Docker](docs/docker.md) | Pull and run the release image with Docker in place of Podman |
+| [Run Azure Double in GitHub Actions](docs/github-actions.md) | Start Azure Double in a job with one step, choose its version, and sign in with the Azure CLI |
 | [Build Azure Double from Source](docs/building.md) | Build, install, and start Azure Double on Linux or Windows, and run a first request against it |
 | [Start Azure Double](docs/start-azure-double.md) | The listeners that `azure-double start` runs and the options that change them |
 | [Manage Azure Double](docs/management.md) | Read and change tenants, fault rules, and the service time, and read the request log, from a command, a script, or an agent |

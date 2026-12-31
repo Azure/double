@@ -611,23 +611,6 @@ fn manifest_version() -> String {
         .to_owned()
 }
 
-/// The unstamped version whose patch number follows `version`'s, without `version`'s
-/// pre-release or build metadata, such as `0.1.1` after `0.1.0` or `0.1.0-next.3`.
-#[cfg(target_arch = "x86_64")]
-fn unstamped_after(version: &str) -> String {
-    let core = version
-        .split(['-', '+'])
-        .next()
-        .expect("split gives at least one part");
-    let (major_minor, patch) = core
-        .rsplit_once('.')
-        .expect("the version has a patch number");
-    format!(
-        "{major_minor}.{}",
-        patch.parse::<u32>().expect("a patch number") + 1
-    )
-}
-
 /// Writes the stand-in for Cargo `name` that reports `version` as the manifest's version of
 /// `azure-double`, and runs the Cargo that runs the test for everything else.
 #[cfg(target_arch = "x86_64")]
@@ -653,63 +636,13 @@ fn manifest_cargo(scratch: &Scratch, name: &str, version: &str) -> PathBuf {
     cargo
 }
 
-/// Writes a stand-in for Cargo that reports the unstamped version after `from` as the manifest's,
-/// as after a release, and returns its path and the version of a build of this checkout with that
-/// version, which `cargo xtask version` prints through the stand-in.
+/// Checks that `artifact-check` refuses the files in `out` while a stand-in for Cargo reports
+/// another version as the manifest's, and returns that stand-in. The version is a stamped one, so
+/// a release tag on the checked-out commit doesn't replace it.
 #[cfg(target_arch = "x86_64")]
-fn next_version_cargo(scratch: &Scratch, from: &str) -> (PathBuf, String) {
-    let next = unstamped_after(from);
-    let cargo = manifest_cargo(scratch, "cargo", &next);
-    let build = succeeded(
-        &xtask_with_cargo(&["version"], Some(&cargo)),
-        "version with the next manifest version",
-    );
-    let build = build.trim_end().to_owned();
-    assert!(
-        build.starts_with(&format!("{next}-dev")),
-        "a checkout with no release of {next} builds a development version, not {build}"
-    );
-    (cargo, build)
-}
-
-/// From a plain manifest version and from a stamped one, the next version is an unstamped
-/// version, so a checkout with it builds a development version, while the stamped manifest's
-/// build keeps its exact version.
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn the_next_version_is_unstamped_after_a_plain_or_stamped_manifest() {
-    let scratch = Scratch::new("next-version");
-    let manifest = manifest_version();
-    let plain = manifest
-        .split(['-', '+'])
-        .next()
-        .expect("split gives at least one part")
-        .to_owned();
-    let stamped = format!("{plain}-next.3");
-    let stamped_cargo = manifest_cargo(&scratch, "stamped-cargo", &stamped);
-    let stamped_build = succeeded(
-        &xtask_with_cargo(&["version"], Some(&stamped_cargo)),
-        "version with a stamped manifest version",
-    );
-    assert_eq!(
-        stamped_build.trim_end(),
-        stamped,
-        "a stamped build keeps its version"
-    );
-    let next = unstamped_after(&plain);
-    for from in [&plain, &stamped] {
-        assert_eq!(unstamped_after(from), next, "the version after {from}");
-        next_version_cargo(&scratch, from);
-    }
-}
-/// The x86-64 Linux release and the arm64 files that another machine built merge into one release
-/// through `--merge`, and `artifact-check --version` checks it after the manifest has moved to the
-/// next version. The check runs the x86-64 build and reads the arm64 files without running them.
-/// Checks that `artifact-check` refuses the files in `out` while a stand-in for Cargo reports the
-/// next version as the manifest's, and returns that stand-in.
-#[cfg(target_arch = "x86_64")]
-fn refuses_the_next_version(scratch: &Scratch, release: &Release, out: &Path) -> PathBuf {
-    let (cargo, next) = next_version_cargo(scratch, &manifest_version());
+fn refuses_another_version(scratch: &Scratch, release: &Release, out: &Path) -> PathBuf {
+    let another = "999.0.0-next.1";
+    let cargo = manifest_cargo(scratch, "cargo", another);
     let manifest_version = xtask_with_cargo(&["artifact-check", "--dir", utf8(out)], Some(&cargo));
     assert_eq!(
         manifest_version.status.code(),
@@ -719,7 +652,7 @@ fn refuses_the_next_version(scratch: &Scratch, release: &Release, out: &Path) ->
     );
     assert!(
         text(&manifest_version.stderr).contains(&format!(
-            "SHA256SUMS lists {}, which is not a file of the release of azure-double {next}.",
+            "SHA256SUMS lists {}, which is not a file of the release of azure-double {another}.",
             release.installer()
         )),
         "{}",
@@ -728,6 +661,9 @@ fn refuses_the_next_version(scratch: &Scratch, release: &Release, out: &Path) ->
     cargo
 }
 
+/// The x86-64 Linux release and the arm64 files that another machine built merge into one release
+/// through `--merge`, and `artifact-check --version` checks it while the manifest has another
+/// version. The check runs the x86-64 build and reads the arm64 files without running them.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn merged_files_and_another_version_with_podman() {
@@ -777,7 +713,7 @@ fn merged_files_and_another_version_with_podman() {
             arm64.archive()
         )
     );
-    let cargo = refuses_the_next_version(&scratch, &release, &out);
+    let cargo = refuses_another_version(&scratch, &release, &out);
 
     let result = xtask_with_cargo(
         &[
@@ -851,7 +787,7 @@ fn artifact_check_with_podman() {
         text(&again.stderr)
     );
 
-    refuses_an_image_podman_already_has(&scratch, &release.dir, &image, &tag);
+    leaves_an_image_podman_already_has(&scratch, &release.dir, &image, &tag);
 
     let result = xtask(&["artifact-check", "--dir", dir]);
     let passed: Vec<String> = release_checks()
@@ -889,7 +825,7 @@ fn layers(image: &str, scratch: &Scratch) -> Vec<String> {
 
 /// Loads the image file that `cargo xtask image` saved, and asserts that it has one layer, the
 /// executable, and no base image under it. Removes the loaded image afterwards, whether or not
-/// the check of its layers fails: `cargo xtask image` refuses to build while Podman has the tag.
+/// the check of its layers fails: `artifact-check` refuses to load while Podman has the tag.
 /// It first fails on purpose after a load, and checks that the failure left no image.
 fn assert_built_on_nothing(scratch: &Scratch, file: &Path, tag: &str) {
     // The failure this test triggers. Any other panic is passed on.
@@ -966,9 +902,9 @@ impl Drop for Placeholder {
 }
 
 /// Builds another image named `tag`, from the pinned Azure Linux 4 image with only a label added,
-/// and checks that `artifact-check` fails its image checks and `cargo xtask image` refuses to build,
-/// both without touching that image. `dir` holds the release with `image`.
-fn refuses_an_image_podman_already_has(scratch: &Scratch, dir: &Path, image: &str, tag: &str) {
+/// and checks that `artifact-check` fails its image checks and `cargo xtask image` still writes its
+/// file, both without touching that image. `dir` holds the release with `image`.
+fn leaves_an_image_podman_already_has(scratch: &Scratch, dir: &Path, image: &str, tag: &str) {
     let context = scratch.path("placeholder");
     fs::create_dir_all(&context).expect("the context directory");
     let base = fs::read_to_string(workspace().join("xtask/ci/azure-linux-image"))
@@ -1014,7 +950,7 @@ fn refuses_an_image_podman_already_has(scratch: &Scratch, dir: &Path, image: &st
         "{stdout}"
     );
 
-    // The image task, given the same files without the image, refuses to build over the name.
+    // The image task, given the same files without the image, doesn't use the name in Podman.
     let fresh = scratch.path("without-image");
     fs::create_dir_all(&fresh).expect("the directory");
     let mut sums = String::new();
@@ -1031,14 +967,11 @@ fn refuses_an_image_podman_already_has(scratch: &Scratch, dir: &Path, image: &st
         fs::copy(dir.join(name), fresh.join(name)).expect("the file is copied");
     }
     fs::write(fresh.join("SHA256SUMS"), sums).expect("the sums are written");
-    let built = xtask(&["image", "--dir", utf8(&fresh)]);
-    assert_eq!(built.status.code(), Some(1));
+    succeeded(&xtask(&["image", "--dir", utf8(&fresh)]), "image");
     assert!(
-        text(&built.stderr).contains(&format!("Podman already has {tag}.")),
-        "{}",
-        text(&built.stderr)
+        fresh.join(image).exists(),
+        "the image task wrote no {image}"
     );
-    assert!(!fresh.join(image).exists(), "the image task wrote {image}");
     assert_eq!(id("the placeholder after the checks"), before);
     drop(placeholder);
 }

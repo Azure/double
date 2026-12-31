@@ -28,12 +28,16 @@ pub(crate) enum Variable {
     AzureConfigDir,
     /// The services to start when no `--service` names any.
     Services,
+    /// The address that services report as each caller's, when it isn't the connection's.
+    NetworkAddress,
+    /// Whether errors show secrets, which are otherwise redacted.
+    ShowSecrets,
     /// The Windows directory, which holds the hosts file `status` reads.
     SystemRoot,
 }
 
 impl Variable {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 14] = [
         Self::NoColor,
         Self::SudoUid,
         Self::XdgStateHome,
@@ -45,6 +49,8 @@ impl Variable {
         Self::Seed,
         Self::AzureConfigDir,
         Self::Services,
+        Self::NetworkAddress,
+        Self::ShowSecrets,
         Self::SystemRoot,
     ];
 
@@ -61,6 +67,8 @@ impl Variable {
             Self::Seed => "AZURE_DOUBLE_SEED",
             Self::AzureConfigDir => "AZURE_CONFIG_DIR",
             Self::Services => "AZURE_DOUBLE_SERVICES",
+            Self::NetworkAddress => "AZURE_DOUBLE_NETWORK_ADDRESS",
+            Self::ShowSecrets => "AZURE_DOUBLE_SHOW_SECRETS",
             Self::SystemRoot => "SystemRoot",
         }
     }

@@ -41,10 +41,23 @@
 //! a killed check left behind, and the check removes only resources that carry it. It removes
 //! the cargo containers, the `rustc` probe, the provisioning container, the image, the volume,
 //! and the engine service it started when it returns, containers first.
+//!
+//! With [`SCOPE`] set to a reuse scope, such as a factory run's name, the check keeps one thing:
+//! the build cache volume. It is named after the scope and a key of what its artifacts were
+//! compiled with that Cargo doesn't check: the toolchain image's ID, the packages the provisioned
+//! container has installed, the package source, and the worktree's path. Its label carries
+//! `scope-<scope>` in place of a run ID. The next check of the scope mounts the same volume,
+//! removes the artifacts of every crate whose source is a local folder, and reuses the rest: the
+//! dependencies from a registry or a Git repository. A check that passes in the scope's volume,
+//! the one that created it included, runs its commands again in an empty volume of its own, as
+//! [`Build::fresh`] says, and that result decides. The image and every container stay the check's
+//! own. A check that finds a running container with the volume mounted fails, because two checks at
+//! different commits would run each other's test programs.
 
 #[path = "../../../xtask/src/run/ownership.rs"]
 mod ownership;
 
+use std::collections::BTreeSet;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -52,7 +65,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -131,8 +144,12 @@ const ENV: [&str; 6] = [
 ];
 /// The variable that names the local image with the toolchain `rust-toolchain.toml` pins.
 pub const TOOLCHAIN_IMAGE: &str = "DOUBLE_ACCEPTANCE_TOOLCHAIN_IMAGE";
-/// The label on every engine resource the check creates for its build image, set to the run ID.
+/// The label on every engine resource the check creates for its build image, set to the run ID,
+/// or on a build cache volume that [`SCOPE`] keeps, to `scope-<scope>`.
 pub const LABEL: &str = "org.azure.double.acceptance";
+/// The variable that names a reuse scope. Checks with the same scope share one build cache
+/// volume, which outlives them. Unset or empty, each check creates and removes its own.
+pub const SCOPE: &str = "DOUBLE_BUILD_CACHE_SCOPE";
 
 /// Where the check's cargo commands run.
 #[derive(Clone, Debug)]
@@ -169,6 +186,11 @@ pub struct Image {
     root: PathBuf,
     /// Where a container sees the worktree's root.
     mount: String,
+    /// Whether the build cache volume may still hold local crates' artifacts that an earlier
+    /// check compiled, for the image's clone of the commit and for the worktree, in that order.
+    stale: Arc<[AtomicBool; 2]>,
+    /// The provisioning log, if the check opened one.
+    log: Option<PathBuf>,
 }
 
 /// What a cargo command needs beyond the read-only worktree, the build cache, and no network.
@@ -204,6 +226,12 @@ pub struct Build {
     socket_dir: Option<PathBuf>,
     /// How many cargo container names [`Image`] has reserved.
     cargo: Arc<AtomicUsize>,
+    /// The owner, `scope-<scope>`, of the build cache volume the check keeps, when [`SCOPE`]
+    /// names a scope.
+    scope: Option<String>,
+    /// Whether the check's commands mount the scope's build cache volume, which another check of
+    /// the scope can write, so a result they give can depend on that check.
+    shared: bool,
 }
 
 /// The name of the run `id`'s cargo container `n`.
@@ -219,15 +247,51 @@ impl Build {
         self.log.as_deref()
     }
 
+    /// Where a check whose commands all passed with `cargo` runs them again before it passes, or
+    /// nothing when that result stands. A check that mounted its scope's build cache volume runs
+    /// them again in the same image with an empty volume of its own, which it removes when it
+    /// returns, and that second result decides. That holds for the check that created the scope's
+    /// volume too, because another check can mount that volume before the first cargo command
+    /// runs. So no passing result depends on what another check compiled.
+    ///
+    /// # Errors
+    ///
+    /// Why the empty volume couldn't be created.
+    pub fn fresh(&mut self, cargo: &Cargo) -> Result<Option<Cargo>, String> {
+        let Cargo::Image(image) = cargo else {
+            return Ok(None);
+        };
+        if !self.shared {
+            return Ok(None);
+        }
+        let volume = self.own_volume()?;
+        self.shared = false;
+        let line = format!(
+            "Build cache volume: the check passed with the scope's volume, so it runs again in \
+             {volume}, which is empty, and that result decides"
+        );
+        let _ = writeln!(io::stderr(), "{line}");
+        self.note(&line);
+        let mut image = image.clone();
+        image.target = format!("{volume}:{TARGET}");
+        image.stale = Arc::default();
+        Ok(Some(Cargo::Image(image)))
+    }
+
+    /// Creates an empty build cache volume that the check removes when it returns.
+    fn own_volume(&mut self) -> Result<String, String> {
+        let volume = ownership::resource_name(&self.id, "volume", "acceptance-target")?;
+        self.track("volume", &volume);
+        let label = format!("{LABEL}={}", self.id);
+        self.step(&["volume", "create", "--label", &label, &volume])?;
+        self.created("volume", &volume)?;
+        Ok(volume)
+    }
+
     /// Appends `bytes` to the provisioning log, if the check opened one. The log is opened for
     /// each append and never created again, so a log that is gone fails the append.
     fn append(&self, bytes: &[u8]) -> Result<(), String> {
-        let Some(log) = &self.log else { return Ok(()) };
-        fs::OpenOptions::new()
-            .append(true)
-            .open(log)
-            .and_then(|mut file| file.write_all(bytes))
-            .map_err(|e| format!("the provisioning log {}: {e}", log.display()))
+        append(self.log.as_deref(), bytes)
     }
 
     /// Appends `line` to the provisioning log, if the check opened one, and reports on standard
@@ -364,32 +428,40 @@ fn dropped<'a>() -> impl Iterator<Item = &'a str> {
 
 impl Cargo {
     /// A `cargo` command that runs in the check's working directory without the engine.
-    #[must_use]
-    pub fn command(&self) -> Command {
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::with`].
+    pub fn command(&self) -> Result<Command, String> {
         self.cargo(false, &Access::default())
     }
 
     /// A `cargo` command for the run harness, which drives the engine.
-    #[must_use]
-    pub fn harness(&self) -> Command {
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::with`].
+    pub fn harness(&self) -> Result<Command, String> {
         self.cargo(true, &Access::default())
     }
 
     /// A `cargo` command, without the engine, that also has `access`: it writes the worktree
     /// folders and files that it names, and reaches the network when it asks to.
-    #[must_use]
-    pub fn with(&self, access: &Access) -> Command {
+    ///
+    /// # Errors
+    ///
+    /// When the check reuses a build cache volume and the local crates' artifacts couldn't be
+    /// removed from it for the checkout the command builds.
+    pub fn with(&self, access: &Access) -> Result<Command, String> {
         self.cargo(false, access)
     }
 
-    fn cargo(&self, engine: bool, access: &Access) -> Command {
+    fn cargo(&self, engine: bool, access: &Access) -> Result<Command, String> {
         let Self::Image(image) = self else {
-            return Command::new("cargo");
+            return Ok(Command::new("cargo"));
         };
-        // The name is reserved before the container exists, so cleanup removes it whatever
-        // happens once the engine creates it.
-        let n = image.issued.fetch_add(1, Ordering::SeqCst);
-        image.command(engine, &cargo_container(&image.run, n), access)
+        image.forget_local(access.committed)?;
+        Ok(image.command(engine, &image.reserve(), access))
     }
 
     /// The cargo command with `engine` as [`Self::harness`] or [`Self::command`] gives it, with
@@ -408,6 +480,70 @@ impl Cargo {
 }
 
 impl Image {
+    /// The name of the run's next cargo container. It is reserved before the container exists,
+    /// so cleanup removes it whatever happens once the engine creates it.
+    fn reserve(&self) -> String {
+        cargo_container(&self.run, self.issued.fetch_add(1, Ordering::SeqCst))
+    }
+
+    /// Removes the local crates' artifacts from a build cache volume the check reuses, before the
+    /// first command that builds the clone of the commit, when `committed`, or the worktree. A
+    /// local crate is one whose source is a folder: every workspace crate, and every path
+    /// dependency, in the workspace or not. `cargo metadata` lists them and `cargo clean` removes
+    /// them, each in a container that works where that command will, so the command compiles every
+    /// local crate from the source it has and reuses only the dependencies from a registry or a
+    /// Git repository. Cargo decides by file times whether a local crate is current, and a source
+    /// file can be older than an artifact an earlier check built from other source, so the check
+    /// doesn't leave that decision to Cargo. Another dependency's artifact is named for its
+    /// version and its checksum or commit, which the lock file fixes.
+    ///
+    /// A clean that fails leaves the checkout marked, so every later command for it fails the
+    /// same way and none builds with what the volume holds.
+    fn forget_local(&self, committed: bool) -> Result<(), String> {
+        let stale = &self.stale[usize::from(!committed)];
+        if !stale.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let place = if committed { "commit" } else { "worktree" };
+        self.clean_local(committed).map_err(|e| {
+            format!("the reused build cache's local artifacts weren't removed for the {place}, so nothing builds it: {e}")
+        })?;
+        stale.store(false, Ordering::SeqCst);
+        let line = format!(
+            "Build cache volume: removed the local crates' artifacts for the {place}, so this \
+             check compiles them from its own source"
+        );
+        let _ = writeln!(io::stderr(), "{line}");
+        if let Err(e) = append(self.log.as_deref(), format!("{line}\n").as_bytes()) {
+            let _ = writeln!(io::stderr(), "{e}");
+        }
+        Ok(())
+    }
+
+    /// Runs the two commands of [`Self::forget_local`]. The log gets the first one without its
+    /// output, which describes every dependency. The clean covers the `dev` profile for the
+    /// image's own target, which is what every command of the checks builds.
+    fn clean_local(&self, committed: bool) -> Result<(), String> {
+        let access = Access {
+            committed,
+            ..Access::default()
+        };
+        let mut list = self.command(false, &self.reserve(), &access);
+        list.args(["metadata", "--format-version", "1", "--locked"]);
+        append(self.log.as_deref(), format!("$ {list:?}\n").as_bytes())?;
+        let local = local(&output(&mut list)?)?;
+        let mut clean = self.command(false, &self.reserve(), &access);
+        clean.args(["clean", "--locked"]);
+        for name in &local {
+            clean.args(["--package", name]);
+        }
+        let mut record = Vec::new();
+        let out = logged(&mut clean, Some(&mut record));
+        let kept = append(self.log.as_deref(), &record);
+        out?;
+        kept
+    }
+
     /// A `cargo` command in a container `name` of the image, with `access`.
     fn command(&self, engine: bool, name: &str, access: &Access) -> Command {
         let mut command = Command::new("podman");
@@ -468,6 +604,24 @@ impl Image {
         command.args([&self.id, "cargo"]);
         command
     }
+}
+
+/// The names of the packages in `metadata`, what `cargo metadata` printed, whose source is a local
+/// folder. Cargo gives every other package the registry or repository it comes from.
+fn local(metadata: &str) -> Result<BTreeSet<String>, String> {
+    let metadata: Value =
+        serde_json::from_str(metadata).map_err(|e| format!("`cargo metadata`: {e}"))?;
+    let local: BTreeSet<String> = metadata["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|package| package["source"].is_null())
+        .filter_map(|package| package["name"].as_str().map(str::to_owned))
+        .collect();
+    if local.is_empty() {
+        return Err("`cargo metadata` lists no local package".to_owned());
+    }
+    Ok(local)
 }
 
 /// The worktree the check runs in, as the engine's host sees it.
@@ -535,6 +689,7 @@ pub fn build_image(
     let _ = writeln!(io::stderr(), "Build image run ID: {id}");
     let mut build = Build::default();
     build.id = id;
+    build.scope = scope(env::var(SCOPE).ok().filter(|name| !name.is_empty()))?;
     let scratch = env::temp_dir().join(format!("double-acceptance-{}", build.id));
     private_dir(&scratch)?;
     build.scratch = Some(scratch.clone());
@@ -575,6 +730,15 @@ fn host(path: &Path) -> PathBuf {
         Some(local) if !local.starts_with(r"UNC\") => PathBuf::from(local),
         _ => path.to_owned(),
     }
+}
+
+/// The owner of the build cache volume that the reuse scope `name` keeps, after checking that
+/// the name can be part of a volume's name.
+fn scope(name: Option<String>) -> Result<Option<String>, String> {
+    let Some(name) = name else { return Ok(None) };
+    ownership::resource_name("", "volume", &name)
+        .map_err(|rule| format!("{SCOPE} names a reuse scope, and {name:?} can't: {rule}"))?;
+    Ok(Some(format!("scope-{name}")))
 }
 
 #[cfg(unix)]
@@ -620,12 +784,19 @@ fn image(
     );
     let _ = writeln!(io::stderr(), "{line}");
     build.note(&line);
-    let (id, channel, user) = provision(&worktree.root, scratch, toolchain, sources, build)?;
+    let Provisioned {
+        id,
+        channel,
+        user,
+        compiled,
+    } = provision(&worktree.root, scratch, toolchain, sources, build)?;
     let label = format!("{LABEL}={}", build.id);
-    let volume = ownership::resource_name(&build.id, "volume", "acceptance-target")?;
-    build.track("volume", &volume);
-    build.step(&["volume", "create", "--label", &label, &volume])?;
-    build.created("volume", &volume)?;
+    let (volume, reused) = if let (Some(scope), Some(compiled)) = (build.scope.clone(), compiled) {
+        build.shared = true;
+        kept_volume(&scope, &compiled, build)?
+    } else {
+        (build.own_volume()?, false)
+    };
     for line in [
         format!(
             "Worktree mount: {} at {mount}, read-only",
@@ -656,7 +827,56 @@ fn image(
         issued: Arc::clone(&build.cargo),
         root: worktree.root.clone(),
         mount,
+        stale: Arc::new([AtomicBool::new(reused), AtomicBool::new(reused)]),
+        log: build.log.clone(),
     })))
+}
+
+/// Appends `bytes` to the provisioning log `log`, if the check opened one. The log is opened for
+/// each append and never created again, so a log that is gone fails the append.
+fn append(log: Option<&Path>, bytes: &[u8]) -> Result<(), String> {
+    let Some(log) = log else { return Ok(()) };
+    fs::OpenOptions::new()
+        .append(true)
+        .open(log)
+        .and_then(|mut file| file.write_all(bytes))
+        .map_err(|e| format!("the provisioning log {}: {e}", log.display()))
+}
+
+/// The build cache volume that the checks of the reuse scope `scope` keep for artifacts compiled
+/// with what `compiled` names, created when the engine has none, and whether the engine had it.
+/// The check doesn't record it for cleanup, so it stays when the check returns. A volume of that
+/// name whose label names another owner fails the check. So does a running container that mounts
+/// the volume: Cargo gives a test program the same file name at every commit, so a check at
+/// another commit would replace the programs this check is about to run.
+fn kept_volume(scope: &str, compiled: &str, build: &Build) -> Result<(String, bool), String> {
+    let volume = ownership::resource_name(scope, "volume", &format!("target-{compiled}"))?;
+    let kept = ownership::owned("podman", LABEL, scope, "volume", &volume)?;
+    if kept {
+        let filter = format!("volume={volume}");
+        let users = podman(&["ps", "--filter", &filter, "--format", "{{.Names}}"])?;
+        if !users.is_empty() {
+            return Err(format!(
+                "the build cache volume {volume} is in use by {}: run one check of a reuse scope \
+                 at a time, or unset {SCOPE}",
+                users.split_whitespace().collect::<Vec<_>>().join(", ")
+            ));
+        }
+    } else {
+        let label = format!("{LABEL}={scope}");
+        build.step(&["volume", "create", "--label", &label, &volume])?;
+        if !ownership::owned("podman", LABEL, scope, "volume", &volume)? {
+            return Err(format!("the created volume {volume} is not found"));
+        }
+    }
+    let line = format!(
+        "Build cache volume: {volume}, {} for the reuse scope {}, and kept when the check returns",
+        if kept { "reused" } else { "created" },
+        scope.strip_prefix("scope-").unwrap_or(scope)
+    );
+    let _ = writeln!(io::stderr(), "{line}");
+    build.note(&line);
+    Ok((volume, kept))
 }
 
 /// The commit or tree `rev` names in the repository at `dir`.
@@ -966,6 +1186,43 @@ fn toolchain_image(
     Ok((image, channel))
 }
 
+/// A key of what the artifacts of a reuse scope's build cache are compiled with that Cargo's
+/// fingerprints don't name: the toolchain image `image`, the packages `rpm -qa` lists in the
+/// provisioned container `name`, the package source, and the path of the worktree at `root`. The
+/// provisioning log keeps the package list.
+fn compiled_with(
+    name: &str,
+    image: &str,
+    sources: &Sources,
+    root: &Path,
+    build: &Build,
+) -> Result<String, String> {
+    let installed = build.step(&["exec", name, "rpm", "-qa"])?;
+    let mut packages: Vec<&str> = installed.lines().collect();
+    packages.sort_unstable();
+    let packages = packages.join("\n");
+    let compiled = [
+        image.as_bytes(),
+        packages.as_bytes(),
+        &sources.key(),
+        root.as_os_str().as_encoded_bytes(),
+    ];
+    Ok(ownership::hash(&compiled.join(&0)))
+}
+
+/// What provisioning made.
+struct Provisioned {
+    /// The ID of the provisioned image.
+    id: String,
+    /// The Rust channel the commit pins.
+    channel: String,
+    /// The user and group IDs of the image's `dev` user.
+    user: (String, String),
+    /// With a reuse scope, a key of what the build cache's artifacts are compiled with that
+    /// Cargo's fingerprints don't name.
+    compiled: Option<String>,
+}
+
 /// Provisions the build image in a networked container of the local `toolchain` image with
 /// `xtask/ci/provision.sh`, as the isolated run does, from a clone of the worktree's `HEAD`, and
 /// returns its image ID, the pinned Rust channel, and the IDs of its `dev` user. The provisioning
@@ -977,14 +1234,17 @@ fn toolchain_image(
 /// run ID. Each engine command of the provisioning, with its output and exit status, is appended
 /// to the provisioning log, so a successful provisioning leaves a record of what each step
 /// fetched and from where. The container and the image are recorded for cleanup before the
-/// commands that create them run.
+/// commands that create them run. With a reuse scope, the result also keys the scope's build
+/// cache by the toolchain image's ID, the packages the provisioned container reports installed,
+/// the package source, and the worktree's path. Cargo's fingerprints name the rest: the compiler,
+/// each locked crate, the profile, and the workspace's source files.
 fn provision(
     root: &Path,
     scratch: &Path,
     toolchain: &str,
     sources: &Sources,
     build: &mut Build,
-) -> Result<(String, String, (String, String)), String> {
+) -> Result<Provisioned, String> {
     let (checkout, commit, tree) = checkout(root, scratch)?;
     let (verified, channel) = toolchain_image(toolchain, &checkout, &commit, build)?;
     let inputs = [
@@ -1066,6 +1326,10 @@ fn provision(
         ]
         .concat(),
     )?;
+    let compiled = match build.scope {
+        Some(_) => Some(compiled_with(&name, &verified, sources, root, build)?),
+        None => None,
+    };
     let uid = build.step(&["exec", &name, "id", "-u", "dev"])?;
     let gid = build.step(&["exec", &name, "id", "-g", "dev"])?;
     build.track("image", &tag);
@@ -1081,7 +1345,12 @@ fn provision(
         .filter(|id| !id.is_empty())
         .ok_or_else(|| format!("the engine reports no ID for the committed image {tag}"))?
         .to_owned();
-    Ok((id, channel, (uid, gid)))
+    Ok(Provisioned {
+        id,
+        channel,
+        user: (uid, gid),
+        compiled,
+    })
 }
 
 /// The engine's socket as the engine's host sees it, where container mounts are resolved.

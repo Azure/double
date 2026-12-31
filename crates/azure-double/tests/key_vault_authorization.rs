@@ -7,8 +7,10 @@
 //! Tokens come from the product's own authority.
 
 use crate::support::instance;
-use instance::{Answer, Instance, send};
+use instance::{Answer, Instance, send, send_on};
 use serde_json::{Value, json};
+use std::ffi::OsStr;
+use std::net::{Ipv4Addr, TcpStream};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 const TENANT: &str = "11111111-1111-4111-8111-111111111111";
@@ -21,7 +23,12 @@ const SECRET: &str = "synthetic-client-secret";
 /// service principal, and whose vault grants `grants`. It returns the instance and a Key Vault
 /// token for the application.
 fn start(grants: &Value) -> (Instance, String) {
-    let server = Instance::start(BIN, &[]);
+    start_with(grants, &[])
+}
+
+/// Starts an instance as [`start`] does, with the environment variables `variables` set.
+fn start_with(grants: &Value, variables: &[(&str, &OsStr)]) -> (Instance, String) {
+    let server = Instance::start_with(BIN, &[], variables);
     let tenant = json!({
         "document": {
             "organization": {"id": TENANT, "displayName": "Synthetic Tenant"},
@@ -103,7 +110,7 @@ fn vault(
 fn a_request_without_a_valid_token_gets_the_documented_401_and_challenge() {
     let (server, token) = start(&json!({PRINCIPAL: ["set", "get"]}));
     let expected = format!(
-        r#"Bearer authorization="{}/{TENANT}", resource="http://localhost", scope="http://localhost/.default""#,
+        r#"Bearer authorization="{}/{TENANT}", resource="http://localhost""#,
         server.endpoint("authority").trim_end_matches('/')
     );
 
@@ -202,4 +209,222 @@ fn a_caller_with_the_grants_sets_and_gets_a_secret() {
     let got = vault(&server, "GET", "/secrets/served", Some(&token), None);
     assert_eq!(got.status, 200, "{}", got.text());
     assert_eq!(got.json()["value"], "synthetic");
+}
+
+/// The body of `answer`, as the text the vault wrote.
+fn body(answer: &Answer) -> String {
+    String::from_utf8(answer.body.clone()).expect("a text body")
+}
+
+/// `AZURE_DOUBLE_NETWORK_ADDRESS` sets the caller's address that the vault reports. The request
+/// still comes from the loopback address, and the vault answers it there.
+#[test]
+fn an_answer_reports_the_network_address_that_start_is_given() {
+    let (server, token) = start_with(
+        &json!({PRINCIPAL: ["list"]}),
+        &[("AZURE_DOUBLE_NETWORK_ADDRESS", OsStr::new("198.51.100.7"))],
+    );
+    let port = server.port("keyVault");
+    let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("the listener accepts");
+    for address in [stream.local_addr(), stream.peer_addr()] {
+        assert_eq!(address.expect("an address").ip(), Ipv4Addr::LOCALHOST);
+    }
+
+    let answer = send_on(
+        stream,
+        &format!("127.0.0.1:{port}"),
+        "GET",
+        "/secrets?api-version=2026-04-01",
+        &[("Authorization", &format!("Bearer {token}"))],
+        b"",
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(
+        answer.header("x-ms-keyvault-network-info"),
+        Some("conn_type=Ipv4;addr=198.51.100.7;act_addr_fam=InterNetwork;")
+    );
+}
+
+/// An answer has the members, the headers and the error messages of Azure's answer to the same
+/// request, as the Key Vault acceptance suite's recording of Azure holds them.
+#[test]
+fn an_answer_has_the_form_of_azures_recorded_answer() {
+    let (server, token) = start(&json!({PRINCIPAL: ["set", "get", "list", "delete"]}));
+    let secret =
+        json!({"value": "synthetic", "contentType": "text/plain", "tags": {"purpose": "form"}});
+
+    let set = vault(
+        &server,
+        "PUT",
+        "/secrets/formed",
+        Some(&token),
+        Some(&secret),
+    );
+    assert_eq!(set.status, 200, "{}", set.text());
+    let text = body(&set);
+    assert!(
+        text.starts_with(r#"{"value":"synthetic","contentType":"text/plain","id":""#),
+        "{text}"
+    );
+    assert!(
+        text.contains(r#"","attributes":{"enabled":true,"created":"#),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            r#","recoveryLevel":"Recoverable+Purgeable","recoverableDays":90},"tags":{"purpose":"form"}}"#
+        ),
+        "{text}"
+    );
+    for (name, value) in [
+        ("content-type", "application/json; charset=utf-8"),
+        ("cache-control", "no-cache"),
+        ("pragma", "no-cache"),
+        ("expires", "-1"),
+        (
+            "strict-transport-security",
+            "max-age=31536000;includeSubDomains",
+        ),
+        ("x-content-type-options", "nosniff"),
+        ("x-ms-keyvault-region", "eastus"),
+        ("x-ms-keyvault-service-version", "1.9.4024.1"),
+        (
+            "x-ms-keyvault-network-info",
+            "conn_type=Ipv4;addr=127.0.0.1;act_addr_fam=InterNetwork;",
+        ),
+        (
+            "x-ms-keyvault-rbac-assignment-id",
+            &PRINCIPAL.replace('-', ""),
+        ),
+    ] {
+        assert_eq!(set.header(name), Some(value), "{name}");
+    }
+    assert_eq!(set.header("x-ms-client-request-id"), None);
+
+    let authorization = format!("Bearer {token}");
+    let asked = send(
+        server.port("keyVault"),
+        "GET",
+        "/secrets?api-version=2026-04-01",
+        &[
+            ("Authorization", &authorization),
+            ("x-ms-client-request-id", "a-client-request"),
+        ],
+        b"",
+    );
+    assert_eq!(
+        asked.header("x-ms-client-request-id"),
+        Some("a-client-request")
+    );
+    // The .NET client also asks for it back, and gets the same answer.
+    let asked_back = send(
+        server.port("keyVault"),
+        "GET",
+        "/secrets?api-version=2026-04-01",
+        &[
+            ("Authorization", &authorization),
+            ("x-ms-client-request-id", "another-request"),
+            ("x-ms-return-client-request-id", "true"),
+        ],
+        b"",
+    );
+    assert_eq!(
+        asked_back.header("x-ms-client-request-id"),
+        Some("another-request")
+    );
+    let text = body(&asked);
+    assert!(
+        text.starts_with(r#"{"value":[{"contentType":"text/plain","id":""#),
+        "{text}"
+    );
+    assert!(text.ends_with(r#"],"nextLink":null}"#), "{text}");
+
+    let removed = vault(&server, "DELETE", "/secrets/formed", Some(&token), None);
+    let text = body(&removed);
+    assert!(text.starts_with(r#"{"recoveryId":""#), "{text}");
+    let recovery = text.find(r#","deletedDate":"#).expect("a deleted date");
+    let purge = text
+        .find(r#","scheduledPurgeDate":"#)
+        .expect("a purge date");
+    let kind = text
+        .find(r#","contentType":"text/plain","id":""#)
+        .expect("the secret");
+    assert!(recovery < purge && purge < kind, "{text}");
+}
+
+/// A request without a token, and a read of a secret or a deleted secret that the vault doesn't
+/// have, get Azure's messages.
+#[test]
+fn a_refusal_has_the_message_of_azures_recorded_refusal() {
+    let (server, token) = start(&json!({PRINCIPAL: ["set", "get"]}));
+    let secret = json!({"value": "synthetic"});
+    let set = vault(
+        &server,
+        "PUT",
+        "/secrets/formed",
+        Some(&token),
+        Some(&secret),
+    );
+    assert_eq!(set.status, 200, "{}", set.text());
+
+    let refused = vault(&server, "GET", "/secrets/formed", None, None);
+    assert_eq!(
+        refused.json()["error"]["message"],
+        "AKV10000: Request is missing a Bearer, PoP, or MTLS_POP token."
+    );
+    assert_eq!(refused.header("x-ms-keyvault-rbac-assignment-id"), None);
+    assert_eq!(refused.header("x-ms-keyvault-region"), Some("eastus"));
+
+    let missing = |identifier: &str| {
+        format!(
+            "A secret with (name/id) {identifier} was not found in this key vault. If you \
+             recently deleted this secret you may be able to recover it using the correct \
+             recovery command. For help resolving this issue, please see \
+             https://go.microsoft.com/fwlink/?linkid=2125182"
+        )
+    };
+    let version = "0123456789abcdef0123456789abcdef";
+    for identifier in ["absent".to_owned(), format!("formed/{version}")] {
+        let read = vault(
+            &server,
+            "GET",
+            &format!("/secrets/{identifier}"),
+            Some(&token),
+            None,
+        );
+        assert_eq!(read.status, 404, "{}", read.text());
+        assert_eq!(read.json()["error"]["message"], missing(&identifier));
+    }
+    let deleted = vault(&server, "GET", "/deletedsecrets/absent", Some(&token), None);
+    assert_eq!(
+        body(&deleted),
+        r#"{"error":{"code":"SecretNotFound","message":"Deleted Secret not found: absent"}}"#
+    );
+}
+
+/// A disabled secret's refusal names its cause as Azure's does.
+#[test]
+fn a_disabled_version_is_refused_as_azure_refuses_it() {
+    let (server, token) = start(&json!({PRINCIPAL: ["set", "get"]}));
+    let secret = json!({"value": "synthetic"});
+    let set = vault(
+        &server,
+        "PUT",
+        "/secrets/versioned",
+        Some(&token),
+        Some(&secret),
+    );
+    assert_eq!(set.status, 200, "{}", set.text());
+    let id = set.json()["id"].as_str().expect("an id").to_owned();
+    let version = id.rsplit('/').next().expect("a version");
+    let path = format!("/secrets/versioned/{version}");
+    let disabled = json!({"attributes": {"enabled": false}});
+    let updated = vault(&server, "PATCH", &path, Some(&token), Some(&disabled));
+    assert_eq!(updated.status, 200, "{}", updated.text());
+    let read = vault(&server, "GET", &path, Some(&token), None);
+    assert_eq!(read.status, 403);
+    assert_eq!(
+        body(&read),
+        r#"{"error":{"code":"Forbidden","message":"Operation get is not allowed on a disabled secret.","innererror":{"code":"SecretDisabled"}}}"#
+    );
 }

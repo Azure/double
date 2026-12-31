@@ -2,11 +2,14 @@
 //! patterns of each one. Each service lists the paths its own code, documentation, and tests
 //! occupy, and may name its provider crate. The factory's `prompts` check and
 //! `cargo xtask coverage` read the registry with this crate, so both accept the same file and
-//! patterns, match a file the same way, and accept the same `spec` pins.
+//! patterns, match a file the same way, and accept the same `spec` pins. Both also read the
+//! services page's table of services that aren't emulated, with [`not_emulated`].
 //!
 //! No shipped crate depends on this crate.
 
 use yaml_rust2::{Yaml, YamlLoader};
+
+pub mod not_emulated;
 
 /// The service entries of the registry text `text`, in file order. Each caller reads the fields
 /// it needs from each entry.

@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::ops::RangeInclusive;
+use std::time::SystemTime;
 
-use azure_double_provider::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
-use azure_double_provider::{Bytes, Host, Request, Response, resources};
+use azure_double_provider::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use azure_double_provider::{Bytes, Call, Host, Request, Response, resources};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ring::hmac;
@@ -32,35 +33,22 @@ impl Account {
         path_account: &str,
         query: &Query,
     ) -> bool {
-        let table = host == super::table::HOST;
-        let scheme = if table {
-            "SharedKeyLite "
-        } else {
-            "SharedKey "
-        };
-        let Some((name, signature)) = header(request.headers(), "authorization")
-            .strip_prefix(scheme)
-            .and_then(|value| value.split_once(':'))
-        else {
-            return false;
-        };
-        if name != self.name || path_account != self.name {
+        if path_account != self.name {
             return false;
         }
-        // Azure refuses a request dated more than 15 minutes from its own time. Clients sign with
-        // the host's time while tests move the service clock, so only the date's form is checked.
-        if httpdate::parse_http_date(header(request.headers(), "x-ms-date")).is_err() {
+        let Some(signature) = signature(request, host, &self.name) else {
             return false;
-        }
-        let canonical = if table {
+        };
+        let canonical = if host == super::table::HOST {
             // https://learn.microsoft.com/rest/api/storageservices/authorize-with-shared-key#shared-key-lite-and-table-service-format-for-2009-09-19-and-later
             format!(
-                "{}\n/{name}{}",
+                "{}\n/{}{}",
                 header(request.headers(), "x-ms-date"),
+                self.name,
                 request.uri().path()
             )
         } else {
-            canonical(request, name, query)
+            canonical(request, &self.name, query, |_| true)
         };
         STANDARD.decode(signature).is_ok_and(|signature| {
             self.signing_keys
@@ -70,8 +58,82 @@ impl Account {
     }
 }
 
+/// The signature that a request carries for `account`. `None` when there is no signature to
+/// compare: the `Authorization` header has another form or names another account, or the request
+/// has no valid `x-ms-date`.
+fn signature<'a>(request: &'a Request, host: Host, account: &str) -> Option<&'a str> {
+    let scheme = if host == super::table::HOST {
+        "SharedKeyLite "
+    } else {
+        "SharedKey "
+    };
+    let (name, signature) = header(request.headers(), "authorization")
+        .strip_prefix(scheme)?
+        .split_once(':')?;
+    if name != account {
+        return None;
+    }
+    // Azure refuses a request dated more than 15 minutes from its own time. Clients sign with
+    // the host's time while tests move the service clock, so only the date's form is checked.
+    httpdate::parse_http_date(header(request.headers(), "x-ms-date")).ok()?;
+    Some(signature)
+}
+
+/// The `x-ms-*` headers and query parameters whose values are secrets: encryption keys, a copy
+/// source's token, a shared access signature, and the URLs of other files, which can carry one. A
+/// refusal shows every other value, as Azure does. A request's names are compared in lowercase.
+const SECRETS: [&str; 8] = [
+    "sig",
+    "x-ms-copy-source",
+    "x-ms-copy-source-authorization",
+    "x-ms-encryption-key",
+    "x-ms-file-rename-source",
+    "x-ms-previous-snapshot-url",
+    "x-ms-rename-source",
+    "x-ms-source-encryption-key",
+];
+
+/// What stands in a refusal for the value of a header or parameter in [`SECRETS`].
+const REDACTED: &str = "{redacted by Azure Double}";
+
+/// What a refusal that redacted a value adds to Azure's text.
+const REDACTION: &str = " Azure Double redacted the secrets in this string, so it isn't the \
+                         string that was signed. To show them, start Azure Double with \
+                         AZURE_DOUBLE_SHOW_SECRETS=1.";
+
+/// What a refusal says of a signature that the listener compared, in Azure's words: the signature
+/// that the request carries, and the string that the listener signed. Unless `show_secrets`, that
+/// string has [`REDACTED`] for each value in [`SECRETS`], and the text then says so. `None` when
+/// the listener compared no signature.
+pub(super) fn compared(
+    request: &Request,
+    host: Host,
+    account: &str,
+    query: &Query,
+    show_secrets: bool,
+) -> Option<String> {
+    let signature = signature(request, host, account)?;
+    let mut redacted = false;
+    let signed = canonical(request, account, query, |name| {
+        let secret = !show_secrets && SECRETS.contains(&name);
+        redacted |= secret;
+        !secret
+    });
+    let notice = if redacted { REDACTION } else { "" };
+    Some(format!(
+        "The MAC signature found in the HTTP request '{signature}' is not the same as any computed signature. Server used following string to sign: '{signed}'.{notice}"
+    ))
+}
+
+/// The string to sign, with [`REDACTED`] for the value of each `x-ms-*` header and query parameter
+/// that `shows` rejects.
 // https://learn.microsoft.com/en-us/rest/api/storageservices/authorize-with-shared-key
-fn canonical(request: &Request, account: &str, query: &Query) -> String {
+fn canonical(
+    request: &Request,
+    account: &str,
+    query: &Query,
+    mut shows: impl FnMut(&str) -> bool,
+) -> String {
     let headers = request.headers();
     let mut text = format!("{}\n", request.method());
     for name in [
@@ -109,11 +171,19 @@ fn canonical(request: &Request, account: &str, query: &Query) -> String {
         })
         .collect();
     for (name, value) in azure {
-        let _ = writeln!(text, "{name}:{value}");
+        let _ = writeln!(
+            text,
+            "{name}:{}",
+            if shows(name) { &value } else { REDACTED }
+        );
     }
     let _ = write!(text, "/{account}{}", request.uri().path());
     for (name, value) in query {
-        let _ = write!(text, "\n{name}:{value}");
+        let _ = write!(
+            text,
+            "\n{name}:{}",
+            if shows(name) { value } else { REDACTED }
+        );
     }
     text
 }
@@ -159,6 +229,9 @@ pub(super) fn modeled_timeout(query: &Query) -> bool {
         .is_none_or(|value| value.parse::<u64>().is_ok_and(|seconds| seconds > 0))
 }
 
+/// The XML declaration that starts each body.
+pub(super) const DECLARATION: &str = r#"<?xml version="1.0" encoding="utf-8"?>"#;
+
 /// The integer value of the query parameter `name`, or its refusal: one outside `range`, or one
 /// that isn't an integer, as the
 /// [common error codes](https://learn.microsoft.com/en-us/rest/api/storageservices/common-rest-api-error-codes)
@@ -168,21 +241,51 @@ pub(super) fn integer(
     value: &str,
     range: RangeInclusive<u64>,
 ) -> Result<u64, Response> {
-    let (code, message) = match value.parse::<i128>() {
-        Ok(number) => match u64::try_from(number) {
-            Ok(number) if range.contains(&number) => return Ok(number),
-            _ => (
-                "OutOfRangeQueryParameterValue",
-                "is outside the permissible range",
-            ),
-        },
-        Err(_) => ("InvalidQueryParameterValue", "must be an integer"),
+    let named = || {
+        vec![
+            ("QueryParameterName", name.to_owned()),
+            ("QueryParameterValue", value.to_owned()),
+        ]
     };
-    Err(error(
+    match value.parse::<i128>() {
+        Ok(number) => match u64::try_from(number) {
+            Ok(number) if range.contains(&number) => Ok(number),
+            _ => Err(explained(
+                error(
+                    StatusCode::BAD_REQUEST,
+                    "OutOfRangeQueryParameterValue",
+                    "One of the query parameters specified in the request URI is outside the permissible range.",
+                ),
+                [
+                    named(),
+                    vec![
+                        ("MinimumAllowed", range.start().to_string()),
+                        ("MaximumAllowed", range.end().to_string()),
+                    ],
+                ]
+                .concat(),
+            )),
+        },
+        Err(_) => Err(explained(invalid_query_value(), named())),
+    }
+}
+
+/// The refusal of a query parameter's value, before [`explained`] names the parameter.
+pub(super) fn invalid_query_value() -> Response {
+    error(
         StatusCode::BAD_REQUEST,
-        code,
-        &format!("The {name} query parameter {message}."),
-    ))
+        "InvalidQueryParameterValue",
+        "Value for one of the query parameters specified in the request URI is invalid.",
+    )
+}
+
+/// Adds the elements that follow the message in an error's body, such as the name and the value
+/// of a refused query parameter.
+pub(super) fn explained(mut response: Response, elements: Vec<(&'static str, String)>) -> Response {
+    if let Some(failure) = response.extensions_mut().get_mut::<Failure>() {
+        failure.elements = elements;
+    }
+    response
 }
 
 pub(super) fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
@@ -233,7 +336,22 @@ pub(super) fn element(xml: &mut String, name: &str, value: &str) {
     let _ = write!(xml, "</{name}>");
 }
 
-/// Writes `value` to `xml` as element text or a quoted attribute value.
+/// Writes an element whose text keeps its quotation marks and apostrophes, as Azure writes an
+/// `ETag` and an error's message.
+pub(super) fn text_element(xml: &mut String, name: &str, value: &str) {
+    let _ = write!(xml, "<{name}>");
+    for ch in value.chars() {
+        match ch {
+            '"' | '\'' => xml.push(ch),
+            _ => escape(xml, ch.encode_utf8(&mut [0; 4])),
+        }
+    }
+    let _ = write!(xml, "</{name}>");
+}
+
+/// Writes `value` to `xml` as element text or a quoted attribute value. A character that XML 1.0
+/// can't hold, which a request can send in percent-encoding, becomes U+FFFD, so a client can read
+/// the answer.
 pub(super) fn escape(xml: &mut String, value: &str) {
     for ch in value.chars() {
         match ch {
@@ -242,6 +360,9 @@ pub(super) fn escape(xml: &mut String, value: &str) {
             '>' => xml.push_str("&gt;"),
             '"' => xml.push_str("&quot;"),
             '\'' => xml.push_str("&apos;"),
+            '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {
+                xml.push(char::REPLACEMENT_CHARACTER);
+            }
             _ => xml.push(ch),
         }
     }
@@ -262,6 +383,112 @@ pub(super) fn xml(status: StatusCode, xml: String) -> Response {
     response
 }
 
+/// What an error response says, kept with the response for a listener that writes the body in
+/// its service's own form.
+#[derive(Clone)]
+pub(super) struct Failure {
+    pub(super) code: &'static str,
+    pub(super) message: String,
+    /// The elements that follow the message, each with its text.
+    pub(super) elements: Vec<(&'static str, String)>,
+    /// The text of `AuthenticationErrorDetail`, which a refused signature has.
+    pub(super) detail: Option<String>,
+}
+
+/// The `Server` header of the front end, which answers a refused signature before the service
+/// sees the request.
+const FRONT_END: &str = "Microsoft-HTTPAPI/2.0";
+
+/// Completes an answer as Azure sends it, after the response has its `x-ms-request-id`: the
+/// `Server` header, which is `server` from the service, and an error body with the request's ID and
+/// the service's time. A refused Shared Key signature, the one failure with a detail, names no
+/// service version and doesn't return the client's request ID. An error answer to HEAD has no body.
+pub(super) fn finish(call: &Call<'_>, response: &mut Response, server: &str, now: SystemTime) {
+    let head = call.request.method() == Method::HEAD;
+    let Some(failure) = response.extensions().get::<Failure>().cloned() else {
+        set_header(response, "server", server);
+        return;
+    };
+    if failure.detail.is_some() {
+        set_header(response, "server", FRONT_END);
+        response.headers_mut().remove("x-ms-version");
+        response.headers_mut().remove("x-ms-client-request-id");
+    } else {
+        set_header(response, "server", server);
+    }
+    // Azure answers HEAD with `Transfer-Encoding: chunked`, which the HTTP library doesn't
+    // write for a response without a body.
+    if head {
+        return;
+    }
+    let id = header(response.headers(), "x-ms-request-id").to_owned();
+    let mut body = format!("\u{feff}{DECLARATION}<Error>");
+    element(&mut body, "Code", failure.code);
+    let message = format!(
+        "{}\nRequestId:{id}\nTime:{}",
+        failure.message,
+        timestamp(now)
+    );
+    text_element(&mut body, "Message", &message);
+    for (name, text) in &failure.elements {
+        text_element(&mut body, name, text);
+    }
+    if let Some(detail) = &failure.detail {
+        text_element(&mut body, "AuthenticationErrorDetail", detail);
+    }
+    body.push_str("</Error>");
+    *response.body_mut() = Bytes::from(body);
+}
+
+/// A list, which Azure starts with a byte order mark and sends in chunks, without a length.
+pub(super) fn listing(status: StatusCode, body: &str) -> Response {
+    let mut response = xml(status, format!("\u{feff}{body}"));
+    set_header(&mut response, "transfer-encoding", "chunked");
+    response
+}
+
+/// A list's items inside `name`, or an empty `name` element as Azure writes a list without items.
+pub(super) fn group(name: &str, items: &str) -> String {
+    if items.is_empty() {
+        format!("<{name} />")
+    } else {
+        format!("<{name}>{items}</{name}>")
+    }
+}
+
+/// The time as an error message gives it, such as `2026-01-02T03:04:05.0000000Z`.
+pub(super) fn timestamp(time: SystemTime) -> String {
+    let time = time::OffsetDateTime::from(time);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:07}Z",
+        time.year(),
+        u8::from(time.month()),
+        time.day(),
+        time.hour(),
+        time.minute(),
+        time.second(),
+        time.nanosecond() / 100
+    )
+}
+
+/// The address of the account's service at `host` as the client called it, for the
+/// `ServiceEndpoint` of a list: the listener's scheme, and the authority of an absolute-form
+/// target, or else the request's `Host`. A request with neither gets the listener's own address.
+pub(super) fn service_endpoint(call: &Call<'_>, host: Host, account: &str) -> String {
+    let origin = call.origins.get(host).unwrap_or_default();
+    let authority = match call.request.uri().authority() {
+        Some(authority) => authority.as_str(),
+        None => header(call.request.headers(), "host"),
+    };
+    let address = match origin.split_once("://") {
+        Some((scheme, _)) if !authority.is_empty() => format!("{scheme}://{authority}/"),
+        _ => origin.to_owned(),
+    };
+    let mut text = String::new();
+    escape(&mut text, &format!("{address}{account}/"));
+    text
+}
+
 pub(super) fn error(status: StatusCode, code: &'static str, message: &str) -> Response {
     let mut body = "<Error>".to_owned();
     element(&mut body, "Code", code);
@@ -271,6 +498,12 @@ pub(super) fn error(status: StatusCode, code: &'static str, message: &str) -> Re
     response
         .headers_mut()
         .insert("x-ms-error-code", HeaderValue::from_static(code));
+    response.extensions_mut().insert(Failure {
+        code,
+        message: message.to_owned(),
+        elements: Vec::new(),
+        detail: None,
+    });
     response
 }
 

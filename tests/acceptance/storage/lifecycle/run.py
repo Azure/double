@@ -704,7 +704,14 @@ def run_in_cli_profile(prefix, script, *args):
         env = {
             **os.environ,
             "AZURE_CONFIG_DIR": home, "AZURE_EXTENSION_DIR": home + "/extensions",
-            "AZURE_CORE_INSTANCE_DISCOVERY": "false", "AZURE_CORE_COLLECT_TELEMETRY": "false",
+            # WARNING: Don't keep this setting in production code. It turns off authority
+            # validation, so the client doesn't confirm that its sign-in server is a genuine
+            # Microsoft one. It's off here only because the client can't validate Azure
+            # Double's authority:
+            # https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+            # and https://github.com/Azure/double/issues/986
+            "AZURE_CORE_INSTANCE_DISCOVERY": "false",
+            "AZURE_CORE_COLLECT_TELEMETRY": "false",
             "AZURE_CORE_CHECK_VERSION": "false", "AZURE_EXTENSION_USE_DYNAMIC_INSTALL": "no",
             "AZURE_LOGGING_ENABLE_LOG_FILE": "false", "REQUESTS_CA_BUNDLE": ROOT, "NO_PROXY": "*",
         }

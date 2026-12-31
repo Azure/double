@@ -1,12 +1,23 @@
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
+use std::process::{Command, ExitCode};
 
+use factory_exchanges::{RECORDING, Recording};
+use serde_json::{Value, json};
+
+use super::super::{ROOT, Suite};
+#[cfg(unix)]
+use super::results;
 use super::{
-    Account, Case, Fixture, Names, Program, REGION, Results, announce_and_create, cli_command,
-    in_test_tenant, problems, required, test_command, with_fixture, with_token,
+    Account, Case, Client, Conclusion, Fixture, Names, Program, REGION, Results, Rules, Run, START,
+    announce_and_create, cli_command, in_test_tenant, private, problems, recording, required,
+    secrets, silent, test_command, with_fixture, with_token,
 };
+use crate::scratch::Scratch;
 
 const GROUP: &str = "azure-double-acceptance-00000000000000ab";
 
@@ -73,28 +84,78 @@ fn working(command: &str) -> Result<&'static str, &'static str> {
 
 /// Other users of the machine can read a command's arguments.
 #[test]
-fn a_graph_request_gets_the_subscriptions_token_on_standard_input() {
-    let mut calls = Vec::new();
-    let args = ["rest", "--url", "https://example", "--subscription", "Test"];
-    let answer = with_token(&args, |args, input| {
-        calls.push((args.join(" "), input.to_owned()));
-        let token = args.contains(&"get-access-token");
-        Ok(if token {
-            "Authorization=Bearer the-token"
-        } else {
-            "done"
-        }
-        .to_owned())
+fn a_request_gets_the_subscriptions_token_for_its_service_on_standard_input() {
+    for (url, resource) in [
+        (
+            "https://graph.microsoft.com/v1.0/users",
+            "--resource-type ms-graph",
+        ),
+        (
+            "https://double.scm.azurewebsites.net/api/vfs/site/a",
+            "--resource https://management.azure.com/",
+        ),
+    ] {
+        let mut calls = Vec::new();
+        let args = ["rest", "--url", url, "--subscription", "Test"];
+        let answer = with_token(&args, |args, input| {
+            calls.push((args.join(" "), input.to_owned()));
+            let token = args.contains(&"get-access-token");
+            Ok(if token {
+                "Authorization=Bearer the-token"
+            } else {
+                "done"
+            }
+            .to_owned())
+        });
+        assert_eq!(answer.as_deref(), Ok("done"));
+        let [(token, nothing), (request, header)] = calls.as_slice() else {
+            panic!("two commands, not {calls:?}");
+        };
+        let start = format!("account get-access-token {resource} ");
+        assert!(token.starts_with(&start), "{token}");
+        assert!(token.ends_with("--subscription Test"), "{token}");
+        assert_eq!(nothing, "");
+        assert_eq!(request, &format!("{} --headers @-", args.join(" ")));
+        assert_eq!(header, "Authorization=Bearer the-token");
+    }
+}
+
+/// The Azure CLI uses only the last of two `--headers` options.
+#[test]
+fn a_requests_own_header_stays_next_to_its_token() {
+    let mut last = String::new();
+    let args = [
+        "rest",
+        "--url",
+        "https://double.scm.azurewebsites.net/api/vfs/site/a",
+        "--headers",
+        "If-Match=*",
+        "--subscription",
+        "Test",
+    ];
+    let answer = with_token(&args, |args, _| {
+        last = args.join(" ");
+        Ok(String::new())
     });
-    assert_eq!(answer.as_deref(), Ok("done"));
-    let [(token, nothing), (request, header)] = calls.as_slice() else {
-        panic!("two commands, not {calls:?}");
-    };
-    assert!(token.starts_with("account get-access-token --resource-type ms-graph"));
-    assert!(token.ends_with("--subscription Test"), "{token}");
-    assert_eq!(nothing, "");
-    assert_eq!(request, &format!("{} --headers @-", args.join(" ")));
-    assert_eq!(header, "Authorization=Bearer the-token");
+    assert_eq!(answer, Ok(String::new()));
+    assert!(last.contains(" --headers @- If-Match=* "), "{last}");
+    assert_eq!(last.matches("--headers").count(), 1, "{last}");
+}
+
+#[test]
+fn another_service_gets_no_token() {
+    let args = [
+        "rest",
+        "--url",
+        "https://example/",
+        "--subscription",
+        "Test",
+    ];
+    let answer = with_token(&args, |args, _| panic!("no command, not {args:?}"));
+    assert_eq!(
+        answer.expect_err("refused"),
+        "az rest has no token for https://example/"
+    );
 }
 
 #[test]
@@ -201,13 +262,22 @@ fn a_case_loses_the_run_s_private_values() {
         detail: format!("/subscriptions/the-subscription/resourceGroups/{GROUP} in {REGION}"),
         tests: Vec::new(),
         responses: vec!["PUT double00000000000000abbasic".into()],
+        exchanges: Vec::new(),
     };
     case.hide(&Names::new(0xab, 0xcd, 0xef), &settings);
     assert_eq!(
         case.detail,
-        "/subscriptions/<ACCEPTANCE_AZURE_SUBSCRIPTION>/resourceGroups/<group> in eastus"
+        "/subscriptions/<ACCEPTANCE_AZURE_SUBSCRIPTION>/resourceGroups/<group> in westus3"
     );
     assert_eq!(case.responses, ["PUT <name>basic"]);
+
+    // The subscription in percent-encoding has no text to replace.
+    case.detail = "The scope is the%2Dsubscription.".into();
+    case.hide(&Names::new(0xab, 0xcd, 0xef), &settings);
+    assert_eq!(
+        case.detail,
+        "The text is left out, because it holds <ACCEPTANCE_AZURE_SUBSCRIPTION> encoded."
+    );
 }
 
 #[test]
@@ -229,13 +299,13 @@ fn each_program_starts_with_its_own_runtime() {
             ["/acceptance/venv/bin/python", "/acceptance/run_azure.py"],
         ),
     ] {
-        let command = test_command(Path::new("in"), Path::new("out"), "image", program, &[]);
+        let command = test_command(Path::new("in"), "image", program, &[]);
         let args: Vec<_> = command
             .get_args()
             .skip_while(|arg| *arg != "image")
             .collect();
-        assert_eq!(args[1..3], start);
-        assert_eq!(args[3..], ["--results", "/results/results.json"]);
+        assert_eq!(args[1..5], ["sh", "-c", START, "sh"]);
+        assert_eq!(args[5..], start);
     }
 }
 
@@ -457,7 +527,7 @@ fn every_run_says_its_names_and_tag_before_it_creates_anything() {
         (Fixture::BlobAndQueue, &[group]),
         (Fixture::BlobAccount, &[group]),
         (Fixture::Vault, &[group, vault, principal]),
-        (Fixture::Machine, &[group, vault]),
+        (Fixture::MachineAndApp, &[group, vault]),
         (Fixture::EventHubs, &[group, application]),
         (Fixture::ServiceBus, &[group, application]),
         (Fixture::Directory, &[directory]),
@@ -641,6 +711,13 @@ fn account_names_fit_azure_storage() {
     );
 }
 
+fn rules() -> Rules {
+    Rules::parse(
+        r#"{"description": "", "redact": ["authorization"], "connection": [], "patterns": []}"#,
+    )
+    .expect("rules")
+}
+
 fn case(id: &str, outcome: &str) -> Case {
     Case {
         id: id.to_owned(),
@@ -648,7 +725,377 @@ fn case(id: &str, outcome: &str) -> Case {
         detail: "A detail.".to_owned(),
         tests: Vec::new(),
         responses: Vec::new(),
+        exchanges: Vec::new(),
     }
+}
+
+/// A recording holds the exchanges of the cases that passed, by ID, and no other case.
+#[test]
+fn a_recording_holds_the_exchanges_of_passed_cases() {
+    let exchange = |status: u16| json!({"request": {}, "response": {"status": status}});
+    let with = |id: &str, outcome: &str, exchanges: Vec<Value>| Case {
+        exchanges,
+        ..case(id, outcome)
+    };
+    let results = Results {
+        started: "now".to_owned(),
+        versions: BTreeMap::from([("Client".to_owned(), "1.2.3".to_owned())]),
+        run: Run::default(),
+        cases: vec![
+            with("second", "passed", vec![exchange(201), exchange(200)]),
+            with("first", "passed", vec![exchange(404)]),
+            case("silent", "passed"),
+            with("refused", "failed", vec![exchange(500)]),
+            case("skipped", "skipped"),
+        ],
+    };
+
+    let text = recording("storage/blob", &results, &rules(), &[]).expect("a recording");
+
+    assert!(text.ends_with("}\n"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).expect("JSON"),
+        json!({
+            "suite": "storage/blob",
+            "region": REGION,
+            "versions": {"Client": "1.2.3"},
+            "skipped": {"skipped": "A detail."},
+            "cases": {
+                "first": [exchange(404)],
+                "silent": [],
+                "second": [exchange(201), exchange(200)],
+            },
+        })
+    );
+}
+
+/// The program's exchanges become comparable with the suite's rules. A key in an exchange fails
+/// the run.
+#[test]
+fn exchanges_become_comparable_and_hold_no_key() {
+    let rules = rules();
+    let read = || -> Results {
+        serde_json::from_value(json!({
+            "started": "now",
+            "versions": {},
+            "replacements": {"{account}": "name"},
+            "cases": [{
+                "id": "first", "outcome": "passed", "detail": "", "tests": [], "responses": [],
+                "exchanges": [{
+                    "request": {"method": "GET", "target": "/name", "length": 0, "body": "",
+                        "headers": {"Authorization": "SharedKey name:signature"}},
+                    "response": {"status": 200, "headers": {}, "length": 4, "body": "name"},
+                }],
+            }],
+        }))
+        .expect("results")
+    };
+
+    let mut results = read();
+    results
+        .comparable(Some(&rules), vec!["account-key".to_owned()])
+        .expect("no secret");
+    let exchange = &results.cases[0].exchanges[0];
+    assert_eq!(exchange["request"]["target"], "/{account}");
+    assert_eq!(
+        exchange["request"]["headers"]["authorization"],
+        "{redacted}"
+    );
+    assert_eq!(exchange["response"]["body"], "{account}");
+
+    let mut results = read();
+    assert_eq!(
+        results.comparable(Some(&rules), vec!["signature".to_owned()]),
+        Err("In an exchange of the case first, the request header authorization holds a secret of the run.".to_owned())
+    );
+
+    // A suite that isn't compared has no rules and keeps no exchange.
+    let mut results = read();
+    results.comparable(None, Vec::new()).expect("no rules");
+    assert_eq!(results.cases[0].exchanges, Vec::<Value>::new());
+}
+
+/// Only a setting that holds a key or a secret is one.
+#[test]
+fn the_settings_with_a_key_or_a_secret_are_secrets() {
+    let settings = [
+        ("BLOB_ENDPOINT", "https://account.example/".to_owned()),
+        ("BLOB_AZURE_KEY", "key".to_owned()),
+        ("KEY_VAULT_AZURE_SECRET", "secret".to_owned()),
+    ];
+    assert_eq!(secrets(&settings), ["key", "secret"]);
+}
+
+/// The folder is a repository without a commit, which a run needs before it builds an image or starts
+/// the Azure CLI. So the error about the rules shows that neither started, also when the scratch
+/// folder is inside another checkout.
+#[test]
+fn a_suite_without_rules_fails_before_a_build_or_an_azure_command() {
+    let scratch = Scratch::new("xtask", "suite-without-rules");
+    let root = scratch.path("root");
+    let source = root.join(ROOT).join("example");
+    let work = scratch.path("work");
+    for directory in [&source, &work] {
+        fs::create_dir_all(directory).expect("a directory");
+    }
+    let git = Command::new("git")
+        .args(["init", "--quiet", "--template="])
+        .arg(&root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env("GIT_CONFIG_GLOBAL", scratch.path("gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .expect("git starts");
+    assert!(git.success(), "a repository without a commit");
+    fs::write(source.join("suite.toml"), "required = [\"reads\"]\n").expect("a suite file");
+    fs::write(source.join("Client.Containerfile"), "").expect("a Containerfile");
+    fs::write(source.join("run.py"), "").expect("a program");
+    let suite = Suite {
+        name: "example",
+        product: "Product.Containerfile",
+        clients: &[],
+        input: None,
+        azure: None,
+    };
+    let run = |not_compared| {
+        let client = Client {
+            programs: &[Program::Python {
+                folder: ".",
+                script: "run.py",
+            }],
+            fixture: Fixture::QueueAccount,
+            skips: None,
+            not_compared,
+        };
+        super::run(
+            &root,
+            &work,
+            &suite,
+            &client,
+            &Account {
+                subscription: "Test",
+                test_tenant: "00000000-0000-0000-0000-000000000000",
+            },
+            &work.join("report.json"),
+        )
+        .expect_err("a run that stops")
+        .to_string()
+    };
+
+    let error = run(None);
+    assert!(
+        error.starts_with("The suite example needs exchange-rules.json: "),
+        "{error}"
+    );
+    let left = fs::read_dir(&work).expect("the work folder").count();
+    assert_eq!(left, 0, "a run without rules prepares nothing");
+
+    // A suite that isn't compared needs no rules, so it gets as far as the commit.
+    let error = run(Some("A reason."));
+    assert!(error.contains("run this in a Git checkout"), "{error}");
+
+    // With rules, so does a suite that is compared.
+    let rules = r#"{"description": "", "redact": [], "connection": [], "patterns": []}"#;
+    fs::write(source.join("exchange-rules.json"), rules).expect("rules");
+    let error = run(None);
+    assert!(error.contains("run this in a Git checkout"), "{error}");
+    scratch.remove().expect("the scratch folder is removed");
+}
+
+/// A case that passed without an exchange fails the run, also beside a case that has one. A case
+/// that failed or was skipped needs none.
+#[test]
+fn every_passed_case_records_an_exchange() {
+    let results = |cases: Vec<Case>| Results {
+        started: "now".to_owned(),
+        versions: BTreeMap::new(),
+        run: Run::default(),
+        cases,
+    };
+    let recorded = Case {
+        exchanges: vec![json!({"response": {"status": 200}})],
+        ..case("second", "passed")
+    };
+
+    let mixed = results(vec![
+        case("first", "passed"),
+        recorded.clone(),
+        case("third", "failed"),
+        case("fourth", "skipped"),
+        case("fifth", "passed"),
+    ]);
+    assert_eq!(mixed.unrecorded(), ["first", "fifth"]);
+
+    // The problem names the program's file and the cases. A program that records every case has
+    // no problem, and neither has a suite that isn't compared.
+    let python = Program::Python {
+        folder: ".",
+        script: "run_azure.py",
+    };
+    let client = |not_compared| Client {
+        programs: &[],
+        fixture: Fixture::QueueAccount,
+        skips: None,
+        not_compared,
+    };
+    let all = [
+        (python, mixed),
+        (Program::Node("run.mjs"), results(vec![recorded])),
+    ];
+    assert_eq!(
+        silent(&client(None), &all),
+        [
+            "run_azure.py recorded no exchange for first, fifth, so the acceptance check can't \
+             compare that with Azure Double. Make it write the `exchanges` of each case."
+        ]
+    );
+    assert_eq!(silent(&client(None), &all[1..]), Vec::<String>::new());
+    assert_eq!(
+        silent(&client(Some("A reason.")), &all),
+        Vec::<String>::new()
+    );
+}
+
+/// A run in which one passed case recorded an exchange and another didn't fails, and leaves the
+/// recording of an earlier run as it was. With an exchange for both, it replaces the recording.
+#[test]
+fn a_run_with_a_silent_case_fails_and_keeps_the_recording() {
+    let scratch = Scratch::new("xtask", "silent-case");
+    let source = scratch.path("suite");
+    fs::create_dir_all(&source).expect("the suite's folder");
+    let file = source.join(RECORDING);
+    fs::write(&file, "an earlier recording").expect("a recording");
+    let report = scratch.path("report.json");
+    let client = Client {
+        programs: &[],
+        fixture: Fixture::QueueAccount,
+        skips: None,
+        not_compared: None,
+    };
+    let rules = rules();
+    let conclusion = Conclusion {
+        suite: "example",
+        source: &source,
+        client: &client,
+        // The silent case isn't required, so only its missing exchange can fail the run.
+        required: &["recorded".to_owned()],
+        rules: Some(&rules),
+        commit: "a commit",
+        uncommitted_changes: false,
+        report: &report,
+    };
+    let run = |exchanges: Vec<Value>| {
+        let recorded = Case {
+            exchanges: vec![json!({"request": {}, "response": {"status": 200}})],
+            ..case("recorded", "passed")
+        };
+        let other = Case {
+            exchanges,
+            ..case("other", "passed")
+        };
+        let results = Results {
+            started: "now".to_owned(),
+            versions: BTreeMap::new(),
+            run: Run::default(),
+            cases: vec![recorded, other],
+        };
+        let account = Account {
+            subscription: "the-subscription",
+            test_tenant: "the-tenant",
+        };
+        let program = Program::Node("run.mjs");
+        let names = Names::new(0xab, 0xcd, 0xef);
+        conclusion
+            .write(vec![(program, results)], &names, &account, &[])
+            .expect("a conclusion")
+    };
+    let read = || fs::read_to_string(&file).expect("the recording");
+
+    assert_eq!(run(Vec::new()), ExitCode::FAILURE);
+    assert_eq!(read(), "an earlier recording");
+    assert!(report.exists(), "a run that fails still leaves its report");
+
+    let exchange = json!({"request": {}, "response": {"status": 201}});
+    assert_eq!(run(vec![exchange]), ExitCode::SUCCESS);
+    let recording = Recording::parse(&read()).expect("a recording");
+    let cases: Vec<_> = recording.cases.keys().map(String::as_str).collect();
+    assert_eq!(cases, ["other", "recorded"]);
+    scratch.remove().expect("the scratch folder is removed");
+}
+
+/// Nothing that names the run, its subscription, or its tenant gets into a recording, wherever a
+/// program or Azure puts it: a run whose exchange, version, or skipped case holds one, in any
+/// encoding, writes no recording.
+#[test]
+fn a_recording_with_a_private_value_is_refused() {
+    let names = Names::new(0xab, 0xcd, 0xef);
+    let account = Account {
+        subscription: "the-subscription",
+        test_tenant: "the-tenant",
+    };
+    let settings = [
+        ("BLOB_AZURE_KEY", "the-key".to_owned()),
+        ("OTHER_SETTING", "the-client".to_owned()),
+        ("ACCEPTANCE_AZURE_REGION", REGION.to_owned()),
+    ];
+    let private = private(&names, &account, &settings);
+    let refused = |change: &dyn Fn(&mut Results)| {
+        let exchange = json!({"request": {}, "response": {"status": 200, "body": REGION}});
+        let mut results = Results {
+            started: "now".to_owned(),
+            versions: BTreeMap::new(),
+            run: Run::default(),
+            cases: vec![
+                Case {
+                    exchanges: vec![exchange],
+                    ..case("first", "passed")
+                },
+                case("second", "skipped"),
+            ],
+        };
+        change(&mut results);
+        recording("sample", &results, &rules(), &private).err()
+    };
+    assert!(refused(&|_| ()).is_none());
+    for value in [
+        &names.group,
+        &names.account,
+        &names.run,
+        &names.password,
+        "the-subscription",
+        "THE-TENANT",
+        "the-key",
+        "the%2Dclient",
+    ] {
+        let changes: [&dyn Fn(&mut Results); 3] = [
+            &|results| results.cases[0].exchanges[0]["response"]["body"] = json!(value),
+            &|results| results.cases[1].detail = format!("Because of {value}."),
+            &|results| {
+                results.versions = BTreeMap::from([("Client".to_owned(), value.to_owned())]);
+            },
+        ];
+        for change in changes {
+            let error = refused(change).expect("an error").to_string();
+            assert!(error.contains("can't be public"), "{error}");
+            assert!(!error.contains(value), "{error}");
+        }
+    }
+}
+
+/// A case without exchanges in the program's file has none, as a case that sends no request does.
+#[test]
+fn a_case_reads_without_exchanges() {
+    let read: Case = serde_json::from_value(json!({
+        "id": "first", "outcome": "passed", "detail": "", "tests": [], "responses": ["GET 200"],
+    }))
+    .expect("a case");
+
+    assert_eq!(read.exchanges, Vec::<Value>::new());
+    assert_eq!(
+        serde_json::to_value(&read).expect("JSON")["exchanges"],
+        Value::Null
+    );
 }
 
 #[test]
@@ -683,7 +1130,6 @@ fn the_test_program_gets_its_settings_outside_its_arguments_and_a_time_limit() {
     let settings = [("KEY", "secret".to_owned())];
     let command = test_command(
         Path::new("in"),
-        Path::new("out"),
         "sdk",
         Program::Dotnet {
             folder: ".",
@@ -697,10 +1143,8 @@ fn the_test_program_gets_its_settings_outside_its_arguments_and_a_time_limit() {
             .all(|arg| !arg.to_string_lossy().contains("secret"))
     );
     let args: Vec<_> = command.get_args().collect();
-    assert_eq!(
-        args[..7],
-        ["run", "--rm", "--init", "--timeout", "3600", "--env", "KEY"]
-    );
+    assert_eq!(args[..5], ["run", "--rm", "--init", "--timeout", "3600"]);
+    assert!(args.windows(2).any(|pair| pair == ["--env", "KEY"]));
     assert!(
         command
             .get_envs()
@@ -765,4 +1209,74 @@ fn the_service_bus_driver_skips_only_the_listed_cases_on_azure() {
         .map(|(id, _)| id)
         .collect();
     assert_eq!(named, skips);
+}
+
+/// A program's exchanges can hold a key until the run checks them, so neither the program nor the
+/// engine writes them to a file: the only folder the container gets is read-only, and the engine
+/// keeps no log.
+#[test]
+fn no_file_holds_an_exchange_before_its_check() {
+    let program = Program::Node("run.mjs");
+    let command = test_command(Path::new("in"), "image", program, &[]);
+    let args: Vec<_> = command
+        .get_args()
+        .map(|arg| arg.to_str().expect("UTF-8"))
+        .collect();
+    let after = |option: &str| -> Vec<_> {
+        args.windows(2)
+            .filter(|pair| pair[0] == option)
+            .map(|pair| pair[1])
+            .collect()
+    };
+    assert_eq!(after("--log-driver"), ["none"]);
+    let volumes = after("--volume");
+    assert_eq!(volumes.len(), 1, "{volumes:?}");
+    assert!(volumes[0].ends_with(":/acceptance:ro"), "{volumes:?}");
+    assert!(!args.contains(&"--mount"), "{args:?}");
+}
+
+/// What a program prints doesn't get into the results, which go to the file that the start script
+/// names. A program that writes them to standard output itself would mix the two.
+#[cfg(unix)]
+#[test]
+fn the_results_do_not_mix_with_what_the_program_prints() {
+    const PROGRAM: &str = r#"
+        echo "PASS first"
+        test "$1" = argument && test "$2" = --results || exit 4
+        echo '{"started": "now", "versions": {}, "cases": []}' > "$3"
+        echo "1 passed"
+    "#;
+    let mut command = Command::new("sh");
+    command.args([
+        "-c", START, "sh", "sh", "-c", PROGRAM, "program", "argument",
+    ]);
+    let started = results(&mut command).map(|results| results.started);
+    assert_eq!(
+        started.map_err(|error| error.to_string()),
+        Ok("now".to_owned())
+    );
+}
+
+/// The run reads the results from standard output. A program that stops early, or prints
+/// something else, fails the run with an error that doesn't quote what it printed.
+#[cfg(unix)]
+#[test]
+fn results_come_from_standard_output_and_errors_do_not_quote_them() {
+    let run = |script: &str| {
+        results(Command::new("sh").args(["-c", script]))
+            .map(|results| results.started)
+            .map_err(|error| error.to_string())
+    };
+    assert_eq!(
+        run(r#"echo '{"started": "now", "versions": {}, "cases": []}'"#),
+        Ok("now".to_owned())
+    );
+    assert_eq!(
+        run(r#"printf '{"started": "synthetic-key'; exit 3"#),
+        Err("The test program failed with exit status: 3.".to_owned())
+    );
+    assert_eq!(
+        run(r#"printf '{"started": "now", "versions": "synthetic-key"}'"#),
+        Err("The test program's results can't be read, from line 1 column 46.".to_owned())
+    );
 }

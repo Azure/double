@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use azure_double_keyvault::vault_host;
 use azure_double_provider::cloud::CloudProfile;
+use azure_double_provider::registry::Protocol;
 use azure_double_provider::{Host, origin_parts};
 use azure_double_tls::{InstallationRoot, host_matches, verify_served_chain};
 use serde_json::{Value, json};
@@ -284,20 +285,24 @@ pub(super) fn run(
     streams: &[(Host, &str)],
 ) -> io::Result<ExitCode> {
     let url = request.portal.as_deref().unwrap_or(DEFAULT_PORTAL);
-    let (instance, report) = instance(url, streams);
+    let (instance, report) = instance(url, hosts, streams);
     let mut checks = vec![instance];
     let tls = report
         .as_ref()
         .is_some_and(|report| serves_tls(&report.endpoints, streams));
     checks.push(if report.is_some() && !tls {
-        Check::new(
-            "root trust",
-            State::NotNeeded,
+        let unfamiliar = report
+            .as_ref()
+            .is_some_and(|report| has_unfamiliar_scheme(&report.endpoints, streams));
+        let detail = if unfamiliar {
+            "No endpoint whose scheme this azure-double can identify uses TLS, so none of those \
+             needs clients to trust the installation root. It can't tell whether a listener with \
+             an unfamiliar scheme uses TLS."
+        } else {
             "No endpoint the instance serves uses TLS, so no client needs to trust the \
              installation root."
-                .to_owned(),
-            None,
-        )
+        };
+        Check::new("root trust", State::NotNeeded, detail.to_owned(), None)
     } else {
         root_trust(environment, platform)
     });
@@ -341,8 +346,9 @@ pub(super) fn run(
 
 /// Whether an origin of `host` with `scheme` uses TLS, or `None` when the host doesn't have such an
 /// origin. `streams` gives the host and the scheme without TLS of each stream listener that a
-/// provider declares, because one listener's TLS scheme can be another's plain one. A host with no
-/// such listener, which a newer Azure Double can report, can use HTTP or any of the schemes.
+/// provider declares, because one listener's TLS scheme can be another's plain one. For a host with
+/// no such listener, only HTTP and HTTPS say whether it uses TLS: another listener's scheme can
+/// mean something else on a host that a newer Azure Double reports.
 fn uses_tls(host: &str, scheme: &str, streams: &[(Host, &str)]) -> Option<bool> {
     let speaks = |plain: &str| {
         if scheme == plain {
@@ -354,7 +360,7 @@ fn uses_tls(host: &str, scheme: &str, streams: &[(Host, &str)]) -> Option<bool> 
     if let Some((_, plain)) = streams.iter().find(|(stream, _)| stream.name() == host) {
         return speaks(plain);
     }
-    speaks("http").or_else(|| streams.iter().find_map(|(_, plain)| speaks(plain)))
+    speaks("http")
 }
 
 /// Whether any of `endpoints`, the running hosts' origins from `/api/status`, uses TLS.
@@ -364,6 +370,16 @@ fn serves_tls(endpoints: &Value, streams: &[(Host, &str)]) -> bool {
             origin
                 .as_str()
                 .is_some_and(|origin| uses_tls(host, origin_parts(origin).0, streams) == Some(true))
+        })
+    })
+}
+
+fn has_unfamiliar_scheme(endpoints: &Value, streams: &[(Host, &str)]) -> bool {
+    endpoints.as_object().is_some_and(|endpoints| {
+        endpoints.iter().any(|(host, origin)| {
+            origin
+                .as_str()
+                .is_some_and(|origin| uses_tls(host, origin_parts(origin).0, streams).is_none())
         })
     })
 }
@@ -661,11 +677,11 @@ fn start_remedy(command: &str, url: &str) -> Remedy {
 
 /// The instance check for the portal at `url`, with the readiness report the instance gives when
 /// it answers with one.
-fn instance(url: &str, streams: &[(Host, &str)]) -> (Check, Option<Report>) {
+fn instance(url: &str, hosts: &[Host], streams: &[(Host, &str)]) -> (Check, Option<Report>) {
     let pass = "pass --portal with the portal address 'azure-double start' prints";
     let (why, in_use) = match Portal::parse(url).map(|portal| instance_status(&portal)) {
         Some(Ok(status)) => {
-            return match readiness(&status, streams) {
+            return match readiness(&status, hosts, streams) {
                 Ok(report) => {
                     let check = Check::ready(
                         "instance",
@@ -732,7 +748,7 @@ fn instance(url: &str, streams: &[(Host, &str)]) -> (Check, Option<Report>) {
 /// The readiness report in `status`, an answer from `/api/status`, or why it isn't one: it must
 /// say it's ready, whether it serves the default or Azure Double's own cloud, the origin of each
 /// running host, the portal among them, and under Azure Double's own cloud the cloud's name.
-fn readiness(status: &Value, streams: &[(Host, &str)]) -> Result<Report, String> {
+fn readiness(status: &Value, hosts: &[Host], streams: &[(Host, &str)]) -> Result<Report, String> {
     match status["status"].as_str() {
         Some("ready") => {}
         Some(other) => return Err(format!("it reports the status {other}, not ready")),
@@ -754,9 +770,11 @@ fn readiness(status: &Value, streams: &[(Host, &str)]) -> Result<Report, String>
         .filter(|endpoints| {
             endpoints.contains_key(Host::Portal.name())
                 && endpoints.iter().all(|(host, origin)| {
-                    origin
-                        .as_str()
-                        .is_some_and(|origin| is_origin(host, origin, streams))
+                    origin.as_str().is_some_and(|origin| {
+                        is_origin(host, origin, streams)
+                            || (!hosts.iter().any(|known| known.name() == host)
+                                && is_listener_origin(origin))
+                    })
                 })
         })
         .ok_or_else(|| {
@@ -790,6 +808,17 @@ fn is_origin(host: &str, origin: &str, streams: &[(Host, &str)]) -> bool {
         && !name.is_empty()
         && (bare == format!("{scheme}://{name}:{port}")
             || (default == Some(port) && bare == format!("{scheme}://{name}")))
+}
+
+/// Whether `origin` is a scheme, a name, a port, and an optional trailing slash, as a stream
+/// listener that this `azure-double` doesn't know can report. The scheme follows the rule a
+/// provider's stream scheme follows.
+fn is_listener_origin(origin: &str) -> bool {
+    let (scheme, name, port) = origin_parts(origin);
+    let bare = origin.strip_suffix('/').unwrap_or(origin);
+    Protocol::is_stream_scheme(scheme)
+        && !name.is_empty()
+        && bare == format!("{scheme}://{name}:{port}")
 }
 
 /// An unknown check for each host in `endpoints` that this `azure-double` doesn't know, as a
@@ -2420,7 +2449,7 @@ mod tests {
                 "keyVault": "https://localhost:7404/",
             },
         });
-        let report = readiness(&ready, &[]).expect("a readiness report");
+        let report = readiness(&ready, Host::ALL, &[]).expect("a readiness report");
         assert!(!report.named);
         assert_eq!(report.endpoints, ready["endpoints"]);
 
@@ -2449,7 +2478,7 @@ mod tests {
             json!({"status": "ready", "addressing": "named",
                    "endpoints": {"portal": "http://127.0.0.1:7400/"}}),
         ] {
-            assert!(readiness(&status, &[]).is_err(), "{status}");
+            assert!(readiness(&status, Host::ALL, &[]).is_err(), "{status}");
         }
 
         let named = json!({
@@ -2458,9 +2487,36 @@ mod tests {
             "cloud": {"name": "team.localhost"},
             "endpoints": {"portal": "http://127.0.0.1:7400/"},
         });
-        let report = readiness(&named, &[]).expect("a readiness report");
+        let report = readiness(&named, Host::ALL, &[]).expect("a readiness report");
         assert!(report.named);
         assert_eq!(vault_host(&report.cloud, "*"), "*.vault.team.localhost");
+    }
+
+    #[test]
+    fn an_unfamiliar_listener_needs_a_well_formed_scheme() {
+        let with = |origin: &str| {
+            json!({"status": "ready", "addressing": "localhost",
+                   "endpoints": {"portal": "http://127.0.0.1:7400/", "futureCache": origin}})
+        };
+        for origin in [
+            "redis://localhost:6379/",
+            "rediss://localhost:6380",
+            "amqp2://localhost:1/",
+        ] {
+            assert!(readiness(&with(origin), Host::ALL, &[]).is_ok(), "{origin}");
+        }
+        for origin in [
+            "not a scheme://localhost:6379/",
+            "Redis://localhost:6379/",
+            "2redis://localhost:6379/",
+            "redis-tls://localhost:6379/",
+            "redis://localhost/",
+        ] {
+            assert!(
+                readiness(&with(origin), Host::ALL, &[]).is_err(),
+                "{origin}"
+            );
+        }
     }
 
     #[test]
@@ -2524,6 +2580,8 @@ mod tests {
             ("other", "redisss://localhost:6379/", Some(true)),
             ("redis", "https://localhost:6379/", None),
             ("portal", "https://localhost:6379/", Some(true)),
+            ("future", "rediss://localhost:6379/", None),
+            ("future", "redis://localhost:6379/", None),
         ] {
             let mut declared = OVERLAPPING;
             for _ in 0..declared.len() {

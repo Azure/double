@@ -312,11 +312,34 @@ pub(crate) fn judge(expected: &str, actual: &str) -> ExitCode {
         println!("the newer check rejects `{expected}`");
         return ExitCode::FAILURE;
     }
+    let own = this.with_file_name("own-output");
+    if fs::read_to_string(own).is_ok_and(|named| named.trim() == expected) {
+        println!("the newer check finds only the output itself wrong in `{expected}`");
+        return ExitCode::from(4);
+    }
     if fs::read(expected).unwrap() == fs::read(actual).unwrap() {
         ExitCode::SUCCESS
     } else {
         println!("`{actual}` differs from `{expected}`");
         ExitCode::FAILURE
+    }
+}
+
+/// A check program, run as `graded graded <expected> <actual>`: reads the `verdict` of the JSON file
+/// `actual`. `ok` exits 0, `own` exits 4 as a check that finds only the output itself wrong, and
+/// anything else prints `defect` and the file's `note` and exits 1.
+pub(crate) fn graded(_expected: &str, actual: &str) -> ExitCode {
+    let value: Value = serde_json::from_slice(&fs::read(actual).unwrap()).unwrap_or_default();
+    match value["verdict"].as_str() {
+        Some("ok") => ExitCode::SUCCESS,
+        Some("own") => {
+            println!("the output itself is wrong");
+            ExitCode::from(4)
+        }
+        _ => {
+            println!("defect {}", value["note"].as_str().unwrap_or_default());
+            ExitCode::FAILURE
+        }
     }
 }
 
@@ -348,6 +371,27 @@ pub(crate) fn noisy(expected: &str, actual: &str) -> ExitCode {
     std::io::stderr()
         .write_all(&fs::read("check-stderr.txt").unwrap())
         .unwrap();
+    ExitCode::FAILURE
+}
+
+/// A check program, run as `needs needs <expected> <actual>`: exits 0 when the file `expected`,
+/// read from the working directory, has the same bytes as `actual`. When `actual` holds a
+/// `needs` string, it exits 5 and prints that string, as a check that finds what only that run
+/// input fixes; otherwise it exits 1.
+pub(crate) fn needs(expected: &str, actual: &str) -> ExitCode {
+    let output = fs::read(actual).unwrap();
+    if fs::read(expected).unwrap() == output {
+        return ExitCode::SUCCESS;
+    }
+    let value: Value = serde_json::from_slice(&output).unwrap_or_default();
+    if let Some(input) = value["needs"].as_str() {
+        println!("{input}");
+        std::io::stderr()
+            .write_all(format!("`{input}` names nothing this step can build\n").as_bytes())
+            .unwrap();
+        return ExitCode::from(5);
+    }
+    println!("`{actual}` differs from `{expected}`");
     ExitCode::FAILURE
 }
 

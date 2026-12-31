@@ -1,0 +1,2785 @@
+{
+  "suite": "storage",
+  "region": "eastus",
+  "versions": {
+    "Azure.Storage.Common": "12.29.1",
+    "Azure.Storage.Queues": "12.28.2"
+  },
+  "skipped": {
+    "message-never-expires": "The case moves the service clock 30 days ahead, and Azure's clock can't be moved."
+  },
+  "cases": {
+    "create-and-list": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-meta-stage": "ready",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/work-ready"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-meta-stage": "ready",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/work-ready"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 204
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/other-ready"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/?comp=list&prefix=work-"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ServiceEndpoint=\"{endpoint}/\"><Prefix>work-</Prefix><Queues><Queue><Name>work-ready</Name></Queue></Queues><NextMarker /></EnumerationResults>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "invalid-name": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/ab"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>OutOfRangeInput</Code><Message>The specified resource name length is not within the permissible limits.\nRequestId:{guid}\nTime:{time}</Message></Error>",
+          "headers": {
+            "content-length": "204",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-error-code": "OutOfRangeInput",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 400
+        }
+      }
+    ],
+    "message-expiration": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/message-expiration"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>short-lived</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/message-expiration/messages?visibilitytimeout=0&messagettl=30"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/message-expiration/messages?peekonly=true&numofmessages=1"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>short-lived</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/message-expiration/messages?peekonly=true&numofmessages=1"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList />",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/message-expiration/messages?numofmessages=1"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList />",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "metadata-and-cleanup": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-meta-stage": "ready",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/metadata-and-cleanup"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-ready</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/metadata-and-cleanup/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-meta-owner": "worker",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/metadata-and-cleanup?comp=metadata"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 204
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/metadata-and-cleanup?comp=metadata"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-approximate-messages-count": "1",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-meta-owner": "worker",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/metadata-and-cleanup/messages"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 204
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/metadata-and-cleanup/messages?peekonly=true&numofmessages=1"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList />",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/metadata-and-cleanup?comp=metadata"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-approximate-messages-count": "0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-meta-owner": "worker",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/metadata-and-cleanup"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 204
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/metadata-and-cleanup?comp=metadata"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>QueueNotFound</Code><Message>The specified queue does not exist.\nRequestId:{guid}\nTime:{time}</Message></Error>",
+          "headers": {
+            "content-length": "165",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-error-code": "QueueNotFound",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 404
+        }
+      }
+    ],
+    "missing-queue": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/work-missing?comp=metadata"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>QueueNotFound</Code><Message>The specified queue does not exist.\nRequestId:{guid}\nTime:{time}</Message></Error>",
+          "headers": {
+            "content-length": "165",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-error-code": "QueueNotFound",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 404
+        }
+      }
+    ],
+    "peek-and-batch": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/peek-and-batch"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-01</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-02</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-03</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-04</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-05</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-06</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-07</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-08</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-09</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-10</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-11</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-12</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-13</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-14</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-15</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-16</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-17</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-18</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-19</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-20</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-21</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-22</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-23</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-24</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-25</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-26</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-27</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-28</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-29</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-30</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-31</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-32</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/peek-and-batch/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/peek-and-batch/messages?peekonly=true&numofmessages=32"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-01</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-02</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-03</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-04</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-05</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-06</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-07</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-08</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-09</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-10</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-11</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-12</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-13</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-14</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-15</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-16</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-17</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-18</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-19</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-20</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-21</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-22</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-23</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-24</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-25</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-26</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-27</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-28</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-29</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-30</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-31</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-32</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/peek-and-batch/messages?peekonly=true&numofmessages=32"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-01</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-02</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-03</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-04</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-05</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-06</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-07</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-08</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-09</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-10</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-11</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-12</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-13</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-14</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-15</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-16</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-17</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-18</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-19</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-20</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-21</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-22</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-23</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-24</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-25</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-26</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-27</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-28</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-29</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-30</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-31</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>0</DequeueCount><MessageText>work-32</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/peek-and-batch/messages?numofmessages=32&visibilitytimeout=30"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-01</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-02</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-03</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-04</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-05</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-06</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-07</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-08</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-09</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-10</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-11</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-12</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-13</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-14</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-15</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-16</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-17</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-18</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-19</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-20</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-21</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-22</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-23</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-24</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-25</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-26</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-27</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-28</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-29</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-30</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-31</MessageText></QueueMessage><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-32</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "receive-visibility": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/receive-visibility"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-ready</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/receive-visibility/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/receive-visibility/messages?numofmessages=1&visibilitytimeout=30"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-ready</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/receive-visibility/messages?numofmessages=1"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList />",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/receive-visibility/messages?numofmessages=1"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>2</DequeueCount><MessageText>work-ready</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "stale-after-receive": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/stale-after-receive"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-ready</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/stale-after-receive/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/stale-after-receive/messages?numofmessages=1&visibilitytimeout=5"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-ready</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/stale-after-receive/messages?numofmessages=1&visibilitytimeout=30"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>2</DequeueCount><MessageText>work-ready</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/stale-after-receive/messages/{guid}?popreceipt={pop-receipt}"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>MessageNotFound</Code><Message>The specified message does not exist.\nRequestId:{guid}\nTime:{time}</Message></Error>",
+          "headers": {
+            "content-length": "169",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-error-code": "MessageNotFound",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 404
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/stale-after-receive/messages/{guid}?popreceipt={pop-receipt}"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 204
+        }
+      }
+    ],
+    "stale-after-update": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/stale-after-update"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-ready</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/stale-after-update/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/stale-after-update/messages?numofmessages=1&visibilitytimeout=30"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-ready</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-ready</MessageText></QueueMessage>",
+          "headers": {
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/stale-after-update/messages/{guid}?popreceipt={pop-receipt}&visibilitytimeout=30"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-popreceipt": "{pop-receipt}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-time-next-visible": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 204
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/stale-after-update/messages/{guid}?popreceipt={pop-receipt}"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>MessageNotFound</Code><Message>The specified message does not exist.\nRequestId:{guid}\nTime:{time}</Message></Error>",
+          "headers": {
+            "content-length": "169",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-error-code": "MessageNotFound",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 404
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/stale-after-update/messages/{guid}?popreceipt={pop-receipt}"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 204
+        }
+      }
+    ],
+    "update-and-delete": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/update-and-delete"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-ready</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/update-and-delete/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/update-and-delete/messages?numofmessages=1"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-ready</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-done</MessageText></QueueMessage>",
+          "headers": {
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/update-and-delete/messages/{guid}?popreceipt={pop-receipt}&visibilitytimeout=30"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-popreceipt": "{pop-receipt}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-time-next-visible": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 204
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/update-and-delete/messages?peekonly=true&numofmessages=1"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList />",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/update-and-delete/messages?peekonly=true&numofmessages=1"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>1</DequeueCount><MessageText>work-done</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/update-and-delete/messages/{guid}?popreceipt={pop-receipt}"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 204
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/update-and-delete/messages?peekonly=true&numofmessages=1"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList />",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "update-with-stale-receipt": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/stale-update-updated"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-ready</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/stale-update-updated/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/stale-update-updated/messages?numofmessages=1&visibilitytimeout=5"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-ready</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-ready</MessageText></QueueMessage>",
+          "headers": {
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/stale-update-updated/messages/{guid}?popreceipt={pop-receipt}&visibilitytimeout=5"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-popreceipt": "{pop-receipt}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-time-next-visible": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 204
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-done</MessageText></QueueMessage>",
+          "headers": {
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/stale-update-updated/messages/{guid}?popreceipt={pop-receipt}&visibilitytimeout=60"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>MessageNotFound</Code><Message>The specified message does not exist.\nRequestId:{guid}\nTime:{time}</Message></Error>",
+          "headers": {
+            "content-length": "169",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-error-code": "MessageNotFound",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 404
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/stale-update-updated/messages?peekonly=true&numofmessages=1"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>1</DequeueCount><MessageText>work-ready</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-done</MessageText></QueueMessage>",
+          "headers": {
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/stale-update-updated/messages/{guid}?popreceipt={pop-receipt}&visibilitytimeout=0"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-popreceipt": "{pop-receipt}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-time-next-visible": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 204
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/stale-update-received"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-ready</MessageText></QueueMessage>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "POST",
+          "target": "/stale-update-received/messages"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/stale-update-received/messages?numofmessages=1&visibilitytimeout=5"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>work-ready</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/stale-update-received/messages?numofmessages=1&visibilitytimeout=5"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><PopReceipt>{pop-receipt}</PopReceipt><TimeNextVisible>{date}</TimeNextVisible><DequeueCount>2</DequeueCount><MessageText>work-ready</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-done</MessageText></QueueMessage>",
+          "headers": {
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/stale-update-received/messages/{guid}?popreceipt={pop-receipt}&visibilitytimeout=60"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>MessageNotFound</Code><Message>The specified message does not exist.\nRequestId:{guid}\nTime:{time}</Message></Error>",
+          "headers": {
+            "content-length": "169",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-error-code": "MessageNotFound",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 404
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/stale-update-received/messages?peekonly=true&numofmessages=1"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>{guid}</MessageId><InsertionTime>{date}</InsertionTime><ExpirationTime>{date}</ExpirationTime><DequeueCount>2</DequeueCount><MessageText>work-ready</MessageText></QueueMessage></QueueMessagesList>",
+          "headers": {
+            "cache-control": "no-cache",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "﻿<QueueMessage><MessageText>work-done</MessageText></QueueMessage>",
+          "headers": {
+            "authorization": "{redacted}",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/stale-update-received/messages/{guid}?popreceipt={pop-receipt}&visibilitytimeout=0"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "date": "{date}",
+            "server": "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-popreceipt": "{pop-receipt}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-time-next-visible": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 204
+        }
+      }
+    ],
+    "wrong-key": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/?comp=list"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>AuthenticationFailed</Code><Message>Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.\nRequestId:{guid}\nTime:{time}</Message><AuthenticationErrorDetail>The MAC signature found in the HTTP request '{signature}' is not the same as any computed signature. Server used following string to sign: 'GET\n\n\n\n\n\n\n\n\n\n\n\nx-ms-client-request-id:{guid}\nx-ms-date:{date}\nx-ms-return-client-request-id:true\nx-ms-version:2026-10-06\n/{account}/\ncomp:list'.</AuthenticationErrorDetail></Error>",
+          "headers": {
+            "content-length": "607",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Microsoft-HTTPAPI/2.0",
+            "x-ms-error-code": "AuthenticationFailed",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 403
+        }
+      }
+    ]
+  }
+}

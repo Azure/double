@@ -20,12 +20,22 @@ const SERVICE_INPUTS: &[&str] = &[
     "test-decisions",
 ];
 
+/// The finished run's outputs that the docs workflow takes as inputs.
+const SERVICE_DOCS_INPUTS: &[&str] = &[
+    "select-scope",
+    "discover-behavior",
+    "write-and-validate-scenarios",
+    "build-the-fake",
+    "check-and-repair",
+    "run-acceptance",
+];
+
 /// The official integration's steps, in order, with their agents.
 const OFFICIAL_AGENTS: &[(&str, &str)] = &[
     ("select-package", "Linden"),
     ("expose-controls", "Rowan"),
     ("test-client-view", "Ellis"),
-    ("return-result", "Sage"),
+    ("return-result", "Rowan"),
 ];
 
 /// The agent steps of the numbered procedure, in order, with their performers.
@@ -67,15 +77,7 @@ fn service_docs_replays_the_page_before_completing() {
         "workflow `service-build` is valid: 2 steps\n"
     );
 
-    let inputs = [
-        "select-scope",
-        "discover-behavior",
-        "write-and-validate-scenarios",
-        "build-the-fake",
-        "check-and-repair",
-        "run-acceptance",
-    ];
-    let walk = Walk::new("service-docs", "service-docs", &[], &inputs);
+    let walk = Walk::new("service-docs", "service-docs", &[], SERVICE_DOCS_INPUTS);
     let order = walk.dispatches(&[(
         "write-service-docs",
         json!({ "step": "write-service-docs" }),
@@ -146,62 +148,110 @@ fn service_build_validates() {
     );
 }
 
-/// Each publication attempt may spend 25 units, 250 AI credits at the default rate. A
-/// dispatch stand-in finishes only when the shipped work order reserves the 25 it charges,
-/// and a run with less than that reservation left blocks before it dispatches anything.
+/// Walks `workflow` to agent step `step` with `left` units unspent, then runs a dispatch
+/// stand-in that finishes only when the shipped work order reserves the 25 units it charges. A
+/// service build starts with 1000 units; the docs workflow starts at its docs step, so it starts
+/// with `left`. Returns the run record and whether anything was dispatched.
 #[cfg(unix)]
-#[test]
-fn service_build_publication_has_enough_spending() {
-    // Each run has 1000 units. `left` is how many remain when publication starts.
-    for (test, left) in [("publish-funded", 25), ("publish-short", 24)] {
-        let walk = Walk::budgeted("service-build", test, &[], SERVICE_INPUTS, Some("1000"));
+fn run_with_units_left(workflow: &str, step: &str, test: &str, left: u32) -> (Value, bool) {
+    let (inputs, outputs) = if workflow == "service-docs" {
+        let docs = ("write-service-docs", json!({ "step": step }));
+        (SERVICE_DOCS_INPUTS, vec![docs])
+    } else {
         let mut outputs = agent_outputs();
-        let (docs, output) = outputs.pop().unwrap();
-        walk.dispatches(&outputs);
-        assert_eq!(walk.next()["step"], docs);
-        walk.pass(docs, &output);
-        let file = walk.root.join("docs-output.json");
+        outputs.push(("publish-results", json!({ "published": true })));
+        (SERVICE_INPUTS, outputs)
+    };
+    let at = outputs.iter().position(|(id, _)| *id == step).unwrap();
+    let budget = if at == 0 { left } else { 1000 };
+    let walk = Walk::budgeted(workflow, test, &[], inputs, Some(&budget.to_string()));
+    if at > 0 {
+        walk.dispatches(&outputs[..at - 1]);
+        let (before, output) = &outputs[at - 1];
+        assert_eq!(walk.next()["step"], *before);
+        walk.pass(before, output);
+        let file = walk.root.join("before-output.json");
         fs::write(&file, output.to_string()).unwrap();
         walk.ok(
             "submit",
             &[
                 "--step",
-                docs,
+                before,
                 "--output",
                 file.to_str().unwrap(),
                 "--spent",
-                &(1000 - left).to_string(),
+                &(budget - left).to_string(),
             ],
         );
-        walk.pass("publish-results", &json!({ "published": true }));
-        let dispatched = walk.root.join("dispatched");
-        let stand_in = walk.root.join("publisher.sh");
-        fs::write(
-            &stand_in,
-            format!(
-                r#"touch '{}'
+    }
+    let output = &outputs[at].1;
+    walk.pass(step, output);
+    let dispatched = walk.root.join("dispatched");
+    let stand_in = walk.root.join("stand-in.sh");
+    fs::write(
+        &stand_in,
+        format!(
+            r#"touch '{}'
 reserved=$(sed -n 's/.*"reserved": *\([0-9]*\).*/\1/p' "$1")
 output=$(sed -n 's/.*"output": *"\(.*\)".*/\1/p' "$1")
 echo '{{"started": true}}'
 if [ "$reserved" -lt 25 ]; then echo "{{\"spent\": $reserved}}"; exit 1; fi
-printf '{{"published":true}}' > "$output"
+printf '%s' '{output}' > "$output"
 echo '{{"spent": 25}}'
 "#,
-                dispatched.display()
-            ),
-        )
-        .unwrap();
-        walk.invoke("run", &["--", "sh", stand_in.to_str().unwrap()]);
-        let status = walk.status();
-        if left == 25 {
-            assert_eq!(status["status"], "complete", "{status}");
-            assert_eq!(status["budget"]["spent"], 1000 - left + 25);
-        } else {
-            assert!(!dispatched.exists(), "publication was dispatched: {status}");
-            assert_eq!(status["blocked"]["step"], "publish-results", "{status}");
-            assert_eq!(status["budget"]["spent"], 1000 - left);
-        }
-    }
+            dispatched.display()
+        ),
+    )
+    .unwrap();
+    walk.invoke("run", &["--", "sh", stand_in.to_str().unwrap()]);
+    (walk.status(), dispatched.exists())
+}
+
+/// Each publication attempt may spend 25 units, 250 AI credits at the default rate, and a run
+/// with less than that reservation left blocks before it dispatches anything.
+#[cfg(unix)]
+#[test]
+fn service_build_publication_has_enough_spending() {
+    let run = |test, left| run_with_units_left("service-build", "publish-results", test, left);
+    let (status, _) = run("publish-funded", 25);
+    assert_eq!(status["status"], "complete", "{status}");
+    assert_eq!(status["budget"]["spent"], 1000);
+
+    let (status, dispatched) = run("publish-short", 24);
+    assert!(!dispatched, "publication was dispatched: {status}");
+    assert_eq!(status["blocked"]["step"], "publish-results", "{status}");
+    assert_eq!(status["budget"]["spent"], 976);
+}
+
+/// Each docs attempt may spend 25 units too. A funded one passes and leaves nothing for
+/// publication, where the run then blocks.
+#[cfg(unix)]
+#[test]
+fn service_build_docs_step_has_enough_spending() {
+    let run = |test, left| run_with_units_left("service-build", "write-service-docs", test, left);
+    let (status, _) = run("docs-funded", 25);
+    assert_eq!(status["blocked"]["step"], "publish-results", "{status}");
+    assert_eq!(status["budget"]["spent"], 1000);
+
+    let (status, dispatched) = run("docs-short", 24);
+    assert!(!dispatched, "the docs step was dispatched: {status}");
+    assert_eq!(status["blocked"]["step"], "write-service-docs", "{status}");
+    assert_eq!(status["budget"]["spent"], 976);
+}
+
+/// The workflow that documents a finished run gives its docs step the same 25 units.
+#[cfg(unix)]
+#[test]
+fn service_docs_docs_step_has_enough_spending() {
+    let run = |test, left| run_with_units_left("service-docs", "write-service-docs", test, left);
+    let (status, _) = run("docs-only-funded", 25);
+    assert_eq!(status["status"], "complete", "{status}");
+    assert_eq!(status["budget"]["spent"], 25);
+
+    let (status, dispatched) = run("docs-only-short", 24);
+    assert!(!dispatched, "the docs step was dispatched: {status}");
+    assert_eq!(status["blocked"]["step"], "write-service-docs", "{status}");
+    assert_eq!(status["budget"]["spent"], 0);
 }
 
 /// A service build started without `--budget` is authorized 200 units, which is 2,000 AI

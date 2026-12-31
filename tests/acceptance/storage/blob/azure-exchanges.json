@@ -1,0 +1,1685 @@
+{
+  "suite": "storage/blob",
+  "region": "eastus",
+  "versions": {
+    "Azure.Storage.Blobs": "12.30.2",
+    "Azure.Storage.Common": "12.29.1"
+  },
+  "skipped": {
+    "arm-create-storage-account": "The case calls Resource Manager, and the Azure run gives the driver only the key of a temporary account.",
+    "arm-list-storage-account-keys": "The case calls Resource Manager, and the Azure run gives the driver only the key of a temporary account."
+  },
+  "cases": {
+    "blob-delete-then-missing": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/delete-blob?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "Hello, world!",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "13",
+            "content-type": "application/octet-stream",
+            "if-none-match": "*",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-content-type": "text/plain",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-meta-origin": "test",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/delete-blob/greeting.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "content-md5": "bNNVbesNpUvKBgtMOUeYOQ==",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "ND0aAGlVeJ8=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/delete-blob/greeting.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-delete-type-permanent": "true",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 202
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/delete-blob/greeting.txt"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>BlobNotFound</Code><Message>The specified blob does not exist.\nRequestId:{guid}\nTime:{time}</Message></Error>",
+          "headers": {
+            "content-length": "163",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-error-code": "BlobNotFound",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 404
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "HEAD",
+          "target": "/delete-blob/greeting.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-error-code": "BlobNotFound",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 404
+        }
+      }
+    ],
+    "blob-get-properties": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/properties?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "Hello, world!",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "13",
+            "content-type": "application/octet-stream",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-content-type": "text/plain",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-meta-origin": "test",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/properties/greeting.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "content-md5": "bNNVbesNpUvKBgtMOUeYOQ==",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "ND0aAGlVeJ8=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "HEAD",
+          "target": "/properties/greeting.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "accept-ranges": "bytes",
+            "content-length": "13",
+            "content-md5": "bNNVbesNpUvKBgtMOUeYOQ==",
+            "content-type": "text/plain",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-meta-origin": "test",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "blob-list-by-prefix": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/list-prefix?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "logs/a.txt",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "10",
+            "content-type": "application/octet-stream",
+            "if-none-match": "*",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/list-prefix/logs/a.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "content-md5": "zN4xAdg4IJoE9On05SbtBA==",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "PCul4c/DzZQ=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "logs/b.txt",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "10",
+            "content-type": "application/octet-stream",
+            "if-none-match": "*",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/list-prefix/logs/b.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "content-md5": "kkqEUy2mEh4NLB0UtDHZrA==",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "HswVbNf9is0=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "data/c.txt",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "10",
+            "content-type": "application/octet-stream",
+            "if-none-match": "*",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/list-prefix/data/c.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "content-md5": "NETzbQxpTRGJhNQ3tcrLag==",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "/1Lhxl5dAOE=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/list-prefix?restype=container&comp=list&prefix=logs%2F"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ServiceEndpoint=\"{endpoint}/\" ContainerName=\"list-prefix\"><Prefix>logs/</Prefix><Blobs><Blob><Name>logs/a.txt</Name><Properties><Creation-Time>{date}</Creation-Time><Last-Modified>{date}</Last-Modified><Etag>{etag}</Etag><Content-Length>10</Content-Length><Content-Type>application/octet-stream</Content-Type><Content-Encoding /><Content-Language /><Content-CRC64 /><Content-MD5>zN4xAdg4IJoE9On05SbtBA==</Content-MD5><Cache-Control /><Content-Disposition /><BlobType>BlockBlob</BlobType><AccessTier>Hot</AccessTier><AccessTierInferred>true</AccessTierInferred><LeaseStatus>unlocked</LeaseStatus><LeaseState>available</LeaseState><ServerEncrypted>true</ServerEncrypted></Properties><OrMetadata /></Blob><Blob><Name>logs/b.txt</Name><Properties><Creation-Time>{date}</Creation-Time><Last-Modified>{date}</Last-Modified><Etag>{etag}</Etag><Content-Length>10</Content-Length><Content-Type>application/octet-stream</Content-Type><Content-Encoding /><Content-Language /><Content-CRC64 /><Content-MD5>kkqEUy2mEh4NLB0UtDHZrA==</Content-MD5><Cache-Control /><Content-Disposition /><BlobType>BlockBlob</BlobType><AccessTier>Hot</AccessTier><AccessTierInferred>true</AccessTierInferred><LeaseStatus>unlocked</LeaseStatus><LeaseState>available</LeaseState><ServerEncrypted>true</ServerEncrypted></Properties><OrMetadata /></Blob></Blobs><NextMarker /></EnumerationResults>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "blob-upload-download-round-trip": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/round-trip?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "Hello, world!",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "13",
+            "content-type": "application/octet-stream",
+            "if-none-match": "*",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-content-type": "text/plain",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-meta-origin": "test",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/round-trip/greeting.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "content-md5": "bNNVbesNpUvKBgtMOUeYOQ==",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "ND0aAGlVeJ8=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/round-trip/greeting.txt"
+        },
+        "response": {
+          "body": "Hello, world!",
+          "headers": {
+            "accept-ranges": "bytes",
+            "content-length": "13",
+            "content-md5": "bNNVbesNpUvKBgtMOUeYOQ==",
+            "content-type": "text/plain",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-meta-origin": "test",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "blob-upload-with-overwrite": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/overwrite?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "Hello, world!",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "13",
+            "content-type": "application/octet-stream",
+            "if-none-match": "*",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-content-type": "text/plain",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-meta-origin": "test",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/overwrite/greeting.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "content-md5": "bNNVbesNpUvKBgtMOUeYOQ==",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "ND0aAGlVeJ8=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "HEAD",
+          "target": "/overwrite/greeting.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "accept-ranges": "bytes",
+            "content-length": "13",
+            "content-md5": "bNNVbesNpUvKBgtMOUeYOQ==",
+            "content-type": "text/plain",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-meta-origin": "test",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "Twenty bytes of text",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "20",
+            "content-type": "application/octet-stream",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/overwrite/greeting.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "content-md5": "HvL7B8paX68OHsMK/p6xWA==",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "q71VdyCaLe0=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/overwrite/greeting.txt"
+        },
+        "response": {
+          "body": "Twenty bytes of text",
+          "headers": {
+            "accept-ranges": "bytes",
+            "content-length": "20",
+            "content-md5": "HvL7B8paX68OHsMK/p6xWA==",
+            "content-type": "application/octet-stream",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "blob-upload-without-overwrite-conflicts": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/no-overwrite?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "Hello, world!",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "13",
+            "content-type": "application/octet-stream",
+            "if-none-match": "*",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-content-type": "text/plain",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-meta-origin": "test",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/no-overwrite/greeting.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "content-md5": "bNNVbesNpUvKBgtMOUeYOQ==",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "ND0aAGlVeJ8=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "HEAD",
+          "target": "/no-overwrite/greeting.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "accept-ranges": "bytes",
+            "content-length": "13",
+            "content-md5": "bNNVbesNpUvKBgtMOUeYOQ==",
+            "content-type": "text/plain",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-meta-origin": "test",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "Another payload",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "15",
+            "content-type": "application/octet-stream",
+            "if-none-match": "*",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/no-overwrite/greeting.txt"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>BlobAlreadyExists</Code><Message>The specified blob already exists.\nRequestId:{guid}\nTime:{time}</Message></Error>",
+          "headers": {
+            "content-length": "168",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-error-code": "BlobAlreadyExists",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 409
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/no-overwrite/greeting.txt"
+        },
+        "response": {
+          "body": "Hello, world!",
+          "headers": {
+            "accept-ranges": "bytes",
+            "content-length": "13",
+            "content-md5": "bNNVbesNpUvKBgtMOUeYOQ==",
+            "content-type": "text/plain",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-meta-origin": "test",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "common-shared-key-blob-flow": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/common-flow?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/?comp=list&prefix=common-flow"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ServiceEndpoint=\"{endpoint}/\"><Prefix>common-flow</Prefix><Containers><Container><Name>common-flow</Name><Properties><Last-Modified>{date}</Last-Modified><Etag>\"{etag}\"</Etag><LeaseStatus>unlocked</LeaseStatus><LeaseState>available</LeaseState><DefaultEncryptionScope>$account-encryption-key</DefaultEncryptionScope><DenyEncryptionScopeOverride>false</DenyEncryptionScopeOverride><HasImmutabilityPolicy>false</HasImmutabilityPolicy><HasLegalHold>false</HasLegalHold><ImmutableStorageWithVersioningEnabled>false</ImmutableStorageWithVersioningEnabled></Properties></Container></Containers><NextMarker /></EnumerationResults>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "Shared Key",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "10",
+            "content-type": "application/octet-stream",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-content-type": "text/plain",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/common-flow/a.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "content-md5": "F4kpeaqdviT5OiWYbUwaRQ==",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "IVGET1jV0EI=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "HEAD",
+          "target": "/common-flow/a.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "accept-ranges": "bytes",
+            "content-length": "10",
+            "content-md5": "F4kpeaqdviT5OiWYbUwaRQ==",
+            "content-type": "text/plain",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/common-flow/a.txt"
+        },
+        "response": {
+          "body": "Shared Key",
+          "headers": {
+            "accept-ranges": "bytes",
+            "content-length": "10",
+            "content-md5": "F4kpeaqdviT5OiWYbUwaRQ==",
+            "content-type": "text/plain",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/common-flow?restype=container&comp=list&prefix=a"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ServiceEndpoint=\"{endpoint}/\" ContainerName=\"common-flow\"><Prefix>a</Prefix><Blobs><Blob><Name>a.txt</Name><Properties><Creation-Time>{date}</Creation-Time><Last-Modified>{date}</Last-Modified><Etag>{etag}</Etag><Content-Length>10</Content-Length><Content-Type>text/plain</Content-Type><Content-Encoding /><Content-Language /><Content-CRC64 /><Content-MD5>F4kpeaqdviT5OiWYbUwaRQ==</Content-MD5><Cache-Control /><Content-Disposition /><BlobType>BlockBlob</BlobType><AccessTier>Hot</AccessTier><AccessTierInferred>true</AccessTierInferred><LeaseStatus>unlocked</LeaseStatus><LeaseState>available</LeaseState><ServerEncrypted>true</ServerEncrypted></Properties><OrMetadata /></Blob></Blobs><NextMarker /></EnumerationResults>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/common-flow/a.txt"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-delete-type-permanent": "true",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 202
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/common-flow?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 202
+        }
+      }
+    ],
+    "container-create": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container-create?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      }
+    ],
+    "container-create-already-exists": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container-exists?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/?comp=list&prefix=container-exists"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ServiceEndpoint=\"{endpoint}/\"><Prefix>container-exists</Prefix><Containers><Container><Name>container-exists</Name><Properties><Last-Modified>{date}</Last-Modified><Etag>\"{etag}\"</Etag><LeaseStatus>unlocked</LeaseStatus><LeaseState>available</LeaseState><DefaultEncryptionScope>$account-encryption-key</DefaultEncryptionScope><DenyEncryptionScopeOverride>false</DenyEncryptionScopeOverride><HasImmutabilityPolicy>false</HasImmutabilityPolicy><HasLegalHold>false</HasLegalHold><ImmutableStorageWithVersioningEnabled>false</ImmutableStorageWithVersioningEnabled></Properties></Container></Containers><NextMarker /></EnumerationResults>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container-exists?restype=container"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>ContainerAlreadyExists</Code><Message>The specified container already exists.\nRequestId:{guid}\nTime:{time}</Message></Error>",
+          "headers": {
+            "content-length": "178",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-error-code": "ContainerAlreadyExists",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 409
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/?comp=list&prefix=container-exists"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ServiceEndpoint=\"{endpoint}/\"><Prefix>container-exists</Prefix><Containers><Container><Name>container-exists</Name><Properties><Last-Modified>{date}</Last-Modified><Etag>\"{etag}\"</Etag><LeaseStatus>unlocked</LeaseStatus><LeaseState>available</LeaseState><DefaultEncryptionScope>$account-encryption-key</DefaultEncryptionScope><DenyEncryptionScopeOverride>false</DenyEncryptionScopeOverride><HasImmutabilityPolicy>false</HasImmutabilityPolicy><HasLegalHold>false</HasLegalHold><ImmutableStorageWithVersioningEnabled>false</ImmutableStorageWithVersioningEnabled></Properties></Container></Containers><NextMarker /></EnumerationResults>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "container-create-invalid-name": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/Invalid_Name?restype=container"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>InvalidResourceName</Code><Message>The specifed resource name contains invalid characters.\nRequestId:{guid}\nTime:{time}</Message></Error>",
+          "headers": {
+            "content-length": "191",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-error-code": "InvalidResourceName",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 400
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/?comp=list"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ServiceEndpoint=\"{endpoint}/\"><Containers><Container><Name>container-create</Name><Properties><Last-Modified>{date}</Last-Modified><Etag>\"{etag}\"</Etag><LeaseStatus>unlocked</LeaseStatus><LeaseState>available</LeaseState><DefaultEncryptionScope>$account-encryption-key</DefaultEncryptionScope><DenyEncryptionScopeOverride>false</DenyEncryptionScopeOverride><HasImmutabilityPolicy>false</HasImmutabilityPolicy><HasLegalHold>false</HasLegalHold><ImmutableStorageWithVersioningEnabled>false</ImmutableStorageWithVersioningEnabled></Properties></Container><Container><Name>container-exists</Name><Properties><Last-Modified>{date}</Last-Modified><Etag>\"{etag}\"</Etag><LeaseStatus>unlocked</LeaseStatus><LeaseState>available</LeaseState><DefaultEncryptionScope>$account-encryption-key</DefaultEncryptionScope><DenyEncryptionScopeOverride>false</DenyEncryptionScopeOverride><HasImmutabilityPolicy>false</HasImmutabilityPolicy><HasLegalHold>false</HasLegalHold><ImmutableStorageWithVersioningEnabled>false</ImmutableStorageWithVersioningEnabled></Properties></Container><Container><Name>container-list</Name><Properties><Last-Modified>{date}</Last-Modified><Etag>\"{etag}\"</Etag><LeaseStatus>unlocked</LeaseStatus><LeaseState>available</LeaseState><DefaultEncryptionScope>$account-encryption-key</DefaultEncryptionScope><DenyEncryptionScopeOverride>false</DenyEncryptionScopeOverride><HasImmutabilityPolicy>false</HasImmutabilityPolicy><HasLegalHold>false</HasLegalHold><ImmutableStorageWithVersioningEnabled>false</ImmutableStorageWithVersioningEnabled></Properties></Container></Containers><NextMarker /></EnumerationResults>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "container-delete": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container-delete?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/container-delete?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 202
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/?comp=list&prefix=container-delete"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ServiceEndpoint=\"{endpoint}/\"><Prefix>container-delete</Prefix><Containers /><NextMarker /></EnumerationResults>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "container-list-finds-created": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container-list?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/?comp=list&prefix=container-list"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ServiceEndpoint=\"{endpoint}/\"><Prefix>container-list</Prefix><Containers><Container><Name>container-list</Name><Properties><Last-Modified>{date}</Last-Modified><Etag>\"{etag}\"</Etag><LeaseStatus>unlocked</LeaseStatus><LeaseState>available</LeaseState><DefaultEncryptionScope>$account-encryption-key</DefaultEncryptionScope><DenyEncryptionScopeOverride>false</DenyEncryptionScopeOverride><HasImmutabilityPolicy>false</HasImmutabilityPolicy><HasLegalHold>false</HasLegalHold><ImmutableStorageWithVersioningEnabled>false</ImmutableStorageWithVersioningEnabled></Properties></Container></Containers><NextMarker /></EnumerationResults>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "container-not-found": [
+      {
+        "request": {
+          "body": "data",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "4",
+            "content-type": "application/octet-stream",
+            "if-none-match": "*",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/missing-container/file.txt"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>ContainerNotFound</Code><Message>The specified container does not exist.\nRequestId:{guid}\nTime:{time}</Message></Error>",
+          "headers": {
+            "content-length": "173",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-error-code": "ContainerNotFound",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 404
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/missing-container?restype=container"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>ContainerNotFound</Code><Message>The specified container does not exist.\nRequestId:{guid}\nTime:{time}</Message></Error>",
+          "headers": {
+            "content-length": "173",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-error-code": "ContainerNotFound",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 404
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/?comp=list&prefix=missing-container"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ServiceEndpoint=\"{endpoint}/\"><Prefix>missing-container</Prefix><Containers /><NextMarker /></EnumerationResults>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "wrong-key-refused": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-return-client-request-id": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/?comp=list"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>AuthenticationFailed</Code><Message>Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.\nRequestId:{guid}\nTime:{time}</Message><AuthenticationErrorDetail>The MAC signature found in the HTTP request '{signature}' is not the same as any computed signature. Server used following string to sign: 'GET\n\n\n\n\n\n\n\n\n\n\n\nx-ms-client-request-id:{guid}\nx-ms-date:{date}\nx-ms-return-client-request-id:true\nx-ms-version:2026-10-06\n/{account}/\ncomp:list'.</AuthenticationErrorDetail></Error>",
+          "headers": {
+            "content-length": "607",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "server": "Microsoft-HTTPAPI/2.0",
+            "x-ms-error-code": "AuthenticationFailed",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 403
+        }
+      }
+    ]
+  }
+}

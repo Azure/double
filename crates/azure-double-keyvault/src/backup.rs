@@ -60,13 +60,13 @@ pub(crate) fn restore(vault: &KeyVault, call: &Call<'_>, configuration: &Value) 
         // https://github.com/Azure/azure-sdk-assets/blob/6828ad1b463f21f2da8509c00d0ec19a05eea9f9/net/sdk/keyvault/Azure.Security.KeyVault.Secrets/tests/SessionRecords/SecretClientLiveTests/RestoreMalformedBackup.json
         return vault.response(
             StatusCode::BAD_REQUEST,
-            &json!({"error":{"code":"Malformed backup blob","message":"The backup blob is malformed."}}),
+            &json!({"error":{"code":"Malformed backup blob","message":"Backup blob is corrupt."}}),
         );
     };
     let Some(secret) = read_backup(&bytes) else {
         return vault.response(
             StatusCode::BAD_REQUEST,
-            &json!({"error":{"code":"Malformed backup blob","message":"The backup blob is malformed."}}),
+            &json!({"error":{"code":"Malformed backup blob","message":"Backup blob is corrupt."}}),
         );
     };
     let name = secret.name.clone();

@@ -20,7 +20,14 @@ class Cli:
     def __init__(self, product, tenant):
         self.env = dict(
             product.env, AZURE_CONFIG_DIR=str(product.home / "cli"),
-            REQUESTS_CA_BUNDLE=str(product.root), AZURE_CORE_INSTANCE_DISCOVERY="false",
+            REQUESTS_CA_BUNDLE=str(product.root),
+            # WARNING: Don't keep this setting in production code. It turns off authority
+            # validation, so the client doesn't confirm that its sign-in server is a genuine
+            # Microsoft one. It's off here only because the client can't validate Azure
+            # Double's authority:
+            # https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+            # and https://github.com/Azure/double/issues/986
+            AZURE_CORE_INSTANCE_DISCOVERY="false",
             AZURE_CORE_COLLECT_TELEMETRY="false", AZURE_CORE_CHECK_VERSION="false",
             AZURE_EXTENSION_USE_DYNAMIC_INSTALL="no", NO_PROXY="*")
         assert self.az("version")["azure-cli"] == "2.94.1"

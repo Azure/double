@@ -7,10 +7,15 @@
 use crate::engine::{
     BREAK, CHECKED, FAIL_CREATED, MOVE, PROVISIONED, STAND_IN_IMAGE, committed_pins, options,
 };
-use crate::owned::{check_claim, check_claim_with, check_under, commit, git, pin_graph};
+use crate::owned::{
+    check_claim, check_claim_under, check_claim_with, check_under, commit, git, pin_graph,
+};
 use crate::support::{Checked, Tree, repo};
 use serde_json::json;
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// The task's check, as the container and the host's cargo receive it.
 const CHECK: [&str; 5] = ["--quiet", "--locked", "xtask", "coverage", "--check"];
@@ -61,11 +66,19 @@ fn packages(args: &[String]) -> bool {
     args.ends_with(&PACKAGE.map(str::to_owned))
 }
 
-/// Each `cargo xtask coverage` container the engine ran, as its arguments.
+/// Whether the cargo container `args` lists the local crates or removes their artifacts, to clean a
+/// reused build cache.
+fn cleans(args: &[String]) -> bool {
+    let at = args.iter().position(|arg| arg == "cargo").unwrap();
+    ["metadata", "clean"].contains(&args[at + 1].as_str())
+}
+
+/// Each `cargo xtask coverage` container the engine ran, as its arguments: every cargo container
+/// but the content lint, the package build, and those that clean a reused build cache.
 fn containers(tree: &Tree) -> Vec<Vec<String>> {
     cargo_containers(tree)
         .into_iter()
-        .filter(|args| !lints(args) && !packages(args))
+        .filter(|args| !lints(args) && !packages(args) && !cleans(args))
         .collect()
 }
 
@@ -476,6 +489,20 @@ const FAILS_TEST: &str = "pub fn answer() -> u32 {\n    41\n}\n\n#[cfg(test)]\nm
 /// The Graph source the base holds before the build changes it.
 const STARTED: &str = "pub fn answer() -> u32 {\n    0\n}\n";
 
+/// Writes the lock file of the workspace at `work`.
+fn lock(work: &Path) {
+    let locked = std::process::Command::new(env!("CARGO"))
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(work)
+        .output()
+        .unwrap();
+    assert!(
+        locked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&locked.stderr)
+    );
+}
+
 /// Makes the tree's copy a Git repository whose base holds a workspace with one crate, built
 /// from Graph's `crates/azure-double/src/graph.rs`, and whose last commit, the build's, writes
 /// `source` there. Returns the base and the build commit.
@@ -497,16 +524,7 @@ fn package_graph(tree: &Tree, source: &str) -> (String, String) {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, contents).unwrap();
     }
-    let locked = std::process::Command::new(env!("CARGO"))
-        .args(["generate-lockfile", "--offline"])
-        .current_dir(&work)
-        .output()
-        .unwrap();
-    assert!(
-        locked.status.success(),
-        "{}",
-        String::from_utf8_lossy(&locked.stderr)
-    );
+    lock(&work);
     let base = commit(&work, "Base");
     fs::write(work.join("crates/azure-double/src/graph.rs"), source).unwrap();
     (base, commit(&work, "Build Graph"))
@@ -747,6 +765,201 @@ pub(crate) fn build_the_fake_runs_the_package_build_in_the_build_image() {
     in_clone(&tree, &runs[0], &PACKAGE);
     assert_eq!(containers(&tree), Vec::<Vec<String>>::new());
     assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+}
+
+/// A check that reuses a scope's build cache cleans it only in the image's clone of the committed
+/// `HEAD`, where the package build runs, and never in the worktree, which it doesn't build. So
+/// a manifest edit that isn't committed, which Cargo can't read, doesn't fail the check: the
+/// package build of the commit still runs and passes.
+pub(crate) fn a_reused_build_cache_ignores_an_uncommitted_manifest() {
+    let tree = Tree::new("package-scope");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, COMPILES);
+    let scope = [("DOUBLE_BUILD_CACHE_SCOPE", "run-1")];
+    check_claim_under(&tree, &base, &own, "passed", &scope).passes("build-the-fake");
+    assert_eq!(package_containers(&tree).len(), 2);
+    let manifest = tree.work().join("Cargo.toml");
+    let committed = fs::read_to_string(&manifest).unwrap();
+    let missing = "\n[workspace.dependencies]\nmissing = { path = \"crates/missing\" }\n";
+    fs::write(&manifest, format!("{committed}{missing}")).unwrap();
+    let member = tree.work().join("crates/azure-double/Cargo.toml");
+    let package = fs::read_to_string(&member).unwrap();
+    let uses = "\n[dependencies]\nmissing = { workspace = true }\n";
+    fs::write(&member, format!("{package}{uses}")).unwrap();
+    let second = check_claim_under(&tree, &base, &own, "passed", &scope);
+    second.passes("build-the-fake");
+    let reused = "reused for the reuse scope run-1";
+    assert!(second.stderr.contains(reused), "{}", second.stderr);
+    let removed = "Build cache volume: removed the local crates' artifacts for the commit";
+    assert!(second.stderr.contains(removed), "{}", second.stderr);
+    let cleans: Vec<_> = cargo_containers(&tree)
+        .into_iter()
+        .filter(|args| args.contains(&"clean".to_owned()))
+        .map(|args| options(&args, "--workdir") == ["/build"])
+        .collect();
+    assert_eq!(cleans, [true]);
+    assert_eq!(package_containers(&tree).len(), 4);
+}
+
+/// What a check that passed with its scope's build cache prints before it runs again.
+const AGAIN: &str = "the check passed with the scope's volume, so it runs again";
+
+/// The build cache volume that each cargo container in `runs` mounts, in order.
+fn caches(runs: &[Vec<String>]) -> Vec<String> {
+    runs.iter()
+        .flat_map(|args| options(args, "--volume"))
+        .filter_map(|volume| volume.strip_suffix(":/cargo-target").map(str::to_owned))
+        .collect()
+}
+
+/// Every check that passes with a scope's build cache runs its commands again in an empty volume of
+/// its own, which it removes, and says so: the check that created the scope's volume, and the next
+/// one, which reuses it.
+pub(crate) fn a_pass_with_a_scopes_build_cache_runs_again_from_an_empty_one() {
+    let tree = Tree::new("package-fresh");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, COMPILES);
+    let scope = [("DOUBLE_BUILD_CACHE_SCOPE", "run-1")];
+    for how in ["created", "reused"] {
+        let check = check_claim_under(&tree, &base, &own, "passed", &scope);
+        check.passes("build-the-fake");
+        let mounted = format!("{how} for the reuse scope run-1");
+        for said in [mounted.as_str(), AGAIN] {
+            assert!(check.stderr.contains(said), "{}", check.stderr);
+        }
+    }
+    let caches = caches(&package_containers(&tree));
+    assert_eq!(caches.len(), 4, "{caches:?}");
+    let (kept, first, second) = (&caches[0], &caches[1], &caches[3]);
+    assert_eq!(&caches[2], kept);
+    assert!(first != kept && second != kept && first != second);
+    let volumes = |verb: &str| -> Vec<String> {
+        tree.engine_commands()
+            .into_iter()
+            .filter(|args| args.get(..2) == Some(&["volume".to_owned(), verb.to_owned()][..]))
+            .map(|args| args.last().unwrap().clone())
+            .collect()
+    };
+    assert_eq!(volumes("create"), [kept, first, second].map(String::clone));
+    assert_eq!(volumes("rm"), [first, second].map(String::clone));
+}
+
+/// A tree that passes only with the scope's build cache fails the check: the package build passes
+/// once, then fails from the empty volume, and that second result decides. That holds for the
+/// check that created the scope's volume, which another check could have filled before the package
+/// build ran, and for the check that reuses it.
+pub(crate) fn the_run_from_an_empty_build_cache_decides() {
+    let tree = Tree::new("package-decides");
+    tree.install_engine();
+    let runs = tree.root.join("runs").display().to_string();
+    let source = format!(
+        "#[cfg(test)]\nmod tests {{\n    #[test]\n    fn passes_every_other_time() {{\n        let runs = std::path::Path::new({runs:?});\n        let ran = std::fs::read_to_string(runs).unwrap_or_default();\n        std::fs::write(runs, format!(\"{{ran}}x\")).unwrap();\n        assert!(ran.len() % 2 == 0, \"no cached artifact\");\n    }}\n}}\n"
+    );
+    let (base, own) = package_graph(&tree, &source);
+    let scope = [("DOUBLE_BUILD_CACHE_SCOPE", "run-1")];
+    for (how, ran) in [("created", 2), ("reused", 4)] {
+        let check = check_claim_under(&tree, &base, &own, "passed", &scope);
+        assert_eq!(check.code, Some(1), "{how}: {}", check.stderr);
+        let mounted = format!("{how} for the reuse scope run-1");
+        for said in [
+            mounted.as_str(),
+            AGAIN,
+            "build-the-fake: package-failed: ",
+            "no cached artifact",
+        ] {
+            assert!(check.stderr.contains(said), "{said}: {}", check.stderr);
+        }
+        assert_eq!(package_containers(&tree).len(), ran, "{how}");
+    }
+}
+
+/// `prompts --xtask-coverage` exits with the status of the run from the empty build cache: the
+/// task passes with the scope's volume, then exits 3 from the empty one, and the command exits 3,
+/// both when it created the scope's volume and when it reused it. A task that fails with the
+/// scope's volume runs once.
+pub(crate) fn xtask_coverage_exits_with_the_status_from_an_empty_build_cache() {
+    let tree = Tree::new("xtask-decides");
+    tree.install_engine();
+    let runs = tree.root.join("runs").display().to_string();
+    let task = format!(
+        "fn main() {{\n    let runs = std::path::Path::new({runs:?});\n    let ran = std::fs::read_to_string(runs).unwrap_or_default();\n    std::fs::write(runs, format!(\"{{ran}}x\")).unwrap();\n    if ran.len() % 2 == 1 || ran.len() >= 4 {{\n        eprintln!(\"no cached artifact\");\n        std::process::exit(3);\n    }}\n}}\n"
+    );
+    fs::write(tree.work().join("xtask/src/main.rs"), task).unwrap();
+    package_graph(&tree, COMPILES);
+    let scope = [("DOUBLE_BUILD_CACHE_SCOPE", "run-1")];
+    for ran in [2, 4] {
+        let check = tree.prompts_env(&["--xtask-coverage", "--check"], &scope);
+        assert_eq!(check.code, Some(3), "{}", check.stderr);
+        for said in [AGAIN, "no cached artifact"] {
+            assert!(check.stderr.contains(said), "{}", check.stderr);
+        }
+        assert_eq!(containers(&tree).len(), ran);
+    }
+    let caches = caches(&containers(&tree));
+    assert_eq!(caches[2], caches[0]);
+    assert!(caches[1] != caches[0] && caches[3] != caches[0]);
+    let failed = tree.prompts_env(&["--xtask-coverage", "--check"], &scope);
+    assert_eq!(failed.code, Some(3), "{}", failed.stderr);
+    assert!(!failed.stderr.contains(AGAIN), "{}", failed.stderr);
+    assert_eq!(containers(&tree).len(), 5);
+}
+
+/// A check that fails with a scope's build cache, created or reused, reports that failure and
+/// doesn't run again.
+pub(crate) fn a_failure_with_a_scopes_build_cache_runs_once() {
+    let tree = Tree::new("package-once");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, FAILS_TEST);
+    let scope = [("DOUBLE_BUILD_CACHE_SCOPE", "run-1")];
+    for runs in 1..=2 {
+        let result = check_claim_under(&tree, &base, &own, "passed", &scope);
+        assert_eq!(result.code, Some(1), "{}", result.stderr);
+        assert_eq!(package_containers(&tree).len(), runs);
+    }
+}
+
+/// A reusing check cleans a path dependency that the workspace excludes, as it cleans the
+/// workspace's own crates: Cargo would otherwise take a changed source file with an old time for
+/// one that didn't change.
+pub(crate) fn a_reused_build_cache_drops_an_excluded_path_dependency() {
+    let tree = Tree::new("package-excluded");
+    tree.install_engine();
+    package_graph(&tree, COMPILES);
+    let work = tree.work();
+    for (path, contents) in [
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/azure-double\"]\nexclude = [\"apart\"]\nresolver = \"2\"\n",
+        ),
+        (
+            "apart/Cargo.toml",
+            "[package]\nname = \"apart\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("apart/src/lib.rs", ""),
+    ] {
+        let file = work.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, contents).unwrap();
+    }
+    let member = work.join("crates/azure-double/Cargo.toml");
+    let package = fs::read_to_string(&member).unwrap();
+    let uses = "\n[dependencies]\napart = { path = \"../../apart\" }\n";
+    fs::write(&member, format!("{package}{uses}")).unwrap();
+    lock(&work);
+    let base = commit(&work, "Depend on a crate outside the workspace");
+    fs::write(work.join("crates/azure-double/src/graph.rs"), FAILS_TEST).unwrap();
+    let own = commit(&work, "Build Graph");
+    let scope = [("DOUBLE_BUILD_CACHE_SCOPE", "run-1")];
+    for _ in 1..=2 {
+        let result = check_claim_under(&tree, &base, &own, "passed", &scope);
+        assert_eq!(result.code, Some(1), "{}", result.stderr);
+    }
+    let cleaned: Vec<_> = cargo_containers(&tree)
+        .into_iter()
+        .filter(|args| args.contains(&"clean".to_owned()))
+        .map(|args| options(&args, "--package"))
+        .collect();
+    assert_eq!(cleaned, [["apart", "package-check-fixture"]]);
 }
 
 /// Setting both `DOUBLE_PROMPTS_HOST_CARGO=1` and `DOUBLE_PROMPTS_BUILD_IMAGE=1` is an error that
@@ -1154,7 +1367,7 @@ pub(crate) fn coverage_refuses_settings_that_keep_crates_io() {
 }
 
 /// Each prompt file under `dir`, with its text.
-fn prompts_in(dir: &std::path::Path, found: &mut Vec<(PathBuf, String)>) {
+fn prompts_in(dir: &Path, found: &mut Vec<(PathBuf, String)>) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {

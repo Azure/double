@@ -1,0 +1,98 @@
+{
+  "description": "How an exchange of the Key Vault suite, which is one request and the response to it, is saved in a run against Azure and compared in a run against Azure Double. A header in redact keeps no value. A header in connection belongs to one connection and isn't recorded. Each pattern replaces a value that changes from run to run, or that names the cloud that answered, with its placeholder, in order. Of a request that the client asks again only the last exchange is kept: a read while a deletion or a recovery completes, and any request after an answer that says to try again. The pages of one list are joined into one exchange that holds every item, because Azure chooses where a page ends: value holds a page's items and nextLink the link to the next page. The versions of a secret are listed by their identifiers, which Azure makes up, so the items of that list are compared in the order of their text. The recording holds the values of the headers in headers only, and a value that looks like a secret or an identifier only if fixed has it, with what it is.",
+  "repeats": "last",
+  "pages": {
+    "items": "value",
+    "next": "nextLink",
+    "unordered": [
+      "^/secrets/[^/?]+/versions\\?"
+    ]
+  },
+  "redact": [
+    "authorization"
+  ],
+  "connection": [],
+  "patterns": [
+    {
+      "pattern": "[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT",
+      "placeholder": "{date}"
+    },
+    {
+      "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+      "placeholder": "{guid}"
+    },
+    {
+      "pattern": "addr=[0-9A-Fa-f.:]+",
+      "placeholder": "addr={address}"
+    },
+    {
+      "pattern": "\\b[0-9a-f]{32}\\b",
+      "placeholder": "{id}"
+    },
+    {
+      "pattern": "\"created\":[0-9]{10}",
+      "placeholder": "\"created\":{seconds}"
+    },
+    {
+      "pattern": "\"updated\":[0-9]{10}",
+      "placeholder": "\"updated\":{seconds}"
+    },
+    {
+      "pattern": "\"deletedDate\":[0-9]{10}",
+      "placeholder": "\"deletedDate\":{seconds}"
+    },
+    {
+      "pattern": "\"scheduledPurgeDate\":[0-9]{10}",
+      "placeholder": "\"scheduledPurgeDate\":{seconds}"
+    },
+    {
+      "pattern": "\"nbf\":[0-9]{10}",
+      "placeholder": "\"nbf\":{seconds}"
+    },
+    {
+      "pattern": "\"exp\":[0-9]{10}",
+      "placeholder": "\"exp\":{seconds}"
+    },
+    {
+      "pattern": "\"value\":\"[A-Za-z0-9_-]{100,}\"",
+      "placeholder": "\"value\":\"{backup}\""
+    },
+    {
+      "pattern": "authorization=\"https?://[^/\"]+/",
+      "placeholder": "authorization=\"{authority}/"
+    },
+    {
+      "pattern": "resource=\"[^\"]+\"",
+      "placeholder": "resource=\"{resource}\""
+    },
+    {
+      "pattern": "^azsdk-(net-Security\\.KeyVault\\.Secrets|python-keyvault-secrets)/.*$",
+      "placeholder": "{user-agent}"
+    },
+    {
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "placeholder": "{service-version}"
+    }
+  ],
+  "headers": [
+    "accept",
+    "cache-control",
+    "content-length",
+    "content-type",
+    "expires",
+    "pragma",
+    "strict-transport-security",
+    "www-authenticate",
+    "x-content-type-options",
+    "x-ms-keyvault-network-info",
+    "x-ms-keyvault-region",
+    "x-ms-return-client-request-id"
+  ],
+  "fixed": {
+    "Azure.Core": "The name of a client package, in versions.",
+    "Azure.Identity": "The name of a client package, in versions.",
+    "Azure.Security.KeyVault.Secrets": "The name of a client package, in versions.",
+    "c3ludGhldGljLW5vdC1hLWJhY2t1cA": "The malformed backup that the suite sends, which is synthetic-not-a-backup in Base64.",
+    "go.microsoft.com": "The host of the help page that Azure's error messages name."
+  }
+}

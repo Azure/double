@@ -1,7 +1,11 @@
 //! Scoring runner results against the suite's required scenarios.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Write as _};
+use std::path::Path;
 
+use factory_exchanges::{RECORDING, RULES, Recording, Rules, Run};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -20,6 +24,17 @@ pub struct Case {
     /// The behavior tests the runner ran for this scenario, as the build names them.
     #[serde(default)]
     pub tests: Vec<String>,
+    /// Each request the scenario's client sent and the response to it, as the runner saw them.
+    #[serde(default)]
+    exchanges: Vec<Value>,
+    /// The values this scenario's exchanges hold that differ from the ones at the top of the
+    /// runner's file, for a runner that starts the service again for each scenario.
+    #[serde(default)]
+    replacements: BTreeMap<String, String>,
+    /// The values of the runner's run that this scenario's exchanges hold: the ones at the top of
+    /// its file, then the scenario's own.
+    #[serde(skip)]
+    run: Run,
     /// The harness records this from the container it read, not the runner's file.
     #[serde(skip)]
     runner: Option<Runner>,
@@ -38,6 +53,8 @@ pub struct Runner {
 
 #[derive(Deserialize)]
 struct Results {
+    #[serde(flatten)]
+    run: Run,
     cases: Vec<Case>,
 }
 
@@ -47,8 +64,74 @@ pub fn parse(text: &str, runner: Option<&Runner>) -> Result<Vec<Case>, String> {
         serde_json::from_str(text).map_err(|e| format!("invalid results: {e}"))?;
     for case in &mut results.cases {
         case.runner = runner.cloned();
+        case.run = results.run.clone();
+        case.run.replacements.append(&mut case.replacements);
     }
     Ok(results.cases)
+}
+
+/// Azure's exchanges and the rules that make exchanges comparable, for a suite with a runner
+/// that the suite compares.
+pub struct Recorded {
+    rules: Rules,
+    recording: Recording,
+}
+
+/// Reads the recording and the rules beside the suite file in `directory`, when the suite compares
+/// a runner's exchanges. Nothing when it compares none.
+pub fn recorded(directory: &Path, suite: &Suite) -> Result<Option<Recorded>, String> {
+    if !suite.client.iter().any(|client| client.exchanges) {
+        return Ok(None);
+    }
+    let read = |name: &str| {
+        let file = directory.join(name);
+        fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))
+    };
+    Ok(Some(Recorded {
+        rules: Rules::parse(&read(RULES)?)?,
+        recording: Recording::parse(&read(RECORDING)?)?,
+    }))
+}
+
+/// Fails each passed scenario whose exchanges differ from the ones Azure's recording holds for
+/// it, for every runner that the suite compares. It prints each difference, and the scenario's
+/// detail gives their number and the first.
+pub fn compare(recorded: &Recorded, suite: &Suite, cases: &mut [Case]) -> Result<(), String> {
+    for client in suite.client.iter().filter(|client| client.exchanges) {
+        compare_runner(&client.name, &recorded.rules, &recorded.recording, cases)?;
+    }
+    Ok(())
+}
+
+/// Fails each passed scenario of the runner `name` whose exchanges differ from the recorded ones.
+fn compare_runner(
+    name: &str,
+    rules: &Rules,
+    recording: &Recording,
+    cases: &mut [Case],
+) -> Result<(), String> {
+    for case in cases.iter_mut() {
+        let Some(runner) = case.runner.as_ref().filter(|r| r.name == name) else {
+            continue;
+        };
+        if case.outcome != "passed" {
+            continue;
+        }
+        let own = rules.case(&case.exchanges, &case.run)?;
+        let differences = recording.differences(rules, &case.id, &own, &runner.versions);
+        let Some(first) = differences.first() else {
+            continue;
+        };
+        for difference in &differences {
+            let _ = writeln!(io::stderr(), "{}: {difference}", case.id);
+        }
+        case.outcome = String::from("failed");
+        case.detail = format!(
+            "Differences from Azure's recorded exchanges: {}. The first: {first}",
+            differences.len()
+        );
+    }
+    Ok(())
 }
 
 /// Records provenance on a report entry when a runner supplied the result.
@@ -112,7 +195,11 @@ pub fn score(suite: &Suite, cases: &[Case], reasons: &mut Vec<String>) -> Value 
 mod tests {
     use serde_json::json;
 
-    use super::{Runner, parse, score};
+    use factory_exchanges::{Recording, Rules};
+
+    use std::path::Path;
+
+    use super::{Runner, compare, compare_runner, parse, recorded, score};
     use crate::suite;
 
     const SUITE: &str = r#"
@@ -203,5 +290,95 @@ results = "/tmp/results.json"
         let counts = score(&suite, &cases, &mut Vec::new());
         assert_eq!(counts["scenarios"][1]["outcome"], "error");
         assert!(counts["scenarios"][1].get("runner").is_none());
+    }
+
+    /// A passed scenario whose exchanges differ from Azure's recorded ones fails with the
+    /// difference, for the runner that the suite gives a recording, and for no other runner.
+    #[test]
+    fn a_scenario_whose_exchanges_differ_from_the_recording_fails() {
+        let rules =
+            Rules::parse(r#"{"description": "", "redact": [], "connection": [], "patterns": []}"#)
+                .unwrap();
+        let exchange = |status: u16| {
+            json!({
+                "request": {"method": "GET", "target": "/name", "headers": {}, "body": ""},
+                "response": {"status": status, "headers": {}, "body": ""},
+            })
+        };
+        let recorded = json!({
+            "suite": "sample", "region": "eastus", "versions": {}, "skipped": {},
+            "cases": {"first": [exchange(200)], "second": [exchange(200)], "own": [exchange(200)]},
+        });
+        let recording = Recording::parse(&recorded.to_string()).unwrap();
+        let runner = |name: &str| Runner {
+            name: name.to_owned(),
+            image: String::new(),
+            versions: [].into(),
+        };
+        let raw = |status: u16| {
+            json!({
+                "request": {"method": "GET", "target": "/account", "headers": {}, "length": 0,
+                    "body": ""},
+                "response": {"status": status, "headers": {}, "length": 0, "body": ""},
+            })
+        };
+        let mut started_again = raw(200);
+        started_again["request"]["target"] = json!("/another");
+        let results = json!({
+            "replacements": {"name": "account"},
+            "cases": [
+                {"id": "first", "outcome": "passed", "exchanges": [raw(200)]},
+                {"id": "second", "outcome": "passed", "exchanges": [raw(404)]},
+                {"id": "own", "outcome": "passed", "exchanges": [started_again],
+                    "replacements": {"name": "another"}},
+            ],
+        })
+        .to_string();
+
+        let mut cases = parse(&results, Some(&runner("runner"))).unwrap();
+        compare_runner("runner", &rules, &recording, &mut cases).unwrap();
+        assert_eq!(cases[0].outcome, "passed");
+        assert_eq!(cases[1].outcome, "failed");
+        assert_eq!(cases[2].outcome, "passed", "{}", cases[2].detail);
+        assert_eq!(
+            cases[1].detail,
+            "Differences from Azure's recorded exchanges: 1. The first: exchange 1 (GET /name) \
+             response.status: Azure \"200\", Azure Double \"404\""
+        );
+
+        let mut other = parse(&results, Some(&runner("other"))).unwrap();
+        compare_runner("runner", &rules, &recording, &mut other).unwrap();
+        assert_eq!(other[1].outcome, "passed");
+    }
+
+    /// A suite that compares a runner's exchanges needs the recording and the rules beside its
+    /// file, and a suite that compares none reads neither.
+    #[test]
+    fn the_recording_and_the_rules_are_read_beside_the_suite_file() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let plain = suite::parse(SUITE).unwrap();
+        assert!(recorded(&fixtures, &plain).unwrap().is_none());
+
+        let compared = suite::parse(&format!("{SUITE}exchanges = true\n")).unwrap();
+        let error = recorded(&fixtures, &compared).err().unwrap();
+        assert!(error.contains("exchange-rules.json"), "{error}");
+
+        let read = recorded(&fixtures.join("exchanges"), &compared)
+            .unwrap()
+            .unwrap();
+        let results = r#"{"cases": [{"id": "first", "outcome": "passed"}]}"#;
+        let runner = Runner {
+            name: "runner".to_owned(),
+            image: String::new(),
+            versions: [("Client".to_owned(), "1.2.3".to_owned())].into(),
+        };
+        let mut cases = parse(results, Some(&runner)).unwrap();
+        compare(&read, &compared, &mut cases).unwrap();
+        assert_eq!(cases[0].outcome, "failed");
+        assert_eq!(
+            cases[0].detail,
+            "Differences from Azure's recorded exchanges: 1. The first: Azure answered 1 request \
+             (GET /name), and Azure Double 0 requests ()."
+        );
     }
 }

@@ -418,6 +418,7 @@ fn malformed_backup_does_not_create_a_secret() {
         // response in the Azure SDK's own test assets:
         // https://github.com/Azure/azure-sdk-assets/blob/6828ad1b463f21f2da8509c00d0ec19a05eea9f9/net/sdk/keyvault/Azure.Security.KeyVault.Secrets/tests/SessionRecords/SecretClientLiveTests/RestoreMalformedBackup.json
         assert_eq!(error["error"]["code"], "Malformed backup blob");
+        assert_eq!(error["error"]["message"], "Backup blob is corrupt.");
         let (status, collection) = server.request("GET", "/secrets", &json!({}));
         assert_eq!(status, 200);
         assert_eq!(collection["value"], json!([]));
@@ -1183,9 +1184,9 @@ fn omitted_api_version_is_rejected_and_changes_nothing() {
     assert_eq!(status, 404, "{missing}");
 }
 
-/// Item 12: the vault's 401 bearer challenge carries a `resource` and `scope` whose host equals
-/// the request's own host, derived from the request rather than hardcoded, so released clients
-/// with default challenge-resource verification accept it.
+/// Item 12: the vault's 401 bearer challenge carries a `resource` whose host equals the
+/// request's own host, derived from the request rather than hardcoded, so released clients with
+/// default challenge-resource verification accept it. It names no `scope`, as Azure's doesn't.
 #[test]
 fn bearer_challenge_resource_matches_the_requests_own_host() {
     let server = Server::start();
@@ -1197,14 +1198,13 @@ fn bearer_challenge_resource_matches_the_requests_own_host() {
         .unwrap_or_else(|| panic!("missing WWW-Authenticate header: {headers}"));
     let host = server.address.split(':').next().expect("host without port");
     let expected_resource = format!("resource=\"http://{host}\"");
-    let expected_scope = format!("scope=\"http://{host}/.default\"");
     assert!(
         challenge.contains(&expected_resource),
         "challenge should carry a host-derived resource: {challenge}"
     );
     assert!(
-        challenge.contains(&expected_scope),
-        "challenge should carry a host-derived scope: {challenge}"
+        !challenge.contains("scope="),
+        "Azure's challenge names no scope: {challenge}"
     );
 }
 

@@ -473,6 +473,39 @@ fn specification(discovery: &Value) -> Option<Defect> {
     })
 }
 
+/// The defect of a `service` the registry doesn't serve whose name has a parenthesized part, with
+/// the name without it. Registration derives the service's short name, crate, and test module
+/// from the whole name, so `Azure Contoso (Microsoft.Contoso)` would register
+/// `contoso-microsoft-contoso`. This step refuses it because it can still change the name.
+fn parenthesized(service: &str, registry: &Registry) -> Option<Defect> {
+    if !service.contains('(') || registry.serving(service).is_some() {
+        return None;
+    }
+    let mut depth = 0_usize;
+    let mut plain = String::new();
+    for character in service.chars() {
+        match character {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => plain.push(character),
+            _ => {}
+        }
+    }
+    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let wanted = if plain.is_empty() {
+        "the product's plain name".to_owned()
+    } else {
+        format!("`{plain}`")
+    };
+    Some(defect(
+        "service-parenthesized",
+        format!(
+            "`{service}`: a new service's crate and test names come from its name, so write \
+             {wanted}, without the part in parentheses"
+        ),
+    ))
+}
+
 /// The scope's official route agrees with the experiences it records, each operation another
 /// service provides gives a registered service other than this one as its provider, and no two
 /// operations this service answers share a name, because scenarios name what they cover by name
@@ -480,7 +513,7 @@ fn specification(discovery: &Value) -> Option<Defect> {
 /// neither as this service's nor as another's, and only this step can drop the label. An
 /// experience records `official` only when the official implementation alone serves it: not under
 /// the `double` or `both` outcome, whose double serves every experience, and not while the outcome
-/// holds the run.
+/// holds the run. A service the registry doesn't serve has a plain name, as [`parenthesized`] says.
 pub(crate) fn select(scope: &Value, registry: &Registry) -> Vec<Defect> {
     let service = text(scope, "service");
     let official = scope["official_implementation"].as_bool().unwrap_or(false);
@@ -494,6 +527,7 @@ pub(crate) fn select(scope: &Value, registry: &Registry) -> Vec<Defect> {
         .map(|entry| text(entry, "experience"))
         .collect();
     let mut defects = Vec::new();
+    defects.extend(parenthesized(service, registry));
     for experience in items(scope, "experiences") {
         experience_sourced(experience, std::slice::from_ref(experience), &mut defects);
     }

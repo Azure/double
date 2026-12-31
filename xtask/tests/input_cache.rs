@@ -5,6 +5,9 @@
 //! only as a `.crate` file the test packs. Cargo runs with its home in the scratch folder, so no
 //! test reads the account's Cargo settings or reaches a host other than a loopback registry the
 //! test serves.
+#[cfg(unix)]
+#[path = "support/executable.rs"]
+mod executable;
 #[path = "support/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
@@ -14,6 +17,8 @@ use std::fs;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::process::Stdio;
 use std::process::{Command, Output};
 
 use sha2::{Digest, Sha256};
@@ -547,20 +552,125 @@ fn filling_deny_names_the_pin_prepare_sh_lacks() {
     assert!(!scratch.path("cache/sha256").exists(), "{stderr}");
 }
 
-/// Filling the `deny` part again downloads a cargo-deny archive whose cached bytes don't match its
-/// pin, and keeps one whose bytes do. Stand-ins for `curl` and `git` take the place of GitHub.
+/// What the files that another run left hold.
+#[cfg(unix)]
+const ANOTHER_RUNS: &str = "from another run";
+
+/// Runs `cargo xtask input-cache <cache> <kind>` in the workspace and returns its output and its
+/// process ID. Each stand-in, a program's name and the body of its script, comes ahead of the
+/// account's programs. Another run that shares the cache and has the same process ID has left
+/// `files` in the cache, where `$$` in a name is that process ID.
 #[cfg(unix)]
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness puts its stand-ins ahead of the account's PATH"
 )]
-#[test]
-fn filling_deny_again_replaces_a_corrupt_release_archive() {
-    use std::os::unix::fs::PermissionsExt as _;
+fn fill(
+    scratch: &Scratch,
+    kind: &str,
+    stand_ins: &[(&str, &str)],
+    files: &[&str],
+) -> (Output, u32) {
+    let stub = scratch.path("stub");
+    fs::create_dir_all(&stub).expect("the folder of stand-ins");
+    for (name, script) in stand_ins {
+        executable::write_executable(&stub.join(name), &format!("#!/bin/sh\n{script}"));
+    }
+    let account = std::env::var_os("PATH").expect("PATH is set");
+    let path = std::env::join_paths(std::iter::once(stub).chain(std::env::split_paths(&account)))
+        .expect("the PATH joins");
+    // The shell writes the other run's files, then the task replaces it and keeps its process ID.
+    let mut script = "set -e\n".to_owned();
+    for file in files {
+        let _ = writeln!(
+            script,
+            "file=\"$CACHE/{file}\"\nmkdir -p \"${{file%/*}}\"\nprintf '{ANOTHER_RUNS}' > \"$file\""
+        );
+    }
+    script.push_str("exec \"$0\" \"$@\"\n");
+    let child = command(scratch, "sh")
+        .args(["-c", &script, env!("CARGO_BIN_EXE_xtask")])
+        .args(["input-cache", "--manifest-path", "Cargo.toml"])
+        .arg(scratch.path("cache"))
+        .arg(kind)
+        .env("CACHE", scratch.path("cache"))
+        .env("PATH", path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("sh runs");
+    let process = child.id();
+    let output = child.wait_with_output().expect("xtask ends");
+    (output, process)
+}
 
-    let scratch = Scratch::new("input-cache", "fill-deny-corrupt");
+/// The names in the cache's folder `folder`, or in the cache itself for `""`, in order.
+#[cfg(unix)]
+fn cached(scratch: &Scratch, folder: &str) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(scratch.path("cache").join(folder))
+        .expect("the folder is read")
+        .map(|entry| entry.expect("an entry").file_name())
+        .map(|name| name.into_string().expect("a UTF-8 name"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Asserts that the cache's folder `folder` holds exactly the entries `names`, in any order.
+#[cfg(unix)]
+fn assert_holds(scratch: &Scratch, folder: &str, names: &[&str]) {
+    let mut names = names.to_vec();
+    names.sort_unstable();
+    assert_eq!(cached(scratch, folder), names, "{folder}");
+}
+
+#[cfg(unix)]
+fn assert_file(scratch: &Scratch, name: &str, expected: &str) {
+    let bytes = fs::read(scratch.path("cache").join(name)).expect("the file is read");
+    assert_eq!(text(&bytes), expected, "{name}");
+}
+
+/// Runs in separate containers can share a cache and have the same process ID. Filling the `npm`
+/// part stores each package and leaves the other run's folder and partial file as they are. A
+/// stand-in for `npm` takes the place of the registry.
+#[cfg(unix)]
+#[test]
+fn filling_npm_leaves_what_another_run_made() {
+    let scratch = Scratch::new("input-cache", "fill-npm-shared");
     workspace(&scratch, &"0".repeat(64));
-    let [x86_64, aarch64] = ["x86_64", "aarch64"].map(|bytes| hex(&Sha256::digest(bytes)));
+    npm_lock(&scratch);
+    let (output, process) = fill(
+        &scratch,
+        "npm",
+        &[(
+            "npm",
+            "name=${2%@*}\nprintf '%s tarball' \"$name\" > \"$name.tgz\"\n\
+             printf '[{\"filename\":\"%s.tgz\"}]' \"$name\"\n",
+        )],
+        &[".npm-pack-$$/present.tgz", "sha512/.partial-$$"],
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let folder = format!(".npm-pack-{process}");
+    let partial = format!(".partial-{process}");
+    assert_holds(&scratch, "", &[&folder, "sha512"]);
+    assert_holds(&scratch, &folder, &["present.tgz"]);
+    assert_file(&scratch, &format!("{folder}/present.tgz"), ANOTHER_RUNS);
+    assert_holds(&scratch, "sha512", &[&partial, PRESENT_HEX, ABSENT_HEX]);
+    assert_file(&scratch, &format!("sha512/{partial}"), ANOTHER_RUNS);
+    assert_file(
+        &scratch,
+        &format!("sha512/{PRESENT_HEX}"),
+        "present tarball",
+    );
+    assert_file(&scratch, &format!("sha512/{ABSENT_HEX}"), "absent tarball");
+}
+
+/// Writes the pins of a cargo-deny release whose archive for each machine holds that machine's
+/// name, and returns the archives' digests, `x86_64` first.
+#[cfg(unix)]
+fn deny_pins(scratch: &Scratch) -> [String; 2] {
+    let sums = ["x86_64", "aarch64"].map(|bytes| hex(&Sha256::digest(bytes)));
+    let [x86_64, aarch64] = &sums;
     scratch.write(
         "app/xtask/ci/prepare.sh",
         &format!(
@@ -568,42 +678,90 @@ fn filling_deny_again_replaces_a_corrupt_release_archive() {
              CARGO_DENY_AARCH64_SHA256={aarch64}\n"
         ),
     );
+    sums
+}
+
+/// Filling the `deny` part stores the release archives and the advisory database, and leaves the
+/// folder and the partial files of another run with the same process ID as they are. Stand-ins for
+/// `curl` and `git` take the place of GitHub.
+#[cfg(unix)]
+#[test]
+fn filling_deny_leaves_what_another_run_made() {
+    let scratch = Scratch::new("input-cache", "fill-deny-shared");
+    workspace(&scratch, &"0".repeat(64));
+    let [x86_64, aarch64] = deny_pins(&scratch);
+    let (output, process) = fill(
+        &scratch,
+        "deny",
+        &[
+            (
+                "curl",
+                "for url; do :; done\ncase $url in\n*x86_64*) printf x86_64 ;;\n\
+                 *) printf aarch64 ;;\nesac > release.tar.gz\n",
+            ),
+            (
+                "git",
+                "mkdir advisory-db\nprintf advisory > advisory-db/crate.md\n",
+            ),
+        ],
+        &[
+            ".deny-$$/release.tar.gz",
+            ".partial-$$",
+            "sha256/.partial-$$",
+        ],
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let folder = format!(".deny-{process}");
+    let partial = format!(".partial-{process}");
+    assert_holds(&scratch, "", &[&folder, &partial, "advisory-db", "sha256"]);
+    assert_holds(&scratch, &folder, &["release.tar.gz"]);
+    assert_file(&scratch, &format!("{folder}/release.tar.gz"), ANOTHER_RUNS);
+    assert_file(&scratch, &partial, ANOTHER_RUNS);
+    let digest = fs::read_to_string(scratch.path("cache/advisory-db")).expect("the digest");
+    let database = digest.trim();
+    assert_holds(&scratch, "sha256", &[&partial, &x86_64, &aarch64, database]);
+    assert_file(&scratch, &format!("sha256/{partial}"), ANOTHER_RUNS);
+    assert_file(&scratch, &format!("sha256/{x86_64}"), "x86_64");
+    assert_file(&scratch, &format!("sha256/{aarch64}"), "aarch64");
+    let archive = scratch.path(&format!("cache/sha256/{database}"));
+    let bytes = fs::read(&archive).expect("the advisory database");
+    assert_eq!(hex(&Sha256::digest(&bytes)), database);
+    let unpacked = command(&scratch, "tar")
+        .arg("-xzOf")
+        .arg(&archive)
+        .arg("./crate.md")
+        .output()
+        .expect("tar runs");
+    assert!(unpacked.status.success(), "{}", text(&unpacked.stderr));
+    assert_eq!(text(&unpacked.stdout), "advisory");
+}
+
+/// Filling the `deny` part again downloads a cargo-deny archive whose cached bytes don't match its
+/// pin, and keeps one whose bytes do. Stand-ins for `curl` and `git` take the place of GitHub.
+#[cfg(unix)]
+#[test]
+fn filling_deny_again_replaces_a_corrupt_release_archive() {
+    let scratch = Scratch::new("input-cache", "fill-deny-corrupt");
+    workspace(&scratch, &"0".repeat(64));
+    let [x86_64, aarch64] = deny_pins(&scratch);
     scratch.write(&format!("cache/sha256/{x86_64}"), "corrupt");
     scratch.write(&format!("cache/sha256/{aarch64}"), "aarch64");
     // The download serves only the x86_64 release, so fetching the intact archive fails.
-    for (name, script) in [
-        (
-            "curl",
-            "for url; do :; done\ncase $url in\n*x86_64*) printf x86_64 > release.tar.gz ;;\n\
-             *) exit 1 ;;\nesac\n",
-        ),
-        ("git", "mkdir advisory-db\n"),
-    ] {
-        scratch.write(&format!("stub/{name}"), &format!("#!/bin/sh\n{script}"));
-        fs::set_permissions(
-            scratch.path(&format!("stub/{name}")),
-            fs::Permissions::from_mode(0o755),
-        )
-        .expect("the stand-in is executable");
-    }
-    let account = std::env::var_os("PATH").expect("PATH is set");
-    let path = std::env::join_paths(
-        std::iter::once(scratch.path("stub")).chain(std::env::split_paths(&account)),
-    )
-    .expect("the PATH joins");
-    let output = command(&scratch, env!("CARGO_BIN_EXE_xtask"))
-        .args(["input-cache", "--manifest-path", "Cargo.toml"])
-        .arg(scratch.path("cache"))
-        .arg("deny")
-        .env("PATH", path)
-        .output()
-        .expect("xtask runs");
-    assert!(output.status.success(), "{}", text(&output.stderr));
-    assert_eq!(
-        fs::read_to_string(scratch.path(&format!("cache/sha256/{x86_64}")))
-            .expect("the release archive"),
-        "x86_64"
+    let (output, _) = fill(
+        &scratch,
+        "deny",
+        &[
+            (
+                "curl",
+                "for url; do :; done\ncase $url in\n*x86_64*) printf x86_64 > release.tar.gz ;;\n\
+                 *) exit 1 ;;\nesac\n",
+            ),
+            ("git", "mkdir advisory-db\n"),
+        ],
+        &[],
     );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_file(&scratch, &format!("sha256/{x86_64}"), "x86_64");
 }
 
 /// A cached archive whose bytes don't match the digest that names it is refused.

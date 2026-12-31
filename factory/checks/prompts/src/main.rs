@@ -10,13 +10,20 @@
 //!   status 0 prints ``step `ID` output passed its checks``. Exit status 1 prints one
 //!   `ID: CODE: DETAIL` line per defect on standard error. Exit status 3 prints the same lines
 //!   when a build's only defects come from an empty scenario list for committed work, as
-//!   described under contract 10. Exit status 2 is a usage or file error.
+//!   described under contract 10. Exit status 4 prints the same lines when, from contract 48, every
+//!   defect of a check-and-repair output is about the evaluation's own output: `output-not-json`,
+//!   `evidence-missing`, `schema-invalid`, `generated-value-seen`, `evaluation-file-missing`, or
+//!   `package-record-missing`. Exit status 5 prints the same lines when a defect is one only a
+//!   new version of a run input fixes, such as `target-base-unresolved`, and prints each such
+//!   input's name, such as `target-base`, on its own line of standard output. Exit status 2 is a
+//!   usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 43` to every step, and the version-update and
-//!   pr-review workflows `--contract 22`. A validation that passes none is checked under
-//!   contract 1, which holds a step to the base fields and rules and not to the fields and rules a
-//!   later contract adds.
+//!   The service-build workflow passes `--contract 54` to every step, the official-integration
+//!   workflow `--contract 52`, the version-update workflow `--contract 22`, and the pr-review
+//!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
+//!   holds a step to the base fields and rules and not to the fields and rules a later contract
+//!   adds.
 //!
 //!   From contract 4, build-the-fake returns `base`, the commit its build started from, and
 //!   every file its commit changed since `base` lies in the paths the registry lists for the
@@ -137,9 +144,9 @@
 //!
 //!   From contract 17, build-the-fake lists a listener for each protocol other than HTTP that an
 //!   implemented scenario speaks, and names the runner for each scenario over a mounted file
-//!   system or a block device. A protocol whose every operation the service answers sets
-//!   `served_in` needs no listener. A run that started under contract 16 or earlier is not asked
-//!   for them.
+//!   system or a block device. From contract 17 until contract 53, a protocol whose every
+//!   operation the service answers sets `served_in` needs no listener. A run that started under
+//!   contract 16 or earlier is not asked for them.
 //!
 //!   From contract 18, build-the-fake fails `commit-trailers-split` for each non-merge commit
 //!   from `base` to `commit` whose message names a co-author in a `Co-authored-by` line that
@@ -193,6 +200,25 @@
 //!   earlier fails `package-failed` when the build records a failed package, under the same
 //!   exceptions. `--draft` leaves the package build out and lists it as skipped.
 //!
+//!   From contract 53, build-protocol-crates names the protocols it implemented or reused in
+//!   `protocols` instead of listing crates in `crates`, and the protocol registry,
+//!   `factory/protocols.yaml`, records each protocol's `runtime`, what it `requires`, and its
+//!   `implementation` path. The check reads the registry at the step's `base` and `commit`: each
+//!   needed protocol has an entry at `commit` whose implementation exists there and lies where its
+//!   runtime puts it, under `crates/` for `server` and `portal/protocols/` for `browser`, and a
+//!   `new` server protocol's is a crate directory `crates/<name>`; the step keeps every entry
+//!   `base` has and adds only the protocols it lists as `new`. It changes only those
+//!   implementations, the registry, the workspace files and the crate table of
+//!   `docs/architecture.md`, and Cargo checks only the crates among them. build-the-fake needs a
+//!   listener for each spoken protocol whose entry requires a `listener`, read from the registry
+//!   at its `commit`, and fails `listener-not-required` for one whose entry doesn't. When a listed
+//!   protocol runs in the browser, the build may also change its service's own portal module,
+//!   `portal/extensions/<short>/`, its built files in `portal/extensions/modules/<short>/`, and
+//!   its test, `portal/extensions/tests/<short>.test.mjs`. select-scope rejects `served_in`.
+//!   A run that started under contract 52 or earlier keeps `crates`, a crate for every protocol
+//!   other than HTTP, and a listener for every one with a default port, except, from contract 16,
+//!   a protocol whose every answered operation sets `served_in`.
+//!
 //!   A test-client-view output a run retains cites, as each scenario's `artifact`, only files
 //!   that attempt wrote in the run's `client-view` folder, failing `client-file-missing` or
 //!   `client-file-stale`. When select-package pins a container image, expose-controls and
@@ -241,6 +267,12 @@
 //!   defect names, and in its `expected_result` when an answer to that defect cites a source
 //!   (`expected-result-uncited`); any other change to a case, and a removed, added or renamed
 //!   case, fails as `driver-case-changed`.
+//!   From contract 48, a check-and-repair output whose every defect is one of the six exit-status-4 codes listed under `--output`
+//!   exits with status 4, and the runner checks the step again, spending its own attempts, instead
+//!   of sending the build back. Any other defect, `package-failed`, `scenario-failed`,
+//!   `scenario-unevaluated`, `unknown-scenario`, `evaluation-file-stale`,
+//!   `package-record-stale`, or, from contract 51, `repair-open`, keeps exit status 1 and the build.
+//!
 //!   From contract 42, write-service-docs reconciles the page with the guides, the Markdown files
 //!   directly under `docs/` other than `docs/services.md`. A claim names the service when it holds
 //!   a registry form of the service or its provider crate outside link targets and URLs. A guide
@@ -255,11 +287,47 @@
 //!   service or lies in a section whose heading names it. From the build's commit, a guide change
 //!   outside the text about the service there, or a new guide file, fails
 //!   `guide-edit-outside: PATH:LINE`. A run on a contract before 42 isn't asked.
+//!   From contract 44, a review whose result is `ready for maintainer review` without the
+//!   maintainer line before its report's first table, or `no problems found` with it, fails
+//!   `review-maintainer`. A run on a contract before 44 isn't asked.
+//!   From contract 52, the official integration's return-result step and the service build's call
+//!   steps take the integration's result only as a commit: with the run's `target-base` as input,
+//!   a result whose `base` isn't the target base's commit fails `base-mismatch`, one whose
+//!   `commit` is its base or doesn't add or change a file it lists in `tests` or `documentation`
+//!   fails `integration-uncommitted`, and one whose service worktree isn't at `commit` with
+//!   nothing uncommitted fails `worktree-unchecked`. A `commit` that doesn't descend from `base`
+//!   fails `commit-not-descendant`, a target base Git can't resolve `target-base-unresolved`, and
+//!   commits Git can't compare `diff-failed`. Return-result also fails
+//!   `integration-uncommitted` for a file expose-controls lists in `files`. It retries such a
+//!   result, so it doesn't reach the call step, which has one attempt. A result the run already
+//!   accepted, which `runner revalidate` checks again, isn't held to the worktree, since later
+//!   steps commit on it. Under the `both` outcome build-protocol-crates reads
+//!   `--input integrate-before-double FILE` and starts from that result's `commit` instead of the
+//!   target base.
+//!   From contract 54, the build may remove its own service from the table under Not Emulated in
+//!   `docs/services.md`. A run on a contract before 54 that does fails `table-not-owned`.
 //!   With the `service` input, select-scope records the outcome the request's `Outcome:` line names
 //!   for a service with an official implementation, or holds the run until the request names one
 //!   clearly; without it, select-scope records only what a workflow from before outcomes routes.
 //!   With the `integrate-before-double` input, the scenarios take over each required scenario the
 //!   official implementation didn't pass, and publish-results reports that result as `official`.
+//!   From contract 51, an evaluation that records a repair for the builder fails as `repair-open`,
+//!   one line for each such repair with its role, defect, the design principle or value it breaks,
+//!   and evidence, so the run returns to the build with them instead of reaching acceptance. A
+//!   repair with no `principle` passes. The runner returns an evaluation only for
+//!   defects in its own output and gives every other failure to the agent of the step its failure
+//!   transition names, the builder, so only a repair for the builder fails; one for any other role
+//!   passes rather than loop on a build that can't make it. A comparison stricter than its
+//!   expected result needs is a repair for the builder too, which sends it back to the scenarios
+//!   step. What the build can't do, such as a change to the scope, a benchmark on dedicated
+//!   hardware, or a maintainer's decision, goes in the evaluation's `follow_ups`, which doesn't
+//!   fail it, and the publish-results check reads the evaluation as `--input check-and-repair
+//!   FILE` and fails each follow-up its result leaves out of `follow_ups` or changes, and each
+//!   repair for another role, or with no `principle`, without a follow-up of its own whose `item`
+//!   is its `defect` and whose `source` is its `evidence`, as `follow-up-dropped`. A run on a
+//!   contract before 51 passes an evaluation whatever repairs it records, and its publish-results
+//!   check reads no evaluation, so a workflow pinned to 48 that passes no `--input
+//!   check-and-repair` still publishes.
 //! - `prompts --run-acceptance --evaluation FILE [--contract N]` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
 //! - `prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE
@@ -322,7 +390,13 @@
 //!   `target-base-update: CODE: DETAIL` line per defect: `target-base-not-commit` when the
 //!   first line of `--from` or `--to` isn't a commit's full ID, such as a branch name or an
 //!   annotated tag's ID, `target-base-unresolved`, `update-not-descendant`, or
-//!   `path-not-factory` for each other path the update changes.
+//!   `path-not-factory` for each other path the update changes. With `--before-build`
+//!   and a run's `--state` and `--run` in place of `--from`, the update may change any path, and
+//!   the check instead requires what `update.rs` says, from the run's record, its working
+//!   directory, and the official repository: `run-not-stopped`, `outcome-not-double`,
+//!   `update-not-later`, `work-above-base`, `worktree-changed` for each changed path, or
+//!   `update-not-on-main`. `--target` is the branch the operator says the run's change targets,
+//!   which the record doesn't hold, and any branch but `main` is `target-not-main`.
 //!   Exit status 2 is a usage, file, or Git error.
 mod coverage;
 mod crates;
@@ -337,6 +411,7 @@ mod guides;
 mod late;
 mod listeners;
 mod lists;
+mod maintainer;
 mod markdown;
 mod numbers;
 mod official;
@@ -344,6 +419,7 @@ mod operations;
 mod outcome;
 mod pins;
 mod proof;
+mod protocols;
 mod provided;
 mod question;
 mod record;
@@ -390,6 +466,8 @@ const USAGE: &str =
                 [--contract N]
        prompts --service-links DIR
        prompts --target-base-update --from FILE --to FILE
+       prompts --target-base-update --before-build --target BRANCH --state DIR --run RUN
+                --to FILE
        prompts --xtask-coverage [--check | --refresh]";
 
 /// One defect in a step's output: a stable code and what it concerns.
@@ -411,7 +489,31 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 /// check holds the official result's cases, reference answers, and exact numbers.
 pub(crate) const ROUTING: u8 = 22;
 
-/// The newest step contract this check knows, [`driver::FROM`]. Contract 19 adds
+/// The step contract from which a check-and-repair failure whose findings are all about the
+/// evaluation's own output exits with [`OWN_OUTPUT`], so the runner checks the step again instead
+/// of sending the build back.
+const OWN_OUTPUT_FROM: u8 = 48;
+
+/// The exit status that says every finding is about the output itself.
+const OWN_OUTPUT: u8 = 4;
+
+/// The findings of a check-and-repair output that are about the evaluation's own output: the
+/// output isn't JSON, doesn't match its schema or lacks a required property, reuses a value the
+/// scenarios hold, or cites a file the attempt didn't write or names no package record. Every
+/// other finding keeps the existing route to the build. `scenario-failed` and `package-failed`
+/// name defects in the build; the rest, such as a scenario the evaluation left out and a file
+/// from an earlier attempt, are outside the codes issue 1042 names and stay on that route until
+/// a run shows they need a retry.
+const OWN_OUTPUT_CODES: [&str; 6] = [
+    "output-not-json",
+    "evidence-missing",
+    "schema-invalid",
+    "generated-value-seen",
+    "evaluation-file-missing",
+    "package-record-missing",
+];
+
+/// The newest step contract this check knows, [`late::NOT_EMULATED`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
@@ -420,9 +522,25 @@ pub(crate) const ROUTING: u8 = 22;
 /// [`scope::CLIENT_ROUTE`], routes a scope client that sends no requests from discovery back to
 /// scope, contract 38 fails a build that reads the process environment or holds a credential
 /// constant, contract 42, [`guides::FROM`], reconciles the service page with the
-/// repository's guides, and contract 43, [`driver::FROM`], routes a defect in the locked
-/// scenarios' comparison from the build back to the scenarios step.
-const CURRENT: u8 = driver::FROM;
+/// repository's guides, contract 43, [`driver::FROM`], routes a defect in the locked
+/// scenarios' comparison from the build back to the scenarios step, contract 44,
+/// [`review::FROM`], holds a review's result to its maintainer line, contract 48,
+/// [`OWN_OUTPUT_FROM`], exits with [`OWN_OUTPUT`] for a check-and-repair failure that only
+/// names the evaluation's own output, contract 51, [`late::REPAIRS_ROUTE_FROM`], returns an
+/// evaluation that records a repair for the builder to the build and carries its follow-ups to
+/// the published result, contract 52, [`official::COMMITTED`], takes the official
+/// integration only as a commit, contract 53, [`crates::REGISTERED`], records where each
+/// protocol is implemented in the protocol registry, and contract 54, [`late::NOT_EMULATED`],
+/// lets a build remove its own service from the services that aren't emulated.
+const CURRENT: u8 = late::NOT_EMULATED;
+
+/// Each defect code that only a new version of a run input fixes, with that input's name. The
+/// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
+/// the input, and the runner stops the step instead of dispatching another attempt.
+const INPUT_ONLY: [(&str, &str); 1] = [("target-base-unresolved", "target-base")];
+
+/// The exit status that says some finding needs a new version of a run input.
+const INPUT_ONLY_STATUS: u8 = 5;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -475,7 +593,7 @@ enum Mode {
         dir: PathBuf,
     },
     TargetBaseUpdate {
-        from: PathBuf,
+        from: update::From,
         to: PathBuf,
     },
     XtaskCoverage {
@@ -504,6 +622,7 @@ fn arguments() -> Result<Mode, String> {
             "--register-service" => register = true,
             "--copy-input" => copy = true,
             "--target-base-update" => update = true,
+            "--before-build" => drop(flags.insert(flag, String::new())),
             "--xtask-coverage" => xtask = true,
             "--draft" => draft = true,
             "--check" | "--refresh" => task_flags.push(flag),
@@ -515,7 +634,8 @@ fn arguments() -> Result<Mode, String> {
                 shared.push(path);
             }
             "--workflow" | "--step" | "--output" | "--contract" | "--evaluation"
-            | "--service-links" | "--docs" | "--acceptance" | "--from" | "--to" => {
+            | "--service-links" | "--docs" | "--acceptance" | "--from" | "--to" | "--state"
+            | "--run" | "--target" => {
                 let value = args.next().ok_or(format!("`{flag}` needs a value"))?;
                 if flags.insert(flag.clone(), value).is_some() {
                     return Err(format!("`{flag}` is given twice"));
@@ -544,7 +664,7 @@ fn arguments() -> Result<Mode, String> {
         return Err("`--details` applies only to `--coverage-matrix`".to_owned());
     }
     let mode = if update {
-        update_mode(&inputs, take("--from"), take("--to"))?
+        update_mode(&inputs, &mut flags)?
     } else if matrix {
         Mode::Matrix {
             inputs,
@@ -584,10 +704,8 @@ fn arguments() -> Result<Mode, String> {
             draft,
         }
     };
-    match flags.keys().next() {
-        Some(flag) => Err(format!("`{flag}` doesn't apply here")),
-        None => Ok(mode),
-    }
+    let unused = |flag: &String| Err(format!("`{flag}` doesn't apply here"));
+    flags.keys().next().map_or(Ok(mode), unused)
 }
 
 /// The name and file after `--input`.
@@ -615,18 +733,27 @@ fn copy_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
     }
 }
 
-/// The `--target-base-update` mode, given `--from` and `--to` and no input.
+/// The `--target-base-update` mode, given `--to` and either `--from` or `--before-build` with
+/// `--target`, `--state`, and `--run`, all taken from `flags`, and no input.
 fn update_mode(
     inputs: &[(String, PathBuf)],
-    from: Result<String, String>,
-    to: Result<String, String>,
+    flags: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<Mode, String> {
     if !inputs.is_empty() {
-        return Err("`--target-base-update` takes only `--from` and `--to`".to_owned());
+        return Err("`--target-base-update` takes no `--input`".to_owned());
     }
+    let mut take = |flag: &str| flags.remove(flag).ok_or(format!("`{flag}` is required"));
     Ok(Mode::TargetBaseUpdate {
-        from: from?.into(),
-        to: to?.into(),
+        to: take("--to")?.into(),
+        from: if take("--before-build").is_ok() {
+            update::From::Run {
+                target: take("--target")?,
+                state: take("--state")?.into(),
+                run: take("--run")?,
+            }
+        } else {
+            update::From::File(take("--from")?.into())
+        },
     })
 }
 
@@ -710,6 +837,14 @@ fn read_inputs(
     Ok(read)
 }
 
+/// The schema defects of a step that isn't routed. A contract before
+/// [`late::REPAIRS_ROUTE_FROM`] refuses `follow_ups`, because its publish-results check wouldn't
+/// hold the published result to them.
+fn judge_schema(schema: &Path, output: &Value, contract: u8) -> Result<Vec<Defect>, String> {
+    let omitted = (contract < late::REPAIRS_ROUTE_FROM).then_some("follow_ups");
+    schema::validate_without(schema, output, contract, omitted)
+}
+
 /// A routed step's output under its schema and content checks. A reply to a route back keeps
 /// its earlier result, so a defect that result has too, under a check that changed after it
 /// passed, stays with it.
@@ -764,6 +899,38 @@ fn answer_clients<'v>(
     defects
 }
 
+/// The build-protocol-crates rules for `output`, after the `defects` the step's earlier checks
+/// found. The crate check reads Git and runs Cargo, so it runs only for a well-formed report with
+/// well-formed inputs. From contract 16 the crates follow the public contracts the scope gives,
+/// so the scope is a required input.
+fn protocol_crates<'v>(
+    mut defects: Vec<Defect>,
+    output: &Value,
+    workflow: &Path,
+    contract: u8,
+    input: &impl Fn(&str) -> Option<&'v Value>,
+    draft: bool,
+) -> Vec<Defect> {
+    if contract >= 16 && input("select-scope").is_none() {
+        defects.push(defect("input-missing", "select-scope"));
+        return defects;
+    }
+    let registered = contract >= crates::REGISTERED;
+    defects.extend(crates::shaped(output, registered));
+    if defects.is_empty() {
+        defects.extend(crates::built(
+            output,
+            input("discover-behavior"),
+            official::crates_base(contract, input),
+            input("select-scope").filter(|_| contract >= 16),
+            &workflow::root(workflow),
+            draft,
+            registered,
+        ));
+    }
+    defects
+}
+
 /// Checks one step's output under `contract`; the defects, or an error that stops the check.
 fn check_step(
     workflow: &Path,
@@ -797,7 +964,7 @@ fn check_step(
         return Ok(defects);
     }
     if !ROUTED.contains(&step) {
-        defects.extend(schema::validate(&schema, &output, contract)?);
+        defects.extend(judge_schema(&schema, &output, contract)?);
     }
     defects.extend(question::repeated(
         &output, step, workflow, contract, &input,
@@ -818,22 +985,8 @@ fn check_step(
                 &output, workflow, contract, current, &input,
             )?);
         }
-        // The crate check reads Git and runs Cargo, so it runs only for a well-formed report
-        // with well-formed inputs.
-        // From contract 16 the crates follow the public contracts the scope gives, so the scope
-        // is a required input.
-        "build-protocol-crates" if contract >= 16 && input("select-scope").is_none() => {
-            defects.push(defect("input-missing", "select-scope"));
-        }
-        "build-protocol-crates" if defects.is_empty() => {
-            defects.extend(crates::built(
-                &output,
-                input("discover-behavior"),
-                input("target-base").and_then(Value::as_str),
-                input("select-scope").filter(|_| contract >= 16),
-                &workflow::root(workflow),
-                draft,
-            ));
+        "build-protocol-crates" => {
+            defects = protocol_crates(defects, &output, workflow, contract, &input, draft);
         }
         "register-service" => {
             defects.extend(register::check(&output, &workflow::root(workflow), &input));
@@ -847,7 +1000,7 @@ fn check_step(
                 defects.extend(late::unlisted(&output, workflow, &defects, built));
             }
         }
-        "check-and-repair" => defects.extend(check_and_repair(&output, retained, &input, contract)),
+        "check-and-repair" => defects.extend(judge(&output, retained, workflow, &input, contract)?),
         "run-acceptance" => defects.extend(run_acceptance(&output, retained, &input)),
         "replay-demonstrations" => defects.extend(replay(&output, &input, workflow, contract)),
         step if version::STEPS.contains(&step) => {
@@ -873,21 +1026,22 @@ fn check_step(
             ));
             defects.extend(docs::setup(&output, workflow, contract));
         }
-        "publish-results" => defects.extend(publish_results(&output, &input, contract)),
-        "review" => defects.extend(review::check(&output, input("pull-request"))),
+        "publish-results" => defects.extend(publish_results(&output, workflow, &input, contract)?),
+        "review" => defects.extend(review::check(&output, input("pull-request"), contract)),
         _ => {}
     }
     Ok(defects)
 }
 
 /// The `publish-results` rules: the result reports what acceptance and the scenarios show, from
-/// contract 15 the transports discovery recorded, and, under `both`, the official result
-/// unchanged.
+/// contract 15 the transports discovery recorded, under `both` the official result unchanged,
+/// and from contract 51 each follow-up the evaluation recorded.
 fn publish_results<'v>(
     output: &Value,
+    workflow: &Path,
     input: &dyn Fn(&str) -> Option<&'v Value>,
     contract: u8,
-) -> Vec<Defect> {
+) -> Result<Vec<Defect>, String> {
     let mut defects = late::publish(
         output,
         input("write-and-validate-scenarios"),
@@ -896,7 +1050,11 @@ fn publish_results<'v>(
     let discovery = input("discover-behavior");
     defects.extend(transports::published(contract, output, discovery));
     defects.extend(outcome::published(output, input("integrate-before-double")));
-    defects
+    if contract >= late::REPAIRS_ROUTE_FROM {
+        let evaluation = input("check-and-repair");
+        defects.extend(late::follow_ups(output, evaluation, &builder(workflow)?));
+    }
+    Ok(defects)
 }
 
 /// The `replay-demonstrations` rules from contract 6: the replay ran the accepted image under the
@@ -955,6 +1113,9 @@ fn routed<'v>(
         defects.extend(usecase::account(value, use_case, contract >= 3));
         if contract >= 16 {
             defects.extend(transports::contracted(value));
+        }
+        if contract >= crates::REGISTERED {
+            defects.extend(crates::retired(value));
         }
     } else {
         let conditions = workflow::ambient_conditions(workflow)?;
@@ -1102,12 +1263,15 @@ fn build_the_fake<'v>(
                 }
             }
             if let (Some(scope), Some(_)) = (input("select-scope"), input("discover-behavior")) {
+                let root = workflow::root(workflow);
                 defects.extend(listeners::addressed(
                     output,
                     input("write-and-validate-scenarios"),
                     scope,
                     input("discover-behavior"),
                     &registry,
+                    (contract >= crates::REGISTERED)
+                        .then(|| (root.as_path(), scope::text(output, "commit"))),
                 ));
             }
         }
@@ -1121,16 +1285,29 @@ fn build_the_fake<'v>(
                     .to_owned(),
             );
         }
+        let mut allowed = if registered {
+            registry.shared()
+        } else {
+            shared
+        }
+        .to_vec();
+        if contract >= crates::REGISTERED
+            && let Some(short) = input("write-and-validate-scenarios")
+                .and_then(|scenarios| registry.serving(scope::text(scenarios, "service")))
+        {
+            allowed.extend(protocols::portal_module(
+                &workflow::root(workflow),
+                scope::text(output, "commit"),
+                input("build-protocol-crates"),
+                short,
+            ));
+        }
         defects.extend(late::owned(
             output,
             input("write-and-validate-scenarios"),
             &registry,
             &workflow::root(workflow),
-            if registered {
-                registry.shared()
-            } else {
-                shared
-            },
+            &allowed,
             if draft {
                 None
             } else {
@@ -1139,7 +1316,13 @@ fn build_the_fake<'v>(
             builds_package(output, contract, input, draft),
         ));
         if registered {
-            defects.extend(late::services_page(output, &workflow::root(workflow)));
+            defects.extend(late::services_page(
+                output,
+                input("write-and-validate-scenarios"),
+                &registry,
+                &workflow::root(workflow),
+                contract,
+            ));
         }
         if contract >= credentials::FROM {
             defects.extend(credentials::sourced(output, &workflow::root(workflow)));
@@ -1151,16 +1334,30 @@ fn build_the_fake<'v>(
     Ok(defects)
 }
 
-/// Holds an evaluation to its scenarios and to the files its own attempt wrote.
-fn check_and_repair<'v>(
+/// Holds an evaluation to its scenarios and to the files its own attempt wrote, and from
+/// contract [`late::REPAIRS_ROUTE_FROM`] fails each repair it records for the agent of the step
+/// its failure transition leads to.
+fn judge<'v>(
     output: &Value,
     retained: &Path,
+    workflow: &Path,
     input: &dyn Fn(&str) -> Option<&'v Value>,
     contract: u8,
-) -> Vec<Defect> {
+) -> Result<Vec<Defect>, String> {
     let attempt = record::attempt(retained, "check-and-repair");
     let scenarios = input("write-and-validate-scenarios");
-    late::evaluate(output, scenarios, attempt.as_ref(), contract)
+    let mut defects = late::evaluate(output, scenarios, attempt.as_ref(), contract);
+    if contract >= late::REPAIRS_ROUTE_FROM {
+        defects.extend(late::repairs(output, &builder(workflow)?));
+    }
+    Ok(defects)
+}
+
+/// The names a repair's role can use for the builder, for the evaluation and the published result
+/// alike: the agent of the step a failed evaluation leads to, that step, and `builder`.
+fn builder(workflow: &Path) -> Result<[String; 3], String> {
+    let (step, agent) = workflow::failure_target(workflow, "check-and-repair")?;
+    Ok([agent, step, "builder".to_owned()])
 }
 
 /// Whether the build-the-fake check builds the package and runs its tests itself: from contract
@@ -1335,26 +1532,51 @@ fn register_service(scope: &Path, crates: &Path) -> Result<ExitCode, String> {
     }
 }
 
-/// Checks that the target base `to` names may replace the one `from` names on a run in
-/// progress, in the repository whose root is the working directory.
-fn target_base_update(from: &Path, to: &Path) -> Result<ExitCode, String> {
+/// Checks that the target base `to` names may replace the one `from` gives on a run in
+/// progress.
+fn target_base_update(from: &update::From, to: &Path) -> Result<ExitCode, String> {
     let read = |path: &Path| {
         fs::read_to_string(path).map_err(|error| format!("cannot read {}: {error}", path.display()))
     };
-    let (from, to) = (read(from)?, read(to)?);
-    let defects = update::check(Path::new("."), &from, &to)?;
-    let passed = "the update descends from the target base and changes only factory files";
+    let to = read(to)?;
+    let (defects, passed) = match from {
+        update::From::File(from) => (
+            update::check(Path::new("."), &read(from)?, &to, false)?,
+            "the update descends from the target base and changes only factory files",
+        ),
+        update::From::Run { target, state, run } => (
+            if let Some(defect) = update::other_target(target) {
+                vec![defect]
+            } else {
+                match update::stopped(state, run)? {
+                    Ok((workdir, base)) => update::check(&workdir, &read(&base)?, &to, true)?,
+                    Err(defect) => vec![defect],
+                }
+            },
+            "the update is a later commit of `main`, and the run stopped before it built anything",
+        ),
+    };
     Ok(report("target-base-update", defects, passed))
 }
 
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status:
-/// 3 when a `scenarios-unlisted` defect says that only the list describing committed work is
-/// missing, otherwise 1.
+/// 5 when a defect is one only a new version of a run input fixes, with each such input's name
+/// on its own line of standard output, 3 when a `scenarios-unlisted` defect says that only the
+/// list describing committed work is missing, otherwise 1.
 fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
     if defects.is_empty() {
         let _ = writeln!(io::stdout().lock(), "{passed}");
         return ExitCode::SUCCESS;
     }
+    let inputs: BTreeSet<&str> = defects
+        .iter()
+        .filter_map(|found| {
+            INPUT_ONLY
+                .iter()
+                .find(|(code, _)| *code == found.code)
+                .map(|(_, input)| *input)
+        })
+        .collect();
     let unlisted = defects
         .iter()
         .any(|found| found.code == "scenarios-unlisted");
@@ -1365,7 +1587,13 @@ fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
         let detail = found.detail.replace('\n', "\n  ");
         let _ = writeln!(stderr, "{step}: {}: {detail}", found.code);
     }
-    if unlisted {
+    if !inputs.is_empty() {
+        let mut stdout = io::stdout().lock();
+        for input in inputs {
+            let _ = writeln!(stdout, "{input}");
+        }
+        ExitCode::from(INPUT_ONLY_STATUS)
+    } else if unlisted {
         ExitCode::from(3)
     } else {
         ExitCode::FAILURE
@@ -1388,11 +1616,22 @@ fn main() -> ExitCode {
                     skipped(&step, contract);
                 }
                 let kind = if draft { "draft" } else { "output" };
-                report(
+                let own_output = step == "check-and-repair"
+                    && contract >= OWN_OUTPUT_FROM
+                    && !defects.is_empty()
+                    && defects
+                        .iter()
+                        .all(|found| OWN_OUTPUT_CODES.contains(&found.code));
+                let status = report(
                     &step,
                     defects,
                     &format!("step `{step}` {kind} passed its checks"),
-                )
+                );
+                if own_output {
+                    ExitCode::from(OWN_OUTPUT)
+                } else {
+                    status
+                }
             },
         ),
         Mode::Acceptance {

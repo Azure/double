@@ -21,6 +21,8 @@
 //! line, may report `{"prompt": FILE}`; the attempt's result names that file as `prompt_file`.
 //! The time limit leaves out the waits for shared resources that the program and the processes
 //! it starts report in the file `FACTORY_RUNNER_WAITS` names, up to the limit again.
+//! A program whose agent said it is blocked may report `{"blocked": REASON}`; when the check
+//! fails and the reason names a run input the step reads, the run blocks on that input.
 mod tree;
 
 use super::{

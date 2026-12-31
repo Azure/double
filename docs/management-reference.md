@@ -21,6 +21,8 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double tenant resource show` | `GET /api/management/tenants/{tenant}/{collection}/{id}` | no |
 | `azure-double tenant resource set` | `PUT /api/management/tenants/{tenant}/{collection}/{id}` | yes |
 | `azure-double tenant resource delete` | `DELETE /api/management/tenants/{tenant}/{collection}/{id}` | yes |
+| `azure-double app-configuration store create` | `POST /api/management/app-configuration/stores` | yes |
+| `azure-double app-configuration store show` | `GET /api/management/app-configuration/stores/{name}` | no |
 | `azure-double devops scenario import` | `POST /api/management/devops/scenarios/{organization}/{projectId}` | yes |
 | `azure-double devops scenario show` | `GET /api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}` | no |
 | `azure-double devops extension install` | `POST /api/management/devops/extensions/{organization}` | yes |
@@ -217,6 +219,51 @@ Delete a resource that nothing else refers to, at the version you read.
 | `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
 
 Returns nothing (`204 No Content`).
+
+## `azure-double app-configuration store create`
+
+Create an App Configuration store and its read-write access key.
+
+- Request: `POST /api/management/app-configuration/stores`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | body | string | yes | The store's name: 5 to 50 letters, digits, and hyphens, such as contoso-settings. |
+| `--tenant <text>` | `tenant` | body | string | no | The ID of the imported tenant whose Microsoft Entra tokens the store accepts. A store without one accepts only its access key. |
+| `--grants <name=value>` | `grants` | body | object | no | The data role of each user, group, or service principal, by object ID: App Configuration Data Reader or App Configuration Data Owner. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The store's name: 5 to 50 letters, digits, and hyphens, such as contoso-settings. |
+| `endpoint` | string | The store's endpoint: the App Configuration listener's origin followed by the store's name. |
+| `connectionString` | string | The store's read-write connection string, with the endpoint and the access key's Id and Secret. |
+| `tenant` | string | The ID of the imported tenant whose Microsoft Entra tokens the store accepts. A store without one accepts only its access key. |
+| `grants` | object | The data role of each user, group, or service principal, by object ID: App Configuration Data Reader or App Configuration Data Owner. |
+
+## `azure-double app-configuration store show`
+
+Show an App Configuration store's endpoint, connection string, tenant, and grants.
+
+- Request: `GET /api/management/app-configuration/stores/{name}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The store's name: 5 to 50 letters, digits, and hyphens, such as contoso-settings. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The store's name: 5 to 50 letters, digits, and hyphens, such as contoso-settings. |
+| `endpoint` | string | The store's endpoint: the App Configuration listener's origin followed by the store's name. |
+| `connectionString` | string | The store's read-write connection string, with the endpoint and the access key's Id and Secret. |
+| `tenant` | string | The ID of the imported tenant whose Microsoft Entra tokens the store accepts. A store without one accepts only its access key. |
+| `grants` | object | The data role of each user, group, or service principal, by object ID: App Configuration Data Reader or App Configuration Data Owner. |
 
 ## `azure-double devops scenario import`
 

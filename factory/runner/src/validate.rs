@@ -1,10 +1,10 @@
 //! Checks a workflow definition before the runner executes it.
 use crate::run::record::Hold;
-use crate::schema::{
-    workflow::{BLOCKED, COMPLETE, Derived, Interruption, Kind, Step, Workflow, cited_input},
-    yaml,
+use crate::schema::workflow::{
+    BLOCKED, COMPLETE, Derived, Interruption, Kind, Step, Workflow, cited_input,
 };
 use exists::{STRING, Verdict, exists, same, unreadable};
+use factory_schemas::yaml;
 use numbers::Inexact;
 use reach::{Reach, Refused, Spot};
 use serde_json::{Map, Value};
@@ -1284,7 +1284,14 @@ fn transitions(
         Some(COMPLETE) => findings.push("a failure transition cannot complete the workflow".into()),
         Some(_) => {}
     }
-    let targets = rules.success.iter().chain(&rules.failure);
+    if rules.output_failure.as_deref() == Some(COMPLETE) {
+        findings.push("an output failure transition cannot complete the workflow".into());
+    }
+    let targets = rules
+        .success
+        .iter()
+        .chain(&rules.failure)
+        .chain(&rules.output_failure);
     for to in targets.chain(rules.branches.iter().map(|branch| &branch.to)) {
         if !target(workflow, to) {
             findings.push(format!("transition to unknown step `{to}`"));
@@ -1545,9 +1552,13 @@ fn edges(step: &Step) -> impl Iterator<Item = (&str, bool)> {
     let rules = &step.transitions;
     let branches = rules.branches.iter().filter(|b| b.route_back.is_none());
     let success = rules.success.iter().chain(branches.map(|b| &b.to));
-    success
-        .map(|to| (to.as_str(), true))
-        .chain(rules.failure.iter().map(|to| (to.as_str(), false)))
+    success.map(|to| (to.as_str(), true)).chain(
+        rules
+            .failure
+            .iter()
+            .chain(&rules.output_failure)
+            .map(|to| (to.as_str(), false)),
+    )
 }
 
 /// A route skips a check exactly when it can reach `complete` without using an edge

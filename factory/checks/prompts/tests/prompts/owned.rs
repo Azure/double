@@ -3,6 +3,7 @@
 //! output a real Microsoft Graph build returned is replayed against a Git repository whose
 //! commit changes the same paths that build's commit changed.
 use crate::support::{CONTRACT, Checked, Tree, WORKFLOW, WRONG_COUNT, repo};
+use azure_double_service_registry::not_emulated::{END, START};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -594,6 +595,132 @@ pub(crate) fn a_build_changes_only_its_own_suites_in_the_lists_of_suites() {
     }
 }
 
+/// The portal's service catalog, which a test in `xtask` compares with the one its generator
+/// builds from the registry.
+const CATALOG: &str = "portal/extensions/modules/catalog/data/all.json";
+
+/// Registration lists a new service in the registry, and the portal's service catalog then has an
+/// entry for it. A build may add that entry and the service's record, and may change nothing
+/// else in the catalog, which isn't its service's own.
+pub(crate) fn a_build_changes_only_its_own_entry_in_the_service_catalog() {
+    let catalog = |schema: u32, services: &[(&str, &str)], records: &[&str]| {
+        let services: Vec<Value> = services
+            .iter()
+            .map(|(id, title)| json!({ "id": id, "title": title }))
+            .collect();
+        let records: serde_json::Map<String, Value> = records
+            .iter()
+            .map(|id| ((*id).to_owned(), json!({ "service": id, "entries": [] })))
+            .collect();
+        let value = json!({ "schema": schema, "services": services, "records": records });
+        format!("{}\n", serde_json::to_string_pretty(&value).unwrap())
+    };
+    let entra = ("entra", "Microsoft Entra ID");
+    let graph = ("graph", "Microsoft Graph");
+    let tree = Tree::new("owned-catalog");
+    let work = tree.work();
+    history(&tree, &within());
+    write(&tree, CATALOG, &catalog(1, &[entra], &["entra"]));
+    let base = commit(&work, "Add the service catalog");
+
+    for (text, change) in [
+        (catalog(1, &[entra, graph], &["entra"]), "List the service"),
+        (
+            catalog(1, &[entra, graph], &["entra", "graph"]),
+            "List the service and its record",
+        ),
+    ] {
+        write(&tree, CATALOG, &text);
+        let listed = commit(&work, change);
+        check_under(&tree, &base, &listed, "graph", UNBUILT, &[]).passes("build-the-fake");
+    }
+
+    let own = catalog(1, &[entra, graph], &["entra", "graph"]);
+    for text in [
+        catalog(2, &[entra, graph], &["entra", "graph"]),
+        catalog(1, &[("entra", "Entra"), graph], &["entra", "graph"]),
+        catalog(1, &[graph], &["graph"]),
+        catalog(
+            1,
+            &[entra, graph, ("key-vault", "Azure Key Vault")],
+            &["entra", "graph"],
+        ),
+        catalog(1, &[entra, graph], &["entra", "graph", "key-vault"]),
+        format!("{own}}}\n"),
+    ] {
+        write(&tree, CATALOG, &text);
+        let changed = commit(&work, "Change more of the catalog");
+        refuses(
+            &check_under(&tree, &base, &changed, "graph", UNBUILT, &[]),
+            CATALOG,
+        );
+    }
+
+    a_build_updates_only_its_own_record(&tree);
+
+    write(&tree, CATALOG, &own);
+    git(&work, &["add", "--all"]);
+    git(&work, &["update-index", "--chmod=+x", CATALOG]);
+    let message = "List the service and change the mode";
+    git(
+        &work,
+        &["commit", "--quiet", "--no-verify", "--message", message],
+    );
+    let changed = git(&work, &["rev-parse", "HEAD"]);
+    refuses(
+        &check_under(&tree, &base, &changed, "graph", UNBUILT, &[]),
+        CATALOG,
+    );
+}
+
+/// A build may update its service's existing entry and record in a catalog that already lists both
+/// services, and may not change only the other service's existing record.
+fn a_build_updates_only_its_own_record(tree: &Tree) {
+    let work = tree.work();
+    let both = |title: &str, graph_entries: Value, entra_entries: Value| {
+        let value = json!({
+            "schema": 1,
+            "services": [{ "id": "entra", "title": "Microsoft Entra ID" }, { "id": "graph", "title": title }],
+            "records": {
+                "entra": { "service": "entra", "entries": entra_entries },
+                "graph": { "service": "graph", "entries": graph_entries },
+            },
+        });
+        format!("{}\n", serde_json::to_string_pretty(&value).unwrap())
+    };
+    write(
+        tree,
+        CATALOG,
+        &both("Microsoft Graph", json!(["get-user"]), json!(["sign-in"])),
+    );
+    let listed = commit(&work, "List both services and their records");
+    write(
+        tree,
+        CATALOG,
+        &both(
+            "Graph",
+            json!(["get-user", "list-users"]),
+            json!(["sign-in"]),
+        ),
+    );
+    let updated = commit(&work, "Update the service's entry and record");
+    check_under(tree, &listed, &updated, "graph", UNBUILT, &[]).passes("build-the-fake");
+    write(
+        tree,
+        CATALOG,
+        &both(
+            "Microsoft Graph",
+            json!(["get-user"]),
+            json!(["sign-in", "sign-out"]),
+        ),
+    );
+    let other = commit(&work, "Change another service's record");
+    refuses(
+        &check_under(tree, &listed, &other, "graph", UNBUILT, &[]),
+        CATALOG,
+    );
+}
+
 /// A build changes only Graph's own files and the shared files.
 fn within() -> Vec<&'static str> {
     CHANGED
@@ -907,12 +1034,18 @@ fn startup_credentials(test: &str, path: &str, contract: &str, source: &str) -> 
     let mut build = recorded();
     build["base"] = json!(base);
     build["commit"] = json!(head);
-    let registration = json!({ "service": "graph", "base": base, "commit": base });
+    draft(&tree, &build, contract)
+}
+
+/// Checks the Graph `build` as a draft under `contract`, which leaves the package build out.
+fn draft(tree: &Tree, build: &Value, contract: &str) -> Checked {
+    let registration =
+        json!({ "service": "graph", "base": build["base"], "commit": build["base"] });
     let based = Based {
-        crates: &base,
+        crates: build["base"].as_str().unwrap(),
         registration: Some(&registration),
     };
-    let mut args = arguments(&tree, &build, &build, contract, "graph", &based);
+    let mut args = arguments(tree, build, build, contract, "graph", &based);
     args.push("--draft".to_owned());
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     tree.prompts(&args)
@@ -1159,6 +1292,101 @@ pub(crate) fn build_may_change_only_the_coverage_table() {
         .names(&format!("build-the-fake: table-not-owned: {markers}"));
 }
 
+/// A build removes its own service from the table of services that aren't emulated, alone in its
+/// row or not. It can't remove or change another service's entry, reword its own, or change
+/// other text with the removal. A run pinned to contract 53 or earlier can't remove any entry.
+pub(crate) fn build_may_remove_only_itself_from_not_emulated() {
+    let graph = "[Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview)";
+    let table = |rows: &str| {
+        let page = content(SERVICES, "count");
+        format!("{page}\n{START}\n| Area | Services |\n|---|---|\n{rows}{END}\n")
+    };
+    let outside = "docs/services.md: the build changes more than the coverage table and its own service's entry under Not Emulated";
+    let shared = table(&format!(
+        "| Identity | Azure Files, {graph}, Azure Batch |\n"
+    ));
+    let alone = table(&format!(
+        "| Identity | {graph} |\n| Other | Azure Batch |\n"
+    ));
+    let tree = Tree::new("owned-not-emulated");
+    tree.install_engine();
+    history(&tree, &["crates/azure-double/src/graph.rs", SERVICES]);
+    let mut build = recorded();
+    for (change, before, after, accepted) in [
+        (
+            "own entry among others",
+            &shared,
+            table("| Identity | Azure Files, Azure Batch |\n"),
+            true,
+        ),
+        (
+            "own entry alone in its row",
+            &alone,
+            table("| Other | Azure Batch |\n"),
+            true,
+        ),
+        (
+            "another entry",
+            &shared,
+            table(&format!("| Identity | Azure Files, {graph} |\n")),
+            false,
+        ),
+        (
+            "own and another entry",
+            &shared,
+            table("| Identity | Azure Batch |\n"),
+            false,
+        ),
+        (
+            "another entry reworded with the removal",
+            &shared,
+            table("| Identity | Azure File Storage, Azure Batch |\n"),
+            false,
+        ),
+        (
+            "own entry reworded",
+            &shared,
+            shared.replace(graph, "Microsoft Graph"),
+            false,
+        ),
+        (
+            "text changed with the removal",
+            &shared,
+            table("| Identity | Azure Files, Azure Batch |\n").replace("# Services\n", "# All\n"),
+            false,
+        ),
+        (
+            "markers removed with the entry",
+            &shared,
+            table("| Identity | Azure Files, Azure Batch |\n").replace(START, ""),
+            false,
+        ),
+    ] {
+        write(&tree, SERVICES, before);
+        build["base"] = json!(commit(&tree.work(), "Base page"));
+        write(&tree, SERVICES, &after);
+        build["commit"] = json!(commit(&tree.work(), change));
+        let result = draft(&tree, &build, "54");
+        if accepted {
+            assert_eq!(result.code, Some(0), "{change}: {}", result.stderr);
+            let pinned = draft(&tree, &build, "53");
+            assert_eq!(pinned.code, Some(1), "{change}: {}", pinned.stderr);
+            assert_eq!(
+                defects(&pinned),
+                "build-the-fake: table-not-owned: docs/services.md: the build changes more than the coverage table",
+                "{change}"
+            );
+        } else {
+            assert_eq!(result.code, Some(1), "{change}: {}", result.stderr);
+            assert_eq!(
+                defects(&result),
+                format!("build-the-fake: table-not-owned: {outside}"),
+                "{change}"
+            );
+        }
+    }
+}
+
 /// Writes `count` as the services page's coverage table and commits only that page, not what the
 /// check left in the worktree. Returns the commit.
 fn commit_count(tree: &Tree, count: &str) -> String {
@@ -1317,6 +1545,17 @@ pub(crate) fn check_claim(
     check_claim_with(tree, (base, head), claim, flags, |_| {})
 }
 
+/// Runs the check as [`check_claim`] does, with `vars` in its environment.
+pub(crate) fn check_claim_under(
+    tree: &Tree,
+    base: &str,
+    head: &str,
+    claim: &str,
+    vars: &[(&str, &str)],
+) -> Checked {
+    claimed(tree, (base, head), claim, (&[], vars), |_| {})
+}
+
 /// Runs the check as [`check_claim`] does, after `change` edits the build's output. The
 /// scenarios still lock each scenario the recorded build implemented.
 pub(crate) fn check_claim_with(
@@ -1324,6 +1563,16 @@ pub(crate) fn check_claim_with(
     (base, head): (&str, &str),
     claim: &str,
     flags: &[&str],
+    change: impl Fn(&mut Value),
+) -> Checked {
+    claimed(tree, (base, head), claim, (flags, &[]), change)
+}
+
+fn claimed(
+    tree: &Tree,
+    (base, head): (&str, &str),
+    claim: &str,
+    (flags, vars): (&[&str], &[(&str, &str)]),
     change: impl Fn(&mut Value),
 ) -> Checked {
     let mut build = recorded();
@@ -1340,7 +1589,7 @@ pub(crate) fn check_claim_with(
     let mut args = arguments(tree, &output, &build, &current(tree), "graph", &based);
     args.extend(flags.iter().map(|flag| (*flag).to_owned()));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    tree.prompts_env(&args, &[])
+    tree.prompts_env(&args, vars)
 }
 
 fn refuses(result: &Checked, path: &str) {

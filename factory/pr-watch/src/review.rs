@@ -63,6 +63,8 @@ pub(crate) struct Prepared {
     work: PathBuf,
     input: PathBuf,
     bundle: PathBuf,
+    /// The step contract that the trusted branch's workflow holds the review to.
+    pub(crate) contract: u8,
 }
 
 /// What preparing a review found.
@@ -117,6 +119,11 @@ pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Pre
     let target = text("git", &["rev-parse", &target], Some(&repository))?;
     let base = text("git", &["merge-base", &local, &target], Some(&repository))?;
     let trusted = text("git", &["rev-parse", &trusted], Some(&repository))?;
+    let contract = contract(&text(
+        "git",
+        &["show", &format!("{trusted}:{WORKFLOW}")],
+        Some(&repository),
+    )?)?;
     // The bundle holds every commit the trusted branch lacks, the target branch's among them.
     let trusted_base = text("git", &["merge-base", &local, &trusted], Some(&repository))?;
     let earlier = request
@@ -160,7 +167,24 @@ pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Pre
         work,
         input,
         bundle,
+        contract,
     }))
+}
+
+/// The contract that the validation of `workflow`'s `review` step passes to the `prompts` check,
+/// or 1, the check's default, when it passes none.
+fn contract(workflow: &str) -> Result<u8, String> {
+    let workflow = factory_schemas::yaml::parse(workflow)
+        .map_err(|error| format!("can't read {WORKFLOW} on the trusted branch: {error}"))?;
+    let contract = workflow["steps"]
+        .as_array()
+        .and_then(|steps| steps.iter().find(|step| step["id"] == "review"))
+        .and_then(|step| step["validation"].as_array())
+        .and_then(|validation| {
+            let at = validation.iter().position(|word| word == "--contract")?;
+            validation.get(at + 1)?.as_str()?.parse().ok()
+        });
+    Ok(contract.unwrap_or(1))
 }
 
 impl Prepared {

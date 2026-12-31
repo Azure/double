@@ -4,18 +4,25 @@ use std::fmt::Write as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use azure_double_ambient::{Progress, Randomness, ServiceClock};
-use azure_double_provider::http::StatusCode;
+use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{Call, Host, Request, Response, resources, routes, secret};
 use azure_double_state::{Precondition, Store};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 
 use super::accounts::Accounts;
-use super::wire::{self, Metadata, Query, element, empty, error, set_header, valid_name, xml};
+use super::wire::{
+    self, DECLARATION, Metadata, Query, element, empty, error, explained, group, listing,
+    set_header, valid_name,
+};
 
 const WEEK: u64 = 7 * 24 * 60 * 60;
 const LAST_HTTP_DATE: Duration = Duration::from_secs(253_402_300_799);
 /// The service versions that released clients send: `Azure.Storage.Queues` 12.28.2 sends
 /// `2026-10-06`, and `@azure/storage-queue` 12.32.0 sends `2026-04-06`.
 pub(super) const API_VERSIONS: [&str; 2] = ["2026-04-06", "2026-10-06"];
+/// The `Server` header of an answer from Queue Storage.
+const SERVER: &str = "Windows-Azure-Queue/1.0 Microsoft-HTTPAPI/2.0";
 /// The largest message text, in UTF-8 bytes, that Put Message and Update Message accept.
 const MESSAGE_LIMIT: usize = 64 * 1024;
 
@@ -168,6 +175,15 @@ impl Queues {
         Self { clock, accounts }
     }
 
+    /// Completes an answer as Azure sends it, after the response has its `x-ms-request-id`. Azure
+    /// tells a client not to reuse what a GET read.
+    pub(super) fn finish(&self, call: &Call<'_>, response: &mut Response) {
+        if call.request.method() == Method::GET && response.status().is_success() {
+            set_header(response, "cache-control", "no-cache");
+        }
+        wire::finish(call, response, SERVER, self.clock.now());
+    }
+
     pub(super) fn handle(&self, call: &Call<'_>, route: QueueRoute<'_>) -> Response {
         let Some(query) = wire::query(call.request) else {
             return invalid_input();
@@ -206,13 +222,21 @@ impl Queues {
             return not_modeled(call.request);
         }
         if action == "list" {
-            return incarnation.queues.list(&account, &query);
+            return incarnation.queues.list(call, &account, &query);
+        }
+        if !(3..=63).contains(&name.len()) {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "OutOfRangeInput",
+                "The specified resource name length is not within the permissible limits.",
+            );
         }
         if !valid_name(&name) {
             return error(
                 StatusCode::BAD_REQUEST,
                 "InvalidResourceName",
-                "The queue name is invalid.",
+                // Azure spells it this way.
+                "The specifed resource name contains invalid characters.",
             );
         }
         incarnation.queues.queue(
@@ -303,14 +327,17 @@ impl Contents {
         }
     }
 
-    fn list(&self, account: &str, query: &Query) -> Response {
+    fn list(&self, call: &Call<'_>, account: &str, query: &Query) -> Response {
         let prefix = query.get("prefix").map_or("", String::as_str);
         let scope = format!("{account}/");
-        let mut body = "<EnumerationResults>".to_owned();
+        let mut body = format!(
+            r#"{DECLARATION}<EnumerationResults ServiceEndpoint="{}">"#,
+            wire::service_endpoint(call, Host::Queue, account)
+        );
         if !prefix.is_empty() {
             element(&mut body, "Prefix", prefix);
         }
-        body.push_str("<Queues>");
+        let mut queues = String::new();
         for (name, _) in self
             .store
             .snapshot()
@@ -318,12 +345,13 @@ impl Contents {
             .filter_map(|(key, queue)| Some((key.strip_prefix(&scope)?, queue)))
             .filter(|(name, _)| name.starts_with(prefix))
         {
-            body.push_str("<Queue>");
-            element(&mut body, "Name", name);
-            body.push_str("</Queue>");
+            queues.push_str("<Queue>");
+            element(&mut queues, "Name", name);
+            queues.push_str("</Queue>");
         }
-        body.push_str("</Queues><NextMarker /></EnumerationResults>");
-        xml(StatusCode::OK, body)
+        body.push_str(&group("Queues", &queues));
+        body.push_str("<NextMarker /></EnumerationResults>");
+        listing(StatusCode::OK, &body)
     }
 
     fn change(
@@ -388,7 +416,17 @@ impl Queue {
         };
         let delay = number(query, "visibilitytimeout", 0, 0..=WEEK)?;
         if ttl.is_some_and(|ttl| delay >= ttl) {
-            return Err(invalid_input());
+            return Err(explained(
+                wire::invalid_query_value(),
+                vec![
+                    ("QueryParameterName", "visibilitytimeout".to_owned()),
+                    ("QueryParameterValue", delay.to_string()),
+                    (
+                        "Reason",
+                        "messagettl must be greater than visibilitytimeout".to_owned(),
+                    ),
+                ],
+            ));
         }
         let message = Message {
             id: self.randomness.next_guid().to_string(),
@@ -402,12 +440,11 @@ impl Queue {
             visible: Deadline::new(clock, delay).ok_or_else(invalid_input)?,
             dequeues: 0,
         };
-        let mut body = "<QueueMessagesList>".to_owned();
-        message.write(&mut body, MessageShape::Sent);
-        body.push_str("</QueueMessagesList>");
+        let mut sent = String::new();
+        message.write(&mut sent, MessageShape::Sent);
         self.messages.retain(|message| !message.expired(clock));
         self.messages.push(message);
-        Ok(xml(StatusCode::CREATED, body))
+        Ok(messages(StatusCode::CREATED, &sent))
     }
 
     fn receive(&mut self, query: &Query, clock: &Progress) -> Result<Response, Response> {
@@ -415,7 +452,7 @@ impl Queue {
         let seconds = number(query, "visibilitytimeout", 30, 1..=WEEK)?;
         let visible = Deadline::new(clock, seconds).ok_or_else(invalid_input)?;
         self.messages.retain(|message| !message.expired(clock));
-        let mut body = "<QueueMessagesList>".to_owned();
+        let mut body = String::new();
         for message in self
             .messages
             .iter_mut()
@@ -427,8 +464,7 @@ impl Queue {
             message.dequeues += 1;
             message.write(&mut body, MessageShape::Received);
         }
-        body.push_str("</QueueMessagesList>");
-        Ok(xml(StatusCode::OK, body))
+        Ok(messages(StatusCode::OK, &body))
     }
 
     fn change_message(
@@ -453,6 +489,16 @@ impl Queue {
             .position(|message| message.id == id && !message.expired(clock))
             .ok_or_else(missing)?;
         let provided = query.get("popreceipt").ok_or_else(invalid_input)?;
+        if !receipt_form(provided) {
+            return Err(explained(
+                wire::invalid_query_value(),
+                vec![
+                    ("QueryParameterName", "popreceipt".to_owned()),
+                    ("QueryParameterValue", provided.clone()),
+                    ("Reason", "Invalid pop receipt format".to_owned()),
+                ],
+            ));
+        }
         let message = &mut self.messages[index];
         if *provided != message.receipt {
             return Err(missing());
@@ -532,7 +578,11 @@ impl Message {
         }
         if !matches!(shape, MessageShape::Sent) {
             let _ = write!(body, "<DequeueCount>{}</DequeueCount>", self.dequeues);
-            element(body, "MessageText", &self.text);
+            if self.text.is_empty() {
+                body.push_str("<MessageText />");
+            } else {
+                wire::text_element(body, "MessageText", &self.text);
+            }
         }
         body.push_str("</QueueMessage>");
     }
@@ -543,7 +593,7 @@ fn peek(queue: &Queue, query: &Query, clock: &Progress) -> Response {
         Ok(count) => count,
         Err(response) => return response,
     };
-    let mut body = "<QueueMessagesList>".to_owned();
+    let mut body = String::new();
     for message in queue
         .messages
         .iter()
@@ -552,8 +602,26 @@ fn peek(queue: &Queue, query: &Query, clock: &Progress) -> Response {
     {
         message.write(&mut body, MessageShape::Peeked);
     }
-    body.push_str("</QueueMessagesList>");
-    xml(StatusCode::OK, body)
+    messages(StatusCode::OK, &body)
+}
+
+/// A list of messages, each already written to `items`.
+fn messages(status: StatusCode, items: &str) -> Response {
+    listing(
+        status,
+        &format!("{DECLARATION}{}", group("QueueMessagesList", items)),
+    )
+}
+
+/// The 12 bytes that start a pop receipt in Azure's recorded answers to an update.
+const RECEIPT_START: [u8; 12] = [3, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0];
+
+/// Whether `text` is Base64 text, as every pop receipt is. Azure's recorded answer refuses the
+/// receipt `invalid`, which isn't. A receipt that is Base64 text and that Azure Double didn't give
+/// is one that doesn't match. Azure Double checks the form after it finds the message and before
+/// it compares the receipt.
+fn receipt_form(text: &str) -> bool {
+    STANDARD.decode(text).is_ok()
 }
 
 fn batch(query: &Query) -> Result<usize, Response> {
@@ -573,7 +641,8 @@ fn number(
 }
 
 fn receipt() -> Result<String, Response> {
-    secret::opaque()
+    secret::bytes::<12>()
+        .map(|bytes| STANDARD.encode([RECEIPT_START, bytes].concat()))
         .map_err(|detail| error(StatusCode::INTERNAL_SERVER_ERROR, "InternalError", &detail))
 }
 

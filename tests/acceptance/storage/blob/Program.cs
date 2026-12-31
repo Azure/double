@@ -4,6 +4,8 @@ using System.Net.Http.Json;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Azure;
@@ -59,6 +61,8 @@ var skippedOnAzure = new Dictionary<string, string>
 };
 if (args is [("--results" or "--lifecycle-results"), var results])
 {
+    var endpoint = Endpoint();
+    Responses.Endpoint = endpoint;
     var started = OnAzure() ? WaitForAccount() : (DateTimeOffset?)null;
     var selected = args[0] == "--lifecycle-results"
         ? new Dictionary<string, Action>
@@ -69,7 +73,7 @@ if (args is [("--results" or "--lifecycle-results"), var results])
         : tests;
     var cases = selected.Select(test =>
     {
-        Responses.Seen.Clear();
+        Responses.Clear();
         if (started != null && skippedOnAzure.TryGetValue(test.Key, out var reason))
             return Result(test.Key, "skipped", reason);
         try
@@ -93,11 +97,18 @@ if (args is [("--results" or "--lifecycle-results"), var results])
             return Result(test.Key, "failed", error.GetType().Name);
         }
     }).ToArray();
+    // What the exchanges hold of this run, which the reader replaces with each name.
+    var replacements = new Dictionary<string, string>
+    {
+        ["{endpoint}"] = endpoint.ToString().TrimEnd('/'),
+        ["{account}"] = Account(endpoint),
+    };
     object report = started == null
-        ? new { cases }
+        ? new { replacements, cases }
         : new
         {
             started,
+            replacements,
             versions = new[] { "Azure.Storage.Blobs", "Azure.Storage.Common" }
                 .ToDictionary(name => name, Version),
             cases,
@@ -119,12 +130,12 @@ catch (Exception error)
 return 0;
 
 static string TestName(string id) => "test_" + id.Replace('-', '_');
-static object Result(string id, string outcome, string detail)
+static Case Result(string id, string outcome, string detail)
 {
     var tests = new[] { $"tests/acceptance/storage/blob/Program.cs::{TestName(id)}" };
     return OnAzure()
-        ? new { id, outcome, detail, tests, responses = Responses.Seen.ToArray() }
-        : new { id, outcome, detail, tests };
+        ? new Case(id, outcome, detail, tests, Responses.Seen.ToArray(), Responses.Exchanges.ToArray())
+        : new Case(id, outcome, detail, tests, exchanges: Responses.Exchanges.ToArray());
 }
 
 static string Version(string assembly) =>
@@ -652,6 +663,14 @@ partial class Program
 
 sealed class ScenarioFailure(string message) : Exception(message);
 
+// One case's result. Every run reports the exchanges, and a run against Azure also the responses.
+#pragma warning disable IDE1006
+sealed record Case(
+    string id, string outcome, string detail, string[] tests,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? responses = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonObject[]? exchanges = null);
+#pragma warning restore IDE1006
+
 // Counts the requests the client sends, retries included.
 sealed class Counter : HttpPipelineSynchronousPolicy
 {
@@ -660,18 +679,6 @@ sealed class Counter : HttpPipelineSynchronousPolicy
     public int Requests => Queries.Count;
 
     public override void OnSendingRequest(HttpMessage message) => Queries.Add(message.Request.Uri.Query);
-}
-
-// Records the status and error code of each response in the running case, and changes nothing.
-sealed class Responses : HttpPipelineSynchronousPolicy
-{
-    public static readonly List<string> Seen = [];
-
-    public override void OnReceivedResponse(HttpMessage message)
-    {
-        var code = message.Response.Headers.TryGetValue("x-ms-error-code", out var value) ? $" {value}" : "";
-        Seen.Add($"{message.Request.Method} {message.Response.Status}{code}");
-    }
 }
 
 sealed class ArmTrace : HttpPipelineSynchronousPolicy

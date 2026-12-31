@@ -6,6 +6,7 @@
 //! Without the opt-in, status 3 is an ordinary failure.
 use super::Run;
 use super::evidence::resolve;
+use super::halt::INPUT_ONLY;
 use super::process::{Ended, checked, limit};
 use crate::run::record::{Check, Pending};
 use crate::schema::workflow::Step;
@@ -15,8 +16,22 @@ use std::{collections::BTreeMap, fs::File};
 /// describing work the step committed. Any other failing status is an ordinary failure.
 pub(super) const UNLISTED: i32 = 3;
 
-/// A failed check paired with its detail, and whether the check exited `UNLISTED`.
-type Validated = (Option<(Vec<String>, String)>, bool);
+/// The exit status with which a check says that every finding is about the output itself, and
+/// none names a defect in the work of an earlier step. A step with an `output_failure` transition
+/// takes it; any other step takes its `failure` transition.
+pub(super) const OWN_OUTPUT: i32 = 4;
+
+/// The status a program exited with, or `None` when it didn't exit.
+pub(super) fn exit_status(ended: &Result<Ended, String>) -> Option<i32> {
+    match ended {
+        Ok(Ended::Exited(status, ..)) => status.code(),
+        _ => None,
+    }
+}
+
+/// A failed check paired with its detail, the status the check exited with, and the inputs it
+/// named as the only fix when it exited `INPUT_ONLY`.
+type Validated = (Option<(Vec<String>, String)>, Option<i32>, Vec<String>);
 
 /// What the repair task expects of the next attempt. When the step is asked again, it names the
 /// commit that holds the step's work.
@@ -34,8 +49,28 @@ pub(super) fn expected(program: &[String], asked: Option<&str>) -> String {
 }
 
 impl Run {
+    /// The outcome of a settled result. A step whose own command failed, as `failure` says, or
+    /// that retained no output isn't validated.
+    pub(super) fn outcome(
+        &self,
+        step: &Step,
+        validation: &[String],
+        retained: Option<&[u8]>,
+        held: Option<(Check, File)>,
+        failure: Option<(Vec<String>, String)>,
+    ) -> Result<Validated, String> {
+        match (failure, retained) {
+            (Some(failure), _) => Ok((Some(failure), None, Vec::new())),
+            (None, None) => {
+                let missing = "no output was retained".to_owned();
+                Ok((Some((validation.to_vec(), missing)), None, Vec::new()))
+            }
+            (None, Some(bytes)) => self.validate(step, validation, bytes, held),
+        }
+    }
+
     /// Runs `validation` on the retained output `bytes`, from the pinned file when `held` has one.
-    pub(super) fn validate(
+    fn validate(
         &self,
         step: &Step,
         validation: &[String],
@@ -52,14 +87,20 @@ impl Run {
             ),
             None => self.spawn(validation, Some(bytes), limit(step)?),
         };
-        let unlisted = matches!(
-            &ended,
-            Ok(Ended::Exited(status, ..)) if status.code() == Some(UNLISTED)
-        );
-        let failure = checked(&step.id, validation, ended)
-            .1
-            .map(|detail| (validation.to_vec(), detail));
-        Ok((failure, unlisted))
+        let status = exit_status(&ended);
+        let (stdout, failure) = checked(&step.id, validation, ended);
+        let named = if status == Some(INPUT_ONLY) {
+            String::from_utf8_lossy(&stdout)
+                .lines()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let failure = failure.map(|detail| (validation.to_vec(), detail));
+        Ok((failure, status, named))
     }
 
     /// The commit `HEAD` names in the working directory, or `None` when it names none, such as

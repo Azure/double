@@ -439,3 +439,30 @@ pub(crate) fn sha256(file: &Path) -> String {
     assert_eq!(digest.len(), 64, "{said}");
     digest.to_lowercase()
 }
+
+/// A workflow like `JUDGED` whose build step has its own transition for a check that finds only
+/// the output itself wrong.
+fn judged_with_output_failure() -> String {
+    JUDGED.replace(
+        "transitions: { success: record, failure: build }",
+        "transitions: { success: record, failure: plan, output_failure: build }",
+    )
+}
+
+/// A step whose check now exits 4 takes its `output_failure` transition rather than `failure`.
+pub(crate) fn revalidate_takes_the_output_failure_step() {
+    let scratch = completed_with("recheck-own-output", &judged_with_output_failure());
+    let marker = scratch.root.join("new").join("own-output");
+    fs::write(marker, "build.json").unwrap();
+
+    let out = scratch.invoke("recheck-own-output", "revalidate", &[]);
+    assert_eq!(
+        out.status.code(),
+        Some(SENT_TO_REPAIR),
+        "{}",
+        text(&out.stderr)
+    );
+    let after = scratch.status("recheck-own-output");
+    assert_eq!(entry(&after)["steps"][1]["next"], "build");
+    assert_eq!(after["current"], "build");
+}

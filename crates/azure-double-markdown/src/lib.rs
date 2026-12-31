@@ -15,6 +15,7 @@
 //! as written, and [`cell_texts`] gives the text each table cell shows.
 //! [`source_rows`] distinguishes table headers from body rows and reads every cell as written.
 //! [`header_cell_labels`] gives the rendered text of header cells with autolinks replaced by spaces.
+//! [`top_level`] gives the headings and paragraphs that no other block holds.
 //! [`between`] splits a page at the two comments that mark a generated block.
 //!
 //! The crate's tests establish which anchors a page has in these cases, and the crate claims
@@ -102,12 +103,14 @@ mod html;
 mod lines;
 mod percent;
 mod tables;
+mod top_level;
 
 pub use anchors::{Heading, anchors, definition, headings};
 pub use blocks::between;
 pub use lines::{fenced, lines, outside_code, without_code};
 pub use percent::{decoded, names};
 pub use tables::{SourceRow, Table, cell_texts, header_cell_labels, source_rows, tables};
+pub use top_level::{Block, top_level};
 
 /// Returns the events of `text` read as `CommonMark` with GitHub's tables and
 /// footnotes, as the evidence check reads a description.

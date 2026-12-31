@@ -2,7 +2,7 @@
 //! and the move to the next step, which reaches `complete` only when every required check passed.
 use super::calls::{beside, caller};
 use super::pins::Program;
-use super::reask::expected;
+use super::reask::{OWN_OUTPUT, UNLISTED, expected};
 use super::{CANNOT_START, Run};
 use crate::run::record::{
     Block, Cause, Checking, Hold, Pending, Repair, Route, Status, StepResult, Transition,
@@ -16,11 +16,12 @@ use std::{
 
 impl Run {
     /// Settles spending, runs the validation command on the retained output, and takes the
-    /// success or failure transition. A failure also records a repair task. `failure` names the
-    /// step's own command and what went wrong when that command failed. When the check program
-    /// is no longer the pinned file, the result is kept unchecked with the reservation still
-    /// held, and the run blocks until `runner pin`. Otherwise the check starts from the pinned
-    /// program's file as it was read to compare it with the pin.
+    /// success or failure transition. A failure also records a repair task, and a failure that
+    /// another attempt can't fix stops the step instead of taking the transition. `failure`
+    /// names the step's own command and what went wrong when that command failed. When the
+    /// check program is no longer the pinned file, the result is kept unchecked with the
+    /// reservation still held, and the run blocks until `runner pin`. Otherwise the check starts
+    /// from the pinned program's file as it was read to compare it with the pin.
     pub(super) fn finish(
         &mut self,
         pending: &Pending,
@@ -59,20 +60,25 @@ impl Run {
             None => Vec::new(),
         };
         // When the step's own command failed, its validation doesn't run.
-        let (failure, unlisted) = match (failure, &output) {
-            (Some(failure), _) => (Some(failure), false),
-            (None, None) => (
-                Some((validation.clone(), "no output was retained".to_owned())),
-                false,
-            ),
-            (None, Some(_)) => self.validate(step, &validation, &bytes, held)?,
-        };
+        let retained = output.is_some().then_some(bytes.as_slice());
+        let (failure, status, named) = self.outcome(step, &validation, retained, held, failure)?;
+        let unlisted = status == Some(UNLISTED);
+        let own_output = status == Some(OWN_OUTPUT);
         let asked = failure
             .as_ref()
             .and_then(|_| self.ask_again(pending, unlisted));
-        let (next, exhausted, route, holds) = match &asked {
-            Some(_) => (pending.step.clone(), None, None, None),
-            None => self.settled_move(step, &pending.step, failure.is_some(), &bytes),
+        let halt = match (&failure, &asked) {
+            (Some((_, detail)), None) => {
+                self.halt(step, pending, output.as_deref(), (status, detail), &named)
+            }
+            _ => None,
+        };
+        let (next, exhausted, route, holds) = match (&asked, &halt) {
+            (Some(_), _) => (pending.step.clone(), None, None, None),
+            (None, Some(_)) => (BLOCKED.to_owned(), None, None, None),
+            (None, None) => {
+                self.settled_move(step, &pending.step, failure.is_some(), own_output, &bytes)
+            }
         };
         if let Some((program, actual)) = &failure {
             let role = self.role(step, &next);
@@ -111,6 +117,9 @@ impl Run {
             let at = self.record.results.len() - 1;
             self.record.walked.insert(pending.step.clone(), at);
         }
+        if let Some(halt) = halt {
+            return self.halted(&pending.step, halt);
+        }
         if let Some(when) = exhausted {
             return self.limited(&pending.step, passed, false, when);
         }
@@ -130,6 +139,7 @@ impl Run {
         step: &Step,
         id: &str,
         failed: bool,
+        own_output: bool,
         bytes: &[u8],
     ) -> (String, Option<String>, Option<Route>, Option<Why>) {
         if !failed && let Err(problem) = read_checked(step, bytes) {
@@ -140,7 +150,8 @@ impl Run {
                 Some(Why::Held(Err(problem))),
             );
         }
-        let (next, exhausted, route, branch) = self.next_step(step, id, failed, bytes);
+        let (next, exhausted, route, branch) =
+            self.next_step(step, id, failed.then_some(own_output), bytes);
         let holds = branch.and_then(|branch| self.held(id, Some(branch), bytes));
         (next, exhausted, route, holds)
     }
@@ -155,12 +166,16 @@ impl Run {
         &self,
         step: &'a Step,
         id: &str,
-        failed: bool,
+        failed: Option<bool>,
         bytes: &[u8],
     ) -> (String, Option<String>, Option<Route>, Option<&'a Branch>) {
-        if failed {
-            let next = step.transitions.failure.as_deref().unwrap_or(BLOCKED);
-            return (beside(id, next), None, None, None);
+        if let Some(own_output) = failed {
+            return (
+                beside(id, failure_target(step, own_output)),
+                None,
+                None,
+                None,
+            );
         }
         if let Some(caller) = self.called_by(id) {
             let (next, route) = self.answered(id, caller);
@@ -420,6 +435,15 @@ impl Run {
             .map(|check| format!("`{check}`"))
             .collect())
     }
+}
+
+/// Where a failed check sends `step`, before the destination is resolved beside the step: its
+/// `output_failure` transition when the check found only the output itself wrong and the step has
+/// one, otherwise its `failure` transition, or `blocked` when it has neither.
+pub(super) fn failure_target(step: &Step, own_output: bool) -> &str {
+    let rules = &step.transitions;
+    let output = rules.output_failure.as_deref().filter(|_| own_output);
+    output.or(rules.failure.as_deref()).unwrap_or(BLOCKED)
 }
 
 /// Where a passing result goes outside a route back, with the branch it takes: the first chosen

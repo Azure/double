@@ -63,7 +63,7 @@
       }
     },
     "listeners": {
-      "description": "The listener the product opens for each protocol other than HTTP that an implemented scenario's operation speaks. A served transport is one discovery lists under transports and left_out doesn't name. If none of the served transports for a protocol lists a default network port, such as a local command, omit the listener.",
+      "description": "The listener the product opens for each protocol other than HTTP that an implemented scenario's operation speaks. A served transport is one discovery lists under transports and left_out doesn't name. If none of the served transports for a protocol lists a default network port, such as a local command, omit the listener. From contract 53, omit it instead exactly when the protocol's entry in factory/protocols.yaml requires none.",
       "type": "array",
       "items": {
         "type": "object",

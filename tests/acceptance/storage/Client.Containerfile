@@ -9,7 +9,7 @@ ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 WORKDIR /src
 COPY tests/acceptance/storage/QueueAcceptance.csproj tests/acceptance/storage/packages.lock.json ./
 RUN dotnet restore --locked-mode
-COPY tests/acceptance/storage/Program.cs ./
+COPY tests/acceptance/storage/Program.cs tests/acceptance/storage/Exchanges.cs ./
 RUN dotnet publish --no-restore -c Release -o /acceptance
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd

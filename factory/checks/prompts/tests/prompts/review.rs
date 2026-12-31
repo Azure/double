@@ -2,7 +2,7 @@
 //! workflow with a stand-in dispatch program.
 use crate::{
     owned::{commit, git},
-    support::{CONTRACT, Checked, Tree, checked, repo},
+    support::{Checked, Tree, checked, repo},
     walk::build_runner,
 };
 use serde_json::{Map, Value, json};
@@ -10,6 +10,9 @@ use std::{
     env, fs,
     process::{Command, Stdio},
 };
+
+/// The step contract the pr-review workflow passes, as `--contract` takes it.
+const CONTRACT: &str = "44";
 
 /// The workflow file, relative to the copy's root.
 const WORKFLOW: &str = "factory/workflows/pr-review.yaml";
@@ -48,6 +51,11 @@ fn fixture(name: &str) -> Value {
 
 /// Checks `output` as the review of `pull_request`.
 fn check(tree: &Tree, output: &Value, pull_request: &Value) -> Checked {
+    check_under(tree, output, pull_request, CONTRACT)
+}
+
+/// Checks `output` as the review of `pull_request` under `contract`.
+fn check_under(tree: &Tree, output: &Value, pull_request: &Value, contract: &str) -> Checked {
     let output = tree.write("review", output);
     let input = tree.write("input-pull-request", pull_request);
     tree.prompts(&[
@@ -58,7 +66,7 @@ fn check(tree: &Tree, output: &Value, pull_request: &Value) -> Checked {
         "--output",
         output.to_str().unwrap(),
         "--contract",
-        CONTRACT,
+        contract,
         "--input",
         "pull-request",
         input.to_str().unwrap(),
@@ -158,21 +166,67 @@ pub(crate) fn report_that_disagrees_with_its_fields_fails() {
     check(&tree, &review, &pull_request).names("review: review-revisions:");
 }
 
-/// A re-review names the earlier head, and a first review has no earlier findings.
+/// `ready for maintainer review` needs the maintainer line, `no problems found` can't have it, and
+/// `changes needed` can go either way. The line's text inside a table doesn't count as the line.
+pub(crate) fn result_agrees_with_the_maintainer_line() {
+    let tree = tree("pr-review-maintainer");
+    let pull_request = fixture("inputs/pull-request");
+    let line = "⚠️ **A maintainer needs to review this PR.** It changes a skill.";
+    let review = |result: &str, report: &dyn Fn(String) -> String| {
+        let mut review = fixture("review");
+        let text = review["report"]
+            .as_str()
+            .unwrap()
+            .replace("no problems found", result);
+        review["result"] = json!(result);
+        review["report"] = json!(report(text));
+        review
+    };
+    let plain = |text: String| text;
+    let flagged = |text: String| text.replacen("\n\n|", &format!("\n\n{line}\n\n|"), 1);
+    let quoted = |text: String| format!("{text}\n| ✅ | Quote | {line} |\n\n{line}");
+    let passes = |review: Value| check(&tree, &review, &pull_request).passes("review");
+    let fails =
+        |review: Value| check(&tree, &review, &pull_request).names("review: review-maintainer:");
+    passes(review("ready for maintainer review", &flagged));
+    fails(review("ready for maintainer review", &plain));
+    fails(review("ready for maintainer review", &quoted));
+    // A run on an earlier contract used rules that didn't ask for the line.
+    let earlier = review("ready for maintainer review", &plain);
+    check_under(&tree, &earlier, &pull_request, "43").passes("review");
+    passes(review("no problems found", &quoted));
+    fails(review("no problems found", &flagged));
+    passes(review("changes needed", &plain));
+    passes(review("changes needed", &flagged));
+}
+
+/// A re-review names the earlier head, and a first review has no sentence about an earlier head
+/// directly after its revision line. Its other sentences can start with "Since".
 pub(crate) fn re_review_names_the_earlier_head() {
     let tree = tree("pr-review-earlier");
     check(&tree, &fixture("review"), &re_review()).names("review: review-earlier:");
-    let mut review = fixture("review");
-    let report = review["report"].as_str().unwrap().replacen(
-        "\n\n|",
-        &format!("\n\nThe fix since `{EARLIER}` changed nothing.\n\n|"),
-        1,
-    );
-    review["report"] = json!(report);
-    check(&tree, &review, &re_review()).passes("review");
-    let report = format!("{report}\n\n### Earlier findings\n");
-    review["report"] = json!(report);
-    check(&tree, &review, &fixture("inputs/pull-request")).names("review: review-earlier:");
+    let after_revision = |sentence: &str| {
+        let mut review = fixture("review");
+        let report = review["report"].as_str().unwrap().replacen(
+            "\n\n### Checks",
+            &format!("\n\n{sentence}\n\n### Checks"),
+            1,
+        );
+        review["report"] = json!(report);
+        review
+    };
+    let summary = after_revision(&format!("Since `{EARLIER}`, nothing changed."));
+    check(&tree, &summary, &re_review()).passes("review");
+    check(&tree, &summary, &fixture("inputs/pull-request")).names("review: review-earlier:");
+    let request = after_revision("Since `list` returns every page, the request fits.");
+    check(&tree, &request, &fixture("inputs/pull-request")).passes("review");
+    let mut question = fixture("review");
+    let report = question["report"].as_str().unwrap();
+    let base = question["base"].as_str().unwrap();
+    question["report"] = json!(format!(
+        "{report}\n\nSince `{base}`, `list` returns every page. Should the page size stay 100?\n"
+    ));
+    check(&tree, &question, &fixture("inputs/pull-request")).passes("review");
 }
 
 /// A bundle written as the workflow's page says, for a re-review, holds both heads, and the
@@ -440,7 +494,7 @@ pub(crate) fn re_review_fix_tree_holds_a_merge_fix_and_not_the_target_change() {
 /// pull request and leaves no `{input:` placeholder.
 pub(crate) fn runner_runs_the_review_with_its_prompt() {
     let tree = tree("pr-review-run");
-    let (out, script) = run_review(&tree, &fixture("inputs/pull-request"));
+    let (out, script) = run_review(&tree, &fixture("inputs/pull-request"), &[fixture("review")]);
     assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
     assert!(
         out.stdout.contains("run `review-1` is complete"),
@@ -467,13 +521,35 @@ pub(crate) fn runner_runs_the_review_with_its_prompt() {
     }
 }
 
+/// The workflow's own validation holds a report to the maintainer line: the runner asks for the
+/// review again when a report that needs a maintainer doesn't have it, and completes with the
+/// corrected report.
+pub(crate) fn runner_sends_back_a_review_without_the_maintainer_line() {
+    let tree = tree("pr-review-run-maintainer");
+    let result = "ready for maintainer review";
+    let mut plain = fixture("review");
+    let report = plain["report"]
+        .as_str()
+        .unwrap()
+        .replace("no problems found", result);
+    plain["result"] = json!(result);
+    plain["report"] = json!(report);
+    let mut flagged = plain.clone();
+    let line = "\n\n⚠️ **A maintainer needs to review this PR.** It changes a skill.\n\n|";
+    flagged["report"] = json!(report.replacen("\n\n|", line, 1));
+    let (out, script) = run_review(&tree, &fixture("inputs/pull-request"), &[plain, flagged]);
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    let orders = fs::read_to_string(script.with_extension("json.log")).unwrap();
+    assert_eq!(orders.lines().count(), 2, "{orders}");
+}
+
 /// A pull request input that its schema refuses blocks the run at `check-input`, before the
 /// runner dispatches the review to an agent.
 pub(crate) fn runner_blocks_a_malformed_input_before_the_agent() {
     let tree = tree("pr-review-run-malformed");
     let mut pull_request = fixture("inputs/pull-request");
     pull_request.as_object_mut().unwrap().remove("checks");
-    let (out, script) = run_review(&tree, &pull_request);
+    let (out, script) = run_review(&tree, &pull_request, &[fixture("review")]);
     assert_ne!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
     assert!(
         !out.stdout.contains("is complete"),
@@ -489,11 +565,15 @@ pub(crate) fn runner_blocks_a_malformed_input_before_the_agent() {
     );
 }
 
-/// Runs the workflow on `pull_request` with the stand-in dispatch program answering with the
-/// fixture review. Returns the run's output and the stand-in's script, beside which it logs
+/// Runs the workflow on `pull_request` with the stand-in dispatch program answering with each of
+/// `reviews` in turn. Returns the run's output and the stand-in's script, beside which it logs
 /// each work order.
-fn run_review(tree: &Tree, pull_request: &Value) -> (Checked, std::path::PathBuf) {
-    let answers: Map<String, Value> = [("review".to_owned(), json!([fixture("review")]))]
+fn run_review(
+    tree: &Tree,
+    pull_request: &Value,
+    reviews: &[Value],
+) -> (Checked, std::path::PathBuf) {
+    let answers: Map<String, Value> = [("review".to_owned(), json!(reviews))]
         .into_iter()
         .collect();
     let script = tree.write("answers", &Value::Object(answers));

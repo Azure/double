@@ -2,13 +2,14 @@
 //! spent.
 use crate::{
     stand_in::value,
-    support::{PLAN, PLUGIN, Scratch, options, same, started_then_spent, text},
+    support::{PLAN, PLUGIN, Scratch, options, options_as_copilot, same, started_then_spent, text},
 };
 use serde_json::{Value, json};
 use std::{
     fs,
+    io::{BufRead, BufReader},
     path::Path,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
 };
 
 /// The sentences the dispatch program adds after the prompt to say how to return the result, for
@@ -150,6 +151,53 @@ pub(crate) fn a_unit_is_ten_ai_credits_by_default() {
     assert_eq!(scratch.status("per-unit")["budget"], budget);
 }
 
+/// A repair task names the output its failed check rejected, and the prompt gives that file's
+/// path. The check quotes only its findings, so what the rejected output says beyond them, such
+/// as the repairs an evaluation wrote, reaches the agent only when it can read the file. The
+/// agent gets the directory of each artifact a repair task names. It doesn't get the directory
+/// of a step that no input or repair task names.
+pub(crate) fn repair_artifacts_are_readable() {
+    let scratch = Scratch::new("artifacts");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    let steps = scratch.state.join("runs").join("solo").join("steps");
+    let (rejected, unrelated) = (steps.join("check"), steps.join("publish"));
+    for dir in [&rejected, &unrelated] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let evaluation = rejected.join("1");
+    fs::write(
+        &evaluation,
+        r#"{"repairs":[{"defect":"The list is unsorted."}]}"#,
+    )
+    .unwrap();
+    scratch.answer(&json!({ "output": PLAN, "nano": 1_000_000_000_u64 }));
+    let mut order = scratch.order(Some(&prompt));
+    order["repairs"] = json!([{
+        "step": "check",
+        "attempt": 1,
+        "expected": "every scenario passes",
+        "actual": "check: scenario-failed: list-sorted: failed",
+        "artifacts": [evaluation],
+        "role": "Sage",
+    }]);
+    let out = scratch.dispatch(&order, &options());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let calls = scratch.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let added = values(&calls[0], "--add-dir");
+    assert!(
+        added.iter().any(|path| same(Path::new(path), &rejected)),
+        "{} isn't in {added:?}",
+        rejected.display()
+    );
+    assert!(
+        !added.iter().any(|path| same(Path::new(path), &unrelated)),
+        "{added:?}"
+    );
+}
+
 /// Windows limits a command line to 32,767 characters, and a step's prompt with its repair
 /// tasks can be longer. A long prompt goes to a file in the attempt's directory, in a directory
 /// the agent may read, and Copilot gets a short prompt that points to it. The dispatch report
@@ -237,6 +285,157 @@ pub(crate) fn failed_agent_program_still_reports_its_spending() {
     assert_eq!(text(&out.stdout), started_then_spent(2));
     assert_eq!(scratch.reply(), "done.");
     assert_eq!(scratch.calls().len(), 1);
+}
+
+/// Copilot that rejects an argument and exits before it starts the session the call picked did
+/// no work, so the call is charged nothing, however often it is repeated. A call whose session
+/// has a record that lost its usage report may have spent, so it is charged the whole
+/// reservation.
+pub(crate) fn rejected_argument_charges_nothing_but_a_lost_report_charges_the_reservation() {
+    let scratch = Scratch::new("rejected-argument");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    scratch.answer(&json!({
+        "reply": "error: unexpected argument '--bogus' found",
+        "exit": 1,
+    }));
+    let out = scratch
+        .dispatcher_on_path(&scratch.order(Some(&prompt)), &[])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), started_then_spent(0));
+    assert!(
+        text(&out.stderr).contains("started no session"),
+        "{}",
+        text(&out.stderr)
+    );
+
+    let scratch = Scratch::new("lost-report");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    let started = format!("{}\n", json!({ "type": "session.start", "data": {} }));
+    scratch.answer(&json!({ "record": started, "exit": 1 }));
+    let out = scratch
+        .dispatcher_on_path(&scratch.order(Some(&prompt)), &[])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), started_then_spent(30));
+}
+
+/// A `--program` wrapper may start Copilot with a Copilot home of its own, where the dispatch
+/// program doesn't look, so a failed call without a usage report is charged the reservation,
+/// whatever the wrapper is called.
+pub(crate) fn wrapper_with_another_home_charges_the_reservation() {
+    for (test, wrapper) in [("wrapper-home", false), ("wrapper-named-copilot", true)] {
+        wrapper_in_another_home(test, wrapper);
+    }
+}
+
+fn wrapper_in_another_home(test: &str, named_copilot: bool) {
+    let scratch = Scratch::new(test);
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    let started = format!("{}\n", json!({ "type": "session.start", "data": {} }));
+    let other = scratch.root.join("other-home");
+    scratch.answer(&json!({ "record": started, "home": other, "exit": 1 }));
+    let options = if named_copilot {
+        options_as_copilot(&scratch.root.join("bin"))
+    } else {
+        options()
+    };
+    let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(other.join("session-state").is_dir());
+    assert_eq!(text(&out.stdout), started_then_spent(30));
+}
+
+/// A failed call whose session directory vanished after the dispatch program read spending from
+/// it may have spent, so it is charged the whole reservation, not nothing. The stand-in removes
+/// the directory only once the dispatch program has reported positive spending.
+pub(crate) fn vanished_session_that_recorded_spending_charges_the_reservation() {
+    let scratch = Scratch::new("vanished-session");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    let spent = json!({
+        "type": "session.usage_record",
+        "data": { "usage": { "copilotUsage": { "totalNanoAiu": 15_000_000_000_u64 } } },
+    });
+    let go = scratch.root.join("remove-now");
+    scratch.answer(&json!({ "record": format!("{spent}\n"), "remove_after": go, "exit": 1 }));
+    let mut dispatch = scratch
+        .dispatcher_on_path(&scratch.order(Some(&prompt)), &[])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(dispatch.stdout.take().unwrap()).lines();
+    let mut reported = Vec::new();
+    // The stand-in gives up waiting after a minute, which ends the dispatch and this loop.
+    for line in lines.by_ref() {
+        let line = line.unwrap();
+        let seen = serde_json::from_str::<Value>(&line)
+            .is_ok_and(|report| report["spending"].as_u64().is_some_and(|units| units > 0));
+        reported.push(line);
+        if seen {
+            break;
+        }
+    }
+    fs::write(&go, "").unwrap();
+    reported.extend(lines.map(Result::unwrap));
+    let out = dispatch.wait_with_output().unwrap();
+    let stdout = reported.join("\n");
+    assert!(
+        stdout.contains("\"spending\":2"),
+        "{stdout}\n{}",
+        text(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(
+        stdout.lines().last(),
+        Some(json!({ "spent": 30 }).to_string().as_str()),
+        "{}",
+        text(&out.stderr)
+    );
+}
+/// An empty `COPILOT_HOME` is unset, as Copilot treats it, so the records are under `.copilot`
+/// in the user's home, and a failed call whose session exists there is charged the reservation.
+pub(crate) fn empty_copilot_home_finds_the_session_in_the_user_home() {
+    let scratch = Scratch::new("empty-copilot-home");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    let spent = json!({
+        "type": "session.usage_record",
+        "data": { "usage": { "copilotUsage": { "totalNanoAiu": 15_000_000_000_u64 } } },
+    });
+    scratch.answer(&json!({ "record": format!("{spent}\n"), "exit": 1 }));
+    let user = scratch.root.join("user");
+    fs::create_dir_all(&user).unwrap();
+    let out = scratch
+        .dispatcher_on_path(&scratch.order(Some(&prompt)), &[])
+        .env("COPILOT_HOME", "")
+        .env("USERPROFILE", &user)
+        .env("HOME", &user)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), started_then_spent(30));
+}
+
+/// A failed call without a usage report whose arguments pick the session is charged the whole
+/// reservation, because nothing shows where its record would be.
+pub(crate) fn failed_call_in_a_chosen_session_charges_the_reservation() {
+    let scratch = Scratch::new("chosen-session-failure");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    scratch.answer(&json!({ "reply": "error", "exit": 1 }));
+    let out = scratch
+        .dispatcher_on_path(&scratch.order(Some(&prompt)), &["--resume"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), started_then_spent(30));
 }
 
 /// A reply without a JSON object gives the step no output. The dispatch program

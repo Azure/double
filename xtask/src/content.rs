@@ -8,6 +8,7 @@
 //! directory, and neither uses the network. The full check also fails on a
 //! generated page that differs from what its sources give.
 
+mod authority;
 mod cell_length;
 mod cloud_names;
 mod final_newline;
@@ -129,6 +130,66 @@ fn source_rules(path: &str, text: &str) -> Vec<Finding> {
     findings
 }
 
+/// The files that may turn authority validation off. The list names this repository's files, so a
+/// repository without the list's file allows none. The staged check reads that file from the index,
+/// staged or not.
+fn allowed(root: &Path, scope: Scope) -> Result<&'static [authority::Allowed], Box<dyn Error>> {
+    Ok(if read(root, scope, authority::LIST)?.is_some() {
+        authority::ALLOWED
+    } else {
+        &[]
+    })
+}
+
+/// Runs the full check's rules on the script and authority lists, manifests, owners, and generated
+/// pages, which the staged check doesn't see whole.
+fn workspace(root: &Path, paths: &[String]) -> Result<Vec<Finding>, Box<dyn Error>> {
+    let scope = Scope::Tree;
+    let mut findings = Vec::new();
+    // The list names this repository's scripts, so a repository without the list's file has nothing
+    // to compare.
+    if paths.iter().any(|path| path == scripts::LIST) {
+        findings.extend(scripts::stale(paths));
+    }
+    findings.extend(layout(root, scope, paths)?);
+    findings.extend(generated_pages(root, scope, paths)?);
+    findings.extend(authority::stale(paths));
+    findings.extend(authority_projects(root, paths)?);
+    // The registry gives each test file its owner. A repository without one has none to check.
+    if paths.iter().any(|path| path == owners::REGISTRY)
+        && let Some(registry) = read(root, scope, owners::REGISTRY)?
+    {
+        findings.extend(owners::check(paths, &String::from_utf8_lossy(&registry)));
+    }
+    // A repository without a generated page has none to compare.
+    let generated = crate::pages::PAGES
+        .iter()
+        .filter(|page| paths.iter().any(|path| path == page.path));
+    for (path, message) in crate::pages::stale(root, generated)? {
+        findings.push(Finding::error(path, 1, message));
+    }
+    Ok(findings)
+}
+
+/// Checks that the C# project beside each listed C# test compiles its settings only for tests. The
+/// list names this repository's files, so a repository without the list's file has none to check.
+fn authority_projects(root: &Path, paths: &[String]) -> Result<Vec<Finding>, Box<dyn Error>> {
+    if !paths.iter().any(|path| path == authority::LIST) {
+        return Ok(Vec::new());
+    }
+    let mut projects = Vec::new();
+    for project in authority::projects(authority::ALLOWED, paths) {
+        if let Some(bytes) = read(root, Scope::Tree, project)? {
+            projects.push((project, String::from_utf8_lossy(&bytes).into_owned()));
+        }
+    }
+    Ok(authority::check_projects(
+        authority::ALLOWED,
+        paths,
+        &projects,
+    ))
+}
+
 /// Runs every rule on the files that `scope` selects in the repository at
 /// `root`.
 fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
@@ -141,32 +202,10 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
     let editorconfig = read(root, scope, final_newline::EDITORCONFIG)?.unwrap_or_default();
     let sections = final_newline::sections(&String::from_utf8_lossy(&editorconfig))?;
     let exempt = exempt(root, scope, &paths)?;
+    let allowed = allowed(root, scope)?;
     let mut findings = Vec::new();
-    // The staged check sees only the staged files, so only the full check can
-    // tell that a listed script is gone. The list names this repository's
-    // scripts, so a repository without the list's file has nothing to compare.
-    if scope == Scope::Tree && paths.iter().any(|path| path == scripts::LIST) {
-        findings.extend(scripts::stale(&paths));
-    }
-    // The layout rules compare manifests and test folders across the workspace, which the staged
-    // check doesn't see whole.
     if scope == Scope::Tree {
-        findings.extend(layout(root, scope, &paths)?);
-        findings.extend(generated_pages(root, scope, &paths)?);
-        // The registry gives each test file its owner. A repository without one has none to check.
-        if paths.iter().any(|path| path == owners::REGISTRY)
-            && let Some(registry) = read(root, scope, owners::REGISTRY)?
-        {
-            findings.extend(owners::check(&paths, &String::from_utf8_lossy(&registry)));
-        }
-        // A generated page's sources lie across the workspace, which the staged check doesn't see
-        // whole. A repository without the page has none to compare.
-        let generated = crate::pages::PAGES
-            .iter()
-            .filter(|page| paths.iter().any(|path| path == page.path));
-        for (path, message) in crate::pages::stale(root, generated)? {
-            findings.push(Finding::error(path, 1, message));
-        }
+        findings.extend(workspace(root, &paths)?);
     }
     // A link names another file, which the staged check may not see, so only
     // the full check reads the links, after it has every page.
@@ -188,7 +227,15 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         let registry = registries::applies(path);
         let tabled = tables::applies(path);
         let version = versions::applies(path);
-        let textual = documentation || linked || source || product || registry || tabled || version;
+        let validated = authority::applies(path);
+        let textual = documentation
+            || linked
+            || source
+            || product
+            || registry
+            || tabled
+            || version
+            || validated;
         if !newline && !shebang && !textual {
             continue;
         }
@@ -205,6 +252,9 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
             continue;
         }
         let text = String::from_utf8_lossy(&bytes);
+        if validated {
+            findings.extend(authority::check(path, &text, allowed));
+        }
         findings.extend(registries::check(path, &text));
         if version {
             findings.extend(versions.check(path, &text));
