@@ -91,11 +91,7 @@ fn command(
         if let Some(record) = records.remove(&path) {
             remove(&root.join(&record.file))?;
             remove(&root.join(&path))?;
-            writeln!(
-                out,
-                "No page shows {}: deleted it and {path}.",
-                record.file
-            )?;
+            writeln!(out, "No page shows {}: deleted it and {path}.", record.file)?;
         }
     }
     let selected = if all {
@@ -128,9 +124,12 @@ fn command(
 }
 
 fn list<'a>(records: impl Iterator<Item = &'a Record>) -> String {
-    records
-        .map(|record| format!("  {}\n", record.file))
-        .collect()
+    records.fold(String::new(), |mut listed, record| {
+        listed.push_str("  ");
+        listed.push_str(&record.file);
+        listed.push('\n');
+        listed
+    })
 }
 
 /// The pictures that differ from what the merge base with `origin/main` shows and from what was
@@ -210,6 +209,12 @@ fn take(
     generator: &mut dyn Generator,
     out: &mut dyn Write,
 ) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut sources = Files::new(root, Source::Tree)?;
+    for script in selected.values().filter_map(|r| r.script.as_deref()) {
+        if let Some(fault) = sources.source_fault(script)? {
+            return Err(fault.into());
+        }
+    }
     let before = pictures(root)?;
     let wanted: BTreeSet<&str> = selected.values().map(|r| r.file.as_str()).collect();
     let scripts: BTreeSet<&str> = selected
@@ -244,7 +249,10 @@ fn take(
     for path in after.keys() {
         if !before.contains_key(path) && !wanted.contains(path.as_str()) {
             remove(&root.join(path))?;
-            writeln!(out, "Left out {path}, which has no file in portal/screenshots.")?;
+            writeln!(
+                out,
+                "Left out {path}, which has no file in portal/screenshots."
+            )?;
         }
     }
     for (path, bytes) in &before {
@@ -408,7 +416,10 @@ fn tell(
     if news.is_empty() {
         return Ok(());
     }
-    writeln!(out, "screenshots: this commit makes these pictures out of date:")?;
+    writeln!(
+        out,
+        "screenshots: this commit makes these pictures out of date:"
+    )?;
     for picture in news {
         writeln!(out, "  {picture}")?;
     }

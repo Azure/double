@@ -2170,7 +2170,8 @@ fn portal_picture(name: &str) -> Scratch {
     let scratch = Scratch::new(name);
     scratch.stage("portal/shell.html", "<html></html>\n");
     scratch.stage("portal/dist/index.html", "<html></html>\n");
-    scratch.stage("portal/scripts/shots.mjs", "// Takes the picture.\n");
+    scratch.stage("portal/launch.mjs", "// Starts azure-double.\n");
+    scratch.stage("portal/scripts/shots.mjs", "import \"../launch.mjs\";\n");
     scratch.stage(
         "docs/portal.md",
         "# Portal\n\n![The overview](images/portal-overview.png)\n",
@@ -2208,6 +2209,37 @@ fn a_portal_picture_with_a_script_passes_even_when_it_is_out_of_date() {
     let full = scratch.xtask(&["lint-content"]);
 
     assert_eq!(full.status.code(), Some(0), "{}", text(&full));
+}
+
+#[test]
+fn a_portal_picture_taken_from_the_fixture_server_fails() {
+    let scratch = portal_picture("picture-fixture");
+    scratch.stage(
+        "portal/tests/fixture-server.mjs",
+        "// Answers for the server.\n",
+    );
+    scratch.stage(
+        "portal/tests/harness.mjs",
+        "import \"./fixture-server.mjs\";\n",
+    );
+    scratch.stage(
+        "portal/scripts/shots.mjs",
+        "import \"../launch.mjs\";\nimport \"../tests/harness.mjs\";\n",
+    );
+    scratch.stage(
+        "portal/screenshots/portal-overview.json",
+        "{\"file\":\"docs/images/portal-overview.png\",\"doc\":\"docs/portal.md\",\
+         \"page\":\"index.html\",\"script\":\"portal/scripts/shots.mjs\"}\n",
+    );
+
+    let full = scratch.xtask(&["lint-content"]);
+
+    let output = text(&full);
+    assert_eq!(full.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("portal/scripts/shots.mjs loads portal/tests/fixture-server.mjs"),
+        "{output}"
+    );
 }
 
 #[test]

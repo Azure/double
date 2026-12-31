@@ -1,1 +1,1 @@
-{"file":"docs/images/portal-extensions-panel-dark-1280.png","doc":"docs/design/portal-extension-host.md","page":"index.html","script":"portal/extensions/screenshots.mjs","inputs":["portal/extensions/tests/providers/","crates/azure-double-portal-extension/tests/descriptor.golden.json"]}
+{"file":"docs/images/portal-extensions-panel-dark-1280.png","doc":"docs/design/portal-extension-host.md","uncovered":true}

@@ -59,8 +59,12 @@ impl Repository {
         }
         repository.write("portal/shell.html", "<html></html>\n");
         repository.write(PAGE_SCRIPT, "draw();\n");
-        repository.write("portal/scripts/shots.mjs", "// Takes the picture.\n");
-        repository.write("docs/portal.md", "![Overview](images/portal-overview.png)\n");
+        repository.write("portal/launch.mjs", "// Starts azure-double.\n");
+        repository.write("portal/scripts/shots.mjs", "import \"../launch.mjs\";\n");
+        repository.write(
+            "docs/portal.md",
+            "![Overview](images/portal-overview.png)\n",
+        );
         repository.write("docs/other.md", "![Other](images/portal-other.png)\n");
         repository.write(PICTURE, "committed");
         repository.write("docs/images/portal-other.png", "committed");
@@ -163,7 +167,10 @@ fn the_hook_lists_the_picture_once_when_it_cannot_take_it() {
 
     assert!(first.contains(PICTURE), "{first}");
     assert!(first.contains("no browser"), "{first}");
-    assert!(first.contains("It's fine to commit without them."), "{first}");
+    assert!(
+        first.contains("It's fine to commit without them."),
+        "{first}"
+    );
     assert_eq!(again, "");
     assert!(changed.contains(PICTURE), "{changed}");
     assert_eq!(repository.read(PICTURE), "committed");
@@ -185,7 +192,7 @@ fn the_hook_is_silent_for_matching_fingerprints_and_older_staleness() {
     repository.write("notes.txt", "unrelated\n");
     repository.git(&["add", "notes.txt"]);
     assert_eq!(repository.hook(&mut fake), "");
-    assert!(fake.ran.is_empty());
+    assert_eq!(fake.ran, Vec::<String>::new());
 }
 
 #[test]
@@ -232,7 +239,40 @@ fn the_command_resolves_a_conflicted_record_and_deletes_an_unused_picture() {
     assert_eq!(repository.read(RECORD), record);
     assert!(output.contains("No page shows"), "{output}");
     assert!(!repository.root().join(unused).exists());
-    assert!(!repository.root().join("docs/images/portal-other.png").exists());
+    assert!(
+        !repository
+            .root()
+            .join("docs/images/portal-other.png")
+            .exists()
+    );
+}
+
+#[test]
+fn the_command_refuses_a_script_that_does_not_use_the_real_executable() {
+    let repository = Repository::new();
+    let fixture = "const data = new URL(\"../tests/fixtures/record.json\", import.meta.url);\n";
+    for (script, reason) in [
+        (
+            format!("import \"../launch.mjs\";\n{fixture}"),
+            "loads portal/tests/fixtures/record.json",
+        ),
+        (
+            "// Draws the page itself.\n".to_owned(),
+            "doesn't start azure-double",
+        ),
+    ] {
+        repository.write("portal/scripts/shots.mjs", &script);
+        let mut fake = repository.fake(false);
+        let mut out = Vec::new();
+
+        let error = command(repository.root(), true, &mut fake, &mut out)
+            .expect_err("the source is refused")
+            .to_string();
+
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(fake.ran, Vec::<String>::new());
+        assert_eq!(repository.read(PICTURE), "committed");
+    }
 }
 
 #[test]

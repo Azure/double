@@ -23,6 +23,14 @@ const COMMON: [&str; 4] = [
     "portal/extensions/host.css",
 ];
 
+/// The modules that start the real `azure-double`.
+const LAUNCHERS: [&str; 2] = ["portal/launch.mjs", "portal/supervisor.mjs"];
+
+/// Whether `path` names a test fixture: the fixture server or hand-written data.
+pub(crate) fn is_fixture(path: &str) -> bool {
+    path.split('/').any(|part| part.starts_with("fixture"))
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Record {
@@ -152,9 +160,10 @@ impl<'a> Files<'a> {
                 Some(match self.source {
                     Source::Tree => fs::read(self.root.join(path))?,
                     Source::Index => git(self.root, &["cat-file", "blob", &format!(":{path}")])?,
-                    Source::Commit(commit) => {
-                        git(self.root, &["cat-file", "blob", &format!("{commit}:{path}")])?
-                    }
+                    Source::Commit(commit) => git(
+                        self.root,
+                        &["cat-file", "blob", &format!("{commit}:{path}")],
+                    )?,
                 })
             } else {
                 None
@@ -172,7 +181,10 @@ impl<'a> Files<'a> {
     pub(crate) fn records(&mut self) -> Result<BTreeMap<String, Record>, Box<dyn Error>> {
         let mut records = BTreeMap::new();
         for path in self.expand(RECORDS) {
-            if !path.ends_with(".json") {
+            if Path::new(&path)
+                .extension()
+                .is_none_or(|extension| extension != "json")
+            {
                 continue;
             }
             let mut text = self.text(&path)?;
@@ -222,7 +234,17 @@ impl<'a> Files<'a> {
         for input in &record.inputs {
             pending.extend(self.expand(input));
         }
+        Ok(self.follow(pending)?.0)
+    }
+
+    /// The files reached from `pending` by following what each one loads, and every name loaded on
+    /// the way, whether or not it's a file.
+    fn follow(
+        &mut self,
+        mut pending: Vec<String>,
+    ) -> Result<(BTreeSet<String>, BTreeSet<String>), Box<dyn Error>> {
         let mut found = BTreeSet::new();
+        let mut named = BTreeSet::new();
         while let Some(path) = pending.pop() {
             if !self.paths.contains(&path) || !found.insert(path.clone()) {
                 continue;
@@ -231,10 +253,28 @@ impl<'a> Files<'a> {
                 .extension()
                 .and_then(|extension| extension.to_str());
             if matches!(extension, Some("js" | "mjs" | "html")) {
-                pending.extend(loaded(&path, &self.text(&path)?));
+                let targets = loaded(&path, &self.text(&path)?);
+                named.extend(targets.iter().cloned());
+                pending.extend(targets);
             }
         }
-        Ok(found)
+        Ok((found, named))
+    }
+
+    /// Why `script` doesn't take its pictures from the real `azure-double`, if it doesn't.
+    pub(crate) fn source_fault(&mut self, script: &str) -> Result<Option<String>, Box<dyn Error>> {
+        let (found, named) = self.follow(vec![script.to_owned()])?;
+        let fault = if let Some(fixture) = named.iter().find(|name| is_fixture(name)) {
+            format!("{script} loads {fixture}")
+        } else if LAUNCHERS.iter().any(|&path| found.contains(path)) {
+            return Ok(None);
+        } else {
+            format!("{script} doesn't start azure-double with {}", LAUNCHERS[0])
+        };
+        Ok(Some(format!(
+            "{fault}. Take pictures from the real azure-double, with made-up data seeded through \
+             its CLI or REST API, never from the fixture server or hand-written records."
+        )))
     }
 
     /// The fingerprint of a picture's inputs and of the lines of its page of documentation that
@@ -318,7 +358,7 @@ fn loaded(path: &str, text: &str) -> Vec<String> {
     let openings: &[&str] = if Path::new(path).extension().is_some_and(|e| e == "html") {
         &["src=\"", "href=\""]
     } else {
-        &["from \"", "import \"", "import(\""]
+        &["from \"", "import \"", "import(\"", "new URL(\""]
     };
     openings
         .iter()

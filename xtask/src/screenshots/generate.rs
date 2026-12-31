@@ -200,8 +200,18 @@ impl Generator for Container {
         self.podman(["rm", "--force", "--ignore", NAME])?;
         let result = self
             .podman([
-                "run", "--name", NAME, "--pull=never", "--network", "none", "--user", "dev",
-                IMAGE, "sh", "-ec", &steps,
+                "run",
+                "--name",
+                NAME,
+                "--pull=never",
+                "--network",
+                "none",
+                "--user",
+                "dev",
+                IMAGE,
+                "sh",
+                "-ec",
+                &steps,
             ])
             .and_then(|()| {
                 let copy = self.root.join("target/screenshots");

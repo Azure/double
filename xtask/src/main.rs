@@ -44,10 +44,10 @@ mod rust_modules;
 mod sample;
 mod sample_infra;
 mod sbom;
-mod screenshots;
 #[cfg(test)]
 #[path = "../tests/support/scratch.rs"]
 mod scratch;
+mod screenshots;
 mod version;
 mod verus;
 mod watch;

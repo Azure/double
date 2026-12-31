@@ -42,10 +42,9 @@ const XTASK: &str = "//! Stands in for the workspace's development tasks.\n\
                          if !Path::new(\".git\").exists() {\n        \
                              let _ = writeln!(io::stderr(), \"stand-in xtask: not at the root\");\n        \
                              ExitCode::FAILURE\n    \
-                         } else if Path::new(\"content-rules-fail\").exists() {\n        \
-                             ExitCode::FAILURE\n    \
-                         } else if args.first().is_some_and(|task| task == \"screenshots\")\n        \
-                             && Path::new(\"screenshots-fail\").exists()\n    \
+                         } else if Path::new(\"content-rules-fail\").exists()\n        \
+                             || args.first().is_some_and(|task| task == \"screenshots\")\n            \
+                                 && Path::new(\"screenshots-fail\").exists()\n    \
                          {\n        \
                              ExitCode::FAILURE\n    \
                          } else {\n        \
@@ -330,7 +329,10 @@ fn hook_never_stops_a_commit_for_the_screenshots() {
 
     let text = text(&output);
     assert!(output.status.success(), "the commit failed:\n{text}");
-    assert!(text.contains("stand-in xtask: screenshots --hook"), "{text}");
+    assert!(
+        text.contains("stand-in xtask: screenshots --hook"),
+        "{text}"
+    );
     assert_ne!(clone.head(), before);
 }
 
