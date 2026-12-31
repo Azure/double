@@ -9,13 +9,12 @@
 // Requires `cargo xtask portal-assets` to have built portal/dist, and an azure-double binary
 // built from the same sources (so the live status the page shows matches what's documented).
 import { mkdir } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { launchBrowser } from "../browser.mjs";
 import { startPortal, themes } from "../launch.mjs";
+import { drawCallouts } from "./callouts.mjs";
+import { image, images } from "./output.mjs";
 
-const repoRoot = new URL("../../", import.meta.url);
-const imagesDir = new URL("docs/images/", repoRoot);
 const azureDouble = process.env.AZURE_DOUBLE;
 if (!azureDouble) throw new Error("set AZURE_DOUBLE to a built azure-double executable");
 
@@ -52,68 +51,6 @@ const aboutCallouts = [
   { number: 3, selector: "section:has(#runtime-heading)" },
 ];
 
-// Draws a red 2px box fully around each callout's element (or, when `selectors` names more
-// than one, the union of all of them) and a numbered red circle at its top-right corner, as
-// fixed-position overlay nodes appended to <body>. Runs inside the page.
-function drawCallouts(callouts) {
-  const overlay = document.createElement("div");
-  overlay.id = "docs-callout-overlay";
-  // forced-color-adjust keeps the callouts red in a contrast theme, which would otherwise repaint
-  // them in its own colors like the page.
-  overlay.style.cssText = "position:absolute;inset:0;z-index:999999;pointer-events:none;forced-color-adjust:none;";
-  for (const { number, selector, selectors, edge } of callouts) {
-    const targets = (selectors ?? [selector]).map((sel) => {
-      const target = document.querySelector(sel);
-      if (!target) throw new Error(`callout ${number}: no element matches ${sel}`);
-      return target;
-    });
-    const rects = targets.map((target) => {
-      const rect = target.getBoundingClientRect();
-      if (edge !== "bottom") return rect;
-      const border = parseFloat(getComputedStyle(target).borderBottomWidth) || 1;
-      return { left: rect.left, right: rect.right, top: rect.bottom - border, bottom: rect.bottom };
-    });
-    const union = {
-      left: Math.min(...rects.map((rect) => rect.left)),
-      top: Math.min(...rects.map((rect) => rect.top)),
-      right: Math.max(...rects.map((rect) => rect.right)),
-      bottom: Math.max(...rects.map((rect) => rect.bottom)),
-    };
-    // The box and its badge stay inside the page, so a full-width element such as the top bar
-    // doesn't widen the screenshot.
-    const pageWidth = document.documentElement.clientWidth;
-    const pad = 4;
-    const left = Math.max(0, union.left + scrollX - pad);
-    const top = union.top + scrollY - pad;
-    const width = Math.min(pageWidth, union.right + scrollX + pad) - left;
-    const height = union.bottom - union.top + pad * 2;
-    const frame = document.createElement("div");
-    frame.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:${width}px;height:${height}px;border:2px solid #c00000;box-sizing:border-box;`;
-    overlay.appendChild(frame);
-    const badgeSize = 24;
-    // Clamp so the badge for a box flush with the page edge (for example the skip link, which
-    // sits at the very top-left when focused) isn't cropped out of the screenshot.
-    const badgeLeft = Math.min(pageWidth - badgeSize, Math.max(0, left + width - badgeSize / 2));
-    const badgeTop = Math.max(0, top - badgeSize / 2);
-    const badge = document.createElement("div");
-    badge.textContent = String(number);
-    badge.style.cssText = [
-      "position:absolute",
-      `left:${badgeLeft}px`,
-      `top:${badgeTop}px`,
-      `width:${badgeSize}px`,
-      `height:${badgeSize}px`,
-      "border-radius:50%",
-      "background:#c00000",
-      "color:#ffffff",
-      "font:bold 14px/24px sans-serif",
-      "text-align:center",
-    ].join(";");
-    overlay.appendChild(badge);
-  }
-  document.body.appendChild(overlay);
-}
-
 async function waitForStatus(page) {
   await page.waitForFunction(() =>
     document.querySelector("#runtime-summary")?.textContent.startsWith("Ready"));
@@ -132,10 +69,8 @@ async function inTheme(theme, contextOptions, shoot) {
   }
 }
 
-const image = (name) => fileURLToPath(new URL(name, imagesDir));
-
 async function main() {
-  await mkdir(fileURLToPath(imagesDir), { recursive: true });
+  await mkdir(images, { recursive: true });
 
   const portal = await startPortal(azureDouble);
   try {
