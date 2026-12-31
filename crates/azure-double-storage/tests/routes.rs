@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::{Method, Request, StatusCode};
-use azure_double_provider::registry::{CLOCK, Handles, Registry};
+use azure_double_provider::registry::{CLOCK, Handles, Registry, SHOW_SECRETS};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{
     Ask, Authorizer, Bytes, Call, Decision, Gate, Origins, Reason, Response,
@@ -28,7 +28,8 @@ impl Authorizer for EchoAction {
 fn reading_and_deleting_the_same_entity_ask_for_different_actions() {
     let handles = Handles::new()
         .with(&CLOCK, ServiceClock::new())
-        .with(&RESOURCES, Resources::default());
+        .with(&RESOURCES, Resources::default())
+        .with(&SHOW_SECRETS, false);
     let running = Registry::new(vec![azure_double_storage::declaration()])
         .start(&["storage"], handles)
         .expect("start Storage");
