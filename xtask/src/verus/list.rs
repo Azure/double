@@ -456,14 +456,18 @@ fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<
             continue;
         };
         let version = found["version"].as_str().ok_or("missing package version")?;
-        let declarations: BTreeSet<&str> = claimants(&declared, linked, found)?
+        let claimed = claimants(&declared, linked, found)?;
+        let declarations: BTreeSet<&str> =
+            claimed.iter().copied().filter_map(declared_name).collect();
+        let mut own = claimed
             .iter()
-            .filter_map(|entry| entry["rename"].as_str().or(entry["name"].as_str()))
-            .collect();
-        if !declarations.contains(dependency) {
+            .copied()
+            .filter(|entry| declared_name(entry) == Some(dependency))
+            .peekable();
+        if own.peek().is_none() {
             continue;
         }
-        if declarations.len() > 1 {
+        if declarations.len() > 1 && own.all(|entry| entry["optional"] == true) {
             let quoted: Vec<_> = declarations.into_iter().collect();
             return Err(format!(
                 "the declarations `{}` share one resolved dependency, so the check can't tell \
@@ -496,9 +500,10 @@ fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<
 /// doesn't apply to a path declaration, which claims only strictly.
 ///
 /// Declarations by more than one name can claim one dependency, strictly or loosely. Cargo
-/// accepts them all enabled together, and the resolve data doesn't say which of them are, so
-/// `named_packages` then stops rather than guess. One name declared for two kinds or targets is
-/// one dependency to `required-features`.
+/// accepts them all enabled together, and the resolve data doesn't say which of them are. A
+/// non-optional declaration is always one of them, so `named_packages` reads the dependency
+/// through its name, and stops rather than guess through a name declared only as optional. One
+/// name declared for two kinds or targets is one dependency to `required-features`.
 fn claimants<'a>(declared: &[&'a Value], linked: &Value, found: &Value) -> Result<Vec<&'a Value>> {
     let version = Version::parse(found["version"].as_str().ok_or("missing package version")?)?;
     let mut loose = Vec::new();
@@ -522,6 +527,11 @@ fn claimants<'a>(declared: &[&'a Value], linked: &Value, found: &Value) -> Resul
     } else {
         Ok(strict)
     }
+}
+
+/// The name that `required-features` gives the dependency `entry`: its alias when renamed.
+fn declared_name(entry: &Value) -> Option<&str> {
+    entry["rename"].as_str().or_else(|| entry["name"].as_str())
 }
 
 /// Whether the declaration `entry` agrees with a resolved dependency on the extern name, the
