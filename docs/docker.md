@@ -1,6 +1,6 @@
 # Run Azure Double with Docker
 
-Azure Double's own instructions use [Podman](https://podman.io/). Docker runs the same release image. This page gives the Docker form of each step in [Installation](../README.md#installation) and [Run Azure Double in a Container](container-image.md). For [Usage](../README.md#usage), use `docker` in place of `podman`.
+Azure Double's own instructions use [Podman](https://podman.io/). Docker runs the same release image. This page gives the Docker form of each step in [Installation](../README.md#installation) and [Run Azure Double in a Container](container-image.md).
 
 Install [Docker](https://docs.docker.com/get-started/get-docker/). On a Mac or Windows, start [Docker Desktop](https://docs.docker.com/desktop/), which runs Linux containers by default.
 
@@ -18,4 +18,6 @@ The root file system is read-only, so `--tmpfs /tmp` gives Azure Double a writab
 
 Open the portal at http://127.0.0.1:7400/. Stop Azure Double with `docker rm -f double`.
 
-For the other commands in [Run Azure Double in a Container](container-image.md), use `docker` in place of `podman`, and add `--tmpfs /tmp` to each `docker run` that uses `--read-only`.
+To replace an existing container, follow [Pull and Run](#pull-and-run) above. When running an image loaded from a release archive, add `--tmpfs /tmp` to the [release image's run command](container-image.md#run-a-release-image) and use `docker` in place of `podman`.
+
+For the [Getting Started](getting-started.md) walkthrough, use `docker` in place of `podman`. In the command that starts the Azure CLI container, omit `--replace`. If a previous walkthrough left a container named `az`, remove it first with `docker rm -f az`.

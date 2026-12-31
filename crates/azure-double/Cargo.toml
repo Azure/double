@@ -10,6 +10,16 @@ publish.workspace = true
 # One test executable holds the tests that need only the Rust toolchain: tests/main.rs declares each
 # file in tests as a module. The targets below that need more stay their own executables.
 autotests = false
+default-run = "azure-double"
+
+# The product's services plus a test provider that declares Microsoft.Support, for the integration
+# tests. A release ships only the azure-double executable. A plain `cargo install` also installs this
+# executable, which is why the docs pass `--bin azure-double`.
+[[bin]]
+name = "azure-double-with-support-provider"
+path = "tests/support/with_support_provider.rs"
+test = false
+doc = false
 
 # The library has no doctests; its code blocks are not Rust.
 [lib]

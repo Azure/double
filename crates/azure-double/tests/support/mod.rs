@@ -14,6 +14,7 @@ pub mod ports;
 #[cfg(target_os = "linux")]
 pub mod root_certificate;
 pub mod shell;
+pub mod support_tickets;
 pub mod tenancy;
 pub mod tls_client;
 pub mod unseeded;

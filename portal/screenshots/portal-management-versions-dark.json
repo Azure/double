@@ -1,0 +1,7 @@
+{
+  "file": "docs/images/portal-management-versions-dark.png",
+  "doc": "docs/portal.md",
+  "page": "management.html",
+  "script": "portal/scripts/capture-management-screenshots.mjs",
+  "inputs": ["tests/clients/azure-devops/review-scenario.json"]
+}

@@ -29,11 +29,17 @@ fn graph_settings() -> graph::Settings {
     }
 }
 
-fn main() -> std::process::ExitCode {
+/// The services the `azure-double` executable runs. The test executable that adds a test provider
+/// starts from this same list.
+pub(crate) fn services() -> Vec<Declaration> {
     let mut all = declarations();
     all.extend(in_executable());
     all.push(Faults::declaration());
-    azure_double::run(all)
+    all
+}
+
+fn main() -> std::process::ExitCode {
+    azure_double::run(services())
 }
 
 #[cfg(test)]

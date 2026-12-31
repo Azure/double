@@ -2,8 +2,10 @@
 //! the running services in `GET /api/status` and `GET /api/management/service`, the answers for a
 //! service that was not started, and the refusal of a plan before any listener binds.
 
+use crate::support::authority;
 use crate::support::child;
 use crate::support::instance;
+use crate::support::support_tickets;
 use crate::support::unseeded;
 use std::ffi::OsStr;
 use std::net::TcpListener;
@@ -70,6 +72,121 @@ fn key_vaults_manifest_starts_with_the_vault_type() {
     assert_eq!(
         manifests.api_versions("Microsoft.KeyVault", "vaults"),
         ["2026-05-15"]
+    );
+}
+
+/// The test provider's manifest declares `Microsoft.Support`, which no product service does.
+#[test]
+fn the_support_test_providers_manifest_declares_microsoft_support() {
+    let running = Registry::new(vec![
+        azure_double_directory::declaration(),
+        azure_double_arm::declaration(),
+        support_tickets::declaration(),
+    ])
+    .start(
+        &["support"],
+        Handles::new()
+            .with(&CLOCK, ServiceClock::new())
+            .with(&RESOURCES, Resources::default())
+            .with(&SPACE, Space::default()),
+    )
+    .expect("the manifest agrees with the routes");
+
+    let manifests = running
+        .handles()
+        .get(&MANIFESTS)
+        .expect("the platform supplies the manifests");
+    let listed = manifests.list();
+    let [manifest] = listed.as_slice() else {
+        panic!("one manifest: {listed:?}");
+    };
+    assert_eq!(manifest.namespace, "Microsoft.Support");
+    let [tickets] = manifest.resource_types else {
+        panic!("one resource type: {manifest:?}");
+    };
+    assert_eq!(tickets.name, "supportTickets");
+    assert_eq!(
+        manifests.api_versions("Microsoft.Support", "supportTickets"),
+        ["2024-04-01"]
+    );
+}
+
+/// The test executable serves a `Microsoft.Support` write behind Resource Manager's checks, so a
+/// test can see what Resource Manager refuses before the provider answers.
+#[test]
+fn the_test_executable_guards_a_support_ticket_write_with_resource_managers_checks() {
+    const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+    const CLIENT: &str = "33333333-3333-4333-8333-333333333333";
+    const ARM_APP: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+    const SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+    let server = Instance::start(
+        env!("CARGO_BIN_EXE_azure-double-with-support-provider"),
+        &[],
+    );
+    server.run_json(&["time", "stop"]);
+    server.run_json(&["time", "set", "--instant", "2030-01-02T03:04:05Z"]);
+    let secret = authority::random();
+    let tenant = json!({
+        "organization": {"id": TENANT},
+        "applications": [{"id": CLIENT, "appId": CLIENT,
+            "passwordCredentials": [{"keyId": "66666666-6666-4666-8666-666666666666",
+                "secretText": secret, "startDateTime": "2020-01-01T00:00:00Z",
+                "endDateTime": "2099-01-01T00:00:00Z"}]}],
+        "servicePrincipals": [{"id": "77777777-7777-4777-8777-777777777777", "appId": CLIENT},
+            {"id": "88888888-8888-4888-8888-888888888888", "appId": ARM_APP,
+                "servicePrincipalNames": [ARM_APP, "https://management.azure.com/",
+                    "https://management.azure.com"]}],
+        "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "First",
+            "state": "Enabled"}]
+    });
+    let imported = authority::send(
+        server.endpoint("portal"),
+        "POST",
+        "/api/management/tenants",
+        &json!({"document": tenant}).to_string(),
+        &[],
+    );
+    assert_eq!(imported.status, 200, "{}", imported.body);
+    let issued = authority::send(
+        server.endpoint("authority"),
+        "POST",
+        &format!("/{TENANT}/oauth2/v2.0/token"),
+        &authority::form(&[
+            ("grant_type", "client_credentials"),
+            ("client_id", CLIENT),
+            ("client_secret", &secret),
+            ("scope", "https://management.azure.com/.default"),
+        ]),
+        &[],
+    );
+    assert_eq!(issued.status, 200, "{}", issued.body);
+    let bearer = format!(
+        "Bearer {}",
+        issued.json()["access_token"].as_str().expect("a token")
+    );
+    let id =
+        format!("/subscriptions/{SUBSCRIPTION}/providers/Microsoft.Support/supportTickets/ticket");
+    let put = |version: &str, headers: &[(&str, &str)]| {
+        authority::send(
+            server.endpoint("resourceManager"),
+            "PUT",
+            &format!("{id}?api-version={version}"),
+            "{}",
+            headers,
+        )
+    };
+    let signed_in = [("Authorization", bearer.as_str())];
+
+    let anonymous = put("2024-04-01", &[]);
+    assert_eq!(anonymous.status, 401, "{}", anonymous.body);
+    let unsupported = put("2020-04-01", &signed_in);
+    assert_eq!(unsupported.status, 400, "{}", unsupported.body);
+    assert_eq!(unsupported.json()["error"]["code"], "UnsupportedApiVersion");
+    let admitted = put("2024-04-01", &signed_in);
+    assert_eq!(admitted.status, 200, "{}", admitted.body);
+    assert_eq!(
+        admitted.json(),
+        json!({"id": id, "name": "ticket", "type": "Microsoft.Support/supportTickets"})
     );
 }
 

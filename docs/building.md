@@ -134,7 +134,7 @@ To run a published build in a container, follow [Installation](../README.md#inst
 1. Build and install Azure Double. `cargo install` builds it and copies `azure-double.exe` to `.cargo\bin` in your home folder, which rustup put on `PATH`. It starts with a `warning:` that `rust-toolchain.toml` overrides your default toolchain. That's expected, because the repository needs the Rust version in `rust-toolchain.toml`, so don't follow its hint to use `cargo +stable install`. The first run installs that version, downloads the libraries, and takes several minutes. It ends with an `Installed package` line:
 
    ```powershell windows
-   cargo install --locked --path crates/azure-double
+   cargo install --locked --bin azure-double --path crates/azure-double
    ```
 
    ```console output
@@ -438,4 +438,4 @@ Azure Double stores [Azure Key Vault](https://learn.microsoft.com/en-us/azure/ke
 - [Microsoft Entra ID authority](services/entra/README.md): the sign-in flows and tokens that the sign-in authority listener serves, and how to point a client at it.
 - [Microsoft Graph](services/graph/README.md): the Microsoft Graph requests that Azure Double answers, and how a test sends them with an access token.
 - [Portal](portal.md): the web page at `http://127.0.0.1:7400/` while Azure Double runs.
-- [Documentation](../README.md#documentation): every user page, in reading order.
+- [Documentation](../README.md#documentation): guides and reference pages for using Azure Double.

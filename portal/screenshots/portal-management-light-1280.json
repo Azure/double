@@ -1,0 +1,6 @@
+{
+  "file": "docs/images/portal-management-light-1280.png",
+  "doc": "docs/portal.md",
+  "page": "management.html",
+  "script": "portal/scripts/capture-management-screenshots.mjs"
+}

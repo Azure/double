@@ -6,6 +6,8 @@ Now suppose [Microsoft Graph throttles the request](https://learn.microsoft.com/
 
 Azure Double is an experiment in testing both everyday behavior and failures on demand, locally, with the same published clients the application uses in [Azure](https://learn.microsoft.com/en-us/azure/).
 
+The name comes from *test doubles*, substitutes for dependencies during testing. Azure Double uses *fakes* that implement enough service behavior to exercise real client interactions. See [Services](services.md) for what's emulated.
+
 ## What a mock can miss
 
 A mock that always returns `true` can hide a bug where the application checks the wrong group. A stateful fake lets a test put the user in one group but not another, so which group the application checks changes the result.
