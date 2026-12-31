@@ -1574,6 +1574,14 @@ const TESTS: &[harness::Test] = &[
         walk::later_base_ignores_inherited_git_settings,
     ),
     (
+        "blocked_run_takes_a_corrected_base",
+        walk::blocked_run_takes_a_corrected_base,
+    ),
+    (
+        "corrected_base_needs_a_block_on_target_base",
+        walk::corrected_base_needs_a_block_on_target_base,
+    ),
+    (
         "target_base_update_takes_only_commit_ids",
         walk::target_base_update_takes_only_commit_ids,
     ),
