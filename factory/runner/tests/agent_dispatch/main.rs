@@ -130,6 +130,7 @@ const CLAUDE: &[harness::Test] = tests!["claude":
     claude::failed_call_fails_whatever_the_exit_status,
     claude::failed_call_with_a_reply_says_the_reply,
     claude::cost_that_is_no_amount_charges_the_reservation,
+    claude::failed_call_that_reports_no_cost_charges_the_reservation,
     claude::call_without_a_result_event_charges_the_reservation,
     claude::earlier_events_are_removed,
     spending::time_limit_stop_without_a_record_charges_the_reservation,

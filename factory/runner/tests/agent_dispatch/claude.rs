@@ -225,6 +225,27 @@ pub(crate) fn cost_that_is_no_amount_charges_the_reservation() {
     }
 }
 
+/// A failed call that reports a cost of 0 is charged the step's whole reservation, because the
+/// result of a session that crashed can carry its cost zeroed after it spent. A call that
+/// succeeds at a cost of 0 is charged nothing.
+pub(crate) fn failed_call_that_reports_no_cost_charges_the_reservation() {
+    for cost in [json!(0.0), json!(0)] {
+        let answer = json!({
+            "file": PLAN,
+            "failed": "error_during_execution",
+            "exit": 1,
+            "cost": cost,
+        });
+        let (_failed, out) = dispatched("zero-cost-failed", &answer, |_| {});
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        assert_eq!(text(&out.stdout), started_then_spent(30));
+        let answer = json!({ "output": PLAN, "cost": cost });
+        let (_passed, out) = dispatched("zero-cost-passed", &answer, |_| {});
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        assert_eq!(text(&out.stdout), started_then_spent(0));
+    }
+}
+
 /// Without a `result` event the call has no reply and no cost, so it fails, keeps no output,
 /// and is charged the step's whole reservation.
 pub(crate) fn call_without_a_result_event_charges_the_reservation() {
