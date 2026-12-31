@@ -34,8 +34,8 @@ jobs:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
       # The jobs of ci-xtask.yml run the whole suite offline on every pull request, so the
-      # acceptance run of a pull request runs one quick step through the isolated run. A push to
-      # `main` runs the whole suite through it.
+      # acceptance run of a pull request runs one quick step through the isolated run. The merge
+      # queue and a push to `main` run the whole suite through it.
       ACCEPTANCE_TEST: ${{ github.event_name == 'pull_request' && 'quick_runtime_acceptance' || 'single_runtime_acceptance' }}
     steps:
       - name: Check out the repository
