@@ -306,8 +306,9 @@ impl Watcher {
     }
 
     /// Claims the head, runs the review, edits the claim into it, and sets the label, unless the
-    /// trusted branch's contract is older than the maintainer line. In a dry run it claims nothing,
-    /// prints the review, and leaves the label alone.
+    /// trusted branch's contract is older than the maintainer line. Withdraws the claim if the
+    /// post-run head moved or can't be read. In a dry run it claims nothing, prints the review, and
+    /// leaves the label alone.
     fn claim_and_run(
         &self,
         ready: &Ready,
@@ -371,7 +372,13 @@ impl Watcher {
         );
         match claimed {
             Some(id) => {
-                let live = github::pull(number).inspect_err(|_| post.withdraw(id))?;
+                let live = github::pull(number)
+                    .inspect_err(|_| post.withdraw(id))
+                    .map_err(|error| {
+                        format!(
+                            "the review of {head} was not posted because the pull request's head couldn't be read: {error}"
+                        )
+                    })?;
                 if &live.head_ref_oid != head {
                     post.withdraw(id);
                     log(&format!(

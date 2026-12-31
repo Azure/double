@@ -743,11 +743,6 @@ fn a_pull_request_whose_head_cant_be_read_after_the_run_withdraws_the_claim() {
         .unwrap();
     assert!(reads[2] < deleted, "{calls:?}");
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
-    assert!(
-        text(&out.stderr).contains("GitHub CLI failed with exit code 1"),
-        "{}",
-        text(&out.stderr)
-    );
     assert_eq!(case.bodies().len(), 1);
     assert!(
         !case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X PATCH"),
@@ -755,6 +750,15 @@ fn a_pull_request_whose_head_cant_be_read_after_the_run_withdraws_the_claim() {
     );
     assert_eq!(case.label_changes(), Vec::<String>::new());
     assert!(!case.state().join("failed").exists());
+    let log = text(&out.stderr);
+    assert!(
+        log.lines().any(|line| {
+            line.contains(&case.head)
+                && line.contains("was not posted")
+                && line.contains("GitHub CLI failed with exit code 1")
+        }),
+        "{log}"
+    );
 }
 
 fn a_dry_run_doesnt_read_the_head_after_the_run() {
@@ -798,11 +802,6 @@ fn watch_once_logs_an_unreadable_head_after_the_run() {
 
     let out = case.run(&["watch", "--once", "--wait", "0"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(
-        text(&out.stderr).contains("#7: GitHub CLI failed with exit code 1"),
-        "{}",
-        text(&out.stderr)
-    );
     let calls = case.calls();
     assert!(
         case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"),
@@ -815,6 +814,17 @@ fn watch_once_logs_an_unreadable_head_after_the_run() {
     );
     assert_eq!(case.label_changes(), Vec::<String>::new());
     assert!(!case.state().join("failed").exists());
+    let log = text(&out.stderr);
+    assert!(
+        log.lines().any(|line| {
+            line.split_once("#7: ").is_some_and(|(_, message)| {
+                message.contains(&case.head)
+                    && message.contains("was not posted")
+                    && message.contains("GitHub CLI failed with exit code 1")
+            })
+        }),
+        "{log}"
+    );
 }
 
 /// A label GitHub won't read, add, or remove, or a lookup for a newer review that fails, fails the
