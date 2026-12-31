@@ -202,9 +202,15 @@ fn accepted(args: &Args, suite: &suite::Suite, cargo: &Cargo) -> Result<Outcome,
         report[key] = value.clone();
     }
     let summary = [
-        "passed", "failed", "skipped", "errors", "missing", "excluded",
+        "passed",
+        "failed",
+        "skipped",
+        "errors",
+        "missing",
+        "excluded",
+        "not_compared",
     ]
-    .map(|k| format!("{k} {}", counts[k]))
+    .map(|k| format!("{} {}", k.replace('_', " "), counts[k]))
     .join(", ");
     let summary = format!("required {}: {summary}", counts["required"]);
     // A product that fails its own suite already fails; the control would show nothing.

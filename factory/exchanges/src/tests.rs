@@ -247,42 +247,56 @@ fn a_recording_compares_a_recorded_case_and_passes_one_that_azure_skipped() {
     let installed: BTreeMap<_, _> = [("Client".to_owned(), "1.2.3".to_owned())].into();
     assert_eq!(
         recording.differences(&rules, "case", &[azure()], &installed),
-        [""; 0]
+        Ok(Vec::new())
     );
     assert_eq!(
-        recording.differences(&rules, "case", &[], &installed).len(),
+        recording
+            .differences(&rules, "case", &[], &installed)
+            .unwrap()
+            .len(),
         1
     );
     assert_eq!(
         recording.differences(&rules, "skipped", &[], &installed),
-        [""; 0]
+        Ok(Vec::new())
     );
     assert_eq!(
         recording.differences(&rules, "new", &[], &installed),
-        ["Azure's recording has no exchanges for the case. Record them with --azure."]
+        Ok(vec![
+            "Azure's recording has no exchanges for the case. Record them with --azure.".to_owned()
+        ])
     );
     let newer = [("Client".to_owned(), "1.2.4".to_owned())].into();
+    for id in ["case", "new"] {
+        assert_eq!(
+            recording.differences(&rules, id, &[], &newer),
+            Err(
+                "Azure's recording is of Client 1.2.3, and the client is 1.2.4. \
+                 Record it again with --azure to compare."
+                    .to_owned()
+            )
+        );
+    }
     assert_eq!(
-        recording.differences(&rules, "case", &[azure()], &newer),
-        [
-            "Azure's recording is of Client 1.2.3, and the client is 1.2.4. \
-          Record it again with --azure."
-        ]
+        recording.differences(&rules, "skipped", &[], &newer),
+        Ok(Vec::new())
     );
     let both = [("Client", "1.2.3"), ("Other", "9")]
         .map(|(name, version)| (name.to_owned(), version.to_owned()))
         .into();
     assert_eq!(
         recording.differences(&rules, "case", &[azure()], &both),
-        [""; 0]
+        Ok(Vec::new())
     );
     let other = [("Other".to_owned(), "9".to_owned())].into();
     assert_eq!(
         recording.differences(&rules, "case", &[azure()], &other),
-        [
+        Err(
             "Azure's recording is of Client, and the suite states the release of none of them \
-          for this client, so the recording can't be told from an old one."
-        ]
+             for this client. Add the one this client uses to its `versions` in suite.toml to \
+             compare."
+                .to_owned()
+        )
     );
 }
 
@@ -667,7 +681,9 @@ fn a_known_difference_requires_the_answer_the_rules_name() {
                 .unwrap()
                 .replace("Taken", code)
         );
-        recording.differences(&rules, "case", &[ours], &BTreeMap::new())
+        recording
+            .differences(&rules, "case", &[ours], &BTreeMap::new())
+            .unwrap()
     };
     assert_eq!(found("Double", "Kept"), [""; 0]);
     assert_eq!(

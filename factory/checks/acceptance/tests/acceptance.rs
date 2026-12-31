@@ -318,6 +318,7 @@ fn counts_must_match() {
         ("errors", 1),
         ("missing", 1),
         ("excluded", 1),
+        ("not_compared", 0),
     ] {
         assert_eq!(counts.report[field], value, "{field}");
     }
@@ -325,7 +326,7 @@ fn counts_must_match() {
     assert!(
         counts
             .stderr
-            .contains("required 4: passed 1, failed 0, skipped 1, errors 1, missing 1, excluded 1"),
+            .contains("required 4: passed 1, failed 0, skipped 1, errors 1, missing 1, excluded 1, not compared 0"),
         "{}",
         counts.stderr
     );
