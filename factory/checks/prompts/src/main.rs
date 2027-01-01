@@ -23,7 +23,7 @@
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
 //!   The service-build workflow passes `--contract 56` to every step, the official-integration
-//!   workflow `--contract 58`, the version-update workflow `--contract 22`, and the pr-review
+//!   workflow `--contract 59`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -254,6 +254,12 @@
 //!   check's suite parser and the specification pack the suite cites with the pack validator,
 //!   failing `suite-invalid` with the suite's path and the parser's reason, or `pack-invalid`
 //!   with the pack's path and the validator's reason, before `run-client-tests` starts.
+//!
+//!   From contract 59, expose-controls may list in `unserved` a scope client whose operations
+//!   select-package marks all unsupported, with those operations, and `run-client-tests` needs
+//!   no scenario that client ran. An entry naming a client the scope doesn't pin, an operation
+//!   outside the scope, or one the package serves fails `unserved-invalid`, and its client
+//!   still needs a scenario it ran.
 //!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
@@ -595,10 +601,12 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// build remove its own service from the services that aren't emulated, contract 56,
 /// [`docs::MATRIX_WORDING`], holds the scope text the coverage matrix copies to the content wording
 /// rules, contract 57, [`official::CLIENT_RUN`], runs the official integration's client tests
-/// in a runner step whose report the client test classifies, and contract 58,
+/// in a runner step whose report the client test classifies, contract 58,
 /// [`official::SUITE_CHECKED`], checks the suite and pack those client tests run before the run
-/// step starts.
-const CURRENT: u8 = official::SUITE_CHECKED;
+/// step starts, and contract 59, [`official::UNSERVED`], exempts from the client-run rule a scope
+/// client that the controls list in `unserved` because the official package serves none of its
+/// operations.
+const CURRENT: u8 = official::UNSERVED;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
