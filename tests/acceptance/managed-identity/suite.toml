@@ -8,11 +8,15 @@ ready_seconds = 90
 required = [
     "imds-system-assigned",
     "imds-user-assigned-client-id",
+    "imds-unmatched-client-id",
+    "imds-without-assignment",
     "app-service-system-assigned",
     "app-service-wrong-header",
     "imds-token-accepted-by-key-vault",
     "python-imds-system-assigned",
     "python-imds-user-assigned-client-id",
+    "python-imds-unmatched-client-id",
+    "python-imds-without-assignment",
     "python-app-service-system-assigned",
     "python-app-service-wrong-header",
 ]
@@ -20,19 +24,17 @@ required = [
 [excluded]
 "assignment-replacement-validation-and-concurrency" = "The scenario remains open. The fixed client programs do not check assignment readback, invalid documents or stale If-Match rejection, and discovery identifies no selected released-client sender for these management operations."
 "imds-wire-response-and-time-fields" = "The scenario remains open. Discovery leaves the complete wire-field requirements and timing equalities unsettled; the fixed suite does not assert them."
-"imds-without-assignment" = "The scenario remains open and has no fixed released-client case. The requested local HTTP 400 response is restored and checked by Rust integration tests; that does not establish this scenario's Azure parity or released-client coverage."
-"imds-unmatched-client-id" = "The scenario remains open. Discovery does not settle exact Azure responses across unmatched assignment conditions, and no fixed client test asserts this negative case."
 "app-service-exact-header-rejection" = "The scenario asks for exactly HTTP 401. It doesn't hold: the listener and the fixed clients expect 403, as App Service on Linux answered in West US 3."
-"dotnet-imds-object-id" = "The scenario remains open because the unchanged fixed suite cannot send this selector form."
-"dotnet-imds-resource-id" = "The scenario remains open. Discovery does not establish the requested alternativeNames matching rule, and the fixed suite cannot send this form."
-"dotnet-app-service-client-id" = "The scenario remains open because no permitted fixed test sends the App Service client-ID form."
-"dotnet-app-service-object-id" = "The scenario remains open because the unchanged fixed programs cannot send this selector form."
-"dotnet-app-service-resource-id" = "The scenario remains open. Discovery establishes mi_res_id serialization but not the requested matching rule, and no fixed test covers the form."
-"python-imds-object-id" = "The scenario remains open because no permitted fixed test sends this selector form."
-"python-imds-resource-id" = "The scenario remains open. The requested matching rule lacks evidence, and no permitted fixed test sends this form."
-"python-app-service-client-id" = "The scenario remains open because the unchanged fixed suite cannot send this App Service form."
-"python-app-service-object-id" = "The scenario remains open because no permitted fixed test sends this selector form."
-"python-app-service-resource-id" = "The scenario remains open. Discovery establishes mi_res_id serialization but leaves the matching algorithm unproven, and no fixed test covers the form."
+"dotnet-imds-object-id" = "Azure Double refuses this selector until a released-client case covers it."
+"dotnet-imds-resource-id" = "Azure Double refuses this selector until a released-client case covers it."
+"dotnet-app-service-client-id" = "Azure Double refuses this selector until a released-client case covers it."
+"dotnet-app-service-object-id" = "Azure Double refuses this selector until a released-client case covers it."
+"dotnet-app-service-resource-id" = "Azure Double refuses this selector until a released-client case covers it."
+"python-imds-object-id" = "Azure Double refuses this selector until a released-client case covers it."
+"python-imds-resource-id" = "Azure Double refuses this selector until a released-client case covers it."
+"python-app-service-client-id" = "Azure Double refuses this selector until a released-client case covers it."
+"python-app-service-object-id" = "Azure Double refuses this selector until a released-client case covers it."
+"python-app-service-resource-id" = "Azure Double refuses this selector until a released-client case covers it."
 
 [product]
 ready = 7400

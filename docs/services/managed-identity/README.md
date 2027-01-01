@@ -4,7 +4,7 @@ Use local [managed identities for Azure resources](https://learn.microsoft.com/e
 
 ## What it emulates
 
-The managed identity listener serves the [Azure Instance Metadata Service (IMDS)](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token) token path at `api-version=2018-02-01` and the [Azure App Service and Azure Functions identity endpoint](https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference) at `api-version=2019-08-01`. The accepted cases acquire a system-assigned token on either path, or select a user-assigned identity by client ID on IMDS. The listener also takes the other selectors each endpoint documents: `object_id` and `msi_res_id` on IMDS, and `client_id`, `principal_id` (or its alias `object_id`) and `mi_res_id` on App Service. Rust integration tests check those forms over HTTP; no accepted released-client case covers them. Both paths use the configured tenant's local authority.
+The managed identity listener serves the [Azure Instance Metadata Service (IMDS)](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token) token path at `api-version=2018-02-01` and the [Azure App Service and Azure Functions identity endpoint](https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference) at `api-version=2019-08-01`. It issues a system-assigned token on either path, and selects a user-assigned identity by client ID on IMDS. It refuses the other selectors, such as `object_id`, `msi_res_id` on IMDS and `client_id` on App Service, until a released-client case covers them, as [Differences from Azure](#differences-from-azure) describes. Both paths use the configured tenant's local authority.
 
 The host configuration routes are Azure Double management operations, not Azure APIs, and take no API version. OpenID Connect discovery and signing keys come from Microsoft Entra ID's local authority. Azure Key Vault supplies the secret operations, at API version `2026-04-01` in the accepted case.
 
@@ -21,6 +21,18 @@ The host configuration routes are Azure Double management operations, not Azure 
 
 The listener's host is `managedIdentity`, the name that [fault rules](../../management.md#fault-rules) and the [request log](../../management.md#request-log) use.
 
+### Check IMDS requests
+
+Before the provider sees an IMDS token request, the listener checks its `Metadata` header. A request without `Metadata: true`, in lowercase, gets the `400` that IMDS documents for it, `bad_request_102` ([HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference)), and the request log records it as answered by `metadata-header`:
+
+```json
+{"error":"bad_request_102","error_description":"Required metadata header not specified"}
+```
+
+### Check App Service requests
+
+The listener checks every request to `/MSI/token` before any provider sees it. A request whose `X-IDENTITY-HEADER` isn't the listener's secret gets `403` with an empty body, which the request log records as answered by `identity-header`. The [REST endpoint reference](https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference) gives no error response. In a test in West US 3, App Service on Linux answered `403` with an empty body.
+
 ## Full Managed identities for Azure resources Operation Reference
 
 <!-- operations:start -->
@@ -34,7 +46,7 @@ Azure Double implements 1 of 14 operations of Managed identities, from [azure-re
 
 |  | Operation |
 |---|---|
-| [✅](../../../crates/azure-double/tests/managed_identity.rs "each_documented_selector_picks_the_user_assigned_identity_it_names") | [Identity_GetToken](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json#L119)<br>`GET /identity/oauth2/token` |
+| [✅](../../../crates/azure-double/tests/managed_identity.rs "a_client_id_picks_the_user_assigned_identity_it_names") | [Identity_GetToken](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json#L119)<br>`GET /identity/oauth2/token` |
 | ❌ | [Identity_GetInfo](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json#L237)<br>`GET /identity/info` |
 
 ### In a Resource Group
@@ -68,18 +80,6 @@ Azure Double implements 1 of 14 operations of Managed identities, from [azure-re
 | ❌ | [UserAssignedIdentities_ListBySubscription](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L135)<br>`GET /subscriptions/{subscriptionId}/providers/Microsoft.ManagedIdentity`<br>`/userAssignedIdentities` |
 <!-- operations:end -->
 
-## Check IMDS requests
-
-Before the provider sees an IMDS token request, the listener checks its `Metadata` header. A request without `Metadata: true`, in lowercase, gets the `400` that IMDS documents for it, `bad_request_102` ([HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference)), and the request log records it as answered by `metadata-header`:
-
-```json
-{"error":"bad_request_102","error_description":"Required metadata header not specified"}
-```
-
-## Check App Service requests
-
-The listener checks every request to `/MSI/token` before any provider sees it. A request whose `X-IDENTITY-HEADER` isn't the listener's secret gets `403` with an empty body, which the request log records as answered by `identity-header`. The [REST endpoint reference](https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference) gives no error response. In a test in West US 3, App Service on Linux answered `403` with an empty body.
-
 ## Point a client at the emulator
 
 Start the [managed identity listener](../../start-azure-double.md#run-the-managed-identity-listener) in an isolated test network. For IMDS, make `http://169.254.169.254` reach that listener, as [Serve the IMDS address](../../start-azure-double.md#serve-the-imds-address) describes, or use a loopback origin. Microsoft Learn documents no IMDS endpoint override, but Azure Double's start guide does: the selected .NET and Python clients read `AZURE_POD_IDENTITY_AUTHORITY_HOST`, as [Use a loopback IMDS endpoint](../../start-azure-double.md#use-a-loopback-imds-endpoint) describes. The accepted cases leave that variable unset and use the fixed address. Changing an authority URL does not redirect their host token requests. Do not send these requests to an Azure host.
@@ -96,6 +96,8 @@ For **PyJWT 2.15.1**, the accepted application supplies local signing keys, issu
 
 ## Coverage
 
+The [full operation reference](#full-managed-identities-for-azure-resources-operation-reference) shows the one pinned operation, IMDS token requests. The [listener and token tests](../../../crates/azure-double/tests/managed_identity.rs) check the listener's header answers and the token requests of the `azure-double` executable with direct HTTP requests. The [example provider's start tests](../../../crates/azure-double-provider-example/tests/start.rs) verify synthetic token responses from `azure-double-example`, and the separate [client endpoint probes](../../client-endpoints.md#run-the-probes) use a stand-in, not either executable. The [acceptance suite](../../../tests/acceptance/managed-identity/README.md) runs the released clients' cases.
+
 Supported rows record offline acceptance with the pinned clients, not a comparison with a live Azure host. A Not implemented row describes a scenario without established end-to-end coverage; it does not imply that every underlying route is absent.
 
 <!-- coverage-matrix:start -->
@@ -103,28 +105,30 @@ Supported rows record offline acceptance with the pinned clients, not a comparis
 |---|---|---|
 | `imds-system-assigned` | Supported | Required. Acceptance: passed with Azure.Identity 1.21.0 on runner dotnet-identity; suite dependencies: Azure.Security.KeyVault.Secrets 4.12.0, Microsoft.Identity.Client 4.93.0. |
 | `imds-user-assigned-client-id` | Supported | Required. Acceptance: passed with Azure.Identity 1.21.0 on runner dotnet-identity; suite dependencies: Azure.Security.KeyVault.Secrets 4.12.0, Microsoft.Identity.Client 4.93.0. |
+| `imds-unmatched-client-id` | Supported | Required. Acceptance: passed with Azure.Identity 1.21.0 on runner dotnet-identity; suite dependencies: Azure.Security.KeyVault.Secrets 4.12.0, Microsoft.Identity.Client 4.93.0. Not run against Azure. |
+| `imds-without-assignment` | Supported | Required. Acceptance: passed with Azure.Identity 1.21.0 on runner dotnet-identity; suite dependencies: Azure.Security.KeyVault.Secrets 4.12.0, Microsoft.Identity.Client 4.93.0. Not run against Azure. |
 | `app-service-system-assigned` | Supported | Required. Acceptance: passed with Azure.Identity 1.21.0 on runner dotnet-identity; suite dependencies: Azure.Security.KeyVault.Secrets 4.12.0, Microsoft.Identity.Client 4.93.0. |
 | `app-service-wrong-header` | Supported | Required. Acceptance: passed with Azure.Identity 1.21.0 on runner dotnet-identity; suite dependencies: Azure.Security.KeyVault.Secrets 4.12.0, Microsoft.Identity.Client 4.93.0. |
 | `imds-token-accepted-by-key-vault` | Supported | Required. Acceptance: passed with Azure.Identity 1.21.0 on runner dotnet-identity; suite dependencies: Azure.Security.KeyVault.Secrets 4.12.0, Microsoft.Identity.Client 4.93.0. |
 | `python-imds-system-assigned` | Supported | Required. Acceptance: passed with azure-identity 1.27.1 on runner python-identity; suite dependencies: msal 1.40.0. |
 | `python-imds-user-assigned-client-id` | Supported | Required. Acceptance: passed with azure-identity 1.27.1 on runner python-identity; suite dependencies: msal 1.40.0. |
+| `python-imds-unmatched-client-id` | Supported | Required. Acceptance: passed with azure-identity 1.27.1 on runner python-identity; suite dependencies: msal 1.40.0. Not run against Azure. |
+| `python-imds-without-assignment` | Supported | Required. Acceptance: passed with azure-identity 1.27.1 on runner python-identity; suite dependencies: msal 1.40.0. Not run against Azure. |
 | `python-app-service-system-assigned` | Supported | Required. Acceptance: passed with azure-identity 1.27.1 on runner python-identity; suite dependencies: msal 1.40.0. |
 | `python-app-service-wrong-header` | Supported | Required. Acceptance: passed with azure-identity 1.27.1 on runner python-identity; suite dependencies: msal 1.40.0. |
 | `assignment-replacement-validation-and-concurrency` | Not implemented | The scenario remains open. The fixed client programs do not check assignment readback, invalid documents or stale If-Match rejection, and discovery identifies no selected released-client sender for these management operations. |
 | `imds-wire-response-and-time-fields` | Not implemented | The scenario remains open. Discovery leaves the complete wire-field requirements and timing equalities unsettled; the fixed suite does not assert them. |
-| `imds-without-assignment` | Not implemented | The scenario remains open and has no fixed released-client case. The requested local HTTP 400 response is restored and checked by Rust integration tests; that does not establish this scenario's Azure parity or released-client coverage. |
-| `imds-unmatched-client-id` | Not implemented | The scenario remains open. Discovery does not settle exact Azure responses across unmatched assignment conditions, and no fixed client test asserts this negative case. |
 | `app-service-exact-header-rejection` | Not implemented | The scenario asks for exactly HTTP 401. It doesn't hold: the listener and the fixed clients expect 403, as App Service on Linux answered in West US 3. |
-| `dotnet-imds-object-id` | Not implemented | The scenario remains open because the unchanged fixed suite cannot send this selector form. |
-| `dotnet-imds-resource-id` | Not implemented | The scenario remains open. Discovery does not establish the requested alternativeNames matching rule, and the fixed suite cannot send this form. |
-| `dotnet-app-service-client-id` | Not implemented | The scenario remains open because no permitted fixed test sends the App Service client-ID form. |
-| `dotnet-app-service-object-id` | Not implemented | The scenario remains open because the unchanged fixed programs cannot send this selector form. |
-| `dotnet-app-service-resource-id` | Not implemented | The scenario remains open. Discovery establishes mi_res_id serialization but not the requested matching rule, and no fixed test covers the form. |
-| `python-imds-object-id` | Not implemented | The scenario remains open because no permitted fixed test sends this selector form. |
-| `python-imds-resource-id` | Not implemented | The scenario remains open. The requested matching rule lacks evidence, and no permitted fixed test sends this form. |
-| `python-app-service-client-id` | Not implemented | The scenario remains open because the unchanged fixed suite cannot send this App Service form. |
-| `python-app-service-object-id` | Not implemented | The scenario remains open because no permitted fixed test sends this selector form. |
-| `python-app-service-resource-id` | Not implemented | The scenario remains open. Discovery establishes mi_res_id serialization but leaves the matching algorithm unproven, and no fixed test covers the form. |
+| `dotnet-imds-object-id` | Not implemented | Azure Double refuses this selector until a released-client case covers it. |
+| `dotnet-imds-resource-id` | Not implemented | Azure Double refuses this selector until a released-client case covers it. |
+| `dotnet-app-service-client-id` | Not implemented | Azure Double refuses this selector until a released-client case covers it. |
+| `dotnet-app-service-object-id` | Not implemented | Azure Double refuses this selector until a released-client case covers it. |
+| `dotnet-app-service-resource-id` | Not implemented | Azure Double refuses this selector until a released-client case covers it. |
+| `python-imds-object-id` | Not implemented | Azure Double refuses this selector until a released-client case covers it. |
+| `python-imds-resource-id` | Not implemented | Azure Double refuses this selector until a released-client case covers it. |
+| `python-app-service-client-id` | Not implemented | Azure Double refuses this selector until a released-client case covers it. |
+| `python-app-service-object-id` | Not implemented | Azure Double refuses this selector until a released-client case covers it. |
+| `python-app-service-resource-id` | Not implemented | Azure Double refuses this selector until a released-client case covers it. |
 | record-graph-gap | Unsupported | The reporting gap remains: Graph acceptance of a managed identity token: Unknown; the released Graph client needs application code to allow a local host, which [Work with the clients customers ship](../../design/principles.md#p4-work-with-the-clients-customers-ship) rules out. This reporting requirement has no executable case in the fixed suite. Sources: docs/client-endpoints.md; docs/design/principles.md#p4-work-with-the-clients-customers-ship; tests/acceptance/managed-identity/tests.json |
 | graph-acceptance-unknown | Unsupported | Graph acceptance of a managed identity token remains Unknown. The prepared Graph clients are not selected acceptance clients, and no fixed Graph test exists. No acceptance claim is inferred from implementation source. Sources: docs/client-endpoints.md; docs/design/principles.md#p4-work-with-the-clients-customers-ship; tests/acceptance/managed-identity/tests.json |
 | no-graph-host-check-relaxation | Unsupported | No case supplies allowed hosts or application code that relaxes the client's host check. The principle [Work with the clients customers ship](../../design/principles.md#p4-work-with-the-clients-customers-ship) remains enforced, and the prepared Graph gap remains open. Sources: docs/client-endpoints.md; docs/design/principles.md#p4-work-with-the-clients-customers-ship; tests/acceptance/managed-identity/tests.json |
@@ -182,21 +186,12 @@ If assignment fails, check that the tenant is imported and that each assigned ob
 
 - `assignment-replacement-validation-and-concurrency`: seed and read host configuration through the local management API, as above. Rust integration tests check over HTTP that an invalid document gets `400 InvalidInput` and changes nothing, that a replacement without `If-Match` gets `428` and that one naming another version gets `412`. No accepted released-client case covers these checks.
 - `imds-wire-response-and-time-fields`: the accepted cases establish token acquisition and validation, rather than exact equality of every response time field. Keep service and validator clocks aligned.
-- `imds-without-assignment`: a header-valid request without host configuration gets local HTTP 400 with string `error` and `error_description` fields. The released-client negative scenario is not established; configure the host before acquiring a token.
-- `imds-unmatched-client-id`: a selector that names no identity assigned to the host gets HTTP 400 and no token, never the system-assigned identity's. IMDS answers `{"error":"invalid_request","error_description":"Identity not found"}` and App Service `{"statusCode":400,"message":"Unable to load the proper Managed Identity."}`. Microsoft Learn documents neither body; they are the ones Azure returned in public client reports, [azure-sdk-for-net#46308](https://github.com/Azure/azure-sdk-for-net/issues/46308) for IMDS and [microsoft-identity-web#3218](https://github.com/AzureAD/microsoft-identity-web/issues/3218) for App Service, where Azure's answer also carried a correlation ID that this listener omits. Rust integration tests check both bodies over HTTP; no accepted released-client case covers them.
+- `imds-without-assignment` and `imds-unmatched-client-id`: a request for an identity the host doesn't have gets HTTP 400 and no token, never another identity's. That covers a client ID that names no assigned identity, and any request on a host with no identity: one that isn't configured, or one configured with `"systemAssigned":null` and an empty `userAssigned`. IMDS answers `{"error":"invalid_request","error_description":"Identity not found"}` and App Service `{"statusCode":400,"message":"Unable to load the proper Managed Identity."}`. Microsoft Learn documents neither body; they are the ones Azure returned in public client reports, [azure-sdk-for-net#46308](https://github.com/Azure/azure-sdk-for-net/issues/46308) for IMDS and [microsoft-identity-web#3218](https://github.com/AzureAD/microsoft-identity-web/issues/3218) for App Service, where Azure's answer also carried a correlation ID that this listener omits. The released clients check the IMDS answer against Azure Double only; these cases haven't run against Azure.
 - `app-service-exact-header-rejection`: a wrong-header request gets `403`, not the `401` this scenario asks for, as [Check App Service requests](#check-app-service-requests) describes.
-- `dotnet-imds-object-id`: the listener selects by `object_id` on IMDS. Rust integration tests check it over HTTP, but no accepted released-client case covers it; the tested form is IMDS client-ID selection.
-- `dotnet-imds-resource-id`: the listener matches `msi_res_id` against the resource ID in the identity's `alternativeNames`, ignoring case. Rust integration tests check it over HTTP, but no accepted released-client case covers it, and Microsoft documents no matching rule; the tested form is IMDS client-ID selection.
-- `dotnet-app-service-client-id`: the listener selects by `client_id` on App Service. Rust integration tests check it over HTTP, but no accepted released-client case covers it; the tested forms are the system-assigned App Service form and IMDS client-ID selection.
-- `dotnet-app-service-object-id`: the listener selects by `principal_id`, or its alias `object_id`, on App Service. Rust integration tests check it over HTTP, but no accepted released-client case covers it; the tested App Service form is system-assigned.
-- `dotnet-app-service-resource-id`: the listener matches `mi_res_id` against the resource ID in the identity's `alternativeNames`, ignoring case. Rust integration tests check it over HTTP, but no accepted released-client case covers it, and Microsoft documents no matching rule; the tested App Service form is system-assigned.
-- `python-imds-object-id`: the listener selects by `object_id` on IMDS. Rust integration tests check it over HTTP, but no accepted released-client case covers it; the tested form is IMDS client-ID selection.
-- `python-imds-resource-id`: the listener matches `msi_res_id` against the resource ID in the identity's `alternativeNames`, ignoring case. Rust integration tests check it over HTTP, but no accepted released-client case covers it, and Microsoft documents no matching rule; the tested form is IMDS client-ID selection.
-- `python-app-service-client-id`: the listener selects by `client_id` on App Service. Rust integration tests check it over HTTP, but no accepted released-client case covers it; the tested forms are the system-assigned App Service form and IMDS client-ID selection.
-- `python-app-service-object-id`: the listener selects by `principal_id`, or its alias `object_id`, on App Service. Rust integration tests check it over HTTP, but no accepted released-client case covers it; the tested App Service form is system-assigned.
-- `python-app-service-resource-id`: the listener matches `mi_res_id` against the resource ID in the identity's `alternativeNames`, ignoring case. Rust integration tests check it over HTTP, but no accepted released-client case covers it, and Microsoft documents no matching rule; the tested App Service form is system-assigned.
+- `dotnet-imds-object-id`, `dotnet-imds-resource-id`, `python-imds-object-id` and `python-imds-resource-id`: IMDS refuses `object_id` and `msi_res_id` with HTTP 400 `invalid_request`, naming the parameter, until a released-client case covers them. Select a user-assigned identity by client ID.
+- `dotnet-app-service-client-id`, `dotnet-app-service-object-id`, `dotnet-app-service-resource-id`, `python-app-service-client-id`, `python-app-service-object-id` and `python-app-service-resource-id`: App Service refuses `client_id`, `principal_id`, `object_id` and `mi_res_id` the same way, so it issues tokens for the system-assigned identity only.
 - Each token endpoint serves only the `api-version` the released clients send: `2018-02-01` on IMDS and `2019-08-01` on App Service. [IMDS documents `2018-02-01` or later](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-http); here a request with another version, none or two gets HTTP 400 `invalid_request` naming `api-version`.
-- A token request sends at most one identity selector, from the names its endpoint documents, and each parameter once. The [App Service reference](https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference) documents its selectors as mutually exclusive, and the listener applies the same rule to IMDS. Any other request gets HTTP 400 `invalid_request` naming the parameter, rather than a token for an identity it didn't select.
+- A token request sends at most one identity selector and each parameter once. A request with more, or with the other endpoint's selector names, gets HTTP 400 `invalid_request` naming the parameter, rather than a token for an identity it didn't select.
 - A token request whose `resource` names no service principal in the configured tenant gets HTTP 400 `invalid_request`. For that case, the IMDS [HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference) documents `invalid_resource`, with `AADSTS50001` in its description.
 - "record-graph-gap": the coverage report records Graph acceptance as Unknown; use the validated Key Vault case rather than infer Graph acceptance.
 - "graph-acceptance-unknown": no Graph acceptance result is established by these client cases.
@@ -204,11 +199,3 @@ If assignment fails, check that the tenant is imported and that each assigned ob
 - "Microsoft Graph accepts a managed identity token and restricts an identity without application roles to its own service principal.": the selected tests do not establish this behavior; use the coverage of [Microsoft Graph](../graph/README.md) separately.
 - The listener serves IMDS at `169.254.169.254` only when a local interface [already has that address](../../start-azure-double.md#serve-the-imds-address). Otherwise a client must read `AZURE_POD_IDENTITY_AUTHORITY_HOST`, which Microsoft Learn doesn't document.
 - Azure Machine Learning, Service Fabric, Cloud Shell and Azure Arc managed identity endpoints aren't emulated.
-
-## Evidence
-
-The [listener and token tests](../../../crates/azure-double/tests/managed_identity.rs) check the listener's header answers and the token requests of the `azure-double` executable with direct HTTP requests. The coverage table above records the released clients' cases.
-
-The [example provider's start tests](../../../crates/azure-double-provider-example/tests/start.rs) verify synthetic token responses for IMDS (`api-version=2018-02-01`) and App Service (`api-version=2019-08-01`) by sending HTTP requests to `azure-double-example` on loopback.
-
-The separate [client endpoint probes](../../client-endpoints.md#run-the-probes) use a stand-in, not either executable, and their IMDS cases use an endpoint override rather than the fixed IMDS address.

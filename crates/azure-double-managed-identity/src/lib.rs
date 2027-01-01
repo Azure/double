@@ -56,42 +56,9 @@ pub fn declaration() -> Declaration {
 #[derive(Debug, Clone)]
 struct Configuration {
     tenant: String,
-    system_assigned: String,
+    /// `None` only for a host with no assigned identity at all.
+    system_assigned: Option<String>,
     user_assigned: Vec<String>,
-}
-
-/// What an identity selector matches in a user-assigned identity's service principal.
-#[derive(Debug, Clone, Copy)]
-enum Selector {
-    /// The application (client) ID, `appId`.
-    Application,
-    /// The service principal's object ID.
-    Object,
-    /// The Azure resource ID, which Microsoft Graph lists in `alternativeNames`.
-    AzureResource,
-}
-
-impl Selector {
-    /// Whether the service principal `principal`, whose object ID is `object_id`, is the one
-    /// `value` names. IDs match whatever their case, as the client ID always has.
-    fn names(self, value: &str, object_id: &str, principal: &Map<String, Value>) -> bool {
-        match self {
-            Self::Application => principal
-                .get("appId")
-                .and_then(Value::as_str)
-                .is_some_and(|app_id| app_id.eq_ignore_ascii_case(value)),
-            Self::Object => object_id.eq_ignore_ascii_case(value),
-            Self::AzureResource => principal
-                .get("alternativeNames")
-                .and_then(Value::as_array)
-                .is_some_and(|names| {
-                    names
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .any(|name| name.starts_with('/') && name.eq_ignore_ascii_case(value))
-                }),
-        }
-    }
 }
 
 /// A token endpoint's documented query parameters and the error it gives for an identity that
@@ -99,8 +66,9 @@ impl Selector {
 struct Endpoint {
     /// The `api-version` released clients send, the only one served.
     api_version: &'static str,
-    /// The identity selectors the endpoint documents, by query parameter name.
-    selectors: &'static [(&'static str, Selector)],
+    /// Documented identity selectors that no released client has exercised here, so they're
+    /// refused. `client_id` is served wherever it isn't listed.
+    unsupported: &'static [&'static str],
     /// The other endpoint's selector names. A request that sends one is refused, so it never gets
     /// the system-assigned identity's token for a selector that wasn't applied.
     refused: &'static [&'static str],
@@ -111,11 +79,7 @@ struct Endpoint {
 /// The [IMDS token endpoint](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-http).
 const IMDS: Endpoint = Endpoint {
     api_version: "2018-02-01",
-    selectors: &[
-        ("client_id", Selector::Application),
-        ("object_id", Selector::Object),
-        ("msi_res_id", Selector::AzureResource),
-    ],
+    unsupported: &["object_id", "msi_res_id"],
     refused: &["principal_id", "mi_res_id"],
     imds: true,
 };
@@ -124,20 +88,16 @@ const IMDS: Endpoint = Endpoint {
 /// where `object_id` is an alias of `principal_id`.
 const APP_SERVICE: Endpoint = Endpoint {
     api_version: "2019-08-01",
-    selectors: &[
-        ("client_id", Selector::Application),
-        ("principal_id", Selector::Object),
-        ("object_id", Selector::Object),
-        ("mi_res_id", Selector::AzureResource),
-    ],
+    unsupported: &["client_id", "principal_id", "object_id", "mi_res_id"],
     refused: &["msi_res_id"],
     imds: false,
 };
 
-/// The resource and identity selector a valid token request names.
+/// The resource and, if it selects a user-assigned identity, the client ID a valid token request
+/// names.
 struct TokenRequest<'a> {
     resource: &'a str,
-    selector: Option<(Selector, &'a str)>,
+    client_id: Option<&'a str>,
 }
 
 impl Endpoint {
@@ -145,10 +105,7 @@ impl Endpoint {
     /// Microsoft documents `invalid_request` for a missing parameter, an invalid value, and a
     /// parameter sent more than once.
     fn read<'a>(&self, parameters: &'a [(String, String)]) -> Result<TokenRequest<'a>, String> {
-        let read = ["api-version", "resource"]
-            .into_iter()
-            .chain(self.selectors.iter().map(|(name, _)| *name));
-        for name in read {
+        for name in ["api-version", "resource", "client_id"] {
             if values(parameters, name).len() > 1 {
                 return Err(format!(
                     "The {name} query parameter appears more than once."
@@ -180,20 +137,14 @@ impl Endpoint {
                 "This endpoint doesn't take the {name} query parameter."
             ));
         }
-        let sent: Vec<(&str, Selector, &str)> = self
-            .selectors
+        if let Some(name) = self
+            .unsupported
             .iter()
-            .filter_map(|&(name, selector)| {
-                values(parameters, name)
-                    .first()
-                    .map(|&value| (name, selector, value))
-            })
-            .collect();
-        if sent.len() > 1 {
-            let names: Vec<&str> = sent.iter().map(|(name, _, _)| *name).collect();
+            .copied()
+            .find(|name| !values(parameters, name).is_empty())
+        {
             return Err(format!(
-                "Send one identity selector, not {}.",
-                names.join(" and ")
+                "Azure Double doesn't yet support the {name} query parameter on this endpoint."
             ));
         }
         let resource = values(parameters, "resource")
@@ -202,12 +153,12 @@ impl Endpoint {
             .ok_or_else(|| "The resource query parameter is required.".to_owned())?;
         Ok(TokenRequest {
             resource,
-            selector: sent.first().map(|&(_, selector, value)| (selector, value)),
+            client_id: values(parameters, "client_id").first().copied(),
         })
     }
 
-    /// Azure's answer when a request's selector names no identity assigned to the host. Neither
-    /// body is documented; each is the one released clients log, such as in
+    /// Azure's answer when the host has no identity that a request asks for. Neither body is
+    /// documented; each is the one released clients log, such as in
     /// <https://github.com/Azure/azure-sdk-for-net/issues/46308> for IMDS and
     /// <https://github.com/Azure/logicapps/issues/1497> for App Service.
     fn unmatched(&self) -> Response {
@@ -287,16 +238,16 @@ impl ManagedIdentity {
     }
 
     /// The object ID of the identity a request selects: the system-assigned identity without a
-    /// selector, and otherwise the user-assigned identity the selector names. A selector never
-    /// falls back to the system-assigned identity.
+    /// client ID, and otherwise the user-assigned identity with that client ID, whatever its case.
+    /// A client ID never falls back to the system-assigned identity.
     fn assigned_identity(
         &self,
         configuration: &Configuration,
-        selector: Option<(Selector, &str)>,
+        client_id: Option<&str>,
     ) -> Option<String> {
         let tenant = self.directory.tenant(&configuration.tenant)?;
-        let Some((selector, value)) = selector else {
-            return Some(configuration.system_assigned.clone());
+        let Some(client_id) = client_id else {
+            return configuration.system_assigned.clone();
         };
         configuration
             .user_assigned
@@ -304,7 +255,9 @@ impl ManagedIdentity {
             .find(|object_id| {
                 tenant
                     .resource(Collection::ServicePrincipals, object_id)
-                    .is_some_and(|principal| selector.names(value, object_id, principal.graph()))
+                    .and_then(|principal| principal.graph().get("appId"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|app_id| app_id.eq_ignore_ascii_case(client_id))
             })
             .cloned()
     }
@@ -320,12 +273,9 @@ impl ManagedIdentity {
             .get("host")
             .map(|entry| (*entry.value).clone())
         else {
-            return Self::error(
-                StatusCode::BAD_REQUEST,
-                "The managed identity host is not configured.",
-            );
+            return endpoint.unmatched();
         };
-        let Some(identity) = self.assigned_identity(&configuration, request.selector) else {
+        let Some(identity) = self.assigned_identity(&configuration, request.client_id) else {
             return endpoint.unmatched();
         };
         let Some(issuer) = &self.issuer else {
@@ -395,10 +345,11 @@ impl ManagedIdentity {
             .get("tenant")
             .and_then(Value::as_str)
             .ok_or("The tenant is required.")?;
-        let system_assigned = document
-            .get("systemAssigned")
-            .and_then(Value::as_str)
-            .ok_or("systemAssigned is required.")?;
+        let system_assigned = match document.get("systemAssigned") {
+            Some(Value::String(object_id)) => Some(object_id.as_str()),
+            Some(Value::Null) => None,
+            _ => return Err("systemAssigned is required."),
+        };
         let user_assigned = document
             .get("userAssigned")
             .and_then(Value::as_array)
@@ -413,12 +364,16 @@ impl ManagedIdentity {
             .into_iter()
             .map(str::to_owned)
             .collect::<Vec<_>>();
+        if system_assigned.is_none() && !user_assigned.is_empty() {
+            return Err("systemAssigned can be null only when userAssigned is empty.");
+        }
         let tenant_value = self
             .directory
             .tenant(tenant)
             .ok_or("The configured tenant does not exist.")?;
-        for object_id in
-            std::iter::once(system_assigned).chain(user_assigned.iter().map(String::as_str))
+        for object_id in system_assigned
+            .into_iter()
+            .chain(user_assigned.iter().map(String::as_str))
         {
             let principal = tenant_value
                 .resource(Collection::ServicePrincipals, object_id)
@@ -438,7 +393,7 @@ impl ManagedIdentity {
         }
         Ok(Configuration {
             tenant: tenant.to_owned(),
-            system_assigned: system_assigned.to_owned(),
+            system_assigned: system_assigned.map(str::to_owned),
             user_assigned,
         })
     }

@@ -91,8 +91,11 @@ fn the_listener_runs_at_its_origin_and_readiness_lists_it() {
         let body: Value = serde_json::from_slice(&body).expect("a JSON body");
         if [IMDS_TOKEN, APP_SERVICE_TOKEN].contains(&path) {
             assert_eq!(status, 400, "{path}: {head}");
-            assert!(body["error"].is_string(), "{body}");
-            assert!(body["error_description"].is_string(), "{body}");
+            // Each endpoint names its error in its own field.
+            assert!(
+                body["error"].is_string() || body["message"].is_string(),
+                "{body}"
+            );
             continue;
         }
         assert_eq!(status, 501, "{path}: {head}");
@@ -641,41 +644,23 @@ const VAULT_APP: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 /// The management API path of the host configuration.
 const CONFIGURATION: &str = "/api/management/managed-identity/configuration";
 
-/// Each selector Microsoft documents picks the user-assigned identity it names, and a request with
-/// no selector gets the system-assigned identity. IMDS takes `client_id`, `object_id`, and
-/// `msi_res_id`
-/// (<https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-http>).
-/// App Service takes `client_id`, `principal_id` or its alias `object_id`, and `mi_res_id`
-/// (<https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference>).
-/// The resource ID is the one Microsoft Graph lists in the identity's `alternativeNames`
-/// (<https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal?view=graph-rest-1.0#properties>).
-/// Object IDs and resource IDs match whatever their case, as the client ID does.
+/// An IMDS `client_id` picks the user-assigned identity it names
+/// (<https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-http>),
+/// whatever its case, and a request with no selector gets the system-assigned identity on both
+/// endpoints.
 // covers: managed-identity Identity_GetToken
 #[test]
-fn each_documented_selector_picks_the_user_assigned_identity_it_names() {
+fn a_client_id_picks_the_user_assigned_identity_it_names() {
     let host = AssignedHost::start();
-    let user_resource = encode(&resource_id("identity-1"));
-    let other_resource = encode(&resource_id("identity-2").to_lowercase());
     let cases = [
         (IMDS_TOKEN, String::new(), SYSTEM),
-        (IMDS_TOKEN, format!("client_id={OTHER_APP}"), OTHER),
-        (IMDS_TOKEN, format!("object_id={USER}"), USER),
+        (IMDS_TOKEN, format!("client_id={USER_APP}"), USER),
         (
             IMDS_TOKEN,
-            format!("object_id={}", OTHER.to_uppercase()),
+            format!("client_id={}", OTHER_APP.to_uppercase()),
             OTHER,
         ),
-        (IMDS_TOKEN, format!("msi_res_id={user_resource}"), USER),
-        (IMDS_TOKEN, format!("msi_res_id={other_resource}"), OTHER),
         (APP_SERVICE_TOKEN, String::new(), SYSTEM),
-        (APP_SERVICE_TOKEN, format!("client_id={USER_APP}"), USER),
-        (APP_SERVICE_TOKEN, format!("principal_id={OTHER}"), OTHER),
-        (APP_SERVICE_TOKEN, format!("object_id={USER}"), USER),
-        (
-            APP_SERVICE_TOKEN,
-            format!("mi_res_id={other_resource}"),
-            OTHER,
-        ),
     ];
     for (path, selector, expected) in cases {
         let answer = host.token(path, &selector);
@@ -684,41 +669,81 @@ fn each_documented_selector_picks_the_user_assigned_identity_it_names() {
     }
 }
 
-/// A selector that names no identity assigned to the host gets no token, and never the
-/// system-assigned identity's. IMDS answers with the body released clients log for it, such as in
-/// <https://github.com/Azure/azure-sdk-for-net/issues/46308>, and App Service with the body in
-/// <https://github.com/Azure/logicapps/issues/1497>. MSAL.NET treats any IMDS `400` as an identity
-/// that isn't available
+/// An IMDS `client_id` that names no identity assigned to the host gets no token, and never the
+/// system-assigned identity's. The body is the one released clients log for it, such as in
+/// <https://github.com/Azure/azure-sdk-for-net/issues/46308>. MSAL.NET treats any IMDS `400` as an
+/// identity that isn't available
 /// (<https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/main/src/client/Microsoft.Identity.Client/ManagedIdentity/ImdsManagedIdentitySource.cs>).
 #[test]
-fn a_selector_that_names_no_assigned_identity_gets_no_token() {
+fn a_client_id_that_names_no_assigned_identity_gets_no_token() {
     let host = AssignedHost::start();
-    let unassigned = encode(&resource_id("unassigned"));
-    for selector in [
-        format!("client_id={UNASSIGNED_APP}"),
-        format!("object_id={UNASSIGNED}"),
-        format!("msi_res_id={unassigned}"),
-    ] {
-        let answer = host.token(IMDS_TOKEN, &selector);
-        assert_eq!(answer.status, 400, "{selector}: {}", answer.text());
+    let answer = host.token(IMDS_TOKEN, &format!("client_id={UNASSIGNED_APP}"));
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    assert_eq!(
+        answer.json(),
+        json!({"error": "invalid_request", "error_description": "Identity not found"})
+    );
+}
+
+/// A host with no assigned identity gets no token, whether it was never configured or its
+/// configuration assigns it none. Each endpoint answers as it does for an identity that isn't
+/// there, with the bodies released clients log
+/// (<https://github.com/Azure/azure-sdk-for-net/issues/46308>,
+/// <https://github.com/Azure/logicapps/issues/1497>).
+#[test]
+fn a_host_with_no_assigned_identity_gets_no_token() {
+    let instance = Instance::start(BIN, &["--managed-identity-origin", "http://127.0.0.1:0"]);
+    let refused_everywhere = || {
+        for path in [
+            IMDS_TOKEN.to_owned(),
+            format!("{IMDS_TOKEN}&client_id={USER_APP}"),
+        ] {
+            let answer = token_request(&instance, &path);
+            assert_eq!(answer.status, 400, "{path}: {}", answer.text());
+            assert_eq!(
+                answer.json(),
+                json!({"error": "invalid_request", "error_description": "Identity not found"}),
+                "{path}"
+            );
+        }
+        let answer = token_request(&instance, APP_SERVICE_TOKEN);
+        assert_eq!(answer.status, 400, "{}", answer.text());
         assert_eq!(
             answer.json(),
-            json!({"error": "invalid_request", "error_description": "Identity not found"}),
-            "{selector}"
+            json!({"statusCode": 400, "message": "Unable to load the proper Managed Identity."})
         );
-    }
-    for selector in [
-        format!("client_id={UNASSIGNED_APP}"),
-        format!("principal_id={UNASSIGNED}"),
-        format!("object_id={UNASSIGNED}"),
-        format!("mi_res_id={unassigned}"),
-    ] {
-        let answer = host.token(APP_SERVICE_TOKEN, &selector);
-        assert_eq!(answer.status, 400, "{selector}: {}", answer.text());
-        assert_eq!(
-            answer.json(),
-            json!({"statusCode": 400, "message": "Unable to load the proper Managed Identity."}),
-            "{selector}"
+    };
+    refused_everywhere();
+
+    import_tenant(&instance);
+    let none = json!({"tenant": TENANT, "systemAssigned": null, "userAssigned": []});
+    let configured = configure(&instance, None, &none);
+    assert_eq!(configured.status, 200, "{}", configured.text());
+    refused_everywhere();
+}
+
+/// Microsoft documents selecting an identity by object ID or resource ID, and by any of these on
+/// App Service
+/// (<https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference>).
+/// Azure Double doesn't serve these yet, so it refuses them by name, even for an assigned identity.
+#[test]
+fn a_selector_not_yet_served_gets_no_token() {
+    let host = AssignedHost::start();
+    let resource = encode(&resource_id("identity-1"));
+    let cases = [
+        (IMDS_TOKEN, "object_id", USER),
+        (IMDS_TOKEN, "msi_res_id", resource.as_str()),
+        (APP_SERVICE_TOKEN, "client_id", USER_APP),
+        (APP_SERVICE_TOKEN, "principal_id", USER),
+        (APP_SERVICE_TOKEN, "object_id", USER),
+        (APP_SERVICE_TOKEN, "mi_res_id", resource.as_str()),
+    ];
+    for (path, name, value) in cases {
+        let selector = format!("{name}={value}");
+        refused(
+            &host.token(path, &selector),
+            &format!("{path}&{selector}"),
+            &[name, "doesn't yet support"],
         );
     }
 }
@@ -746,15 +771,15 @@ fn a_token_request_names_the_api_version_its_endpoint_documents() {
     }
 }
 
-/// A token request sends at most one selector, from the names its own endpoint documents, and
-/// each parameter once. App Service documents its selectors as exclusive. Any other request gets
-/// `400 invalid_request` naming the parameters, and no token, so a client never gets the
-/// system-assigned identity's token for a selector Azure Double didn't apply.
+/// A token request sends only selectors from the names its own endpoint documents, and each
+/// parameter once. Any other request gets `400 invalid_request` naming the parameter, and no
+/// token, so a client never gets the system-assigned identity's token for a selector Azure Double
+/// didn't apply.
 #[test]
 fn a_token_request_with_a_selector_its_endpoint_does_not_take_gets_no_token() {
     let host = AssignedHost::start();
     let resource = encode(&resource_id("identity-1"));
-    let cases: [(&str, String, &[&str]); 7] = [
+    let cases: [(&str, String, &[&str]); 5] = [
         (
             IMDS_TOKEN,
             format!("principal_id={USER}"),
@@ -765,16 +790,6 @@ fn a_token_request_with_a_selector_its_endpoint_does_not_take_gets_no_token() {
             APP_SERVICE_TOKEN,
             format!("msi_res_id={resource}"),
             &["msi_res_id"],
-        ),
-        (
-            IMDS_TOKEN,
-            format!("client_id={USER_APP}&object_id={USER}"),
-            &["client_id", "object_id"],
-        ),
-        (
-            APP_SERVICE_TOKEN,
-            format!("principal_id={USER}&object_id={USER}"),
-            &["principal_id", "object_id"],
         ),
         (
             IMDS_TOKEN,
@@ -838,6 +853,10 @@ fn configure_refuses_a_document_it_cannot_serve_and_keeps_nothing() {
             "systemAssigned is required.",
         ),
         (
+            json!({"tenant": TENANT, "systemAssigned": null, "userAssigned": [USER]}),
+            "systemAssigned can be null only when userAssigned is empty.",
+        ),
+        (
             json!({"tenant": TENANT, "systemAssigned": SYSTEM}),
             "userAssigned is required and must be an array.",
         ),
@@ -883,10 +902,7 @@ fn configure_refuses_a_document_it_cannot_serve_and_keeps_nothing() {
     assert_eq!(shown.status, 404, "{}", shown.text());
     let token = token_request(&instance, IMDS_TOKEN);
     assert_eq!(token.status, 400, "{}", token.text());
-    assert_eq!(
-        token.json()["error_description"],
-        "The managed identity host is not configured."
-    );
+    assert_eq!(token.json()["error_description"], "Identity not found");
 }
 
 /// `managed identity configure` creates the configuration without `If-Match`, then replaces it only

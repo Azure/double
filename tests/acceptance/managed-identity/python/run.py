@@ -131,7 +131,7 @@ def replace(route, document, what):
 class Host:
     """A tenant seeded through the management API, with identities assigned to the host."""
 
-    def __init__(self, test, user_assigned):
+    def __init__(self, test, user_assigned, system_assigned=True):
         seed = str(uuid.uuid4())
         header = os.environ.get("IDENTITY_HEADER")
         check(bool(header), "the host sets IDENTITY_HEADER")
@@ -182,9 +182,17 @@ class Host:
         check(200 <= status < 300, f"tenant import answered {status}")
         replace(PORTAL + "/api/management/managed-identity/configuration", {
             "tenant": self.tenant,
-            "systemAssigned": self.system_object,
+            "systemAssigned": self.system_object if system_assigned else None,
             "userAssigned": [self.user_object] if user_assigned else [],
         }, "managed identity configuration")
+
+    def check_no_token(self, result):
+        """The client got no token because the IMDS endpoint answered 400."""
+        check(not result["ok"], "the credential returned no token")
+        check(result["error"] == "CredentialUnavailableError",
+              f"the credential raised CredentialUnavailableError, not {result['error']}")
+        refused = self.last_entry("/metadata/identity/oauth2/token")
+        check(refused["status"] == 400, f"IMDS answered 400, not {refused['status']}")
 
     def last_entry(self, path):
         """The newest request-log entry for the managed identity listener at this path."""
@@ -306,6 +314,22 @@ def test_python_imds_user_assigned_client_id():
     check(entry["status"] == 200, "IMDS answered 200")
     check("client_id=REDACTED" in entry["query"], "the request names the identity by client_id")
     check("api-version=2018-02-01" in entry["query"], "IMDS request names api-version 2018-02-01")
+
+
+def test_python_imds_unmatched_client_id():
+    """A client ID that names no identity assigned to the host gets no token."""
+    host = Host("test_python_imds_unmatched_client_id", user_assigned=True)
+    result = run_child("imds", "client:" + str(uuid.uuid4()), KEY_VAULT + "/.default")
+    host.check_no_token(result)
+    entry = host.last_entry("/metadata/identity/oauth2/token")
+    check("client_id=REDACTED" in entry["query"], "the request names the identity by client_id")
+
+
+def test_python_imds_without_assignment():
+    """A host with no assigned identity gets no token."""
+    host = Host("test_python_imds_without_assignment", user_assigned=False, system_assigned=False)
+    result = run_child("imds", "system", KEY_VAULT + "/.default")
+    host.check_no_token(result)
 
 
 def test_python_app_service_system_assigned():

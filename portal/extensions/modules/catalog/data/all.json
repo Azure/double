@@ -2821,8 +2821,8 @@
         "tests/acceptance/managed-identity/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 9,
-        "passedRecorded": 9,
+        "requiredScenarios": 13,
+        "passedRecorded": 13,
         "clients": [
           "Azure.Identity 1.21.0",
           "Microsoft.Identity.Client 4.93.0",
@@ -2849,6 +2849,32 @@
           "service": "managed-identity",
           "id": "imds-user-assigned-client-id",
           "name": "Imds user assigned client id",
+          "apiVersion": "2018-02-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "imds-unmatched-client-id",
+          "name": "Imds unmatched client id",
+          "apiVersion": "2018-02-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "imds-without-assignment",
+          "name": "Imds without assignment",
           "apiVersion": "2018-02-01",
           "surface": "data-plane",
           "state": "emulated",
@@ -2925,6 +2951,32 @@
         },
         {
           "service": "managed-identity",
+          "id": "python-imds-unmatched-client-id",
+          "name": "Python imds unmatched client id",
+          "apiVersion": "2018-02-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "python-imds-without-assignment",
+          "name": "Python imds without assignment",
+          "apiVersion": "2018-02-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
           "id": "python-app-service-system-assigned",
           "name": "Python app service system assigned",
           "apiVersion": "2019-08-01",
@@ -2979,34 +3031,6 @@
         },
         {
           "service": "managed-identity",
-          "id": "imds-without-assignment",
-          "name": "Imds without assignment",
-          "apiVersion": "2026-04-01",
-          "surface": "data-plane",
-          "state": "discovered",
-          "reason": "The scenario remains open and has no fixed released-client case. The requested local HTTP 400 response is restored and checked by Rust integration tests; that does not establish this scenario's Azure parity or released-client coverage.",
-          "source": null,
-          "acceptance": {
-            "result": "none",
-            "clients": []
-          }
-        },
-        {
-          "service": "managed-identity",
-          "id": "imds-unmatched-client-id",
-          "name": "Imds unmatched client id",
-          "apiVersion": "2026-04-01",
-          "surface": "data-plane",
-          "state": "discovered",
-          "reason": "The scenario remains open. Discovery does not settle exact Azure responses across unmatched assignment conditions, and no fixed client test asserts this negative case.",
-          "source": null,
-          "acceptance": {
-            "result": "none",
-            "clients": []
-          }
-        },
-        {
-          "service": "managed-identity",
           "id": "app-service-exact-header-rejection",
           "name": "App service exact header rejection",
           "apiVersion": "2026-04-01",
@@ -3026,7 +3050,7 @@
           "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The scenario remains open because the unchanged fixed suite cannot send this selector form.",
+          "reason": "Azure Double refuses this selector until a released-client case covers it.",
           "source": null,
           "acceptance": {
             "result": "none",
@@ -3040,7 +3064,7 @@
           "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The scenario remains open. Discovery does not establish the requested alternativeNames matching rule, and the fixed suite cannot send this form.",
+          "reason": "Azure Double refuses this selector until a released-client case covers it.",
           "source": null,
           "acceptance": {
             "result": "none",
@@ -3054,7 +3078,7 @@
           "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The scenario remains open because no permitted fixed test sends the App Service client-ID form.",
+          "reason": "Azure Double refuses this selector until a released-client case covers it.",
           "source": null,
           "acceptance": {
             "result": "none",
@@ -3068,7 +3092,7 @@
           "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The scenario remains open because the unchanged fixed programs cannot send this selector form.",
+          "reason": "Azure Double refuses this selector until a released-client case covers it.",
           "source": null,
           "acceptance": {
             "result": "none",
@@ -3082,7 +3106,7 @@
           "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The scenario remains open. Discovery establishes mi_res_id serialization but not the requested matching rule, and no fixed test covers the form.",
+          "reason": "Azure Double refuses this selector until a released-client case covers it.",
           "source": null,
           "acceptance": {
             "result": "none",
@@ -3096,7 +3120,7 @@
           "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The scenario remains open because no permitted fixed test sends this selector form.",
+          "reason": "Azure Double refuses this selector until a released-client case covers it.",
           "source": null,
           "acceptance": {
             "result": "none",
@@ -3110,7 +3134,7 @@
           "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The scenario remains open. The requested matching rule lacks evidence, and no permitted fixed test sends this form.",
+          "reason": "Azure Double refuses this selector until a released-client case covers it.",
           "source": null,
           "acceptance": {
             "result": "none",
@@ -3124,7 +3148,7 @@
           "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The scenario remains open because the unchanged fixed suite cannot send this App Service form.",
+          "reason": "Azure Double refuses this selector until a released-client case covers it.",
           "source": null,
           "acceptance": {
             "result": "none",
@@ -3138,7 +3162,7 @@
           "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The scenario remains open because no permitted fixed test sends this selector form.",
+          "reason": "Azure Double refuses this selector until a released-client case covers it.",
           "source": null,
           "acceptance": {
             "result": "none",
@@ -3152,7 +3176,7 @@
           "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The scenario remains open. Discovery establishes mi_res_id serialization but leaves the matching algorithm unproven, and no fixed test covers the form.",
+          "reason": "Azure Double refuses this selector until a released-client case covers it.",
           "source": null,
           "acceptance": {
             "result": "none",

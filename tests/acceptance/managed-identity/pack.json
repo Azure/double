@@ -44,6 +44,48 @@
     },
     {
       "case": {
+        "id": "imds-unmatched-client-id",
+        "kind": "negative",
+        "initial_state": "Import distinct synthetic system-assigned and user-assigned ManagedIdentity principals and the resource principal. Assign both identities to the host and fix service time.",
+        "action": "Run case id imds-unmatched-client-id with Azure.Identity 1.21.0 ManagedIdentityCredential configured with a random client ID that names no principal. Request https://vault.azure.net/.default at the default IMDS address.",
+        "expected_result": "IMDS answers 400 with error invalid_request and error_description Identity not found. The credential raises an authentication exception and returns no token.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/issues/46308",
+          "license": "Cited for the observed response only",
+          "version": "issue 46308"
+        },
+        "comparison_rules": "Check the request log's status 400 and redacted client_id presence, and the exception type. Don't compare message text.",
+        "api_version": "2018-02-01",
+        "conditions": "Unmodified released packages in an offline container. Fresh credential process with empty cache, no IMDS override and competing hosting variables unset.",
+        "client": {
+          "name": "Azure.Identity",
+          "version": "1.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "imds-without-assignment",
+        "kind": "negative",
+        "initial_state": "Import the synthetic principals and the resource principal. Assign no identity to the host and fix service time.",
+        "action": "Run case id imds-without-assignment with Azure.Identity 1.21.0 ManagedIdentityCredential for the system-assigned identity. Request https://vault.azure.net/.default at the default IMDS address.",
+        "expected_result": "IMDS answers 400 with error invalid_request and error_description Identity not found. The credential raises an authentication exception and returns no token.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/issues/46308",
+          "license": "Cited for the observed response only",
+          "version": "issue 46308"
+        },
+        "comparison_rules": "Check the request log's status 400 and the exception type. Don't compare message text.",
+        "api_version": "2018-02-01",
+        "conditions": "Unmodified released packages in an offline container. Fresh credential process with empty cache, no IMDS override and competing hosting variables unset.",
+        "client": {
+          "name": "Azure.Identity",
+          "version": "1.21.0"
+        }
+      }
+    },
+    {
+      "case": {
         "id": "app-service-system-assigned",
         "kind": "positive",
         "initial_state": "Import a synthetic tenant, system ManagedIdentity principal and resource principal. Assign the system identity. Fix service time near the client clock and configure the local host header without retaining its value in results.",
@@ -141,6 +183,48 @@
         "comparison_rules": "Check redacted client_id presence and compare validated claims with fixture IDs. Follow dynamic local metadata and keys. Never print tokens or assume a fixed lifetime.",
         "api_version": "2018-02-01",
         "conditions": "Fresh offline direct credential process with empty cache, no IMDS override and competing hosting variables unset. Keep all validator checks enabled.",
+        "client": {
+          "name": "azure-identity",
+          "version": "1.27.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-imds-unmatched-client-id",
+        "kind": "negative",
+        "initial_state": "Import distinct synthetic system and user ManagedIdentity principals and the resource principal. Assign both identities and fix service time.",
+        "action": "Run case id python-imds-unmatched-client-id, the azure-identity 1.27.1 counterpart of imds-unmatched-client-id.",
+        "expected_result": "IMDS answers 400 with error invalid_request and error_description Identity not found. The credential raises CredentialUnavailableError and returns no token.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/issues/46308",
+          "license": "Cited for the observed response only",
+          "version": "issue 46308"
+        },
+        "comparison_rules": "Check the request log's status 400 and redacted client_id presence, and the exception type. Don't compare message text.",
+        "api_version": "2018-02-01",
+        "conditions": "Fresh offline direct credential process with empty cache, no IMDS override and competing hosting variables unset.",
+        "client": {
+          "name": "azure-identity",
+          "version": "1.27.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-imds-without-assignment",
+        "kind": "negative",
+        "initial_state": "Import the synthetic principals and the resource principal. Assign no identity to the host and fix service time.",
+        "action": "Run case id python-imds-without-assignment, the azure-identity 1.27.1 counterpart of imds-without-assignment.",
+        "expected_result": "IMDS answers 400 with error invalid_request and error_description Identity not found. The credential raises CredentialUnavailableError and returns no token.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/issues/46308",
+          "license": "Cited for the observed response only",
+          "version": "issue 46308"
+        },
+        "comparison_rules": "Check the request log's status 400 and the exception type. Don't compare message text.",
+        "api_version": "2018-02-01",
+        "conditions": "Fresh offline direct credential process with empty cache, no IMDS override and competing hosting variables unset.",
         "client": {
           "name": "azure-identity",
           "version": "1.27.1"

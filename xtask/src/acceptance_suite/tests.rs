@@ -49,10 +49,7 @@ fn every_suite_file_has_a_suite_here() {
 
 /// The suites CI doesn't run yet, each with what it waits for. The change that adds that removes
 /// the entry here and adds the suite's CI job.
-const NOT_IN_CI: &[(&str, &str)] = &[(
-    "managed-identity",
-    "the token endpoints of https://github.com/Azure/double/pull/633",
-)];
+const NOT_IN_CI: &[(&str, &str)] = &[];
 
 #[test]
 fn continuous_integration_runs_every_suite_that_is_not_waiting() {

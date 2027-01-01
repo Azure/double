@@ -5,6 +5,12 @@
   "imds-user-assigned-client-id": [
     "tests/acceptance/managed-identity/dotnet/Program.cs::test_imds_user_assigned_client_id"
   ],
+  "imds-unmatched-client-id": [
+    "tests/acceptance/managed-identity/dotnet/Program.cs::test_imds_unmatched_client_id"
+  ],
+  "imds-without-assignment": [
+    "tests/acceptance/managed-identity/dotnet/Program.cs::test_imds_without_assignment"
+  ],
   "app-service-system-assigned": [
     "tests/acceptance/managed-identity/dotnet/Program.cs::test_app_service_system_assigned"
   ],
@@ -19,6 +25,12 @@
   ],
   "python-imds-user-assigned-client-id": [
     "tests/acceptance/managed-identity/python/run.py::test_python_imds_user_assigned_client_id"
+  ],
+  "python-imds-unmatched-client-id": [
+    "tests/acceptance/managed-identity/python/run.py::test_python_imds_unmatched_client_id"
+  ],
+  "python-imds-without-assignment": [
+    "tests/acceptance/managed-identity/python/run.py::test_python_imds_without_assignment"
   ],
   "python-app-service-system-assigned": [
     "tests/acceptance/managed-identity/python/run.py::test_python_app_service_system_assigned"
