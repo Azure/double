@@ -783,3 +783,109 @@ fn an_unknown_option_is_refused() {
         stderr(&checked).contains("Usage: cargo xtask coverage [--check | --refresh] [<root>]")
     );
 }
+
+/// A workspace with a service that has no pin and declares `POST /{tenant}/token`.
+fn with_login(name: &str) -> Scratch {
+    let scratch = Scratch::new(name);
+    scratch.write(
+        "docs/services/services.yaml",
+        &format!(
+            "{REGISTRY}  - short: login\n    name: Login\n    provider_crate: login-provider\n    paths:\n      - docs/services/login/**\n"
+        ),
+    );
+    scratch.write(
+        "crates/login-provider/src/routes.rs",
+        "routes! {\n    enum SignIn<'p> on Authority {\n        #[route(POST, \"/{tenant}/token\")]\n        Token { tenant } = \"token\",\n    }\n}\n",
+    );
+    scratch
+}
+
+/// The `reference.yaml` of a page that lists `POST` at `path`.
+fn listing(path: &str) -> String {
+    format!(
+        "operations:\n  routes:\n    heading: Operation\n    items:\n      - method: POST\n        path: {path}\n        summary: Gets a token.\n"
+    )
+}
+
+const LISTED: &str = "docs/services/login/reference.yaml";
+
+#[test]
+fn a_page_listed_by_hand_is_compared_with_the_declared_routes() {
+    let scratch = with_login("listed");
+    scratch.write(LISTED, &listing("/{tenant}/tokens"));
+    // Only the check compares the list, so a mismatch doesn't stop the tables.
+    let written = scratch.coverage(&[]);
+    assert!(written.status.success(), "{}", stderr(&written));
+
+    let message = failed_check(&scratch);
+
+    assert!(
+        message.contains(
+            "crates/login-provider/src/routes.rs:3 declares `POST /{tenant}/token`, which docs/services/login/reference.yaml doesn't list."
+        ),
+        "{message}"
+    );
+    assert!(
+        message.contains(
+            "docs/services/login/reference.yaml:5 lists `POST /{tenant}/tokens`, but no route of login serves it."
+        ),
+        "{message}"
+    );
+
+    scratch.write(LISTED, &listing("/{tenant}/token"));
+    let passed = scratch.coverage(&["--check"]);
+    assert!(passed.status.success(), "{}", stderr(&passed));
+}
+
+#[test]
+fn a_service_whose_short_name_isnt_one_folder_is_refused() {
+    let scratch = with_login("short");
+    let registry = scratch.read("docs/services/services.yaml");
+    let written = scratch.coverage(&[]);
+    assert!(written.status.success(), "{}", stderr(&written));
+
+    for short in ["..", "../login", "login/", "/login"] {
+        scratch.write(
+            "docs/services/services.yaml",
+            &registry.replace("short: login", &format!("short: {short}")),
+        );
+
+        let message = failed_check(&scratch);
+
+        assert!(
+            message.contains(&format!(
+                "`{short}` isn't the name of a folder in docs/services."
+            )),
+            "{message}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_page_listed_by_hand_in_a_linked_file_or_folder_is_refused() {
+    let scratch = with_login("linked");
+    let written = scratch.coverage(&[]);
+    assert!(written.status.success(), "{}", stderr(&written));
+    scratch.write("elsewhere/reference.yaml", &listing("/{tenant}/token"));
+    let folder = scratch.dir.join("docs/services/login");
+    let refused = |link: &str| {
+        let message = failed_check(&scratch);
+        assert!(
+            message.contains(&format!("{link}: This is a link or isn't a regular file.")),
+            "{message}"
+        );
+    };
+
+    std::os::unix::fs::symlink(scratch.dir.join("elsewhere"), &folder).expect("a link");
+    refused("docs/services/login");
+
+    fs::remove_file(&folder).expect("the link is removed");
+    fs::create_dir(&folder).expect("a folder");
+    std::os::unix::fs::symlink(
+        scratch.dir.join("elsewhere/reference.yaml"),
+        folder.join("reference.yaml"),
+    )
+    .expect("a link");
+    refused(LISTED);
+}

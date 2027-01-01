@@ -70,12 +70,12 @@ enum Methods {
     Many(Vec<String>),
 }
 
-/// A further method and path of an operation.
+/// A method and path of an operation.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Route {
-    method: String,
-    path: String,
+pub(super) struct Route {
+    pub(super) method: String,
+    pub(super) path: String,
 }
 
 /// A scenario: a local check, or a validation that's still open.
@@ -192,13 +192,18 @@ pub(super) fn entry<T: DeserializeOwned>(node: &Node) -> Result<T, String> {
     T::deserialize(json("entry", node)?).map_err(|error| error.to_string())
 }
 
-/// What a table's first column shows for the entry `node` of `kind`, or what the schema refuses.
-pub(super) fn item(kind: &str, node: &Node) -> Result<String, String> {
+/// What a table's first column shows for the entry `node` of `kind`, with the methods and paths of
+/// an operation, or what the schema refuses.
+pub(super) fn item(kind: &str, node: &Node) -> Result<(String, Vec<Route>), String> {
     let json = json("entry", node)?;
+    let mut routes = Vec::new();
     let item = match kind {
-        "operations" => Operation::deserialize(json)
-            .map_err(|error| error.to_string())?
-            .item(),
+        "operations" => {
+            let operation = Operation::deserialize(json).map_err(|error| error.to_string())?;
+            let (item, listed) = operation.item()?;
+            routes = listed;
+            Ok(item)
+        }
         "cases" => shown(Case::deserialize(json).map(|case| case.request)),
         "behaviors" => shown(Behavior::deserialize(json).map(|behavior| behavior.name)),
         "scenarios" => shown(Scenario::deserialize(json).map(|scenario| scenario.name)),
@@ -214,7 +219,7 @@ pub(super) fn item(kind: &str, node: &Node) -> Result<String, String> {
     if item.contains(['\n', '\r']) {
         return Err("what the first column shows must be one line of text".to_owned());
     }
-    Ok(item)
+    Ok((item, routes))
 }
 
 fn shown(item: Result<String, serde_json::Error>) -> Result<String, String> {
@@ -223,39 +228,44 @@ fn shown(item: Result<String, serde_json::Error>) -> Result<String, String> {
 
 impl Operation {
     /// The method and path, followed by the name when the operation has one, or the name as
-    /// written when it has neither.
-    fn item(self) -> Result<String, String> {
+    /// written when it has neither. Each method and path comes with it, those in `also` last.
+    fn item(self) -> Result<(String, Vec<Route>), String> {
         let (methods, path) = match (self.method, self.path, &self.name) {
             (Some(methods), Some(path), _) => (methods, path),
             (None, None, Some(name)) if self.anchor.is_none() && self.also.is_none() => {
-                return Ok(name.clone());
+                return Ok((name.clone(), Vec::new()));
             }
             _ => {
                 return Err("an operation needs a `method` and `path`, or only a `name`".to_owned());
             }
         };
-        let mut methods = match methods {
+        let methods = match methods {
             Methods::One(method) => vec![method],
             Methods::Many(methods) => methods,
         };
         // The last method shares a code span with the path.
-        let last = methods.pop().ok_or("`method` lists no method")?;
+        let (last, others) = methods.split_last().ok_or("`method` lists no method")?;
         let mut item = self
             .anchor
             .map(|id| format!("<a id=\"{id}\"></a>"))
             .unwrap_or_default();
-        if !methods.is_empty() {
-            let spans: Vec<String> = methods.iter().map(|one| format!("`{one}`")).collect();
+        if !others.is_empty() {
+            let spans: Vec<String> = others.iter().map(|one| format!("`{one}`")).collect();
             let _ = write!(item, "{} and ", spans.join(", "));
         }
         let _ = write!(item, "`{last} {path}`");
-        for route in self.also.unwrap_or_default() {
+        let also = self.also.unwrap_or_default();
+        for route in &also {
             let _ = write!(item, ", `{} {}`", route.method, route.path);
         }
         if let Some(name) = self.name {
             let _ = write!(item, " (`{name}`)");
         }
-        Ok(item)
+        let own = methods.into_iter().map(|method| Route {
+            method,
+            path: path.clone(),
+        });
+        Ok((item, own.chain(also).collect()))
     }
 }
 

@@ -14,8 +14,13 @@
 //! `--check` fails instead when a table is stale, when a route, a marker, a page, or the snapshot
 //! disagrees, or when `docs/services.md` lists a registered service as not
 //! emulated.
+//!
+//! A service without a pinned specification can list its operations by hand, in the
+//! `reference.yaml` beside its page. `--check` then compares that list with the routes that the
+//! service's `routes!` declarations declare.
 
 mod check;
+mod listed;
 mod not_emulated;
 mod operations;
 mod page;
@@ -34,7 +39,7 @@ use self::check::{REGISTRY, SNAPSHOT};
 use self::page::{END, START};
 use self::pins::Pin;
 use self::snapshot::Spec;
-use self::sources::{Marker, NamedRoute};
+use self::sources::{DeclaredRoute, Marker, NamedRoute};
 use crate::rust_files::rust_files;
 use crate::workspace_root;
 use azure_double_service_registry::coverage::{END as COVERAGE_END, START as COVERAGE_START};
@@ -86,7 +91,12 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     } else {
         snapshot::from_text(&read(root, SNAPSHOT)?)?
     };
-    let (routes, markers, stray) = scan(root)?;
+    let Scan {
+        routes,
+        declared,
+        markers,
+        stray,
+    } = scan(root)?;
     let mut findings = check::findings(&pins, &specs, &routes, &markers);
     findings.extend(stray);
     findings.extend(orphans(root, &pins)?);
@@ -99,6 +109,11 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
                 table_in(file)
             )
         }));
+        for service in pins::unpinned(&registry)? {
+            if let Some((file, text)) = crate::operations::readme_source(root, &service.short)? {
+                findings.extend(listed::findings(&service, &file, &text, &declared)?);
+            }
+        }
         if root.join(COVERAGE).is_file() {
             findings.extend(not_emulated::findings(
                 &registry,
@@ -242,30 +257,36 @@ fn orphans(root: &Path, pins: &[Pin]) -> Result<Vec<String>, String> {
     Ok(findings)
 }
 
-/// The scanned Rust sources: the routes, the markers, and a finding for each marker outside a
-/// `tests` folder.
-type Scan = (Vec<NamedRoute>, Vec<Marker>, Vec<String>);
+/// What the Rust sources hold, in path order.
+#[derive(Default)]
+struct Scan {
+    /// The routes that name an operation in each source under a `src` folder.
+    routes: Vec<NamedRoute>,
+    /// The routes that each source under a `src` folder declares with `routes!`.
+    declared: Vec<DeclaredRoute>,
+    /// The markers in each source under a `tests` folder.
+    markers: Vec<Marker>,
+    /// A finding for each marker in any other source.
+    stray: Vec<String>,
+}
 
-/// The routes that name an operation in each Rust source under a `src` folder and the markers in
-/// each one under a `tests` folder, in path order, with a finding for each marker in any other Rust
-/// source.
 fn scan(root: &Path) -> Result<Scan, Box<dyn Error>> {
-    let mut routes = Vec::new();
-    let mut markers = Vec::new();
-    let mut stray = Vec::new();
+    let mut found = Scan::default();
     for file in rust_files(root, Path::new(SOURCES), &[])? {
         let folders: Vec<&str> = file.split('/').collect();
         let source = read(root, &file)?;
         if folders.contains(&"tests") {
-            markers.extend(sources::markers_in(&file, &source)?);
+            found.markers.extend(sources::markers_in(&file, &source)?);
             continue;
         }
-        stray.extend(sources::stray_markers(&file, &source));
+        found.stray.extend(sources::stray_markers(&file, &source));
         if folders.contains(&"src") {
-            routes.extend(sources::routes_in(&file, &source)?);
+            let routes = sources::routes_in(&file, &source)?;
+            found.routes.extend(routes.named);
+            found.declared.extend(routes.declared);
         }
     }
-    Ok((routes, markers, stray))
+    Ok(found)
 }
 
 fn read(root: &Path, file: &str) -> Result<String, String> {

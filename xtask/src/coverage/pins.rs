@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+use yaml_rust2::Yaml;
+
 use super::page::joined;
 use super::snapshot::Operation;
 
@@ -127,10 +129,29 @@ impl Pin {
 
     /// Whether the service's own code contains `file`, a path relative to the workspace.
     pub(crate) fn contains(&self, file: &str) -> bool {
-        self.owns
-            .iter()
-            .any(|pattern| azure_double_service_registry::matches(pattern, file))
+        owned(&self.owns, file)
     }
+}
+
+/// A service in the registry without a `spec` entry.
+pub(crate) struct Unpinned {
+    /// The service's short name, which also names its folder under `docs/services/`.
+    pub(crate) short: String,
+    /// The path patterns of the service's own code: its registry `paths` and its provider crate.
+    pub(crate) owns: Vec<String>,
+}
+
+impl Unpinned {
+    /// Whether the service's own code contains `file`, a path relative to the workspace.
+    pub(crate) fn contains(&self, file: &str) -> bool {
+        owned(&self.owns, file)
+    }
+}
+
+/// Whether one of the path patterns `owns` contains `file`.
+fn owned(owns: &[String], file: &str) -> bool {
+    owns.iter()
+        .any(|pattern| azure_double_service_registry::matches(pattern, file))
 }
 
 /// Whether `path` is `only` or a path below it, with or without a query.
@@ -149,12 +170,7 @@ pub(crate) fn read(registry: &str) -> Result<Vec<Pin>, String> {
             continue;
         };
         let invalid = |error| format!("The registry entry of {} is invalid: {error}.", spec.short);
-        let mut owns = azure_double_service_registry::paths(service).map_err(invalid)?;
-        if let Some(name) =
-            azure_double_service_registry::provider_crate(service).map_err(invalid)?
-        {
-            owns.push(format!("crates/{name}/**"));
-        }
+        let owns = owns(service).map_err(invalid)?;
         let name = service["name"]
             .as_str()
             .ok_or("`name` must be a string".to_owned())
@@ -178,6 +194,36 @@ pub(crate) fn read(registry: &str) -> Result<Vec<Pin>, String> {
         });
     }
     Ok(pins)
+}
+
+/// Reads each service in `registry` that has no `spec` entry, in registry order.
+pub(crate) fn unpinned(registry: &str) -> Result<Vec<Unpinned>, String> {
+    let services = azure_double_service_registry::services(registry)
+        .map_err(|error| format!("The service registry {error}."))?;
+    let mut found = Vec::new();
+    for service in &services {
+        if azure_double_service_registry::spec(service)?.is_some() {
+            continue;
+        }
+        let short = service["short"]
+            .as_str()
+            .ok_or("A service in the registry has no `short` name.")?;
+        found.push(Unpinned {
+            short: short.to_owned(),
+            owns: owns(service)
+                .map_err(|error| format!("The registry entry of {short} is invalid: {error}."))?,
+        });
+    }
+    Ok(found)
+}
+
+/// The path patterns of the code of the registry entry `service`.
+fn owns(service: &Yaml) -> Result<Vec<String>, String> {
+    let mut owns = azure_double_service_registry::paths(service)?;
+    if let Some(name) = azure_double_service_registry::provider_crate(service)? {
+        owns.push(format!("crates/{name}/**"));
+    }
+    Ok(owns)
 }
 
 #[cfg(test)]

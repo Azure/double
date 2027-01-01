@@ -5,9 +5,9 @@ use azure_double_markdown::lines;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-use super::Problem;
-use super::schema::{self, KINDS};
+use super::schema::{self, KINDS, Route};
 use super::yaml::{Node, Value};
+use super::{Listed, Problem};
 
 /// The keys that hold a legend, which are also the names of the tables that list them, with the
 /// heading of the column that shows each legend's labels.
@@ -54,6 +54,8 @@ struct Row {
     /// The line of the row's first key, which the row's link points at.
     line: usize,
     item: String,
+    /// The methods and paths of an operation.
+    routes: Vec<Route>,
     summary: String,
     status: Option<String>,
     note: Option<String>,
@@ -122,6 +124,20 @@ impl Tables {
             legends,
             named: tables,
         })
+    }
+
+    /// Each method and path that the operations tables list, in the tables' order.
+    pub(super) fn listed(self) -> Vec<Listed> {
+        let rows = self.named.into_iter().flat_map(|table| table.rows);
+        rows.flat_map(|row| {
+            row.routes.into_iter().map(move |route| Listed {
+                line: row.line,
+                method: route.method,
+                path: route.path,
+                status: row.status.clone(),
+            })
+        })
+        .collect()
     }
 
     /// `page` with each table written between its markers. `source` is the YAML file's name,
@@ -505,9 +521,11 @@ fn table_row(kind: &str, node: &Node, legends: &[Legend]) -> Result<Row, Problem
             ));
         }
     }
+    let (item, routes) = schema::item(kind, node).map_err(|error| at(node, &error))?;
     Ok(Row {
         line: first.line,
-        item: schema::item(kind, node).map_err(|error| at(node, &error))?,
+        item,
+        routes,
         summary,
         status: field("status"),
         note: field("note"),
