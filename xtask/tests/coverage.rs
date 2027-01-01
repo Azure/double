@@ -403,6 +403,60 @@ fn a_pin_that_counts_part_of_a_file_checks_off_its_operations_but_not_the_servic
 }
 
 #[test]
+fn a_pin_that_counts_by_area_lists_only_the_operations_of_its_areas() {
+    let scratch = Scratch::new("areas");
+    implement_get_secret(&scratch);
+    let snapshot: serde_json::Value = serde_json::from_str(SNAPSHOT).unwrap();
+    let path = snapshot["services"][0]["operations"][0]["path"]
+        .as_str()
+        .expect("a path")
+        .to_owned();
+    let pin = |areas: &str| format!("{REGISTRY}      unpinned: []\n      areas:\n{areas}");
+    let write = |areas: serde_json::Value| {
+        let mut snapshot = snapshot.clone();
+        snapshot["services"][0]["newer_stable"] = serde_json::json!([]);
+        snapshot["services"][0]["areas"] = areas;
+        scratch.write("docs/services/specs.json", &snapshot.to_string());
+    };
+    scratch.write(
+        "docs/services/services.yaml",
+        &pin(&format!("        Stored Secrets: [\"{path}\"]\n")),
+    );
+    write(serde_json::json!({"Stored Secrets": [path]}));
+
+    let written = scratch.coverage(&[]);
+
+    assert!(written.status.success(), "{}", stderr(&written));
+    let covers = "The list has selected operations from these areas: Stored Secrets.";
+    let page = scratch.read("docs/services/vault/README.md");
+    assert!(page.contains(covers), "{page}");
+    let coverage = scratch.read("docs/services.md");
+    let row = coverage
+        .lines()
+        .find(|line| line.contains("[Vault]"))
+        .expect("the service has a row");
+    assert!(row.starts_with("| 🟡 |"), "{row}");
+    assert!(row.contains(covers), "{row}");
+
+    scratch.write(
+        "docs/services/services.yaml",
+        &pin("        Stored Secrets: [/other]\n"),
+    );
+    write(serde_json::json!({"Stored Secrets": ["/other"]}));
+    let failed = failed_check(&scratch);
+    let left_over = format!(
+        "docs/services/specs.json gives the operation GetSecret of vault at `{path}`, a path that the spec pin of vault doesn't count. Run `cargo xtask coverage --refresh`.\n"
+    );
+    assert!(failed.contains(&left_over), "{failed}");
+
+    write(serde_json::json!({"Other": [path]}));
+    assert_eq!(
+        failed_check(&scratch),
+        "docs/services/specs.json doesn't match the spec pin of vault in docs/services/services.yaml. Run `cargo xtask coverage --refresh`.\n"
+    );
+}
+
+#[test]
 fn the_check_fails_on_stale_counts() {
     let scratch = Scratch::written("stale-counts");
     let page = scratch.read("docs/services.md");

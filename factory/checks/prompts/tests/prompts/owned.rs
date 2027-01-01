@@ -105,11 +105,13 @@ pub(crate) fn commit(dir: &Path, message: &str) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
 
-/// Makes the tree's copy a Git repository whose base commit holds every changed path, then
-/// commits a change to each of `paths`. Returns the base and the change.
+/// Makes the tree's copy a Git repository whose base commit holds every changed path and a
+/// registry without Graph's `spec` pin, then commits a change to each of `paths`. Returns the base
+/// and the change.
 fn history(tree: &Tree, paths: &[&str]) -> (String, String) {
     let work = tree.work();
     git(&work, &["init", "--quiet"]);
+    unpin_graph(tree);
     for path in CHANGED {
         let file = work.join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -122,6 +124,21 @@ fn history(tree: &Tree, paths: &[&str]) -> (String, String) {
         fs::write(file, content(path, "after")).unwrap();
     }
     (base, commit(&work, "Build"))
+}
+
+/// Takes the `spec` pin out of Graph's entry in the copy's registry, so that a test can add its own.
+/// The pin is the last field of the entry.
+pub(crate) fn unpin_graph(tree: &Tree) {
+    let registry = fs::read_to_string(tree.work().join(REGISTRY)).unwrap();
+    let entry = registry.find("  - short: graph\n").unwrap();
+    let pin = entry + registry[entry..].find("    spec:\n").unwrap();
+    let next = pin + registry[pin..].find("\n  - short: ").unwrap() + 1;
+    assert!(
+        !registry[entry + 1..pin].contains("  - short: "),
+        "the registry pins Graph"
+    );
+    let unpinned = format!("{}{}", &registry[..pin], &registry[next..]);
+    write(tree, REGISTRY, &unpinned);
 }
 
 /// What `history` writes in the file `path`: `word`, which on the services page is the row of the

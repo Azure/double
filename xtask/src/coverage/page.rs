@@ -29,7 +29,8 @@ pub(super) fn on_github(spec: &Spec, view: &str) -> String {
 /// The text between the markers: the summary sentence and the tables of the operations of `spec`.
 /// `named` holds the operations that the service's routes name, and `markers` the service's
 /// test markers. When the pinned files carry more than one API version, the sentence counts
-/// each file's operations at its own version and names the surface that serves them. The last
+/// each file's operations at its own version and names the surface that serves them. When the pin
+/// counts by area, the sentence counts the listed operations, not all of the API's. The last
 /// sentences name the APIs that the counts leave out and the last version at which the service was
 /// complete, when it isn't now.
 pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[Marker]) -> String {
@@ -56,6 +57,11 @@ pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[
             "Azure Double implements {implemented} of {total} operations of {}, from {source}: {}.",
             pin.name,
             joined(&parts),
+        )
+    } else if !pin.areas.is_empty() {
+        format!(
+            "Azure Double implements {implemented} of the {total} listed operations of {} {}, from {source}.",
+            pin.name, spec.api_version,
         )
     } else {
         // An area's folder doesn't say whether its file is a preview, so the sentence gives the
@@ -167,7 +173,7 @@ pub(crate) fn coverage_row(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>) -> Co
             let (implemented, total) = counted(spec, named, Some(file));
             format!(
                 "[{}]({}/{file}) {}{}: {implemented} of {total}",
-                api_title(file).unwrap_or_else(|| file.clone()),
+                api_title(file).unwrap_or_else(|| pin.name.clone()),
                 on_github(spec, "blob"),
                 spec.version(file),
                 Surface::of(file).map_or("", Surface::label),
@@ -303,6 +309,7 @@ mod tests {
             api_version: "7.5".to_owned(),
             files: vec!["specification/vault/stable/7.5/secrets.json".to_owned()],
             only_paths: BTreeMap::new(),
+            areas: BTreeMap::new(),
             newer_stable: (newest != "7.5")
                 .then(|| format!("specification/vault/stable/{newest}/secrets.json"))
                 .into_iter()
@@ -325,6 +332,7 @@ mod tests {
             api_version: "7.5".to_owned(),
             files: Vec::new(),
             only_paths: BTreeMap::new(),
+            areas: BTreeMap::new(),
             optional_version: Vec::new(),
             endpoint_paths: Vec::new(),
             unpinned: Some(Vec::new()),
@@ -440,6 +448,40 @@ mod tests {
         assert_eq!(row.apis[1..], [left_out]);
         let text = render(&pin, &spec("7.5"), &named, &[]);
         assert!(text.contains(&format!(" {left_out}\n")), "{text}");
+    }
+
+    #[test]
+    fn a_pin_that_counts_by_area_says_which_areas_and_never_shows_the_service_complete() {
+        let named = BTreeSet::from(["SetSecret", "GetSecret"]);
+        let mut pin = pin();
+        pin.areas = BTreeMap::from([
+            ("Secrets".to_owned(), vec!["/secrets/{name}".to_owned()]),
+            ("Keys".to_owned(), vec!["/keys".to_owned()]),
+        ]);
+        let mut spec = spec("7.5");
+        spec.files = vec!["openapi/v1.0/openapi.yaml".to_owned()];
+        for operation in &mut spec.operations {
+            operation.file.clone_from(&spec.files[0]);
+        }
+        let covers = "The list has selected operations from these areas: Keys, Secrets. The other operations of Vault secrets, including the rest of these areas, aren't listed or counted.";
+
+        let row = coverage_row(&pin, &spec, &named);
+
+        assert_eq!(row.icon(), "🟡");
+        assert!(
+            row.apis[0].starts_with("[Vault secrets](") && row.apis[0].ends_with(" v1.0: 2 of 2"),
+            "{:?}",
+            row.apis
+        );
+        assert_eq!(row.apis[1..], [covers]);
+        let text = render(&pin, &spec, &named, &[]);
+        assert!(
+            text.starts_with(
+                "Azure Double implements 2 of the 2 listed operations of Vault secrets"
+            ),
+            "{text}"
+        );
+        assert!(text.contains(&format!(" {covers}\n")), "{text}");
     }
 
     #[test]

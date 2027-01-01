@@ -18,19 +18,23 @@
 # operations belong to this one. The pages say which paths are counted. Each counted operation
 # is ✅ by the same rule as in any other pin, but the service's row in the coverage table can't
 # show ✅. Before adding it, check that the operations it leaves out belong to another service.
+# `areas` lists selected operations of a specification too large to list whole: each area's name,
+# then the exact paths whose operations its table lists. The pages name the areas, and the
+# service's row can't show ✅. A pin has `areas` or `only_paths`, not both.
 # `optional_version` lists the operations whose final version segment a route may leave out.
 # `endpoint_paths` gives, for each operation group, the path a request sends before the
-# operation's path, when the specification's host template holds it. `unpinned` names the APIs
-# of the service in Azure that `files` leave out, so the pages say that the counts aren't the
-# whole service. Only a maintainer writes `unpinned: []`, after checking that Azure has no other
-# API of the service and that every pinned file is the newest stable version of its API: a
-# service can show ✅ only with that empty list. A build that changes the `commit`,
-# `api_version`, or `files` removes the empty list or names the APIs that `files` now leave out.
-# `complete_as_of` names, quoted, the last API version at which the service showed ✅. Whoever
-# changes the pin so that the service loses its ✅ writes it, and the pages then show 🚧 with that
-# version until the service is ✅ again. `cargo xtask coverage` reads each pin (../xtask.md). The
-# service-build workflow's register-service step appends the entry of a service the registry
-# doesn't serve, without a `source`, which a maintainer may add; the service's build may not.
+# operation's path, when the specification's host template holds it. The group `"*"` is every group
+# that the mapping doesn't list. `unpinned` names the APIs of the service in Azure that `files`
+# leave out, so the pages say that the counts aren't the whole service. Only a maintainer writes
+# `unpinned: []`, after checking that Azure has no other API of the service and that every pinned
+# file is the newest stable version of its API: a service can show ✅ only with that empty list. A
+# build that changes the `commit`, `api_version`, or `files` removes the empty list or names the
+# APIs that `files` now leave out. `complete_as_of` names, quoted, the last API version at which the
+# service showed ✅. Whoever changes the pin so that the service loses its ✅ writes it, and the pages
+# then show 🚧 with that version until the service is ✅ again. `cargo xtask coverage` reads each pin
+# (../xtask.md). The service-build workflow's register-service step appends the entry of a service
+# the registry doesn't serve, without a `source`, which a maintainer may add; the service's build
+# may not.
 #
 # `shared` lists the files that every service build may change, in the same path form: the files
 # that belong to no one service. The service-build workflow's build-the-fake check reads it from
@@ -112,6 +116,65 @@ services:
       - crates/azure-double/tests/graph_service_principals.rs
       - docs/services/graph/**
       - tests/acceptance/graph/**
+    spec:
+      name: Microsoft Graph
+      repository: microsoftgraph/msgraph-metadata
+      commit: 30f6fb54ea37691aef76a9d09cab413f14c82004
+      api_version: "v1.0"
+      files:
+        - openapi/v1.0/openapi.yaml
+      areas:
+        Directory Objects:
+          - "/directoryObjects"
+          - "/directoryObjects/$count"
+          - "/directoryObjects/{directoryObject-id}"
+          - "/directoryObjects/{directoryObject-id}/checkMemberGroups"
+          - "/directoryObjects/{directoryObject-id}/checkMemberObjects"
+          - "/directoryObjects/{directoryObject-id}/getMemberGroups"
+          - "/directoryObjects/{directoryObject-id}/getMemberObjects"
+        Groups:
+          - "/groups"
+          - "/groups/$count"
+          - "/groups(uniqueName='{uniqueName}')"
+          - "/groups/{group-id}"
+          - "/groups/{group-id}/memberOf"
+          - "/groups/{group-id}/checkMemberGroups"
+          - "/groups/{group-id}/checkMemberObjects"
+          - "/groups/{group-id}/getMemberGroups"
+          - "/groups/{group-id}/getMemberObjects"
+          - "/groups/{group-id}/transitiveMemberOf"
+        Service Principals:
+          - "/servicePrincipals"
+          - "/servicePrincipals/$count"
+          - "/servicePrincipals(appId='{appId}')"
+          - "/servicePrincipals/{servicePrincipal-id}"
+          - "/servicePrincipals/{servicePrincipal-id}/memberOf"
+          - "/servicePrincipals/{servicePrincipal-id}/checkMemberGroups"
+          - "/servicePrincipals/{servicePrincipal-id}/checkMemberObjects"
+          - "/servicePrincipals/{servicePrincipal-id}/getMemberGroups"
+          - "/servicePrincipals/{servicePrincipal-id}/getMemberObjects"
+          - "/servicePrincipals/{servicePrincipal-id}/transitiveMemberOf"
+        Signed-in User:
+          - "/me"
+          - "/me/memberOf"
+          - "/me/checkMemberGroups"
+          - "/me/checkMemberObjects"
+          - "/me/getMemberGroups"
+          - "/me/getMemberObjects"
+          - "/me/transitiveMemberOf"
+        Users:
+          - "/users"
+          - "/users/$count"
+          - "/users(userPrincipalName='{userPrincipalName}')"
+          - "/users/{user-id}"
+          - "/users/{user-id}/memberOf"
+          - "/users/{user-id}/checkMemberGroups"
+          - "/users/{user-id}/checkMemberObjects"
+          - "/users/{user-id}/getMemberGroups"
+          - "/users/{user-id}/getMemberObjects"
+          - "/users/{user-id}/transitiveMemberOf"
+      endpoint_paths:
+        "*": /v1.0
   - short: arm
     name: Azure Resource Manager
     source: https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview

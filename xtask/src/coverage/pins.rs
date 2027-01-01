@@ -25,12 +25,15 @@ pub(crate) struct Pin {
     /// The paths whose operations the pin counts, from `only_paths`, for each file that it counts
     /// only in part.
     pub(crate) only_paths: BTreeMap<String, Vec<String>>,
+    /// The paths of each area whose operations the pin counts, from `areas`, or none when the pin
+    /// doesn't count by area.
+    pub(crate) areas: BTreeMap<String, Vec<String>>,
     /// The operations whose final version capture a route may leave out, from `optional_version`.
     pub(crate) optional_version: Vec<String>,
     /// The path a request sends before an operation's specification path, for each group of
     /// operations, from `endpoint_paths`: the group is the text of the operation ID before its first
     /// `_`, and the path is the part of the specification's host template that a request sends in
-    /// its path, such as `/{account}/{queue}`.
+    /// its path, such as `/{account}/{queue}`. The group `*` is every group without its own path.
     pub(crate) endpoint_paths: Vec<(String, String)>,
     /// The service's APIs that the pin leaves out, from `unpinned`, or `None` when it doesn't say.
     pub(crate) unpinned: Option<Vec<String>>,
@@ -41,11 +44,20 @@ pub(crate) struct Pin {
 }
 
 impl Pin {
-    /// The sentences that say what the counts leave out: the rest of each file that the pin counts
-    /// in part, and the service's other APIs. `None` when the pin counts all of its files and says
-    /// that they hold every API of the service.
+    /// The sentences that say what the counts leave out: the rest of a specification that the pin
+    /// counts by area, the rest of each file that it counts in part, and the service's other APIs.
+    /// `None` when the pin counts all of its files and says that they hold every API of the service.
     pub(crate) fn uncounted(&self) -> Option<String> {
         let mut text = String::new();
+        if !self.areas.is_empty() {
+            let areas: Vec<&str> = self.areas.keys().map(String::as_str).collect();
+            let _ = write!(
+                text,
+                "The list has selected operations from these areas: {}. The other operations of {}, including the rest of these areas, aren't listed or counted. ",
+                areas.join(", "),
+                self.name
+            );
+        }
         for (file, paths) in &self.only_paths {
             let name = file.rsplit('/').next().unwrap_or(file);
             let paths: Vec<String> = paths.iter().map(|path| format!("`{path}`")).collect();
@@ -56,6 +68,7 @@ impl Pin {
             );
         }
         match self.unpinned.as_deref() {
+            None if !self.areas.is_empty() => {}
             None => text.push_str("The service may have more APIs, which aren't counted."),
             Some([]) => {}
             Some(names) => {
@@ -70,9 +83,12 @@ impl Pin {
         (!text.is_empty()).then(|| text.to_owned())
     }
 
-    /// Whether the pin counts the operations of `file` at `path`: all of them, or only those at a
-    /// path in `only_paths` or below it.
+    /// Whether the pin counts the operations of `file` at `path`: all of them, only those at a path
+    /// in `areas`, or only those at a path in `only_paths` or below it.
     pub(crate) fn counts(&self, file: &str, path: &str) -> bool {
+        if !self.areas.is_empty() {
+            return self.areas.values().flatten().any(|only| only == path);
+        }
         self.only_paths
             .get(file)
             .is_none_or(|paths| paths.iter().any(|only| under(only, path)))
@@ -122,6 +138,7 @@ pub(crate) fn read(registry: &str) -> Result<Vec<Pin>, String> {
             api_version: spec.api_version,
             files: spec.files,
             only_paths: spec.only_paths,
+            areas: spec.areas,
             optional_version: spec.optional_version,
             endpoint_paths: spec.endpoint_paths,
             unpinned: spec.unpinned,
@@ -207,6 +224,28 @@ services:
         assert_eq!(
             part.uncounted().as_deref(),
             Some("Only the operations of `secrets.json` under `/secrets` and `/keys` are counted.")
+        );
+    }
+
+    #[test]
+    fn a_pin_counts_only_the_operations_at_the_paths_of_its_areas() {
+        let file = "specification/vault/stable/7.5/secrets.json";
+        let pin = &read(&format!(
+            "{REGISTRY}      areas:\n        Secrets: [/secrets, '/secrets/{{name}}']\n        Keys: [/keys]\n"
+        ))
+        .unwrap()[0];
+
+        for path in ["/secrets", "/secrets/{name}", "/keys"] {
+            assert!(pin.counts(file, path), "{path}");
+        }
+        for path in ["/secrets/{name}/versions", "/keys/{name}", "/certificates"] {
+            assert!(!pin.counts(file, path), "{path}");
+        }
+        assert_eq!(
+            pin.uncounted().as_deref(),
+            Some(
+                "The list has selected operations from these areas: Keys, Secrets. The other operations of Vault secrets, including the rest of these areas, aren't listed or counted."
+            )
         );
     }
 

@@ -174,6 +174,7 @@ fn service_principal_name_filter_finds_the_principal() {
 }
 
 /// `appId eq` finds the principal by its alternate key, and `or` joins two terms.
+// covers: graph servicePrincipals.servicePrincipal.ListServicePrincipal
 #[test]
 fn app_id_filter_finds_the_principal() {
     let server = Server::start();
@@ -275,6 +276,8 @@ fn selecting_service_principal_custom_security_attributes_is_not_modeled() {
 
 /// A service principal reads by its object id and by `(appId='...')`, and a missing one is the
 /// 404 `Request_ResourceNotFound` error.
+// covers: graph servicePrincipals.servicePrincipal.GetServicePrincipal
+// covers: graph servicePrincipals.servicePrincipal.GetServicePrincipalByAppId
 #[test]
 fn service_principal_reads_by_id_and_app_id() {
     let server = Server::start();
