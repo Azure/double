@@ -119,28 +119,29 @@ fn irregular(root: &Path, path: &str) -> Result<Option<Finding>, String> {
     Ok(None)
 }
 
-/// The path and text of the YAML file that holds the tables of the `README.md` of `service`, a
-/// folder under `docs/services`, or `None` when the folder has no such file.
+/// The path and text of the file `name` in the folder of `service` under `docs/services`, or `None`
+/// when the folder has no such file.
 ///
 /// # Errors
 ///
 /// Returns an error when `service` isn't the name of one folder, or when the file can't be read, is
 /// or goes through a link, or isn't a regular file.
-pub(crate) fn readme_source(
+pub(crate) fn page_file(
     root: &Path,
     service: &str,
+    name: &str,
 ) -> Result<Option<(String, String)>, String> {
     let mut parts = Path::new(service).components();
     let one_folder = matches!(
         (parts.next(), parts.next()),
-        (Some(Component::Normal(name)), None) if name == service
+        (Some(Component::Normal(folder)), None) if folder == service
     );
     if !one_folder {
         return Err(format!(
             "`{service}` isn't the name of a folder in {PAGES}. Write one name without a `/`."
         ));
     }
-    let source = format!("{PAGES}/{service}/{README_SOURCE}");
+    let source = format!("{PAGES}/{service}/{name}");
     if let Some(finding) = irregular(root, &source)? {
         return Err(finding.to_string());
     }
@@ -209,7 +210,7 @@ pub(crate) fn is_page(path: &str) -> bool {
 
 /// The name of the YAML file of a folder's `README.md`, which holds data and isn't a readme. The
 /// file of any other page has the page's name.
-const README_SOURCE: &str = "reference.yaml";
+pub(crate) const README_SOURCE: &str = "reference.yaml";
 
 /// The YAML file that holds the tables of the page at `path`.
 pub(crate) fn source_of(path: &str) -> String {

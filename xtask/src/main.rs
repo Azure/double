@@ -97,13 +97,15 @@ Tasks:
                  Podman, offline.
                  --browser-image <image> --sample-image <image>
                  [--output-directory <directory>]
-  coverage [--check | --refresh] [<root>]
+  coverage [--check | --refresh | --refresh-discovery] [<root>]
                  Write the operations table of each service page, and the
                  counts of each API on the services page, from the pinned
                  REST specifications, the routes that name their
                  operations, and the test markers. --check fails on a stale
                  table or a disagreement; --refresh reads the operations
-                 snapshot again from the pinned repositories
+                 snapshot again from the pinned repositories;
+                 --refresh-discovery reads each saved discovery document
+                 again from its source
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest

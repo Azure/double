@@ -376,7 +376,7 @@ pub(crate) fn curl(url: &str) -> Result<String, String> {
     let output = Command::new("curl")
         .args(["--fail", "--silent", "--show-error", "--location"])
         .args(["--proto", "=https", "--header", "Accept: application/json"])
-        .arg(url)
+        .args(["--url", url])
         .output()
         .map_err(|error| format!("Couldn't start curl to read {url}: {error}."))?;
     if !output.status.success() {

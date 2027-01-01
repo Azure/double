@@ -1,0 +1,12 @@
+{
+  "source": "https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration",
+  "endpoints": {
+    "authorization_endpoint": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+    "device_authorization_endpoint": "https://login.microsoftonline.com/common/oauth2/v2.0/devicecode",
+    "end_session_endpoint": "https://login.microsoftonline.com/common/oauth2/v2.0/logout",
+    "jwks_uri": "https://login.microsoftonline.com/common/discovery/v2.0/keys",
+    "kerberos_endpoint": "https://login.microsoftonline.com/common/kerberos",
+    "token_endpoint": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+    "userinfo_endpoint": "https://graph.microsoft.com/oidc/userinfo"
+  }
+}
