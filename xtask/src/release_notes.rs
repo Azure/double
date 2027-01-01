@@ -5,9 +5,6 @@
 //! [docs/releases.md](../../docs/releases.md#release-note-headings) has the rules.
 
 #[expect(dead_code, reason = "the factory tools use the rest of the module")]
-#[path = "../../factory/pr-watch/src/api.rs"]
-mod api;
-#[expect(dead_code, reason = "the factory tools use the rest of the module")]
 #[path = "../../factory/checks/pr-dispatch/src/gh.rs"]
 mod gh;
 
@@ -21,8 +18,12 @@ use std::process::Command;
 
 use azure_double_service_registry::{matches, paths, provider_crate, services};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use crate::{content, succeeded};
+
+/// The host every API call goes to, whatever `GH_HOST` or the current repository says.
+const HOST: [&str; 2] = ["--hostname", "github.com"];
 
 const USAGE: &str = "\
 Usage: cargo xtask release-notes label --since <revision> [--until <revision>]
@@ -183,6 +184,13 @@ struct ChangedFile {
     previous_filename: Option<String>,
 }
 
+/// Every item of the GitHub list at `path`, from all its pages. The path names the repository,
+/// which `--repository` can set to one other than the factory's.
+fn list<T: DeserializeOwned>(path: &str) -> Result<Vec<T>, String> {
+    let pages: Vec<Vec<T>> = gh::json(&["api", "--paginate", "--slurp", path, HOST[0], HOST[1]])?;
+    Ok(pages.into_iter().flatten().collect())
+}
+
 /// The merged pull requests that brought in the commits after `since` up to `until`.
 fn merged(root: &Path, options: &Options) -> Result<BTreeSet<u64>, Box<dyn Error>> {
     let range = format!("{}..{}", options.since, options.until);
@@ -213,8 +221,8 @@ fn merged(root: &Path, options: &Options) -> Result<BTreeSet<u64>, Box<dyn Error
     let commits = succeeded(output, &format!("git rev-list {range}"))?;
     let mut numbers = BTreeSet::new();
     for commit in commits.lines() {
-        let list = format!("commits/{commit}/pulls");
-        let merged = api::pages_of::<PullRequest>(&options.repository, &list)?
+        let path = format!("repos/{}/commits/{commit}/pulls", options.repository);
+        let merged = list::<PullRequest>(&path)?
             .into_iter()
             .filter(|pull| pull.merged_at.is_some());
         numbers.extend(merged.map(|pull| pull.number));
@@ -224,8 +232,8 @@ fn merged(root: &Path, options: &Options) -> Result<BTreeSet<u64>, Box<dyn Error
 
 /// The paths a pull request changes, with the earlier path of each renamed file.
 fn files(repository: &str, number: u64) -> Result<Vec<String>, String> {
-    let list = format!("pulls/{number}/files");
-    Ok(api::pages_of::<ChangedFile>(repository, &list)?
+    let path = format!("repos/{repository}/pulls/{number}/files");
+    Ok(list::<ChangedFile>(&path)?
         .into_iter()
         .flat_map(|file| std::iter::once(file.filename).chain(file.previous_filename))
         .collect())
@@ -284,7 +292,7 @@ fn label(root: &Path, options: &Options, out: &mut impl Write) -> Result<(), Box
         }
         let path = format!("repos/{repository}/issues/{number}/labels");
         let fields: Vec<String> = labels.iter().map(|l| format!("labels[]={l}")).collect();
-        let mut args = vec!["api", "--method", "POST", &path, api::HOST[0], api::HOST[1]];
+        let mut args = vec!["api", "--method", "POST", &path, HOST[0], HOST[1]];
         for field in &fields {
             args.extend(["-f", field]);
         }
