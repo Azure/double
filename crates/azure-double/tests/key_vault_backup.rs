@@ -1074,12 +1074,32 @@ fn null_secret_properties_are_read_as_omitted() {
     );
     assert_eq!(status, 200, "{set}");
     assert_eq!(set["attributes"]["enabled"], true);
+    let path = format!("/secrets/sample-secret/{}", version_of(&set));
+    let (status, before) = server.request(
+        "PATCH",
+        &path,
+        &json!({
+            "contentType": "text/plain",
+            "attributes": {"enabled": false, "nbf": 1, "exp": 2},
+            "tags": {"owner": "test"}
+        }),
+    );
+    assert_eq!(status, 200, "{before}");
     let (status, updated) = server.request(
         "PATCH",
-        &format!("/secrets/sample-secret/{}", version_of(&set)),
+        &path,
         &json!({"contentType": null, "attributes": null}),
     );
     assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated["contentType"], before["contentType"]);
+    // Every update stamps `updated`, so it can differ between the two responses.
+    let mut attributes = updated["attributes"].clone();
+    attributes["updated"] = before["attributes"]["updated"].clone();
+    assert_eq!(attributes, before["attributes"]);
+    assert_eq!(updated["tags"], before["tags"]);
+    let (status, untagged) = server.request("PATCH", &path, &json!({"tags": null}));
+    assert_eq!(status, 200, "{untagged}");
+    assert!(untagged.get("tags").is_none(), "{untagged}");
 }
 
 /// The maxresults standing decision: the real service rejects an out-of-range `maxresults`
