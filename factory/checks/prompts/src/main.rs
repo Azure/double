@@ -603,9 +603,9 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// rules, contract 57, [`official::CLIENT_RUN`], runs the official integration's client tests
 /// in a runner step whose report the client test classifies, contract 58,
 /// [`official::SUITE_CHECKED`], checks the suite and pack those client tests run before the run
-/// step starts, and contract 59, [`official::UNSERVED`], lets a scope client the official
-/// package serves none of the operations of go without a scenario, listed in the controls'
-/// `unserved`.
+/// step starts, and contract 59, [`official::UNSERVED`], exempts from the client-run rule a scope
+/// client that the controls list in `unserved` because the official package serves none of its
+/// operations.
 const CURRENT: u8 = official::UNSERVED;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
