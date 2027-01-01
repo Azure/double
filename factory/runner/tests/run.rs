@@ -4040,7 +4040,7 @@ fn pinned_client_view_gets_its_contract_instructions() {
         "Don't run the clients yourself.",
         "`run-client-tests` kept its report at",
     ];
-    for (contract, inputs) in [("22", ""), ("31", "run-client-tests, ")] {
+    for (contract, inputs) in [("22", ""), ("57", "run-client-tests, ")] {
         let s = Scratch::new(&format!("client-view-{contract}"));
         fs::write(s.work.join("any.schema.json"), r#"{"type":"object"}"#).unwrap();
         let prompts = s.work.join("factory/prompts/official-integration");

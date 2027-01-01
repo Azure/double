@@ -38,7 +38,7 @@
         "required": ["case", "required", "covers", "outcome", "artifact"],
         "properties": {
           "case": {
-            "description": "The scenario as a specification pack case. From contract 31, its `client` is a released client the scope pins, at the version the client test report's `runner` observed for the scenario.",
+            "description": "The scenario as a specification pack case. From contract 57, its `client` is a released client the scope pins, at the version the client test report's `runner` observed for the scenario.",
             "$ref": "../../schemas/pack.schema.json#/$defs/case"
           },
           "required": {
