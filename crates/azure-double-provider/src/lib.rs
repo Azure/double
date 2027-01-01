@@ -50,7 +50,9 @@ pub use fetch::{FETCH_LIMIT, FETCH_TIMEOUT, FetchError};
 pub use management::{
     Field, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Output, Record, Reply,
 };
-pub use resource_manager::{ADMISSION, Access, Admission, Dispatch, ResourceManager, Unreachable};
+pub use resource_manager::{
+    ADMISSION, Access, Admission, Dispatch, ResourceManager, Unreachable, api_versions,
+};
 pub use trust::TrustError;
 
 /// The largest request body, in bytes, that a route or a management operation receives, unless its

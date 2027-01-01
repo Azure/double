@@ -203,12 +203,75 @@ fn an_identity_keeps_its_ids_across_writes_and_reads() {
         properties["principalId"]
     );
     assert_ne!(other["properties"]["clientId"], properties["clientId"]);
+}
 
-    assert_error(
-        &arm.send("PUT", &path("builder"), &json!({"location": "eastus"})),
-        409,
-        "InvalidResourceLocation",
+/// No pinned contract or recording gives Azure's answer to a write that names another region.
+#[test]
+fn a_write_that_changes_the_region_is_not_implemented() {
+    let arm = Arm::start();
+    let created = arm.create("builder");
+    for (method, operation) in [
+        ("PUT", "UserAssignedIdentities_CreateOrUpdate"),
+        ("PATCH", "UserAssignedIdentities_Update"),
+    ] {
+        let body = json!({"location": "eastus", "tags": {"team": "b"}});
+        let refused = arm.send(method, &path("builder"), &body);
+        assert_error(&refused, 501, "NotImplemented");
+        let message = refused.1["error"]["message"].as_str().expect("a message");
+        assert!(message.contains(operation), "{method}: {message}");
+        assert!(message.contains("location"), "{method}: {message}");
+    }
+    assert_eq!(
+        arm.send("GET", &path("builder"), &Value::Null),
+        (200, created)
     );
+}
+
+/// Only the literal `api-version` key selects the version, so a percent-encoded key beside it
+/// changes neither the fields of an answer nor the version of a `nextLink`.
+#[test]
+fn the_admitted_api_version_decides_the_response() {
+    let arm = Arm::start();
+    // One more than a page holds.
+    for index in 0..101 {
+        arm.create(&format!("id-{index:03}"));
+    }
+    for (admitted, other, restricted) in
+        [(VERSION, CLI_VERSION, false), (CLI_VERSION, VERSION, true)]
+    {
+        let query = format!("?api%2Dversion={other}&api-version={admitted}");
+        let identity = path("id-000").replace(&format!("?api-version={VERSION}"), &query);
+        let list = path("x").replace(&format!("/x?api-version={VERSION}"), &query);
+
+        for (method, body) in [
+            ("GET", Value::Null),
+            ("PUT", json!({"location": "westus2"})),
+            ("PATCH", json!({})),
+        ] {
+            let (status, answer) = arm.send(method, &identity, &body);
+            assert_eq!(status, 200, "{method}: {answer}");
+            assert_eq!(
+                answer["properties"].get("assignmentRestrictions").is_some(),
+                restricted,
+                "{method} at {admitted}: {answer}"
+            );
+        }
+
+        let (status, page) = arm.send("GET", &list, &Value::Null);
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(
+            page["value"][0]["properties"]
+                .get("assignmentRestrictions")
+                .is_some(),
+            restricted,
+            "list at {admitted}"
+        );
+        let link = page["nextLink"].as_str().expect("a nextLink");
+        assert!(
+            link.contains(&format!("?api-version={admitted}&")),
+            "{link} at {admitted}"
+        );
+    }
 }
 
 // covers: managed-identity UserAssignedIdentities_Update

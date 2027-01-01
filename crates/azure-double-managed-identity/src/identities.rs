@@ -18,7 +18,7 @@ use azure_double_provider::namespaces::{
 use azure_double_provider::resources::{self, Admission, Holdings, Resources, decode};
 use azure_double_provider::response::{error, json as answer};
 use azure_double_provider::serde_json::{self, Value, json};
-use azure_double_provider::{Access, Call, Host, Response, routes};
+use azure_double_provider::{Access, Call, Host, Response, api_versions, routes};
 use azure_double_state::{Precondition, Store, Version};
 
 /// The pinned stable version, and the one that `az identity` sends.
@@ -128,6 +128,15 @@ fn query(call: &Call<'_>, wanted: &str) -> Option<String> {
     })
 }
 
+/// The request's `api-version`, read as Resource Manager's checks read it. They admit a request
+/// only when it sends exactly one.
+fn api_version<'a>(call: &Call<'a>) -> &'a str {
+    api_versions(call.request.uri().query().unwrap_or_default())
+        .first()
+        .copied()
+        .unwrap_or_default()
+}
+
 /// The identities of one instance, by lowercase resource ID.
 #[derive(Default)]
 struct Table(Store<Identity>);
@@ -193,13 +202,13 @@ impl Identities {
         let name = param("resourceName");
         let id = format!("{scope}/providers/{TYPE}/{name}");
         let missing = || not_found(&format!("{TYPE}/{name}"));
-        let version = query(call, "api-version").unwrap_or_default();
+        let version = api_version(call);
         match route {
             IdentityRoute::Put { .. } | IdentityRoute::Patch { .. } => {
-                self.write(call, &id, &name, &version)
+                self.write(call, &id, &name, version)
             }
             IdentityRoute::Get { .. } => match self.find(&id) {
-                Some((identity, _)) => answer(StatusCode::OK, &identity.document(&version)),
+                Some((identity, _)) => answer(StatusCode::OK, &identity.document(version)),
                 None => missing(),
             },
             IdentityRoute::Delete { .. } => self.delete(&id),
@@ -304,14 +313,15 @@ impl Identities {
         if let (Some(current), Some(location)) = (current, &change.location)
             && region(&current.location) != region(location)
         {
-            // The code and message are those in
-            // https://github.com/MicrosoftDocs/azure-docs/blob/8818b5f6c4906805fb8bdc8a514306759890b8d1/articles/azure-resource-manager/troubleshooting/error-storage-account-name.md
+            // The pinned specification lets a client set `location` only on create, and no
+            // published source gives the answer to a write that changes it.
+            let operation = operation(creates);
             return refuse(
-                StatusCode::CONFLICT,
-                "InvalidResourceLocation",
+                StatusCode::NOT_IMPLEMENTED,
+                "NotImplemented",
                 format!(
-                    "The resource '{}' already exists in location '{}'.",
-                    current.name, current.location
+                    "Azure Double doesn't implement {operation} with location set to \"{location}\" for an identity in \"{}\".",
+                    current.location
                 ),
             );
         }
@@ -402,9 +412,9 @@ impl Identities {
             .collect();
         identities.sort_unstable_by_key(|identity| identity.sequence);
         let page = &identities[..identities.len().min(PAGE)];
-        let version = query(call, "api-version").unwrap_or_default();
+        let version = api_version(call);
         let mut body = json!({
-            "value": page.iter().map(|identity| identity.document(&version)).collect::<Vec<_>>(),
+            "value": page.iter().map(|identity| identity.document(version)).collect::<Vec<_>>(),
         });
         if let Some(last) = page.last()
             && identities.len() > PAGE
@@ -438,6 +448,15 @@ fn region(location: &str) -> String {
     location.replace(' ', "").to_ascii_lowercase()
 }
 
+/// The operation of a `PUT`, which `creates`, or of a `PATCH`.
+fn operation(creates: bool) -> &'static str {
+    if creates {
+        "UserAssignedIdentities_CreateOrUpdate"
+    } else {
+        "UserAssignedIdentities_Update"
+    }
+}
+
 /// Reads the body of a `PUT`, which `creates`, or of a `PATCH`.
 fn change(body: &[u8], creates: bool, api_version: &str) -> Result<Change, Response> {
     let body: Value = serde_json::from_slice(body)
@@ -452,13 +471,8 @@ fn change(body: &[u8], creates: bool, api_version: &str) -> Result<Change, Respo
     if api_version == PREVIEW && properties["assignmentRestrictions"] == no_restrictions() {
         known.push("assignmentRestrictions");
     }
-    let operation = if creates {
-        "UserAssignedIdentities_CreateOrUpdate"
-    } else {
-        "UserAssignedIdentities_Update"
-    };
     if let Some(refused) = unserved(
-        operation,
+        operation(creates),
         properties,
         &[("isolationScope", Neutral::Text("None"))],
         &known,
