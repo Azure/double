@@ -388,14 +388,18 @@ fn without_comment_lists(text: &str) -> Cow<'_, str> {
         return Cow::Borrowed(text);
     };
     let origins = origins_of(text);
-    let settings: Vec<usize> = found(&plain).into_iter().map(|at| origins[at]).collect();
+    let setting_offsets: Vec<usize> = found(&plain).into_iter().map(|at| origins[at]).collect();
     let mut emptied = Cow::Borrowed(text);
     for hosts in lists {
         let open = origins[plain.len() - hosts.len() - 1] + 1;
         let Some(close) = comments_then_end(&text[open..]) else {
             continue;
         };
-        if settings.iter().any(|at| (open..=open + close).contains(at)) {
+        let first = setting_offsets.partition_point(|&at| at < open);
+        if setting_offsets
+            .get(first)
+            .is_some_and(|&at| at <= open + close)
+        {
             continue;
         }
         let padding = " ".repeat(close);
