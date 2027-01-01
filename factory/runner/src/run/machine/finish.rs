@@ -71,9 +71,13 @@ impl Run {
             .as_ref()
             .and_then(|_| self.ask_again(pending, unlisted));
         let halt = match (&failure, &asked) {
-            (Some((_, detail)), None) => {
-                self.halt(step, pending, output.as_deref(), (own_output, detail), &named)
-            }
+            (Some((_, detail)), None) => self.halt(
+                step,
+                pending,
+                output.as_deref(),
+                (own_output, detail),
+                &named,
+            ),
             _ => None,
         };
         let (next, exhausted, route, holds) = match (&asked, &halt) {
