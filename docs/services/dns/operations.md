@@ -10,8 +10,8 @@ Resource Manager serves zones and record sets at `api-version=2018-05-01`. Nothi
 
 | Resource | Create and update | Read, list, and delete |
 |---|---|---|
-| Zone | New zone: `201`.<br>Existing zone: `200`, with its tags replaced and its record sets kept. | Read: `200`.<br>List by resource group or subscription: one page.<br>Delete: `202` with a link to poll, or `204` when it doesn't exist. |
-| Record set | `PUT`: `201` for a new one, or `200` with the old one replaced.<br>`PATCH`: `200`, changing only what the body sends. | Read: `200`.<br>List all or one type: one page.<br>Delete: `200`, or `204` when it doesn't exist. |
+| Zone | New zone: `201`.<br>Existing zone: `200`, with its tags replaced and its record sets kept.<br>`PATCH`: `200`, with its tags replaced. | Read: `200`.<br>List by resource group or subscription: [pages](#lists).<br>Delete: `202` with a link to poll, or `204` when it doesn't exist. |
+| Record set | `PUT`: `201` for a new one, or `200` with the old one replaced.<br>`PATCH`: `200`, changing only what the body sends. | Read: `200`.<br>List all or one type: [pages](#lists).<br>Delete: `200`, or `204` when it doesn't exist. |
 | Resource group | [Azure Resource Manager](../arm/README.md) creates it at `2024-11-01`. | Its delete succeeds only when it holds no zone. |
 | Sign-in | [Microsoft Entra ID](../entra/README.md) serves discovery, keys, and tokens. | None |
 
@@ -20,6 +20,12 @@ Each write gives the zone or record set a new `etag`. A zone's delete answers wi
 A new zone has two record sets named `@`. The NS record set has a TTL of 172800 and the zone's four name servers. The SOA record set has a TTL of 3600, the first name server as its host, and the email `azuredns-hostmaster.microsoft.com`.
 
 A write or delete of a zone or record set takes `If-Match` with the current `etag` or `*`. A create also takes `If-None-Match` with `*`. Azure Double ignores any other `If-None-Match` value, as the [specification](https://github.com/Azure/azure-rest-api-specs/blob/48a49f06399fbdf21f17406b5042f96a5d573bf0/specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json) says.
+
+### Lists
+
+A list page holds up to 100 items. `$top` sets another size, from 1 to 2147483647. When more items follow, the answer has a `nextLink`, which keeps the request's parameters and adds a `$skipToken`. The next page starts after the last item of the page before it, so a write between two pages repeats no item.
+
+The record set lists are `recordsets`, `all`, and the one for a type. They take `$recordsetnamesuffix`, and then return the names that end with a dot and the suffix. For example, the suffix `dev` selects `a.dev`, and leaves out `dev` and `webdev`. Azure Double doesn't count the record sets the filter leaves out toward the page size.
 
 ### Settings
 
@@ -61,12 +67,12 @@ Each `501` answer has the error code `NotImplemented`, and changes nothing.
 |---|---|
 | No `api-version` | `400` `MissingApiVersionParameter` |
 | An `api-version` other than `2018-05-01` | `501` |
-| A query parameter other than `api-version`, such as `$top` | `501` |
+| A query parameter that the operation doesn't take, or one sent twice<br>A `$top`, suffix, or `$skipToken` outside [Lists](#lists) | `501` |
 | No token | `401` |
 | A resource group that doesn't exist | `404` `ResourceGroupNotFound` |
-| A zone that never existed | `404` `ResourceNotFound` |
-| A deleted zone, or a read of a record set that doesn't exist | `404` `NotFound`, with no `error` wrapper |
-| A body that isn't JSON<br>A field of the wrong type, or an address that isn't valid<br>A new record set without a `TTL`, or a CNAME without a `cname` | `501` |
+| A read, update, or record set request for a zone that never existed | `404` `ResourceNotFound` |
+| The same request for a deleted zone<br>A read of a record set that doesn't exist | `404` `NotFound`, with no `error` wrapper |
+| A body that isn't JSON<br>A field of the wrong type, or an address that isn't valid<br>A new record set without a `TTL`, or a CNAME without a `cname`<br>A zone `PATCH` without `tags`, or with another field that isn't null | `501` |
 | A field that Azure Double doesn't model, such as `targetResource` | `501` |
 | A name, location, number, or text outside the [Settings](#settings) | `501` |
 | A `PUT` or delete with a stale `If-Match`<br>A create with `If-None-Match: *` for an existing zone or record set | `412` `PreconditionFailed`, with no `error` wrapper |

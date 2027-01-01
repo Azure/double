@@ -22,7 +22,7 @@ Every client asks for a token with the Resource Manager scope `https://managemen
 
 ### .NET
 
-**Sample:** [`test_dns_record_sets_create_read`](../../../tests/acceptance/dns/Program.cs#L256) creates and reads record sets of five types with `Azure.ResourceManager.Dns` 1.1.1. Run it with [`cargo xtask acceptance-suite dns`](../../xtask.md#cargo-xtask-acceptance-suite) on Linux with Podman.
+**Sample:** [`test_dns_record_sets_create_read`](../../../tests/acceptance/dns/Program.cs#L283) creates and reads record sets of five types with `Azure.ResourceManager.Dns` 1.1.1. Run it with [`cargo xtask acceptance-suite dns`](../../xtask.md#cargo-xtask-acceptance-suite) on Linux with Podman.
 
 **Configure the client.** The sample is an acceptance harness that runs in isolation, and it connects only to this machine. Signing in from an application with this credential and its normal checks isn't supported, so the settings below show the endpoints for reference, not configuration to copy.
 

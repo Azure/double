@@ -86,6 +86,27 @@
     },
     {
       "case": {
+        "id": "dns-zone-update-tags",
+        "kind": "state-transition",
+        "initial_state": "The resource group exists and {zoneName} does not.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test creates {zoneName} with the tag old=gone, then calls DnsZoneResource.Update with the tags tag1=value1 and tag2=value2 and the zone's current ETag, which sends PATCH .../dnsZones/{zoneName}?api-version=2018-05-01 with If-Match, and reads the zone.",
+        "expected_result": "The PATCH answers 200. Its response and the GET after it return the two tags of the PATCH and no others, a new ETag, and the same 2 record sets.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/48a49f06399fbdf21f17406b5042f96a5d573bf0/specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/examples/PatchZone.json",
+          "license": "MIT",
+          "version": "48a49f06399fbdf21f17406b5042f96a5d573bf0"
+        },
+        "comparison_rules": "Compare statuses, tags, and the record set count exactly. ETags are generated: the second must differ from the first. x-ms-request-id and the token are ignored. The client's RemoveTag sends the remaining tags in a PATCH, so a PATCH replaces the tags: https://github.com/Azure/azure-sdk-for-net/blob/b3c4a18706e4821a11955a936182b7eb94cf0cb3/sdk/dns/Azure.ResourceManager.Dns/src/Generated/DnsZoneResource.cs#L677-L684",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; ArmClientOptions.Environment set to the double's endpoint with the Resource Manager audience; ClientSecretCredentialOptions with AuthorityHost at the double and DisableInstanceDiscovery true; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
         "id": "dns-zone-delete",
         "kind": "state-transition",
         "initial_state": "A zone {zoneName} exists in the test's resource group, and the test holds its DnsZoneResource.",
@@ -139,6 +160,48 @@
           "version": "48a49f06399fbdf21f17406b5042f96a5d573bf0"
         },
         "comparison_rules": "Compare the set of (type, name) pairs exactly; order and page count aren't compared. Compare TTL, records, and id of the created record sets as dns-record-sets-create-read does. Compare the TTL of NS @ and SOA @, the NS records with the zone's nameServers, and the SOA host and email, as dns-zone-apex-records does. ETags must be non-empty. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-record-sets-list-all",
+        "kind": "state-transition",
+        "initial_state": "A new zone {zoneName} holds the A record sets a.dev, b.dev, c.dev, and www, and its apex NS and SOA record sets.",
+        "action": "Through Microsoft.Azure.Management.Dns 3.0.1, with the token the test's credential gets, the test lists the zone's record sets with RecordSets.ListAllByDnsZone, which sends GET .../dnsZones/{zoneName}/all?$top=2&api-version=2018-05-01, alone and with $recordsetnamesuffix=dev, and follows each nextLink with RecordSets.ListAllByDnsZoneNext.",
+        "expected_result": "Each page answers 200 and holds at most two record sets. Every page but the last has a nextLink. Together the pages of each list hold each matching record set once: all six, and a.dev, b.dev, and c.dev for the suffix.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/48a49f06399fbdf21f17406b5042f96a5d573bf0/specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "license": "MIT",
+          "version": "48a49f06399fbdf21f17406b5042f96a5d573bf0"
+        },
+        "comparison_rules": "Compare the set of (type, name) pairs exactly; order isn't compared. Each list has more than one page, and no page is larger than $top. nextLink values are opaque. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no retries; no outbound network.",
+        "client": {
+          "name": "Microsoft.Azure.Management.Dns",
+          "version": "3.0.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-lists-paged",
+        "kind": "state-transition",
+        "initial_state": "The resource group holds two new zones. One holds the A record sets a.dev, b.dev, c.dev, and www, and its apex NS and SOA record sets.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test lists the zone's record sets with $top=2, alone and with $recordsetnamesuffix=dev, its A record sets with $top=3, and with $top=2 and $recordsetnamesuffix=dev, and the resource group's zones and the subscription's zones with $top=1, and reads each list page by page.",
+        "expected_result": "Each page answers 200 and holds at most $top items. Every page but the last has a nextLink, which the client follows. Together the pages of each list hold each matching item once: all six record sets, a.dev, b.dev, and c.dev for the suffix, the four A record sets, and every zone.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/48a49f06399fbdf21f17406b5042f96a5d573bf0/specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "license": "MIT",
+          "version": "48a49f06399fbdf21f17406b5042f96a5d573bf0"
+        },
+        "comparison_rules": "Compare the names exactly; order isn't compared. Each list has more than one page, and no page is larger than $top. nextLink values are opaque. x-ms-request-id and the token are ignored.",
         "api_version": "2018-05-01",
         "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
         "client": {

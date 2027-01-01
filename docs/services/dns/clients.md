@@ -8,11 +8,12 @@ The released client tests of Azure DNS, and how to run them again.
 
 | Language | Clients | Data | Run |
 |---|---|---|---|
-| .NET | `Azure.ResourceManager.Dns` 1.1.1<br>`Azure.ResourceManager` 1.14.0<br>`Azure.Identity` 1.21.0 | [suite.toml](../../../tests/acceptance/dns/suite.toml)<br>[pack.json](../../../tests/acceptance/dns/pack.json)<br>[DnsAcceptance.csproj](../../../tests/acceptance/dns/DnsAcceptance.csproj) | `cargo xtask acceptance-suite dns` |
+| .NET | `Azure.ResourceManager.Dns` 1.1.1<br>`Microsoft.Azure.Management.Dns` 3.0.1<br>`Azure.ResourceManager` 1.14.0<br>`Azure.Identity` 1.21.0 | [suite.toml](../../../tests/acceptance/dns/suite.toml)<br>[pack.json](../../../tests/acceptance/dns/pack.json)<br>[DnsAcceptance.csproj](../../../tests/acceptance/dns/DnsAcceptance.csproj) | `cargo xtask acceptance-suite dns` |
 
 `suite.toml` lists the required cases, and the project file pins the clients. `pack.json` gives each case's starting state, action, expected result, and comparison rules. [cargo xtask acceptance-suite](../../xtask.md#cargo-xtask-acceptance-suite) runs the client on Linux with rootless Podman, offline. Rust request tests in [dns.rs](../../../crates/azure-double/tests/dns.rs) cover the same operations without a client.
 
 - Every case turns off the credential's authority validation in the test's own code, because the suite runs offline and `Azure.Identity` can't validate the local authority. They show how the service treats a token. Sign-in from an unchanged .NET application isn't supported, as [Authority validation](differences.md#authority-validation) explains.
+- `dns-record-sets-list-all` uses `Microsoft.Azure.Management.Dns` 3.0.1, the .NET client before `Azure.ResourceManager.Dns`, because `GetAllRecordData` in `Azure.ResourceManager.Dns` 1.1.1 calls `RecordSets_ListByDnsZone`, not `RecordSets_ListAllByDnsZone`.
 
 ## Runs against Azure
 
@@ -29,9 +30,12 @@ The matrix lists each scenario the acceptance suite runs with the released clien
 | `dns-zone-apex-records` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-zone-list` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-zone-replace-tags` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
+| `dns-zone-update-tags` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-zone-delete` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-record-sets-create-read` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-record-sets-list` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
+| `dns-record-sets-list-all` | Supported | Required. Acceptance: passed with Microsoft.Azure.Management.Dns 3.0.1 on runner dotnet-dns. [Details](#coverage-details) |
+| `dns-lists-paged` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-record-set-if-match-update` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-record-set-if-match-stale` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-record-set-if-none-match-create` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
@@ -57,9 +61,12 @@ The matrix lists each scenario the acceptance suite runs with the released clien
 | `dns-zone-apex-records` | RecordSets_Get | Microsoft Entra token |
 | `dns-zone-list` | Zones_ListByResourceGroup<br>Zones_List | Microsoft Entra token |
 | `dns-zone-replace-tags` | Zones_CreateOrUpdate<br>Zones_Get<br>RecordSets_CreateOrUpdate<br>RecordSets_Get | Microsoft Entra token |
+| `dns-zone-update-tags` | Zones_Update<br>Zones_Get | Microsoft Entra token |
 | `dns-zone-delete` | Zones_Delete<br>Zones_Get | Microsoft Entra token |
 | `dns-record-sets-create-read` | RecordSets_CreateOrUpdate<br>RecordSets_Get | Microsoft Entra token |
 | `dns-record-sets-list` | RecordSets_ListByDnsZone<br>RecordSets_ListByType | Microsoft Entra token |
+| `dns-record-sets-list-all` | RecordSets_ListAllByDnsZone | Microsoft Entra token |
+| `dns-lists-paged` | RecordSets_ListByDnsZone<br>RecordSets_ListByType<br>Zones_ListByResourceGroup<br>Zones_List | Microsoft Entra token |
 | `dns-record-set-if-match-update` | RecordSets_Update | Microsoft Entra token |
 | `dns-record-set-if-none-match-create` | RecordSets_CreateOrUpdate | Microsoft Entra token |
 | `dns-record-set-if-match-stale` | RecordSets_CreateOrUpdate<br>RecordSets_Delete<br>RecordSets_Get | Microsoft Entra token |
