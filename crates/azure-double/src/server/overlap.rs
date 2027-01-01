@@ -10,8 +10,7 @@ use std::time::Duration;
 
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::cloud::CloudProfile;
-use azure_double_provider::http::Method;
-use azure_double_provider::{Bytes, Call, Host, Provider, Response, Route, Standard};
+use azure_double_provider::{Bytes, Call, Host, Provider, Response, Route, Standard, routes};
 
 use super::{Listener, Services, Transport, run};
 use crate::management::Catalog;
@@ -26,6 +25,14 @@ const WAIT_LIMIT: Duration = Duration::from_secs(3);
 /// How often a waiting call looks again.
 const LOOK: Duration = Duration::from_millis(10);
 
+routes! {
+    /// A request that [`Gathering`] answers.
+    enum GatheringRoute on ResourceManager {
+        #[route(GET, "/gather")]
+        Gather = "gather",
+    }
+}
+
 /// A provider whose one route waits until [`CALLS`] calls have arrived, and answers `together`
 /// if they arrived while it waited or `alone` if [`WAIT_LIMIT`] passed first. A call that arrives
 /// while another waits can only have run at the same time as it.
@@ -36,13 +43,7 @@ struct Gathering {
 
 impl Provider for Gathering {
     fn routes(&self) -> Vec<Route> {
-        vec![Route {
-            id: "gather",
-            host: Host::ResourceManager,
-            method: Method::GET,
-            path: "/gather",
-            operation: None,
-        }]
+        GatheringRoute::routes()
     }
 
     fn handle(&self, _call: &Call<'_>) -> Response {

@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::routes::RouteId;
 use azure_double_provider::{
     Ask, Authorizer, BODY_LIMIT, Bytes, Call, Decision, Host, Plane, Principal, Provider, Reason,
-    Refusal, Response, Route, Stage, Standard, Verdict,
+    Refusal, Response, Route, Stage, Standard, Verdict, routes,
 };
 
 use super::{Listener, Services, Transport, run};
@@ -34,6 +35,16 @@ const DESIRABLE: Duration = Duration::from_millis(500);
 /// How many plain calls the latency test measures.
 const SAMPLES: usize = 100;
 
+routes! {
+    /// A request for the signing keys of [`Authority`].
+    enum AuthorityRoute on Authority {
+        #[route(GET, "/keys")]
+        Keys = "keys",
+        #[route(GET, "/slow-keys")]
+        SlowKeys = "slow-keys",
+    }
+}
+
 /// A sign-in authority stand-in: `GET /keys` answers a signing key document at once, and
 /// `GET /slow-keys` answers it only once the test calls [`Authority::release`].
 #[derive(Default)]
@@ -52,20 +63,32 @@ impl Authority {
 
 impl Provider for Authority {
     fn routes(&self) -> Vec<Route> {
-        vec![
-            route("keys", Host::Authority, "/keys"),
-            route("slow-keys", Host::Authority, "/slow-keys"),
-        ]
+        AuthorityRoute::routes()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        if call.route == "slow-keys" {
-            self.slow_call_waiting.store(true, Ordering::SeqCst);
-            if !wait_for(|| self.released.load(Ordering::SeqCst)) {
-                return answer(StatusCode::GATEWAY_TIMEOUT, "never released");
+        match AuthorityRoute::of(call).expect("one of the authority's routes") {
+            AuthorityRoute::Keys => {}
+            AuthorityRoute::SlowKeys => {
+                self.slow_call_waiting.store(true, Ordering::SeqCst);
+                if !wait_for(|| self.released.load(Ordering::SeqCst)) {
+                    return answer(StatusCode::GATEWAY_TIMEOUT, "never released");
+                }
             }
         }
         Response::new(Bytes::from_static(Self::KEYS))
+    }
+}
+
+routes! {
+    /// A request that [`Manager`] answers.
+    enum ManagerRoute on ResourceManager {
+        #[route(GET, "/relay")]
+        Relay = "relay",
+        #[route(GET, "/relay-slow")]
+        RelaySlow = "relay-slow",
+        #[route(GET, "/plain")]
+        Plain = "plain",
     }
 }
 
@@ -76,18 +99,14 @@ struct Manager;
 
 impl Provider for Manager {
     fn routes(&self) -> Vec<Route> {
-        vec![
-            route("relay", Host::ResourceManager, "/relay"),
-            route("relay-slow", Host::ResourceManager, "/relay-slow"),
-            route("plain", Host::ResourceManager, "/plain"),
-        ]
+        ManagerRoute::routes()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        let path = match call.route {
-            "relay" => "keys",
-            "relay-slow" => "slow-keys",
-            _ => return answer(StatusCode::OK, "plain"),
+        let path = match ManagerRoute::of(call).expect("one of the manager's routes") {
+            ManagerRoute::Relay => "keys",
+            ManagerRoute::RelaySlow => "slow-keys",
+            ManagerRoute::Plain => return answer(StatusCode::OK, "plain"),
         };
         let Some(authority) = call.origins.get(Host::Authority) else {
             return answer(StatusCode::INTERNAL_SERVER_ERROR, "no authority origin");
@@ -99,13 +118,13 @@ impl Provider for Manager {
     }
 }
 
-fn route(id: &'static str, host: Host, path: &'static str) -> Route {
-    Route {
-        id,
-        host,
-        method: Method::GET,
-        path,
-        operation: None,
+routes! {
+    /// A request that [`Guarded`] answers.
+    enum GuardedRoute on ResourceManager {
+        #[route(GET, "/guarded")]
+        Guarded = "guarded",
+        #[route(GET, "/fresh")]
+        Fresh = "fresh",
     }
 }
 
@@ -116,15 +135,15 @@ struct Guarded;
 
 impl Provider for Guarded {
     fn routes(&self) -> Vec<Route> {
-        vec![
-            route("guarded", Host::ResourceManager, "/guarded"),
-            route("fresh", Host::ResourceManager, "/fresh"),
-        ]
+        GuardedRoute::routes()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        if call.route == "fresh" {
-            return answer(StatusCode::OK, &call.gate.overridden().to_string());
+        match GuardedRoute::of(call).expect("one of the guarded routes") {
+            GuardedRoute::Guarded => {}
+            GuardedRoute::Fresh => {
+                return answer(StatusCode::OK, &call.gate.overridden().to_string());
+            }
         }
         let refusal = Refusal {
             response: answer(StatusCode::UNAUTHORIZED, "refused"),
@@ -146,33 +165,46 @@ impl Provider for Guarded {
     }
 }
 
+routes! {
+    /// A request that [`Small`] answers.
+    enum SmallRoute on ResourceManager {
+        #[route(GET, "/small")]
+        Small = "small",
+    }
+}
+
 /// A provider that declares a body limit of 0 for its one route, `GET /small`.
 struct Small;
 
 impl Provider for Small {
     fn routes(&self) -> Vec<Route> {
-        vec![route("small", Host::ResourceManager, "/small")]
+        SmallRoute::routes()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
         answer(StatusCode::OK, &call.request.body().len().to_string())
     }
 
-    fn body_limit(&self, _id: &str) -> usize {
+    fn body_limit(&self, _route: RouteId) -> usize {
         0
     }
 }
 
-/// A provider that declares these routes and answers each with its ID.
-struct Declared(Vec<Route>);
+/// A provider that declares one route, `GET` at this path.
+struct Declared(&'static str);
 
 impl Provider for Declared {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "`routes!` takes only a path that is known when the test compiles"
+    )]
     fn routes(&self) -> Vec<Route> {
-        self.0.clone()
+        let host = Host::ResourceManager;
+        vec![Route::new("declared", host, Method::GET, self.0, None)]
     }
 
-    fn handle(&self, call: &Call<'_>) -> Response {
-        answer(StatusCode::OK, call.route)
+    fn handle(&self, _call: &Call<'_>) -> Response {
+        Response::new(Bytes::new())
     }
 }
 
@@ -322,9 +354,7 @@ fn a_path_that_the_router_cannot_match_stops_the_server() {
         ),
         ("//", "The router can't match the path '//'."),
     ] {
-        let provider = Declared(vec![route("refused", Host::ResourceManager, path)]);
-
-        let Err(failure) = try_start(vec![Arc::new(provider)], Arc::new(Standard)) else {
+        let Err(failure) = try_start(vec![Arc::new(Declared(path))], Arc::new(Standard)) else {
             panic!("the server started with '{path}'");
         };
 

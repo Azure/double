@@ -52,6 +52,11 @@ fn table_names_and_encoded_entity_keys_round_trip_over_http() {
         assert_eq!(read.json()["RowKey"], row);
         assert_eq!(read.json()["Active"], active);
         let tag = read.header("etag").expect("the current ETag");
+        assert_preserved(
+            &send("GET", &point, &[("If-Match", "*")], &[]),
+            tag,
+            &fields,
+        );
         let duplicate =
             json!({"PartitionKey": partition, "RowKey": row, "Active": !active, "Label": "Other"});
         let refused = send(

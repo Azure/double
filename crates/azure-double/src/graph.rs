@@ -177,11 +177,16 @@ impl Graph {
                 accept_all: self.accept_all(call),
             }),
         };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the authorization point receives the ID as the name of the action"
+        )]
+        let action = route.id().text();
         let decision = call.gate.decide(Ask {
             plane: Plane::Data,
             host: Host::Graph,
             request: call.request,
-            action: route.id(),
+            action,
             scope: call.request.uri().path(),
             verdict,
         });

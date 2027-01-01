@@ -248,14 +248,12 @@ impl Provider for Serves {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "each test passes the routes that it declares as values"
+)]
 fn route(id: &'static str, host: Host, method: http::Method, path: &'static str) -> Route {
-    Route {
-        id,
-        host,
-        method,
-        path,
-        operation: None,
-    }
+    Route::new(id, host, method, path, None)
 }
 
 /// The clock service, as the executable declares it.

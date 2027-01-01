@@ -53,14 +53,12 @@ impl Provider for Serves {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "each test passes the routes that it declares as values"
+)]
 fn route(id: &'static str, method: Method, path: &'static str) -> Route {
-    Route {
-        id,
-        host: Host::ResourceManager,
-        method,
-        path,
-        operation: None,
-    }
+    Route::new(id, Host::ResourceManager, method, path, None)
 }
 
 /// A service named `name` that serves `routes` on the Resource Manager host.

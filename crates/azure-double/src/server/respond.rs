@@ -11,6 +11,7 @@ use azure_double_ambient::{ServiceClock, SystemClock};
 use azure_double_guid::Guid;
 use azure_double_provider::authority;
 use azure_double_provider::portal_extension::{File, PortalExtensions};
+use azure_double_provider::routes::RouteId;
 use azure_double_provider::{
     APP_SERVICE_TOKEN_PATH, BODY_LIMIT, Host, IMDS_TOKEN_PATH, Origins, Provider,
 };
@@ -307,7 +308,7 @@ impl Served {
             };
         let by = Answerer::Route(id);
         let (parts, mut body) = request.into_parts();
-        let limit = body_limit(&*provider, id);
+        let limit = route_body_limit(&*provider, id);
         if waits_to_send_too_much(&parts.headers, limit) {
             // Hyper asks for the body only when it is read, so answering now means the client
             // never sends it.
@@ -479,10 +480,19 @@ fn carries_secret(headers: &HeaderMap, secret: Option<&str>) -> bool {
             == 0
 }
 
-/// The largest body that `provider`'s route or management operation `id` receives: what the
-/// provider declares, and no less than [`BODY_LIMIT`].
-pub(super) fn body_limit(provider: &dyn Provider, id: &str) -> usize {
-    provider.body_limit(id).max(BODY_LIMIT)
+/// The largest body that the route `id` of `provider` receives.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the server's table of routes gives the ID"
+)]
+fn route_body_limit(provider: &dyn Provider, id: &'static str) -> usize {
+    body_limit(provider.body_limit(RouteId::new(id)))
+}
+
+/// The largest body that a route or management operation receives when its provider declares
+/// `declared`: no less than [`BODY_LIMIT`].
+pub(super) fn body_limit(declared: usize) -> usize {
+    declared.max(BODY_LIMIT)
 }
 
 /// Reports whether the request announces a body over `limit` bytes and waits for

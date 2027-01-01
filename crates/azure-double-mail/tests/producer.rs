@@ -18,7 +18,7 @@ use azure_double_ambient::ServiceClock;
 use azure_double_mail::{Draft, Mail, Mailbox};
 use azure_double_provider::http::{self, Method, StatusCode};
 use azure_double_provider::{
-    Bytes, Call, Gate, Host, Manage, Origins, Provider, Reply, Request, Response, Route,
+    Bytes, Call, Gate, Manage, Origins, Provider, Reply, Request, Response, Route, routes,
 };
 use serde_json::{Map, Value, json};
 
@@ -28,6 +28,14 @@ const SENDER: &str = "azure-noreply@contoso.example";
 
 /// 2025-03-01T09:00:00Z, when the clock starts.
 const MARCH_1: u64 = 1_740_819_600;
+
+routes! {
+    /// A request that [`Monitor`] answers.
+    enum MonitorRoute<'a> on ResourceManager {
+        #[route(POST, "/alerts/{rule}/fire")]
+        Fire { rule } = "fire-alert",
+    }
+}
 
 /// An alerting emulator. Firing a rule sends the rule's action group a message.
 struct Monitor {
@@ -49,17 +57,11 @@ impl Monitor {
 
 impl Provider for Monitor {
     fn routes(&self) -> Vec<Route> {
-        vec![Route {
-            id: "fire-alert",
-            host: Host::ResourceManager,
-            method: Method::POST,
-            path: "/alerts/{rule}/fire",
-            operation: None,
-        }]
+        MonitorRoute::routes()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        let rule = call.param("rule").unwrap_or_default();
+        let MonitorRoute::Fire { rule } = MonitorRoute::of(call).expect("the monitor's route");
         let mut draft = Draft::new(
             "monitor",
             SENDER,
@@ -83,6 +85,14 @@ impl Provider for Monitor {
     }
 }
 
+routes! {
+    /// A request that [`Expiry`] answers.
+    enum ExpiryRoute<'a> on KeyVault {
+        #[route(POST, "/secrets/{name}/expiring")]
+        Notice { name } = "notice-expiry",
+    }
+}
+
 /// A secrets emulator. Noticing that a secret is about to expire sends its owner a message.
 struct Expiry {
     mailbox: Mailbox,
@@ -100,17 +110,11 @@ impl Expiry {
 
 impl Provider for Expiry {
     fn routes(&self) -> Vec<Route> {
-        vec![Route {
-            id: "notice-expiry",
-            host: Host::KeyVault,
-            method: Method::POST,
-            path: "/secrets/{name}/expiring",
-            operation: None,
-        }]
+        ExpiryRoute::routes()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        let name = call.param("name").unwrap_or_default();
+        let ExpiryRoute::Notice { name } = ExpiryRoute::of(call).expect("the expiry route");
         let draft = Draft::new(
             "expiry",
             SENDER,

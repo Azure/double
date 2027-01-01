@@ -6,6 +6,7 @@ use azure_double_directory::Directory;
 use azure_double_provider::http::header::ACCEPT;
 use azure_double_provider::http::{Method, StatusCode};
 pub(crate) use azure_double_provider::response::json as json_response;
+use azure_double_provider::routes::RouteId;
 use azure_double_provider::{Call, Host, Response, routes};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -266,7 +267,11 @@ pub(crate) fn refuse_links(call: &Call<'_>, list: &str) -> Result<(), Response> 
 }
 
 /// Reads the request's JSON body. The refusal of a body with another shape names the route `id`.
-pub(crate) fn input<T: DeserializeOwned>(call: &Call<'_>, id: &str) -> Result<T, Response> {
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the error message includes the ID"
+)]
+pub(crate) fn input<T: DeserializeOwned>(call: &Call<'_>, id: RouteId) -> Result<T, Response> {
     let value: Value = serde_json::from_slice(call.request.body()).map_err(|_invalid| {
         error(
             StatusCode::BAD_REQUEST,
@@ -274,7 +279,8 @@ pub(crate) fn input<T: DeserializeOwned>(call: &Call<'_>, id: &str) -> Result<T,
             "The request body must be JSON.",
         )
     })?;
-    serde_json::from_value(value).map_err(|why| unsupported(&format!("{id} request: {why}")))
+    serde_json::from_value(value)
+        .map_err(|why| unsupported(&format!("{} request: {why}", id.text())))
 }
 
 pub(crate) fn service_time(clock: &ServiceClock) -> Result<(String, i64), Response> {

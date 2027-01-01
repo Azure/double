@@ -1223,18 +1223,20 @@ mod tests {
         catalog(vec![vec![set(), delete]]).expect("another method can use the path");
     }
 
+    /// A provider with one route, which answers `GET` on `host` at `path`.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "`routes!` takes only a host and a path that are known when the test compiles"
+    )]
+    fn serves(host: Host, path: &'static str) -> Arc<dyn Provider> {
+        let route = Route::new("r", host, Method::GET, path, None);
+        Arc::new(Declares(Vec::new(), vec![route], &[]))
+    }
+
     #[test]
     fn portal_routes_stay_out_of_the_management_paths() {
         for path in ["/api/management", "/api/{part}/things", "/{a}/{b}"] {
-            let route = Route {
-                host: Host::Portal,
-                method: Method::GET,
-                path,
-                id: "r",
-                operation: None,
-            };
-            let provider: Arc<dyn Provider> = Arc::new(Declares(Vec::new(), vec![route], &[]));
-            let Err(message) = Catalog::new(&[provider]) else {
+            let Err(message) = Catalog::new(&[serves(Host::Portal, path)]) else {
                 panic!("the catalog accepts {path}");
             };
             assert!(message.contains(path), "{message}");
@@ -1243,15 +1245,7 @@ mod tests {
             (Host::Portal, "/api/status2"),
             (Host::Graph, "/api/management"),
         ] {
-            let route = Route {
-                host,
-                method: Method::GET,
-                path,
-                id: "r",
-                operation: None,
-            };
-            let provider: Arc<dyn Provider> = Arc::new(Declares(Vec::new(), vec![route], &[]));
-            if let Err(message) = Catalog::new(&[provider]) {
+            if let Err(message) = Catalog::new(&[serves(host, path)]) {
                 panic!("{path}: {message}");
             }
         }

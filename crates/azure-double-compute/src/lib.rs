@@ -12,6 +12,8 @@ use azure_double_provider::{
 };
 use azure_double_state::{Precondition, Store};
 
+#[cfg(test)]
+mod route_tests;
 mod sets;
 use sets::Sets;
 
@@ -86,7 +88,7 @@ impl Provider for Compute {
         let query = form::fields(call.request.uri().query().unwrap_or_default());
         if let Some(field) = query.keys().find(|field| {
             !(field.eq_ignore_ascii_case("api-version")
-                || (operation.id() == "scale-set-list" && *field == "continuation"))
+                || (matches!(operation, Operation::List { .. }) && *field == "continuation"))
         }) {
             return unsupported(&format!(
                 "Scale sets don't support the query parameter '{field}'."

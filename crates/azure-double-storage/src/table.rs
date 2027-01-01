@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use azure_double_ambient::ServiceClock;
-use azure_double_provider::http::StatusCode;
+use azure_double_provider::http::{HeaderMap, StatusCode};
 use azure_double_provider::{Call, Host, Response, resources, response, routes};
 use azure_double_state::{Precondition, Store, Version};
 use serde_json::{Map, Value, json};
@@ -72,10 +72,15 @@ impl TableService {
             | TableRoute::ReadEntity { account, .. }
             | TableRoute::DeleteEntity { account, .. } => resources::decode(account),
         };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the authorization point receives the ID as the name of the action"
+        )]
+        let action = route.id().text();
         let incarnation =
             match self
                 .accounts
-                .authorize(call, HOST, route.id(), &account, &wire::Query::new())
+                .authorize(call, HOST, action, &account, &wire::Query::new())
             {
                 Ok(incarnation) => incarnation,
                 Err(refused) => return refused,
@@ -103,7 +108,9 @@ impl TableService {
                 let Some((name, key)) = point(entity) else {
                     return unsupported();
                 };
-                contents.entity(&account, &name, &key, call)
+                let delete_headers =
+                    matches!(route, TableRoute::DeleteEntity { .. }).then_some(headers);
+                contents.entity(&account, &name, &key, delete_headers)
             }
             TableRoute::Create { .. } | TableRoute::Insert { .. } => return unsupported(),
         };
@@ -248,9 +255,14 @@ impl Contents {
 
     // https://learn.microsoft.com/en-us/rest/api/storageservices/query-entities#response
     // https://learn.microsoft.com/en-us/rest/api/storageservices/delete-entity1#remarks
-    fn entity(&self, account: &str, name: &str, key: &str, call: &Call<'_>) -> Response {
-        let headers = call.request.headers();
-        if call.route == "table-delete-entity" && !headers.contains_key("if-match") {
+    fn entity(
+        &self,
+        account: &str,
+        name: &str,
+        key: &str,
+        delete_headers: Option<&HeaderMap>,
+    ) -> Response {
+        if delete_headers.is_some_and(|headers| !headers.contains_key("if-match")) {
             return error(
                 StatusCode::BAD_REQUEST,
                 "MissingRequiredHeader",
@@ -265,13 +277,13 @@ impl Contents {
             return entity_not_found();
         };
         let tag = etag(table.version, entity.version);
-        if call.route == "table-read-entity" {
+        let Some(headers) = delete_headers else {
             let mut fields = (*entity.value).clone();
             fields.insert("odata.etag".to_owned(), Value::String(tag.clone()));
             let mut response = json_response(StatusCode::OK, &Value::Object(fields));
             set_header(&mut response, "etag", &tag);
             return response;
-        }
+        };
         let condition = header(headers, "if-match");
         let precondition = if condition == "*" {
             Precondition::Exists
