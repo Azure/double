@@ -34,7 +34,7 @@ impl SourceRoute {
     /// The route with its operation, when it names one.
     fn named(self) -> Option<NamedRoute> {
         Some(SourceRoute {
-            operation: self.operation.filter(|operation| !operation.is_empty())?,
+            operation: self.operation?,
             method: self.method,
             path: self.path,
             any_case: self.any_case,
@@ -387,7 +387,8 @@ fn route_literal(
                     [TokenTree::Ident(some), TokenTree::Group(arguments)]
                         if *some == "Some" && arguments.delimiter() == Delimiter::Parenthesis =>
                     {
-                        literal_name(arguments.stream())
+                        // A `Route` literal with an empty operation names none.
+                        literal_name(arguments.stream()).filter(|operation| !operation.is_empty())
                     }
                     _ => None,
                 };
