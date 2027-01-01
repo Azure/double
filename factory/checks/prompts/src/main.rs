@@ -18,11 +18,14 @@
 //!   input's name, such as `target-base`, on its own line of standard output. Exit status 6 prints
 //!   the same lines when every defect is that this machine can't provision the build image a task
 //!   runs in, such as when the input cache lacks a locked crate (`environment-unprovisioned`); with
-//!   any other defect the check exits as it would for that one. Exit status 2 is a usage or file
-//!   error.
+//!   any other defect the check exits as it would for that one. Exit status 7 means that, from
+//!   contract 65, a failed scenarios check has a checked `needs_evidence` request for scope or
+//!   discovery, which it writes to standard output; a draft, an output that asks or repeats a
+//!   question, and a failure only a new input or a repaired environment fixes exit as before.
+//!   Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 58` to every step, the official-integration
+//!   The service-build workflow passes `--contract 65` to every step, the official-integration
 //!   workflow `--contract 52`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
@@ -546,7 +549,7 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
     "package-record-missing",
 ];
 
-/// The newest step contract this check knows, [`docs::MATRIX_WORDING`]. Contract 19 adds
+/// The newest step contract this check knows, [`question::RECOVERY_FROM`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
@@ -566,9 +569,10 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// protocol is implemented in the protocol registry, contract 54, [`late::NOT_EMULATED`], lets a
 /// build remove its own service from the services that aren't emulated, contract 56,
 /// [`docs::MATRIX_WORDING`], holds the scope text the coverage matrix copies to the content wording
-/// rules, and contract 58, [`clients::CLIENT_TESTS`], has the build-the-fake check compile the
-/// client test programs.
-const CURRENT: u8 = clients::CLIENT_TESTS;
+/// rules, contract 58, [`clients::CLIENT_TESTS`], has the build-the-fake check compile the
+/// client test programs, and contract 65, [`question::RECOVERY_FROM`], lets a failed scenarios
+/// check ask scope or discovery for evidence.
+const CURRENT: u8 = question::RECOVERY_FROM;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names

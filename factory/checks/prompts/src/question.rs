@@ -17,6 +17,10 @@ const QUESTION: &str = "reply-asks-question";
 
 pub(crate) const RECOVERY: u8 = 7;
 
+/// The step contract from which a failed scenarios check asks for evidence with [`RECOVERY`].
+/// A run pinned to an earlier contract keeps the ordinary failure.
+pub(crate) const RECOVERY_FROM: u8 = 65;
+
 /// A failed scenarios check can certify just the evidence questions, without certifying the
 /// scenarios. Use their existing schema, and don't ask again about an answer or gap.
 pub(crate) fn recovery(
@@ -29,7 +33,7 @@ pub(crate) fn recovery(
 ) -> Result<Option<Value>, String> {
     if step != "write-and-validate-scenarios"
         || draft
-        || contract < 9
+        || contract < RECOVERY_FROM
         || defects.is_empty()
         || defects.iter().any(|found| found.code == QUESTION)
         || output.get("reply_question").is_some()

@@ -2880,7 +2880,8 @@ pub(crate) fn failed_scenarios_route_valid_evidence_to_discovery() {
                 discovery_answering_the_list_question(),
             ],
         ),
-        (STEP, vec![rejected, fixture(STEP)]),
+        // The second rejection repeats the answered question, so it retries instead.
+        (STEP, vec![rejected.clone(), rejected, fixture(STEP)]),
     ];
     let walk = Walk::new("walk-scenarios-recovery", &fixture("references"), &answers);
     let run = "rg-scenarios-recovery";
@@ -2891,6 +2892,7 @@ pub(crate) fn failed_scenarios_route_valid_evidence_to_discovery() {
         "discover-behavior",
         STEP,
         "discover-behavior",
+        STEP,
         STEP,
         "build-protocol-crates",
         "build-the-fake",
@@ -2915,11 +2917,34 @@ pub(crate) fn failed_scenarios_route_valid_evidence_to_discovery() {
         .iter()
         .filter(|result| result["step"] == STEP)
         .collect();
-    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts.len(), 3);
     assert_eq!(attempts[0]["passed"], false);
     assert_eq!(attempts[0]["route"], "back");
-    assert_eq!(attempts[1]["passed"], true);
-    assert_eq!(read(&orders[6]["inputs"][STEP]), fixture(STEP));
+    assert_eq!(attempts[1]["passed"], false);
+    assert!(attempts[1]["route"].is_null(), "{}", attempts[1]);
+    assert_eq!(attempts[2]["passed"], true);
+    assert_eq!(read(&orders[7]["inputs"][STEP]), fixture(STEP));
+}
+
+/// A run pinned before contract 65 keeps the ordinary failure for the same rejected scenarios.
+pub(crate) fn failed_scenarios_ask_for_evidence_from_contract_65() {
+    const STEP: &str = "write-and-validate-scenarios";
+    let tree = Tree::new("scenarios-recovery-contract");
+    let rejected = json!({ "scenarios": [], "needs_evidence": {
+        "discover-behavior": [{ "question": LIST_QUESTION }]
+    } });
+    let check = |contract| tree.check_under(Some(contract), STEP, &rejected, &[]);
+    let pinned = check("64");
+    assert_eq!(pinned.code, Some(1), "{}{}", pinned.stdout, pinned.stderr);
+    let current = check(CONTRACT);
+    assert_eq!(
+        current.code,
+        Some(7),
+        "{}{}",
+        current.stdout,
+        current.stderr
+    );
+    assert!(current.stdout.contains(LIST_QUESTION), "{}", current.stdout);
 }
 
 pub(crate) fn failed_scenarios_retry_without_valid_evidence() {

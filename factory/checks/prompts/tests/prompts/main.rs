@@ -591,6 +591,10 @@ const TESTS: &[harness::Test] = &[
         walk::failed_scenarios_route_valid_evidence_to_discovery,
     ),
     (
+        "failed_scenarios_ask_for_evidence_from_contract_65",
+        walk::failed_scenarios_ask_for_evidence_from_contract_65,
+    ),
+    (
         "failed_scenarios_retry_without_valid_evidence",
         walk::failed_scenarios_retry_without_valid_evidence,
     ),

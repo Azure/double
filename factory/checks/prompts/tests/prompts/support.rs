@@ -47,7 +47,7 @@ const DOCS: &str = "factory/fixtures/prompts/service-build/docs";
 pub(crate) const ROUTING: &str = "22";
 
 /// The step contract the production workflow passes, as `--contract` takes it.
-pub(crate) const CONTRACT: &str = "58";
+pub(crate) const CONTRACT: &str = "65";
 
 /// The step contract from which build-protocol-crates names its protocols and the protocol
 /// registry records where each is implemented.
