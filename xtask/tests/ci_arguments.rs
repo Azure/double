@@ -66,7 +66,7 @@ fn ci_runs_only_the_named_steps_and_says_how_many() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}");
     assert!(
-        stdout.starts_with("Runs 1 of 13 steps.\n==> fmt: cargo fmt --all -- --check\n"),
+        stdout.starts_with("Runs 1 of 14 steps.\n==> fmt: cargo fmt --all -- --check\n"),
         "{stdout}"
     );
     assert!(stdout.ends_with("ok fmt\nthe 1 step passed\n"), "{stdout}");
@@ -96,6 +96,7 @@ fn groups_run_only_the_steps_of_the_named_groups_in_suite_order() {
                 "lint-fixtures",
                 "lint-map",
                 "content",
+                "release-notes",
                 "coverage",
                 "deny",
             ],
@@ -116,7 +117,7 @@ fn groups_run_only_the_steps_of_the_named_groups_in_suite_order() {
         assert_eq!(ran, steps, "{names}: {stdout}");
         let count = steps.len();
         assert!(
-            stdout.starts_with(&format!("Runs {count} of 13 steps.\n")),
+            stdout.starts_with(&format!("Runs {count} of 14 steps.\n")),
             "{names}: {stdout}"
         );
     }
@@ -159,10 +160,10 @@ fn a_plain_run_ignores_the_test_variable_and_runs_every_step() {
             .lines()
             .filter(|line| line.starts_with("==> "))
             .count(),
-        13,
+        14,
         "{stdout}"
     );
-    assert!(stdout.ends_with("all 13 steps passed\n"), "{stdout}");
+    assert!(stdout.ends_with("all 14 steps passed\n"), "{stdout}");
 }
 
 #[cfg(unix)]
@@ -197,7 +198,7 @@ fn an_unknown_step_name_starts_no_isolated_run() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(
-        stderr.contains("from fmt, build, test, factory-test, clippy, doc, lint-fixtures, lint-map, content, coverage, deny, portal-assets, notices; not 'docs'"),
+        stderr.contains("from fmt, build, test, factory-test, clippy, doc, lint-fixtures, lint-map, content, release-notes, coverage, deny, portal-assets, notices; not 'docs'"),
         "{stderr}"
     );
     // A run prints its ID first, so empty output means no run started.

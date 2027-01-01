@@ -60,6 +60,10 @@ Each sample is one entry in the workflow's matrix, and one job runs [`cargo xtas
 
 For the Contoso Expenses sample, the task builds the sample's dev container image from its Containerfile, then runs the sample's tests in that image with no network. The image has no browser, so the browser tests skip there and the HTTP tests run.
 
+## Pull request labels
+
+The [Label pull requests workflow](../.github/workflows/label-pull-requests.yml) runs after a push to `main` and on demand, not on a pull request. It adds the area labels that group the [release notes](releases.md#release-note-headings), with permission to write pull requests, and runs only the code of `main`.
+
 ## Test coverage
 
 The [Coverage workflow](../.github/workflows/coverage.yml) measures four test runs with `cargo llvm-cov`, combines them into one report, keeps the report as the `coverage` artifact, and sends it to [Coveralls](https://coveralls.io/github/Azure/double), which the badge in the README reads. It measures the crates under `crates/`, and leaves out the factory, the samples, and `xtask`. A failing test fails the job, and so does a report that Coveralls rejects or doesn't receive, but the coverage number doesn't. The job runs on the runner rather than in the offline container that `cargo xtask ci` uses, because it installs its tools and sends the report over the network. The job summary gives the line coverage without Coveralls. The badge shows the last report from `main` that Coveralls accepted. A merge queue entry keeps the artifact and the summary, but sends nothing to Coveralls: its branch is temporary, and the push to `main` that follows reports the same tree. A failing test still fails its job.

@@ -1,6 +1,6 @@
-//! The GitHub CLI calls of the factory's pull request tools. `pr-dispatch`, `pr-watch`,
-//! and `human-review` include this file, so each runs GitHub CLI one way: without prompts or
-//! telemetry.
+//! The GitHub CLI calls of the repository's tools. `pr-dispatch`, `pr-watch`, `human-review`,
+//! and `cargo xtask release-notes` include this file, so each runs GitHub CLI one way: without
+//! prompts or telemetry.
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{

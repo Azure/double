@@ -220,7 +220,7 @@ The `test` step runs the [concurrent check's engine-free tests](hermetic-runs.md
 
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
-The suite includes both `portal-assets` and `notices`. When all thirteen steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
+The suite includes both `portal-assets` and `notices`. When all fourteen steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
 
 ```console
 $ cargo xtask ci
@@ -523,9 +523,9 @@ This cleanup is best effort. The folder can stay when only the task is killed wh
 
 ## cargo xtask lint
 
-This task runs the lint steps of the [standard CI suite](#cargo-xtask-ci): `fmt`, `clippy`, `doc`, `lint-fixtures`, `lint-map`, `content`, `coverage`, and `deny`, in that order. A step is a lint step when its entry in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs) sets `lint` to `true`. The lint steps build no executable, run no test, and need neither Node.js nor the portal's packages, so the task finishes sooner than `cargo xtask ci`. Use it for a quick check while editing. It doesn't replace `cargo xtask ci` before a commit, because it skips the build, the tests, and the `portal-assets` and `notices` steps.
+This task runs the lint steps of the [standard CI suite](#cargo-xtask-ci): `fmt`, `clippy`, `doc`, `lint-fixtures`, `lint-map`, `content`, `release-notes`, `coverage`, and `deny`, in that order. A step is a lint step when its entry in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs) sets `lint` to `true`. The lint steps build no executable, run no test, and need neither Node.js nor the portal's packages, so the task finishes sooner than `cargo xtask ci`. Use it for a quick check while editing. It doesn't replace `cargo xtask ci` before a commit, because it skips the build, the tests, and the `portal-assets` and `notices` steps.
 
-The task runs each step with the command that `cargo xtask ci` runs and prints the same lines before and after it. It runs every step even after one fails. When all eight steps pass, the last line is `all 8 steps passed` and the task exits with status 0. When a step fails, the last line names each failed step and the task exits with status 1.
+The task runs each step with the command that `cargo xtask ci` runs and prints the same lines before and after it. It runs every step even after one fails. When all nine steps pass, the last line is `all 9 steps passed` and the task exits with status 0. When a step fails, the last line names each failed step and the task exits with status 1.
 
 `cargo xtask lint --staged` runs only the rules of [cargo xtask lint-content](#cargo-xtask-lint-content), on the files staged for the next commit. It skips the other lint steps. The [pre-commit hook](local-checks.md#pre-commit-hook) runs it.
 
@@ -831,6 +831,19 @@ portal/dist is stale; building the portal sources now produces different output 
 $ echo "exit $?"
 exit 1
 ```
+
+## cargo xtask release-notes
+
+This task labels merged pull requests, which groups the [release notes](releases.md#release-note-headings). Its two forms are:
+
+```shell
+cargo xtask release-notes check [<root>]
+cargo xtask release-notes label --since <revision> [--until <revision>] [--repository <owner/name>] [--dry-run]
+```
+
+`check` reads the [service registry](services/services.yaml) and `.github/release.yml` in this repository, or the one at `<root>`. It fails when a registered service or an area has no titled category of its own for its label, or when the `"*"` category isn't last. The `release-notes` step of [cargo xtask lint](#cargo-xtask-lint) and [cargo xtask ci](#cargo-xtask-ci) runs it.
+
+`label` reads the commits after `--since`, up to `--until` (default `HEAD`), from the checkout, and fails when `--since` isn't an ancestor of `--until`. It asks GitHub which merged pull requests brought in each commit and which files each one changes, and adds the area labels to the pull request. `--repository` defaults to `Azure/double`. `--dry-run` prints the labels and changes nothing. It needs a signed-in [GitHub CLI](https://cli.github.com/), and each commit and pull request costs at least one API request.
 
 ## cargo xtask run
 
