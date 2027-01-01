@@ -149,6 +149,9 @@ fn contract(workflow: &Workflow, step: &Step, dir: &Path, reach: &Reach) -> Vec<
     if step.ask_again_after_commit && step.kind != Some(Kind::Agent) {
         findings.push("only an agent step may set `ask_again_after_commit`".into());
     }
+    if step.read_only && step.kind != Some(Kind::Agent) {
+        findings.push("only an agent step may set `read_only`".into());
+    }
     match &step.after_interruption {
         None => findings.push("no behavior after interruption".into()),
         Some(Interruption::Verify { command }) if !has_program(command) => {

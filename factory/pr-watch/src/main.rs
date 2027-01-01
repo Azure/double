@@ -8,6 +8,7 @@
 //! claims, so two watchers seldom claim the same head.
 mod api;
 mod claim;
+mod evidence;
 #[path = "../../checks/pr-dispatch/src/gh.rs"]
 mod gh;
 mod github;
@@ -163,8 +164,8 @@ impl Watcher {
     }
 
     /// Whether the author of pull request `number` is trusted, as an owner, member, or
-    /// collaborator, or a login given with `--trust`: the review agent reads the pull request's
-    /// content unconfined, so `watch` never runs it for a stranger's pull request.
+    /// collaborator, or a login given with `--trust`: `watch` never starts a review of a
+    /// stranger's pull request by itself.
     fn welcome(&self, number: u64) -> Result<bool, String> {
         let opener = github::opener(number)?;
         let trusted = self

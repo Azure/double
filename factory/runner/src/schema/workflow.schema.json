@@ -29,6 +29,7 @@
     "argv": { "type": "array", "minItems": 1, "prefixItems": [{ "$ref": "#/$defs/text" }], "items": { "type": "string" } },
     "target": { "$ref": "#/$defs/identifier", "description": "A step identifier, `complete`, or `blocked`." },
     "asks_again": { "required": ["ask_again_after_commit"], "properties": { "ask_again_after_commit": { "const": true } }, "description": "A step that opts in to `ask_again_after_commit`, which only an agent step may do." },
+    "reads_only": { "required": ["read_only"], "properties": { "read_only": { "const": true } }, "description": "A step that sets `read_only`, which only an agent step may do." },
     "step": {
       "type": "object",
       "additionalProperties": false,
@@ -52,6 +53,7 @@
         "optional_inputs": { "type": "array", "items": { "$ref": "#/$defs/identifier" }, "description": "Earlier steps whose passed outputs the step reads when the run took them." },
         "reads_own_output": { "type": "boolean", "description": "The step reads its own latest passing output, when it has one, as an input named after itself, skipping a question result that has `reply_question`; `{input:STEP}` for it is `none` until then." },
         "ask_again_after_commit": { "type": "boolean", "description": "Only for an agent step. When the step's check exits with status 3 and `HEAD` has moved since the step's first attempt on the same inputs, the step is asked once more for the result that describes that commit, instead of taking the failure transition and counting the attempt. A commit is asked about only once. Without it, status 3 is an ordinary failure." },
+        "read_only": { "type": "boolean", "default": false, "description": "Whether the step's agent only reads and searches files, whatever its definition grants. The agent returns its result in its reply." },
         "derived_inputs": {
           "type": "object",
           "description": "On a workflow step, inputs of the called workflow that the runner derives from the value at a JSON pointer in one of the step's inputs.",
@@ -122,9 +124,9 @@
         }
       },
       "oneOf": [
-        { "properties": { "kind": { "const": "command" } }, "required": ["command"], "not": { "anyOf": [{ "required": ["agent"] }, { "required": ["workflow"] }, { "$ref": "#/$defs/asks_again" }, { "required": ["derived_inputs"] }] } },
+        { "properties": { "kind": { "const": "command" } }, "required": ["command"], "not": { "anyOf": [{ "required": ["agent"] }, { "required": ["workflow"] }, { "$ref": "#/$defs/asks_again" }, { "$ref": "#/$defs/reads_only" }, { "required": ["derived_inputs"] }] } },
         { "properties": { "kind": { "const": "agent" } }, "required": ["agent"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["workflow"] }, { "required": ["derived_inputs"] }] } },
-        { "properties": { "kind": { "const": "workflow" } }, "required": ["workflow"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["agent"] }, { "$ref": "#/$defs/asks_again" }] } }
+        { "properties": { "kind": { "const": "workflow" } }, "required": ["workflow"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["agent"] }, { "$ref": "#/$defs/asks_again" }, { "$ref": "#/$defs/reads_only" }] } }
       ]
     }
   }

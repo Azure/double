@@ -26,6 +26,17 @@ For each work order, in addition to [what `agent-dispatch` does for every agent 
 - turns off Copilot's client telemetry with `--disable-client-telemetry`, which `copilot --help` documents;
 - keeps Copilot's usage report in `usage.json` and its logs in `copilot-logs/`, both beside the work order.
 
+## Steps that only read
+
+For a step whose agent [only reads](../agent-dispatch.md#steps-that-only-read), `agent-dispatch` also:
+
+- gives the agent only Copilot's `view`, `grep`, and `glob` tools, with `--available-tools`;
+- turns off Copilot's own MCP servers with `--disable-builtin-mcps`, and access to the system's temporary directory with `--disallow-temp-dir`;
+- starts Copilot with a new, empty `COPILOT_HOME`, `copilot-home` beside the work order, and with `COPILOT_PLUGIN_DIR_ONLY`, so your settings, plugins, MCP servers, and saved approvals don't reach the call. Copilot keeps the call's session record there;
+- starts Copilot without the other variables whose names start with `COPILOT_`, except `COPILOT_GITHUB_TOKEN`, `COPILOT_GH_HOST`, `COPILOT_MODEL`, and those that start with `COPILOT_PROVIDER_`, which say how Copilot signs in and which model it calls. `COPILOT_PROVIDERS_CONFIG` and `COPILOT_OFFLINE` are among those it leaves out.
+
+A sign-in through `GH_TOKEN` or `GITHUB_TOKEN` doesn't reach the call either, so set `COPILOT_GITHUB_TOKEN` instead. Copilot still finds a sign-in that it keeps in the system's credential store. When it keeps yours in a file in your Copilot home instead, set `COPILOT_GITHUB_TOKEN` for the run.
+
 ## Spending it reports
 
 [What it reports](../agent-dispatch.md#what-it-reports) says when `agent-dispatch` prints `spending` and `spent`. For Copilot the amounts are AI credits, and [one unit is `CENTS` AI credits](#set-spending-in-ai-credits).

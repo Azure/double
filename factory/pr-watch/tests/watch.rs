@@ -1,6 +1,7 @@
 //! The watcher claims, reviews, and posts through the programs it drives.
 //!
-//! This test binary also plays `gh`, `runner`, `pr-dispatch`, and `contribution-review`. Before
+//! This test binary also plays `gh`, `runner`, `agent-dispatch`, `pr-dispatch`, and
+//! `contribution-review`. Before
 //! any test starts, `main` copies it under each of those names into a folder of its own, with the
 //! built watcher beside it, and each test runs that copy with the folder and Git's folder as its
 //! only `PATH` entries, so the watcher finds the stand-ins and the real Git. Started under one of
@@ -34,7 +35,13 @@ use std::{
 const ANSWERS: &str = "PR_WATCH_TEST_ANSWERS";
 
 /// The programs this binary plays.
-const STAND_INS: [&str; 4] = ["gh", "runner", "pr-dispatch", "contribution-review"];
+const STAND_INS: [&str; 5] = [
+    "gh",
+    "runner",
+    "agent-dispatch",
+    "pr-dispatch",
+    "contribution-review",
+];
 
 /// Where the stand-in runner's status says the review is, relative to the runner's state.
 const OUTPUT: &str = "runs/stand-in/steps/review/1";
@@ -56,6 +63,46 @@ const REVIEWS: &str = "api --paginate --slurp repos/Azure/double/pulls/7/reviews
 const STALE: u64 = 3 * 60 * 60;
 
 const TESTS: &[harness::Test] = &[
+    (
+        "the_files_text_says_what_it_leaves_out",
+        the_files_text_says_what_it_leaves_out,
+    ),
+    (
+        "the_files_text_says_which_files_are_too_long_together",
+        the_files_text_says_which_files_are_too_long_together,
+    ),
+    (
+        "the_diff_ignores_the_operators_attributes",
+        the_diff_ignores_the_operators_attributes,
+    ),
+    (
+        "a_re_reviews_fix_holds_a_merge_fix_and_not_the_target_change",
+        a_re_reviews_fix_holds_a_merge_fix_and_not_the_target_change,
+    ),
+    (
+        "a_re_reviews_fix_lists_conflicting_paths",
+        a_re_reviews_fix_lists_conflicting_paths,
+    ),
+    (
+        "an_older_dispatcher_starts_no_review",
+        an_older_dispatcher_starts_no_review,
+    ),
+    (
+        "the_diffs_name_the_files_they_dont_show",
+        the_diffs_name_the_files_they_dont_show,
+    ),
+    (
+        "the_commit_comparison_names_binary_files_changed_back",
+        the_commit_comparison_names_binary_files_changed_back,
+    ),
+    (
+        "a_workflow_that_doesnt_only_read_is_skipped_before_the_claim",
+        a_workflow_that_doesnt_only_read_is_skipped_before_the_claim,
+    ),
+    (
+        "an_agent_argument_that_sets_permissions_is_refused",
+        an_agent_argument_that_sets_permissions_is_refused,
+    ),
     (
         "a_first_review_claims_the_head_and_edits_the_claim_into_the_review",
         a_first_review_claims_the_head_and_edits_the_claim_into_the_review,
@@ -309,6 +356,10 @@ impl Case {
         );
         case.runner(0);
         case.answer(
+            "agent-dispatch",
+            &[("--supports read-only", "read-only\n".to_owned(), 0)],
+        );
+        case.answer(
             "contribution-review",
             &[("--base", "The fix changed `file`.".to_owned(), 1)],
         );
@@ -322,6 +373,32 @@ impl Case {
         fs::create_dir_all(output.parent().unwrap()).unwrap();
         fs::write(output, review.to_string()).unwrap();
         case
+    }
+
+    /// Makes pull request 7's head `head`, for GitHub, the dispatcher, and the review.
+    fn moves_to(&mut self, head: &str) {
+        let source = self.dir.join("source");
+        git(&source, &["update-ref", "refs/pull/7/head", head]);
+        for program in ["gh", "pr-dispatch"] {
+            let mut answers = self.answers_of(program);
+            for answer in &mut answers {
+                answer.1 = answer.1.replace(&self.head, head);
+            }
+            self.answer_times(program, &answers);
+        }
+        let output = self.state().join("runner").join(OUTPUT);
+        let review = fs::read_to_string(&output).unwrap();
+        fs::write(&output, review.replace(&self.head, head)).unwrap();
+        head.clone_into(&mut self.head);
+    }
+
+    /// Makes GitHub list a review of `earlier` by a member.
+    fn reviewed_earlier(&self) {
+        let body = format!(
+            "<!-- pr-watch {{\"head\":\"{}\",\"state\":\"reviewed\",\"at\":5}} -->\nOld review.\n",
+            self.earlier
+        );
+        self.comments(&json!([member(1, &body)]));
     }
 
     fn state(&self) -> PathBuf {
@@ -404,7 +481,7 @@ impl Case {
         fs::read_to_string(self.answers().join(name)).unwrap_or_default()
     }
 
-    /// Runs the watcher with `args`, then `-- copilot --allow-tool=write`.
+    /// Runs the watcher with `args`, then `-- copilot --model stand-in`.
     fn run(&self, args: &[&str]) -> Output {
         self.run_in(&self.dir, &self.state(), args)
     }
@@ -426,7 +503,7 @@ impl Case {
             .arg(state)
             .arg("--source")
             .arg(self.dir.join("source"))
-            .args(["--", "copilot", "--allow-tool=write"])
+            .args(["--", "copilot", "--model", "stand-in"])
             .env("PATH", search_path())
             .env(ANSWERS, self.answers())
             .env_remove("GH_PROMPT_DISABLED")
@@ -545,7 +622,7 @@ fn a_first_review_claims_the_head_and_edits_the_claim_into_the_review() {
         .find(|call| call.starts_with("runner run "))
         .unwrap();
     assert!(
-        run.ends_with(" -- agent-dispatch copilot --allow-tool=write"),
+        run.ends_with(" -- agent-dispatch copilot --model stand-in"),
         "{run}"
     );
     let input = case.input();
@@ -556,7 +633,24 @@ fn a_first_review_claims_the_head_and_edits_the_claim_into_the_review() {
     assert_eq!(input["checks"], "passed");
     assert_eq!(input["description"], "It adds a thing.");
     assert_eq!(input["earlier"], Value::Null);
-    assert_eq!(bundle_heads(&case), ["refs/heads/review-7"]);
+    for name in ["diff", "files", "commits", "fix"] {
+        assert!(run.contains(&format!(" --input {name}=")), "{run}");
+    }
+    let diff = evidence(&case, "diff");
+    assert!(
+        diff.starts_with(&format!(
+            "## This is the diff from {} to {head}\n\nComplete.\n",
+            case.base
+        )),
+        "{diff}"
+    );
+    assert!(diff.contains("\n+head\n"), "{diff}");
+    let files = evidence(&case, "files");
+    assert!(files.contains("\n1|head\n"), "{files}");
+    let commits = evidence(&case, "commits");
+    let order = [&case.earlier, head].map(|sha| commits.find(&format!("commit {sha}")).unwrap());
+    assert!(order[0] < order[1], "{commits}");
+    assert!(evidence(&case, "fix").starts_with("This is a first review"));
     assert!(!case.called("contribution-review"));
     let api: Vec<String> = case
         .calls()
@@ -1053,7 +1147,7 @@ fn a_claim_that_cant_be_posted_removes_the_run_and_counts_the_failure() {
 
 /// A pull request stacked on a branch whose workflow differs runs the trusted branch's
 /// workflow: the run's repository comes from `main`, and the target branch's commits reach the
-/// review only in the bundle.
+/// review only as text.
 fn a_stacked_pull_request_runs_the_trusted_branchs_workflow() {
     let case = Case::new("stacked");
     let source = case.dir.join("source");
@@ -1096,20 +1190,333 @@ fn a_stacked_pull_request_runs_the_trusted_branchs_workflow() {
         "{isolate}"
     );
     assert_eq!(case.input()["base"], json!(target));
-    let runs: Vec<PathBuf> = fs::read_dir(case.state().join("runs"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    let verified = git(
+    let diff = evidence(&case, "diff");
+    assert!(!diff.contains("tampered"), "{diff}");
+    let files = evidence(&case, "files");
+    let (own, below) = files
+        .split_once("## Files that only the branches below this pull request change")
+        .unwrap();
+    assert!(own.contains(" file\n"), "{files}");
+    assert!(
+        below.contains(" M factory/workflows/pr-review.yaml\n")
+            && below.contains("\n1|name: tampered\n"),
+        "{files}"
+    );
+}
+
+/// The files text names each changed file, and says why it doesn't hold the content of some.
+fn the_files_text_says_what_it_leaves_out() {
+    let mut case = Case::new("files");
+    let source = case.dir.join("source");
+    git(&source, &["switch", "--quiet", "-c", "work"]);
+    fs::write(source.join("gone"), "gone\n").unwrap();
+    fs::write(source.join("gone-binary"), [0, 1]).unwrap();
+    fs::write(source.join("old"), "a line\nanother line\nthe last line\n").unwrap();
+    git(&source, &["add", "gone", "gone-binary", "old"]);
+    // Git records a link and a submodule from the index alone, so this works on every system.
+    let link = |target: &str| {
+        fs::write(case.dir.join("target"), target).unwrap();
+        let target = case.dir.join("target");
+        let blob = git(
+            &source,
+            &[
+                "hash-object",
+                "-w",
+                "--no-filters",
+                target.to_str().unwrap(),
+            ],
+        );
+        let entry = format!("120000,{blob},link");
+        git(&source, &["update-index", "--add", "--cacheinfo", &entry]);
+    };
+    link("gone");
+    commit(&source, "below");
+    git(&source, &["update-ref", "refs/heads/main", "HEAD"]);
+    git(&source, &["rm", "--quiet", "gone", "gone-binary"]);
+    git(&source, &["mv", "old", "new"]);
+    link("new");
+    let module = format!("160000,{},module", case.base);
+    git(&source, &["update-index", "--add", "--cacheinfo", &module]);
+    fs::write(source.join("a name é"), "named\n").unwrap();
+    fs::write(source.join("binary"), [0, 1, 2]).unwrap();
+    fs::write(source.join("latin"), [b'a', 0xe9, b'\n']).unwrap();
+    fs::write(source.join("long"), "x\n".repeat(300_000)).unwrap();
+    fs::write(source.join("wide"), format!("{}\n", "y".repeat(1_500))).unwrap();
+    git(
+        &source,
+        &["add", "a name é", "binary", "latin", "long", "wide"],
+    );
+    case.moves_to(&commit(&source, "change files"));
+    git(&source, &["switch", "--quiet", "--force", "main"]);
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let files = evidence(&case, "files");
+    for line in [
+        "- A binary: not shown: a binary file",
+        "- D gone: deleted",
+        "- D gone-binary: deleted, a binary file whose content isn't shown",
+        &format!(
+            "- A module (mode 160000): not shown: a submodule at commit {}",
+            case.base
+        ),
+        "## M link (mode 120000)",
+        "1|new",
+        "## A a name é",
+        "- A latin: not shown: its text isn't UTF-8",
+        "- A long: not shown: too long, with 600000 bytes",
+        "## R new (was old)",
+        "3|the last line",
+    ] {
+        assert!(files.lines().any(|found| found == line), "{line}: {files}");
+    }
+    assert!(
+        files.contains(&format!(
+            "\n1|{}\n~{}\n",
+            "y".repeat(1_000),
+            "y".repeat(500)
+        )),
+        "{files}"
+    );
+}
+
+/// Files that are too long together are named without their content, and the ones before them keep
+/// theirs.
+fn the_files_text_says_which_files_are_too_long_together() {
+    let mut case = Case::new("files-together");
+    let source = case.dir.join("source");
+    git(&source, &["switch", "--quiet", "-c", "work"]);
+    for number in 0..9 {
+        let name = format!("part{number}");
+        fs::write(source.join(&name), format!("{number}\n").repeat(250_000)).unwrap();
+        git(&source, &["add", &name]);
+    }
+    case.moves_to(&commit(&source, "add parts"));
+    git(&source, &["switch", "--quiet", "main"]);
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let files = evidence(&case, "files");
+    let found = |line: &str| files.lines().any(|found| found == line);
+    assert!(found("## A part7"));
+    assert!(found(
+        "- A part8: not shown: the changed files are too long together"
+    ));
+    assert!(evidence(&case, "diff").contains("\n\nNot complete: "));
+}
+
+/// The attributes file of whoever runs the watcher doesn't change what the diff shows.
+fn the_diff_ignores_the_operators_attributes() {
+    let case = Case::new("attributes");
+    let config = case.dir.join("config");
+    fs::create_dir_all(config.join("git")).unwrap();
+    fs::write(config.join("git/attributes"), "* -diff\n").unwrap();
+    let out = case
+        .command(&case.dir, &case.state(), &["review", "7"])
+        .env("XDG_CONFIG_HOME", &config)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let diff = evidence(&case, "diff");
+    assert!(diff.contains("\n+head\n"), "{diff}");
+}
+
+/// When the pull request merged the target branch and made a fix in the merge commit, the fix
+/// diff holds that fix and leaves out what the target changed.
+fn a_re_reviews_fix_holds_a_merge_fix_and_not_the_target_change() {
+    let mut case = Case::new("fix-merged");
+    let source = case.dir.join("source");
+    fs::write(source.join("target"), "target only\n").unwrap();
+    git(&source, &["add", "target"]);
+    commit(&source, "target only");
+    git(&source, &["switch", "--quiet", "-c", "work", &case.earlier]);
+    git(
         &source,
         &[
-            "bundle",
-            "verify",
-            runs[0].join("commits.bundle").to_str().unwrap(),
+            "merge",
+            "--quiet",
+            "--no-ff",
+            "--no-commit",
+            "-X",
+            "ours",
+            "main",
         ],
     );
-    assert!(verified.contains(&case.base), "{verified}");
-    assert!(!verified.contains(&target), "{verified}");
+    fs::write(source.join("merged"), "fixed in the merge\n").unwrap();
+    git(&source, &["add", "merged"]);
+    git(&source, &["commit", "--quiet", "-m", "merge main and fix"]);
+    case.moves_to(&git(&source, &["rev-parse", "HEAD"]));
+    git(&source, &["switch", "--quiet", "main"]);
+    case.reviewed_earlier();
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let fix = evidence(&case, "fix");
+    assert!(fix.contains("\n+fixed in the merge\n"), "{fix}");
+    assert!(!fix.contains("+target only"), "{fix}");
+}
+
+/// Paths that the earlier change and the target branch both changed are listed, with their diff
+/// from the earlier head.
+fn a_re_reviews_fix_lists_conflicting_paths() {
+    let mut case = Case::new("fix-conflict");
+    let source = case.dir.join("source");
+    fs::write(source.join("file"), "target\n").unwrap();
+    git(&source, &["add", "file"]);
+    git(&source, &["commit", "--quiet", "-m", "target"]);
+    git(&source, &["switch", "--quiet", "-c", "work"]);
+    fs::write(source.join("file"), "resolved\n").unwrap();
+    git(&source, &["commit", "--quiet", "-a", "-m", "resolved"]);
+    case.moves_to(&git(&source, &["rev-parse", "HEAD"]));
+    git(&source, &["switch", "--quiet", "main"]);
+    case.reviewed_earlier();
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let fix = evidence(&case, "fix");
+    let (_, conflicts) = fix.split_once("## Conflicting paths\n").unwrap();
+    assert!(conflicts.contains("\n- file\n"), "{fix}");
+    assert!(conflicts.contains("\n-earlier\n+resolved\n"), "{fix}");
+}
+
+/// A trusted branch whose workflow doesn't take the prepared files, or whose review step isn't
+/// read-only, is skipped before the watcher claims the head.
+fn a_workflow_that_doesnt_only_read_is_skipped_before_the_claim() {
+    for (name, from, to) in [
+        ("old-inputs", "diff, files, commits, fix", "commits"),
+        ("old-step", "    read_only: true\n", ""),
+    ] {
+        let mut case = Case::new(name);
+        let source = case.dir.join("source");
+        let changed = WORKFLOW.replace(from, to);
+        assert_ne!(changed, WORKFLOW);
+        fs::write(source.join("factory/workflows/pr-review.yaml"), changed).unwrap();
+        git(&source, &["add", "factory"]);
+        commit(&source, "another workflow");
+        git(&source, &["switch", "--quiet", "-c", "work"]);
+        case.moves_to(&commit(&source, "work"));
+        git(&source, &["switch", "--quiet", "main"]);
+        let out = case.run(&["review", "7"]);
+        let stderr = text(&out.stderr);
+        assert!(
+            stderr.contains("doesn't take the files that this watcher prepares"),
+            "{stderr}"
+        );
+        assert_eq!(case.bodies(), Vec::<String>::new());
+        assert!(!case.called("runner "));
+    }
+}
+
+/// An `agent-dispatch` that doesn't say it supports steps that only read gets no review, and the
+/// watcher claims nothing. An older one refuses the question with exit code 2.
+fn an_older_dispatcher_starts_no_review() {
+    let refused = json!({ "started": false, "reason": "`--supports` isn't an agent program" });
+    for (name, answer, code) in [
+        ("older-dispatcher", refused.to_string(), 2),
+        ("silent-dispatcher", String::new(), 0),
+    ] {
+        let case = Case::new(name);
+        case.answer("agent-dispatch", &[("--supports read-only", answer, code)]);
+        let out = case.run(&["review", "7"]);
+        let stderr = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains("doesn't support steps that only read"),
+            "{stderr}"
+        );
+        assert_eq!(case.bodies(), Vec::<String>::new());
+        assert!(!case.called("runner "));
+    }
+}
+
+/// The diff and the fix diff name a binary file that became text, and a file whose text isn't
+/// UTF-8, because neither shows all of what changed there.
+fn the_diffs_name_the_files_they_dont_show() {
+    let mut case = Case::new("unshown");
+    let source = case.dir.join("source");
+    git(&source, &["switch", "--quiet", "-c", "work"]);
+    fs::write(source.join("data"), [0, 1]).unwrap();
+    fs::write(source.join("latin"), "cafe\n").unwrap();
+    git(&source, &["add", "data", "latin"]);
+    commit(&source, "below");
+    git(&source, &["update-ref", "refs/heads/main", "HEAD"]);
+    case.earlier = commit(&source, "first try");
+    fs::write(source.join("data"), "text\n").unwrap();
+    fs::write(source.join("latin"), b"caf\xe9\n").unwrap();
+    git(&source, &["add", "data", "latin"]);
+    case.moves_to(&commit(&source, "second try"));
+    git(&source, &["switch", "--quiet", "--force", "main"]);
+    case.reviewed_earlier();
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(evidence(&case, "files").contains("\n1|text\n"));
+    for name in ["diff", "fix"] {
+        let diff = evidence(&case, name);
+        assert!(
+            diff.contains(
+                "\n\nNot complete: it doesn't show all of what changed in these files:\n\n\
+                 - a/data b/data: a binary file\n\
+                 - a/latin b/latin: its text isn't UTF-8\n\n"
+            ),
+            "{name}: {diff}"
+        );
+    }
+}
+
+/// The comparison of the commits names a binary file that one commit changed and a later one changed
+/// back, which no diff between two heads shows, whether the earlier change or the current one did.
+fn the_commit_comparison_names_binary_files_changed_back() {
+    for in_earlier in [true, false] {
+        let mut case = Case::new("changed-back");
+        let source = case.dir.join("source");
+        git(&source, &["switch", "--quiet", "-c", "work"]);
+        fs::write(source.join("data"), [0, 1]).unwrap();
+        git(&source, &["add", "data"]);
+        commit(&source, "below");
+        git(&source, &["update-ref", "refs/heads/main", "HEAD"]);
+        let plain = commit(&source, "one try");
+        git(&source, &["switch", "--quiet", "--detach", "main"]);
+        fs::write(source.join("data"), [0, 2]).unwrap();
+        git(&source, &["add", "data"]);
+        commit(&source, "change the data");
+        fs::write(source.join("data"), [0, 1]).unwrap();
+        git(&source, &["add", "data"]);
+        let back = commit(&source, "change it back");
+        let head = if in_earlier {
+            case.earlier = back;
+            plain
+        } else {
+            case.earlier = plain;
+            back
+        };
+        case.moves_to(&head);
+        git(&source, &["switch", "--quiet", "--force", "main"]);
+        case.reviewed_earlier();
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let fix = evidence(&case, "fix");
+        let (diff, comparison) = fix
+            .split_once("## This is how the commits changed")
+            .unwrap();
+        assert!(!diff.contains("data"), "{fix}");
+        assert!(
+            comparison.contains(
+                "\n\nNot complete: it doesn't show all of what changed in these files:\n\n\
+                 - data: a binary file\n\n"
+            ),
+            "{fix}"
+        );
+    }
+}
+
+/// An agent argument that sets permissions is refused before the watcher asks GitHub anything.
+fn an_agent_argument_that_sets_permissions_is_refused() {
+    let case = Case::new("permissions");
+    let out = case
+        .command(&case.dir, &case.state(), &["review", "7"])
+        .arg("--allow-tool=write")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("remove `--allow-tool=write`"), "{stderr}");
+    assert!(case.calls().is_empty(), "{:?}", case.calls());
 }
 
 /// Two reviews of a head in the same second keep their runs apart.
@@ -1157,7 +1564,7 @@ fn a_relative_state_directory_is_resolved_where_the_watcher_starts() {
     let case = Case::new("relative");
     let out = case.run_in(&case.dir, Path::new("state"), &["review", "7"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(bundle_heads(&case), ["refs/heads/review-7"]);
+    assert!(evidence(&case, "fix").starts_with("This is a first review"));
     let state = case.state();
     for call in case
         .calls()
@@ -1267,10 +1674,9 @@ fn a_re_review_sends_the_earlier_review_its_head_and_the_fix() {
                 "contribution-review --base {tip} --head review-7 --since {earlier} --since-base {earlier_base}"
             )
         );
-        assert_eq!(
-            bundle_heads(&case),
-            ["refs/heads/earlier-7", "refs/heads/review-7"]
-        );
+        let fix = evidence(&case, "fix");
+        assert!(fix.contains("\n-earlier\n+head\n"), "{fix}");
+        assert!(fix.contains("## This is how the commits changed"), "{fix}");
     }
 }
 
@@ -1311,7 +1717,7 @@ fn a_re_review_whose_earlier_head_is_gone_reviews_from_the_start() {
     assert!(text(&out.stderr).contains("reviewing from the start"));
     assert_eq!(case.input().get("earlier"), Some(&Value::Null));
     assert!(!case.called("contribution-review "));
-    assert_eq!(bundle_heads(&case), ["refs/heads/review-7"]);
+    assert!(evidence(&case, "fix").starts_with("This is a first review"));
 }
 
 fn a_re_review_whose_fix_cant_be_checked_reviews_from_the_start() {
@@ -1327,7 +1733,7 @@ fn a_re_review_whose_fix_cant_be_checked_reviews_from_the_start() {
     assert!(text(&out.stderr).contains("reviewing from the start"));
     assert!(case.called("contribution-review --base"));
     assert_eq!(case.input().get("earlier"), Some(&Value::Null));
-    assert_eq!(bundle_heads(&case), ["refs/heads/review-7"]);
+    assert!(evidence(&case, "fix").starts_with("This is a first review"));
 }
 
 fn a_dry_run_prints_the_review_and_posts_nothing() {
@@ -1737,27 +2143,14 @@ fn member(id: u64, body: &str) -> Value {
     json!({ "id": id, "body": body, "user": { "login": "member" }, "author_association": "MEMBER" })
 }
 
-/// The refs in the commits bundle of the case's only run.
-fn bundle_heads(case: &Case) -> Vec<String> {
+/// The text file `name` of the case's only run.
+fn evidence(case: &Case, name: &str) -> String {
     let runs: Vec<PathBuf> = fs::read_dir(case.state().join("runs"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .collect();
     assert_eq!(runs.len(), 1, "{runs:?}");
-    let heads = git(
-        &case.dir,
-        &[
-            "bundle",
-            "list-heads",
-            runs[0].join("commits.bundle").to_str().unwrap(),
-        ],
-    );
-    let mut heads: Vec<String> = heads
-        .lines()
-        .map(|line| line.split(' ').nth(1).unwrap().to_owned())
-        .collect();
-    heads.sort();
-    heads
+    fs::read_to_string(runs[0].join(format!("{name}.txt"))).unwrap()
 }
 
 /// Runs Git in `dir` and returns its output.

@@ -49,6 +49,10 @@ pub(crate) struct Step {
     /// asked about only once. Only an agent step may opt in.
     #[serde(default)]
     pub(crate) ask_again_after_commit: bool,
+    /// The step's agent only reads and searches files, whatever its definition grants, and
+    /// returns its result in its reply. Only an agent step may set it.
+    #[serde(default)]
+    pub(crate) read_only: bool,
     /// On a call step, inputs of the called workflow that the runner derives from a value in one
     /// of the step's inputs.
     #[serde(default)]

@@ -2,9 +2,8 @@
 //! from its definition, gives the prompt on standard input, and reads the reply and the cost
 //! from the events Claude Code prints.
 use crate::{
-    claude_stand_in::KNOWN,
     dispatch::refusal,
-    stand_in::value,
+    stand_in::{KNOWN, value},
     support::{INSTRUCTIONS, PLAN, Scratch, options, same, started_then_spent, text},
 };
 use serde_json::{Value, json};

@@ -44,6 +44,16 @@ For each work order, in addition to [what `agent-dispatch` does for every agent 
 - turns off Claude Code's client telemetry with `DISABLE_TELEMETRY` and its error reporting with `DISABLE_ERROR_REPORTING`, which the same page documents;
 - asks for the call as a stream of JSON events, with `--print --output-format stream-json --verbose`, and, when Claude Code exits, keeps every line it printed in `claude-events.jsonl` beside the work order. An earlier call's file is removed before the call, so a call the runner stops leaves none. The agent's reply is the `result` of the last event whose `type` is `result`.
 
+## Steps that only read
+
+For a step whose agent [only reads](../agent-dispatch.md#steps-that-only-read), `agent-dispatch` also:
+
+- gives the agent only the tools for `read` and `search` in the table above, of those its definition grants;
+- starts Claude Code with `--restricted`, which keeps its file tools to the directories the call gives it, and with `--permission-mode dontAsk`, which denies a call that would need an approval;
+- tells the agent that it can read and search files and changes none, in place of the sentence about where it changes files.
+
+`--restricted` needs [Claude Code 2.1.248 or later](https://code.claude.com/docs/en/cli-reference#cli-flags). An older version doesn't know the option, so the step fails.
+
 ## Spending it reports
 
 [What it reports](../agent-dispatch.md#what-it-reports) says when `agent-dispatch` prints `spending` and `spent`.
@@ -61,4 +71,5 @@ When Claude Code prints no `result` event, the call has no reply, so `agent-disp
 In addition to [what it refuses for every agent program](../agent-dispatch.md#what-it-reports), `agent-dispatch claude` refuses a work order before Claude Code starts in these cases:
 
 - the agent has no definition, or its definition has a problem that the [`agent-routing` check](../../../factory/checks/agent-routing/src/main.rs) reports, such as a kind of tool outside the table above;
-- the step's reservation is 0, because Claude Code takes no limit of nothing.
+- the step's reservation is 0, because Claude Code takes no limit of nothing;
+- the step [only reads](#steps-that-only-read) and the agent's definition grants neither `read` nor `search`.

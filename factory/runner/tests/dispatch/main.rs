@@ -59,6 +59,10 @@ const TESTS: &[harness::Test] = &[
         run::agent_without_a_definition_gets_the_draft_check,
     ),
     (
+        "a_read_only_step_gets_no_draft_check",
+        run::a_read_only_step_gets_no_draft_check,
+    ),
+    (
         "rejected_agent_definition_fails_the_dispatch",
         run::rejected_agent_definition_fails_the_dispatch,
     ),

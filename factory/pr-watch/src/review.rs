@@ -2,12 +2,13 @@
 //!
 //! The watcher keeps a repository under its state directory. For each review it fetches the
 //! trusted branch (`main`), the target branch, and the pull request's head into the clone, writes the
-//! commits bundle and the `pull-request` input, makes the run's own repository from the trusted
+//! `pull-request` input and the text files that the agent reads, makes the run's own repository from the trusted
 //! branch with `runner isolate`, and runs the workflow with `agent-dispatch`, as
 //! docs/factory/workflows/pr-review.md describes. The workflow, the prompt, the agent, and the
 //! checks come from the trusted branch, so a pull request stacked on a branch nobody reviewed
-//! can't supply anything that runs; that branch's commits reach the agent only in the bundle.
+//! can't supply anything that runs; that branch's changes reach the agent only as text.
 use crate::claim::Earlier;
+use crate::evidence::{self, Revisions};
 use crate::process::{self, text};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -60,7 +61,8 @@ pub(crate) struct Prepared {
     dir: PathBuf,
     work: PathBuf,
     input: PathBuf,
-    bundle: PathBuf,
+    /// The text files, in the order of [`evidence::INPUTS`].
+    texts: [PathBuf; 4],
     /// The step contract that the trusted branch's workflow holds the review to.
     pub(crate) contract: u8,
 }
@@ -82,6 +84,7 @@ const WORKFLOW: &str = "factory/workflows/pr-review.yaml";
 /// Fetches the pull request, its target branch, and the trusted branch and prepares the run, as far as it can go
 /// before a watcher claims the head.
 pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Preparation, String> {
+    supports_read_only()?;
     let repository = repository(setup)?;
     let number = request.number;
     let branch = &request.pull.base_ref_name;
@@ -120,29 +123,34 @@ pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Pre
     let target = text("git", &["rev-parse", &target], Some(&repository))?;
     let base = text("git", &["merge-base", &local, &target], Some(&repository))?;
     let trusted = text("git", &["rev-parse", &trusted], Some(&repository))?;
-    let contract = contract(&text(
+    let workflow = factory_schemas::yaml::parse(&text(
         "git",
         &["show", &format!("{trusted}:{WORKFLOW}")],
         Some(&repository),
-    )?)?;
-    // The bundle holds every commit the trusted branch lacks, the target branch's among them.
+    )?)
+    .map_err(|error| format!("can't read {WORKFLOW} on the trusted branch: {error}"))?;
+    if !only_reads(&workflow) {
+        return Ok(Preparation::Skip(format!(
+            "the trusted branch `{TRUSTED}` has a {WORKFLOW} whose review step doesn't take the files that this watcher prepares, or isn't `read_only`"
+        )));
+    }
+    let contract = contract(&workflow);
     let trusted_base = text("git", &["merge-base", &local, &trusted], Some(&repository))?;
+    let revisions = Revisions {
+        repository: &repository,
+        head: request.head,
+        base: &base,
+        trusted: &trusted_base,
+    };
     let earlier = request
         .earlier
         .take()
-        .and_then(|earlier| fetch_earlier(setup, &repository, number, &target, earlier));
+        .and_then(|earlier| fetch_earlier(setup, &revisions, number, &target, earlier));
     let dir = setup.state.join("runs").join(&request.run);
     fs::create_dir_all(&dir)
         .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
-    let bundle = dir.join("commits.bundle");
-    let mut refs = vec![local.clone()];
-    if earlier.is_some() {
-        refs.push(format!("earlier-{number}"));
-    }
-    refs.push(format!("^{trusted_base}"));
-    let mut args = vec!["bundle", "create", "--quiet", path(&bundle)?];
-    args.extend(refs.iter().map(String::as_str));
-    git(&repository, &args)?;
+    let diff = earlier.as_ref().map(|again| again.diff.as_str());
+    let texts = evidence::write(&dir, &revisions, diff)?;
     let input = dir.join("pull-request.json");
     write_input(&input, &request, &base, earlier.as_ref())?;
     let work = dir.join("work");
@@ -167,25 +175,55 @@ pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Pre
         dir,
         work,
         input,
-        bundle,
+        texts,
         contract,
     }))
 }
 
+/// Fails unless the `agent-dispatch` that the run would start sets the limits of a `read_only`
+/// step. One from before that ignores `read_only` and gives the agent its usual tools.
+fn supports_read_only() -> Result<(), String> {
+    let (code, answer) =
+        process::output("agent-dispatch", &["--supports", "read-only"], None, &[])?;
+    if code == Some(0) && answer.trim_ascii() == b"read-only" {
+        return Ok(());
+    }
+    Err(
+        "the `agent-dispatch` on `PATH` is older than this watcher and doesn't support steps that only read; build `factory-runner` again from the checkout that `pr-watch` comes from"
+            .to_owned(),
+    )
+}
+
+/// The `review` step of `workflow`.
+fn review_step(workflow: &Value) -> Option<&Value> {
+    workflow["steps"]
+        .as_array()?
+        .iter()
+        .find(|step| step["id"] == "review")
+}
+
+/// Whether `workflow`'s `review` step takes each file of [`evidence::INPUTS`] and is `read_only`.
+fn only_reads(workflow: &Value) -> bool {
+    review_step(workflow).is_some_and(|step| {
+        let takes = |name: &str| {
+            step["inputs"]
+                .as_array()
+                .is_some_and(|inputs| inputs.iter().any(|input| input == name))
+        };
+        step["read_only"] == true && evidence::INPUTS.into_iter().all(takes)
+    })
+}
+
 /// The contract that the validation of `workflow`'s `review` step passes to the `prompts` check,
 /// or 1, the check's default, when it passes none.
-fn contract(workflow: &str) -> Result<u8, String> {
-    let workflow = factory_schemas::yaml::parse(workflow)
-        .map_err(|error| format!("can't read {WORKFLOW} on the trusted branch: {error}"))?;
-    let contract = workflow["steps"]
-        .as_array()
-        .and_then(|steps| steps.iter().find(|step| step["id"] == "review"))
+fn contract(workflow: &Value) -> u8 {
+    review_step(workflow)
         .and_then(|step| step["validation"].as_array())
         .and_then(|validation| {
             let at = validation.iter().position(|word| word == "--contract")?;
             validation.get(at + 1)?.as_str()?.parse().ok()
-        });
-    Ok(contract.unwrap_or(1))
+        })
+        .unwrap_or(1)
 }
 
 impl Prepared {
@@ -229,20 +267,23 @@ struct Again {
     earlier: Earlier,
     base: String,
     fix: String,
+    /// The text of the `fix` input: the fix diff and how the commits changed.
+    diff: String,
 }
 
 /// Fetches the earlier head into `earlier-NUMBER` and reports what the fix changed with the
 /// contribution-review check, against the tip of the `target` branch, with the earlier change
 /// starting at the base the earlier review read. Returns the earlier review
-/// with its base and that report, or `None` when the earlier head can't be fetched or checked,
+/// with its base, that report, and the fix diff, or `None` when the earlier head can't be fetched or checked,
 /// and the review becomes a first review.
 fn fetch_earlier(
     setup: &Setup<'_>,
-    mirror: &Path,
+    revisions: &Revisions<'_>,
     number: u64,
     target: &str,
     earlier: Earlier,
 ) -> Option<Again> {
+    let mirror = revisions.repository;
     let reference = format!("+{}:refs/heads/earlier-{number}", earlier.head);
     let fetched = git(
         mirror,
@@ -266,14 +307,22 @@ fn fetch_earlier(
         // Exit code 1 with a report means code changed without tests or documentation, which
         // the re-review reads. Without a report, the check failed.
         match code {
-            Some(0 | 1) if !report.is_empty() => Ok((base, report)),
+            Some(0 | 1) if !report.is_empty() => {
+                let diff = evidence::fix(revisions, &earlier.head, &base)?;
+                Ok((base, report, diff))
+            }
             _ => Err(format!(
                 "contribution-review exited with {code:?} and no report"
             )),
         }
     });
     match found {
-        Ok((base, fix)) => Some(Again { earlier, base, fix }),
+        Ok((base, fix, diff)) => Some(Again {
+            earlier,
+            base,
+            fix,
+            diff,
+        }),
         Err(error) => {
             crate::log(&format!(
                 "#{number}: reviewing from the start, because the earlier head {} can't be read: {error}",
@@ -343,13 +392,16 @@ fn run_workflow(setup: &Setup<'_>, prepared: &Prepared) -> Result<Review, String
         run,
         work,
         input,
-        bundle,
+        texts,
         ..
     } = prepared;
     let state = setup.state.join("runner");
     let workflow = work.join(WORKFLOW);
     let pull_request = format!("pull-request={}", path(input)?);
-    let commits = format!("commits={}", path(bundle)?);
+    let mut inputs = Vec::new();
+    for (name, file) in evidence::INPUTS.iter().zip(texts) {
+        inputs.push(format!("{name}={}", path(file)?));
+    }
     let mut args = vec![
         "run",
         "--state",
@@ -362,11 +414,11 @@ fn run_workflow(setup: &Setup<'_>, prepared: &Prepared) -> Result<Review, String
         path(work)?,
         "--input",
         &pull_request,
-        "--input",
-        &commits,
-        "--",
-        "agent-dispatch",
     ];
+    for input in &inputs {
+        args.extend(["--input", input]);
+    }
+    args.extend(["--", "agent-dispatch"]);
     args.extend(setup.agent.iter().map(String::as_str));
     let out = process::run("runner", &args, None, &[])?;
     crate::log(String::from_utf8_lossy(&out).trim_end());
