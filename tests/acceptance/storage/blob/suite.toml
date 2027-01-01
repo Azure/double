@@ -20,6 +20,17 @@ required = [
     "container-not-found",
     "wrong-key-refused",
     "common-shared-key-blob-flow",
+    "container-get-properties",
+    "container-set-metadata",
+    "container-set-metadata-invalid",
+    "blob-set-metadata",
+    "blob-set-metadata-invalid",
+    "blob-set-http-headers",
+    "blob-set-http-headers-invalid-md5",
+    "blob-download-range",
+    "blob-download-range-invalid",
+    "blob-download-chunked",
+    "blob-download-if-match-stale",
 ]
 
 [product]
