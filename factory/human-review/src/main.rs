@@ -122,11 +122,12 @@ fn wait(state: &Path, once: bool, interval: u64, mut world: World) -> Result<(),
 
 /// The pull requests that wait for the person signed in to GitHub CLI, for a review or an answer:
 /// customer requests first, then what blocks the most, then the oldest. One that can't be compared
-/// with its base doesn't hide the others, but when nothing else waits, the look failed.
+/// with its base doesn't hide the others, but when nothing else waits, the look failed. Dependabot's
+/// pull requests never wait.
 fn look(state: &Path, now: u64) -> Result<Vec<Waiting>, String> {
     let (pulls, login) = github::open()?;
     let (mut waiting, mut failures) = (Vec::new(), Vec::new());
-    for pull in &pulls {
+    for pull in pulls.iter().filter(|pull| !pull.by_dependabot()) {
         let labeled = pull.labeled() && !pull.is_draft && !pull.by(&login);
         let questions = open_questions(pull, &login, state, now)?;
         if !labeled && questions.is_empty() {
