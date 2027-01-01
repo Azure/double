@@ -33,11 +33,13 @@ const PLATFORM_SERVICE: &str = "arm";
 const PLATFORM: &[&str] = &[
     "crates/azure-double-monitor/**",
     "crates/azure-double-provider/src/authorization.rs",
+    "crates/azure-double-provider/src/authorization/**",
+    "crates/azure-double-provider/src/resource_manager.rs",
     "crates/azure-double/src/server/resource_manager.rs",
     "crates/azure-double/src/server/resource_manager/**",
     "crates/azure-double/tests/monitor.rs",
     "docs/design/arm-control-plane.md",
-    "docs/design/arm-provider-dispatch.md",
+    "docs/design/azure-monitor.md",
     "docs/providers/monitor/**",
 ];
 
@@ -50,6 +52,7 @@ const PORTAL: &[&str] = &[
     "docs/portal.md",
     "docs/design/portal-extension-host.md",
     "docs/design/portal-extensions.md",
+    "docs/design/portal-observability.md",
     "docs/design/portal-service-catalog.md",
 ];
 
