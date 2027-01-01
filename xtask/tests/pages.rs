@@ -6,6 +6,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 
+#[path = "support/unpinned.rs"]
+mod unpinned;
+#[path = "support/vault.rs"]
+mod vault;
+
 /// The pages the task writes from this repository's copy of `SOURCES`, in the order it writes
 /// them.
 const COPIED: [&str; 3] = [
@@ -47,6 +52,9 @@ impl Scratch {
                 .expect("the scratch workspace is created");
             fs::copy(repository().join(source), path).expect("the source is copied");
         }
+        let registry = dir.join("docs/services/services.yaml");
+        let pinned = fs::read_to_string(&registry).expect("the registry is readable");
+        fs::write(&registry, unpinned::without_pins(&pinned)).expect("the registry is written");
         for (path, text) in [
             ("Cargo.toml", "[workspace]\nmembers = [\"crates/tool\"]\n"),
             (
@@ -79,6 +87,8 @@ impl Scratch {
             .arg("pages")
             .args(args)
             .arg(&self.dir)
+            // The management reference builds the workspace's program.
+            .env("CARGO_TARGET_DIR", self.dir.join("target"))
             .output()
             .expect("xtask starts")
     }
@@ -157,6 +167,114 @@ fn pages_writes_each_page_from_its_sources_and_then_finds_it_current() {
     let current = scratch.pages(&[]);
     assert!(current.status.success(), "{}", text(&current));
     assert_eq!(text(&current), each_page("{page} is current."));
+}
+
+/// Gives the workspace what the coverage tables and the management reference come from: one pinned
+/// service, and an `azure-double` package whose program prints the reference.
+fn add_coverage_and_reference_sources(scratch: &Scratch) {
+    let registry = scratch
+        .page("docs/services/services.yaml")
+        .expect("the registry is readable")
+        .replacen("services:\n", vault::REGISTRY, 1);
+    for (path, text) in [
+        ("docs/services/services.yaml", registry.as_str()),
+        ("docs/services/specs.json", vault::snapshot!()),
+        ("crates/vault-provider/src/lib.rs", vault::ROUTES),
+        ("crates/server/tests/vault.rs", vault::TEST),
+        ("docs/services/vault/README.md", vault::PAGE),
+        ("docs/services.md", vault::summary!()),
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/azure-double\", \"crates/tool\"]\nresolver = \"3\"\n",
+        ),
+        (
+            "Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"azure-double\"\nversion = \"0.0.0\"\n\n[[package]]\nname = \"tool\"\nversion = \"0.0.0\"\n",
+        ),
+        (
+            "crates/tool/Cargo.toml",
+            "[package]\nname = \"tool\"\ndescription = \"Does one job.\"\n",
+        ),
+        ("crates/tool/src/lib.rs", ""),
+        (
+            "crates/azure-double/Cargo.toml",
+            "[package]\nname = \"azure-double\"\ndescription = \"Prints a reference.\"\n",
+        ),
+        (
+            "crates/azure-double/src/main.rs",
+            "fn main() {\n    print!(\"# Management reference\\n\\nFrom the program.\\n\");\n}\n",
+        ),
+    ] {
+        let path = scratch.dir.join(path);
+        fs::create_dir_all(path.parent().expect("a file has a folder"))
+            .expect("the scratch workspace is created");
+        fs::write(path, text).expect("the scratch workspace is created");
+    }
+}
+
+#[test]
+fn pages_regenerates_a_stale_coverage_table_and_management_reference() {
+    const VAULT: &str = "docs/services/vault/README.md";
+    const REFERENCE: &str = "docs/management-reference.md";
+    let scratch = Scratch::new("delegated");
+    add_coverage_and_reference_sources(&scratch);
+    let pages = |args: &[&str]| scratch.pages(args);
+    fs::write(
+        scratch.dir.join(REFERENCE),
+        "# Management reference\n\nOld.\n",
+    )
+    .expect("the stale reference is written");
+
+    let stale = pages(&["--check"]);
+    assert_eq!(stale.status.code(), Some(1), "{}", text(&stale));
+    for problem in [
+        "docs/services/vault/README.md has a stale operations table.",
+        "docs/services.md has a stale coverage table.",
+        "docs/management-reference.md: The page differs from what its sources give.",
+    ] {
+        assert!(text(&stale).contains(problem), "{}", text(&stale));
+    }
+    assert_eq!(
+        scratch.page(REFERENCE).as_deref(),
+        Some("# Management reference\n\nOld.\n"),
+        "a check writes nothing"
+    );
+
+    let written = pages(&[]);
+    assert!(written.status.success(), "{}", text(&written));
+    for line in [
+        "Wrote the operations table in docs/services/vault/README.md.",
+        "Wrote the coverage table in docs/services.md.",
+        "Wrote docs/management-reference.md.",
+    ] {
+        assert!(text(&written).contains(line), "{}", text(&written));
+    }
+    let table = scratch.page(VAULT).expect("the service page is readable");
+    assert!(table.contains("SetSecret"), "{table}");
+    assert_eq!(
+        scratch.page(REFERENCE).as_deref(),
+        Some("# Management reference\n\nFrom the program.\n")
+    );
+
+    let current = pages(&["--check"]);
+    assert!(current.status.success(), "{}", text(&current));
+}
+
+#[test]
+fn pages_check_fails_when_a_pinned_specification_has_no_snapshot() {
+    let scratch = Scratch::new("no-snapshot");
+    add_coverage_and_reference_sources(&scratch);
+    let written = scratch.pages(&[]);
+    assert!(written.status.success(), "{}", text(&written));
+    fs::remove_file(scratch.dir.join("docs/services/specs.json")).expect("the snapshot is removed");
+
+    let output = scratch.pages(&["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("Couldn't read docs/services/specs.json: "),
+        "{}",
+        text(&output)
+    );
 }
 
 #[test]

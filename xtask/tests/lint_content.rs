@@ -10,6 +10,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 
+#[path = "support/unpinned.rs"]
+mod unpinned;
+
 /// A small repository, removed when dropped.
 struct Scratch {
     dir: PathBuf,
@@ -84,7 +87,11 @@ impl Scratch {
                     .join(source),
             )
             .expect("the source is readable");
-            self.write(source, &text);
+            if source == "docs/services/services.yaml" {
+                self.write(source, &unpinned::without_pins(&text));
+            } else {
+                self.write(source, &text);
+            }
         }
         // The sample and the client table each need a page with its markers.
         self.write(

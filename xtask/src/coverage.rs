@@ -72,6 +72,14 @@ enum Mode {
     RefreshDiscovery,
 }
 
+/// Whether the workspace at `root` has coverage to check: its registry pins a specification, or it
+/// has an operations snapshot. A registry whose pins can't be read counts, so the task reports why.
+pub(crate) fn applies(root: &Path) -> bool {
+    root.join(SNAPSHOT).is_file()
+        || read(root, REGISTRY)
+            .is_ok_and(|registry| !pins::read(&registry).is_ok_and(|pins| pins.is_empty()))
+}
+
 /// Runs the task with its command-line arguments.
 ///
 /// # Errors
