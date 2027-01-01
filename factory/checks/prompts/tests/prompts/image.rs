@@ -707,6 +707,18 @@ fn check_client_project(
     statement: &str,
     contract: &str,
 ) -> Checked {
+    let (base, own) = client_project(tree, image, from, project, statement);
+    check_under(tree, &base, &own, "graph", contract, &[])
+}
+
+/// The base and build commits of the Graph build that [`check_client_project`] checks.
+fn client_project(
+    tree: &Tree,
+    image: &str,
+    from: &(impl AsRef<[u8]> + ?Sized),
+    project: &str,
+    statement: &str,
+) -> (String, String) {
     let work = tree.work();
     let containerfile = work
         .join("tests/acceptance")
@@ -724,8 +736,7 @@ fn check_client_project(
     fs::write(&project, "<Project Sdk=\"Microsoft.NET.Sdk\" />\n").unwrap();
     fs::write(folder.join("packages.lock.json"), "{}\n").unwrap();
     fs::write(folder.join("Program.cs"), statement).unwrap();
-    let own = commit(&work, "Write the client test program");
-    check_under(tree, &base, &own, "graph", contract, &[])
+    (base, commit(&work, "Write the client test program"))
 }
 
 /// The images of the containers that compiled a .NET program.
@@ -1074,7 +1085,7 @@ pub(crate) fn a_client_test_program_of_a_suite_without_an_image_compiles() {
 
 /// A run pinned to an earlier contract doesn't compile the test programs.
 pub(crate) fn an_earlier_contract_compiles_no_client_test_program() {
-    let tree = Tree::new("client-earlier");
+    let tree = Tree::new("client-earlier-contract");
     tree.install_engine();
     let result = check_client_program(&tree, "graph", CSHARP_ERROR, "57");
     assert_eq!(result.code, Some(0), "{}", result.stderr);
@@ -1501,8 +1512,8 @@ pub(crate) fn an_unlisted_build_whose_package_builds_is_asked_for_its_list() {
 
 /// A build image that can't be provisioned because the input cache lacks a locked crate makes
 /// the check exit 6, naming the crate, so the runner parks the run instead of sending the build
-/// back. A provisioning step that fails on what the build committed, such as a stale lock file,
-/// stays an ordinary failure.
+/// back, without compiling a client test program. A provisioning step that fails on what the
+/// build committed, such as a stale lock file, stays an ordinary failure.
 pub(crate) fn a_missing_locked_input_is_not_the_builds_failure() {
     let tree = Tree::new("package-unprovisioned");
     tree.install_engine();
@@ -1533,6 +1544,24 @@ pub(crate) fn a_missing_locked_input_is_not_the_builds_failure() {
         assert!(result.stderr.contains(said), "{}", result.stderr);
     }
     assert_eq!(package_containers(&tree), Vec::<Vec<String>>::new());
+    // An engine it can't reach doesn't compile a client test program either, so a build with
+    // one still parks.
+    let tree = Tree::new("package-unprovisioned-client");
+    tree.install_engine();
+    let from = format!("FROM {SDK}");
+    let (base, own) = client_project(&tree, "graph", &from, "dotnet/Client.csproj", CSHARP_ERROR);
+    let unreachable = "Error: Cannot connect to Podman";
+    let result = check_under(
+        &tree,
+        &base,
+        &own,
+        "graph",
+        "58",
+        &[(CRATES_FAIL, unreachable)],
+    );
+    assert_eq!(result.code, Some(6), "{}", result.stderr);
+    assert!(result.stderr.contains(unreachable), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), Vec::<String>::new());
 }
 
 /// Package builds of two fixtures whose packages share a name, run with a shared target folder,

@@ -1103,8 +1103,8 @@ pub(crate) fn owned(
 /// `cargo xtask coverage --check` when the service has a `spec` pin there or the build changes the
 /// services `page`, whose table counts every pinned service, and, with `package`, whether the
 /// package builds and passes its tests. With `clients`, the service's registered paths, also
-/// whether each client test program there compiles. The `waiting` operations need no covering
-/// test. The tasks run in the working directory, or the build image's clone of its `HEAD`, so
+/// whether each client test program there compiles, unless the build image can't be provisioned.
+/// The `waiting` operations need no covering test. The tasks run in the working directory, or the build image's clone of its `HEAD`, so
 /// that directory must be at the build commit.
 fn tasks(
     root: &Path,
@@ -1150,10 +1150,13 @@ fn tasks(
     }
     match git(root, &["rev-parse", "HEAD"]) {
         Ok(head) if String::from_utf8_lossy(&head).trim() == commit => {
-            defects.extend(crate::operations::build(
-                root, place, coverage, waiting, package,
-            ));
-            if let Some(patterns) = clients {
+            let built = crate::operations::build(root, place, coverage, waiting, package);
+            let unprovisioned = built
+                .iter()
+                .any(|found| found.code == crate::operations::UNPROVISIONED);
+            defects.extend(built);
+            // The engine the compilation needs is the one the build couldn't provision.
+            if let Some(patterns) = clients.filter(|_| !unprovisioned) {
                 defects.extend(crate::clients::build(root, commit, patterns));
             }
         }

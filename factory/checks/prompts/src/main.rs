@@ -209,7 +209,8 @@
 //!   committed tree holds under the service's acceptance suite, in the `Test` configuration and
 //!   the SDK image the suite's `Client.Containerfile` pins, and fails
 //!   `client-tests-build-failed` for each one that doesn't compile. It compiles no other
-//!   language and runs no test. It skips them when it skips the package, and in a draft.
+//!   language and runs no test. It skips them when it skips the package, in a draft, and when
+//!   the package check finds the build image can't be provisioned.
 //!
 //!   From contract 53, build-protocol-crates names the protocols it implemented or reused in
 //!   `protocols` instead of listing crates in `crates`, and the protocol registry,
