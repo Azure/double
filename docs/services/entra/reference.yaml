@@ -2,7 +2,7 @@
 # between `<!-- table:<name>:start -->` and `<!-- table:<name>:end -->`, which `cargo xtask pages`
 # writes from this file. Edit them here and run the task. An entry's fields:
 #
-#   method, path     A method and path the authority serves. `method` can list several methods.
+#   method, path     A method and path of Microsoft Entra ID. `method` can list several methods.
 #   also             Further methods and paths that the same operation covers.
 #   anchor           The id of an anchor before the operation, for links to it.
 #   scenario         A local check, or a scenario whose validation is still open.
@@ -10,7 +10,9 @@
 #   in_full          The item in full, where the page shows it shortened.
 #   status           A label from `statuses` below.
 #   note             A label from `notes` below, which narrows the status.
-#   behavior         What the authority does for the route.
+#   name             A grant type of the token endpoint.
+#   behavior         What the authority does for the route or grant type.
+#   source           Microsoft's page for the route or grant type.
 #   local_check      What the check ran and what it found.
 #   open_validation  The open validation's name, what is known, and its source.
 #
@@ -117,6 +119,77 @@ operations:
         summary: Returns `unsupported_operation`; clients use the v2.0 endpoints.
         status: ❌
         behavior: Listed in the v1.0 metadata; return `unsupported_operation`. Clients use the v2.0 endpoints
+      - method: POST
+        path: /{tenant}/oauth2/v2.0/devicecode
+        summary: Starts the device code flow.
+        status: ❌
+        behavior: Returns HTTP 501 with the code `NotImplemented`.
+        source: '[Device authorization request](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code#device-authorization-request)'
+      - method: GET
+        path: /{tenant}/v2.0/adminconsent
+        also:
+          - method: GET
+            path: /{tenant}/adminconsent
+        summary: Asks an administrator to consent to an application's permissions.
+        status: ❌
+        behavior: Returns HTTP 501 with the code `NotImplemented`.
+        source: '[Admin consent](https://learn.microsoft.com/en-us/entra/identity-platform/v2-admin-consent) and [Grant tenant-wide admin consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent)'
+      - method: GET
+        path: /{tenant}/saml2
+        summary: Signs a user in or out with SAML 2.0.
+        status: ❌
+        behavior: Returns HTTP 501 with the code `NotImplemented`.
+        source: '[Single sign-on](https://learn.microsoft.com/en-us/entra/identity-platform/single-sign-on-saml-protocol) and [single sign-out](https://learn.microsoft.com/en-us/entra/identity-platform/single-sign-out-saml-protocol)'
+      - method: GET
+        path: /{tenant}/wsfed
+        summary: Signs a user in with WS-Federation.
+        status: ❌
+        behavior: Returns HTTP 501 with the code `NotImplemented`.
+        source: '[Federation metadata](https://learn.microsoft.com/en-us/entra/identity-platform/federation-metadata)'
+      - method: GET
+        path: /{tenant}/FederationMetadata/2007-06/FederationMetadata.xml
+        summary: Returns the tenant's SAML and WS-Federation metadata.
+        status: ❌
+        behavior: Returns HTTP 501 with the code `NotImplemented`.
+        source: '[Federation metadata](https://learn.microsoft.com/en-us/entra/identity-platform/federation-metadata)'
+  grants:
+    heading: Grant type
+    items:
+      - name: '`authorization_code`'
+        summary: Redeems a code from the sign-in page.
+        status: ✅
+        behavior: Released MSAL for Python redeems a code in [own_cloud_sign_in.py](../../../tests/acceptance/entra/own_cloud_sign_in.py).
+        source: '[Authorization code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow)'
+      - name: '`refresh_token`'
+        summary: Returns new tokens for a signed-in user.
+        status: ✅
+        behavior: Released MSAL for Python redeems a refresh token in [own_cloud_sign_in.py](../../../tests/acceptance/entra/own_cloud_sign_in.py).
+        source: '[Refresh the access token](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow#refresh-the-access-token)'
+      - name: '`client_credentials`'
+        summary: Returns an application token, at a tenant-specific endpoint only.
+        status: ✅
+        behavior: Released MSAL for Python gets a token with a client secret in [instance_discovery.py](../../../tests/acceptance/entra/instance_discovery.py).
+        source: '[Client credentials flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow)'
+      - name: '`urn:ietf:params:oauth:grant-type:jwt-bearer`'
+        summary: Exchanges a user's token for another API's token (on-behalf-of).
+        status: ❌
+        behavior: Returns HTTP 400 `unsupported_operation`.
+        source: '[On-behalf-of flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-on-behalf-of-flow)'
+      - name: '`urn:ietf:params:oauth:grant-type:device_code`'
+        summary: Polls for the result of the device code flow.
+        status: ❌
+        behavior: Returns HTTP 400 `unsupported_operation`.
+        source: '[Device code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code)'
+      - name: '`urn:ietf:params:oauth:grant-type:saml2-bearer`'
+        summary: Exchanges a SAML assertion for a token.
+        status: ❌
+        behavior: Returns HTTP 400 `unsupported_operation`.
+        source: '[SAML bearer assertion flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-saml-bearer-assertion)'
+      - name: '`password`'
+        summary: Signs a user in with the application's copy of the password.
+        status: ❌
+        behavior: Returns HTTP 400 `unsupported_operation`.
+        source: '[Resource owner password credentials](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth-ropc)'
 scenarios:
   local-coverage:
     heading: Scenario
