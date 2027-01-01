@@ -13,6 +13,7 @@
               tests and stand-in fail by panicking, as libtest tests do."
 )]
 mod adapter;
+mod client_run;
 mod contract;
 mod coverage;
 #[path = "../../../../runner/src/run/digest.rs"]
@@ -729,12 +730,76 @@ const TESTS: &[harness::Test] = &[
         adapter::acceptance_runs_on_the_evaluated_package,
     ),
     (
+        "the_provisioning_log_outlives_the_command",
+        adapter::the_provisioning_log_outlives_the_command,
+    ),
+    (
         "rejected_acceptance_keeps_its_exit_status",
         adapter::rejected_acceptance_keeps_its_exit_status,
     ),
     (
         "workflow_runs_acceptance_cargo_in_the_build_image",
         adapter::workflow_runs_acceptance_cargo_in_the_build_image,
+    ),
+    (
+        "client_tests_keep_their_report_in_the_run",
+        client_run::client_tests_keep_their_report_in_the_run,
+    ),
+    (
+        "failed_client_scenarios_are_still_a_run",
+        client_run::failed_client_scenarios_are_still_a_run,
+    ),
+    (
+        "client_tests_without_an_engine_fail",
+        client_run::client_tests_without_an_engine_fail,
+    ),
+    (
+        "client_tests_without_the_check_fail",
+        client_run::client_tests_without_the_check_fail,
+    ),
+    (
+        "client_tests_need_a_pinned_image_and_a_suite",
+        client_run::client_tests_need_a_pinned_image_and_a_suite,
+    ),
+    (
+        "acceptance_failures_before_any_client_ran_are_no_run",
+        client_run::acceptance_failures_before_any_client_ran_are_no_run,
+    ),
+    (
+        "acceptance_that_stops_abnormally_leaves_no_report",
+        client_run::acceptance_that_stops_abnormally_leaves_no_report,
+    ),
+    (
+        "client_tests_never_reach_another_run_through_a_link",
+        client_run::client_tests_never_reach_another_run_through_a_link,
+    ),
+    (
+        "client_tests_never_reach_another_run_through_a_linked_run",
+        client_run::client_tests_never_reach_another_run_through_a_linked_run,
+    ),
+    (
+        "client_tests_read_the_selection_only_in_the_run_that_keeps_the_report",
+        client_run::client_tests_read_the_selection_only_in_the_run_that_keeps_the_report,
+    ),
+    (
+        "client_tests_without_the_selection_clear_the_run_report",
+        client_run::client_tests_without_the_selection_clear_the_run_report,
+    ),
+    (
+        "client_tests_refuse_a_selection_link_that_leads_nowhere",
+        client_run::client_tests_refuse_a_selection_link_that_leads_nowhere,
+    ),
+    (
+        "client_tests_keep_the_provisioning_log",
+        client_run::client_tests_keep_the_provisioning_log,
+    ),
+    (
+        "client_tests_read_only_their_own_scratch_report",
+        client_run::client_tests_read_only_their_own_scratch_report,
+    ),
+    (
+        "client_tests_name_the_image_by_the_package_digest",
+        client_run::client_tests_name_the_image_by_the_package_digest,
     ),
     (
         "acceptance_covers_every_locked_scenario",

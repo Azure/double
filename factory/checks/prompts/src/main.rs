@@ -340,6 +340,14 @@
 //!   check-and-repair` still publishes.
 //! - `prompts --run-acceptance --evaluation FILE [--contract N]` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
+//! - `prompts --run-client-tests --input select-package FILE --input expose-controls FILE
+//!   [--contract N]` runs the released clients of the suite the controls name against the
+//!   emulator image the package selection pinned, by digest, through the `acceptance` check with
+//!   its control run. It keeps the report at `client-view/client-tests.json` in the folder of
+//!   the run that retains the package selection, prints it, and exits 0 whether or not the
+//!   scenarios passed. A report counts as a run only with a run ID and a scenario a client
+//!   runner reported. When the clients can't run, it leaves no report, prints nothing, says
+//!   `the client tests didn't run` and why on standard error, and exits 2.
 //! - `prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE
 //!   [--contract N]` replays the demonstrations of the page the docs output names, read from the working directory, on the
 //!   image the acceptance report accepted with the suite the evaluation recorded. It runs the
@@ -476,6 +484,8 @@ const USAGE: &str =
     "usage: prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
                 [--shared PATH]... [--draft]
        prompts --run-acceptance --evaluation FILE [--contract N]
+       prompts --run-client-tests --input select-package FILE --input expose-controls FILE
+                [--contract N]
        prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE
                 [--contract N]
        prompts --coverage-matrix [--contract N] --input NAME FILE... [--details ROW]...
@@ -595,6 +605,11 @@ enum Mode {
         evaluation: PathBuf,
         contract: u8,
     },
+    ClientTests {
+        package: PathBuf,
+        controls: PathBuf,
+        contract: u8,
+    },
     Replay {
         docs: PathBuf,
         evaluation: PathBuf,
@@ -641,11 +656,12 @@ fn arguments() -> Result<Mode, String> {
     let (mut inputs, mut shared, mut details) = (Vec::new(), Vec::new(), Vec::new());
     let (mut acceptance, mut replay, mut matrix, mut provided) = (false, false, false, false);
     let (mut xtask, mut draft, mut register, mut update) = (false, false, false, false);
-    let (mut copy, mut flaky) = (false, false);
+    let (mut copy, mut flaky, mut client) = (false, false, false);
     let mut task_flags = Vec::new();
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--run-acceptance" => acceptance = true,
+            "--run-client-tests" => client = true,
             "--replay-demonstrations" => replay = true,
             "--coverage-matrix" => matrix = true,
             "--provided-operations" => provided = true,
@@ -663,15 +679,13 @@ fn arguments() -> Result<Mode, String> {
             "--workflow" | "--step" | "--output" | "--contract" | "--evaluation"
             | "--service-links" | "--docs" | "--acceptance" | "--from" | "--to" | "--state"
             | "--run" | "--target" => {
-                let value = args.next().ok_or(format!("`{flag}` needs a value"))?;
-                if flags.insert(flag.clone(), value).is_some() {
-                    return Err(format!("`{flag}` is given twice"));
-                }
+                flag_value(&mut flags, &flag, &mut args)?;
             }
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
-    let command = acceptance || replay || matrix || provided || register || update || copy || flaky;
+    let command =
+        acceptance || replay || matrix || provided || register || update || copy || flaky || client;
     if xtask || !task_flags.is_empty() {
         let modes = command || draft || !flags.is_empty();
         let other = modes || !inputs.is_empty() || !shared.is_empty() || !details.is_empty();
@@ -706,6 +720,8 @@ fn arguments() -> Result<Mode, String> {
         copy_mode(&inputs)?
     } else if flaky {
         flaky_mode(&inputs)?
+    } else if client {
+        client_mode(&inputs, contract)?
     } else if links {
         Mode::ServiceLinks {
             dir: take("--service-links")?.into(),
@@ -733,8 +749,7 @@ fn arguments() -> Result<Mode, String> {
             draft,
         }
     };
-    let unused = |flag: &String| Err(format!("`{flag}` doesn't apply here"));
-    flags.keys().next().map_or(Ok(mode), unused)
+    unused_flags(&flags, mode)
 }
 
 /// The path pattern after `--shared`.
@@ -742,6 +757,30 @@ fn shared_argument(args: &mut impl Iterator<Item = String>) -> Result<String, St
     let path = args.next().ok_or("`--shared` needs a path")?;
     registry::pattern(&path)?;
     Ok(path)
+}
+
+/// Records the value after a flag that takes one, once.
+fn flag_value(
+    flags: &mut std::collections::BTreeMap<String, String>,
+    flag: &str,
+    args: &mut impl Iterator<Item = String>,
+) -> Result<(), String> {
+    let value = args.next().ok_or(format!("`{flag}` needs a value"))?;
+    match flags.insert(flag.to_owned(), value) {
+        Some(_) => Err(format!("`{flag}` is given twice")),
+        None => Ok(()),
+    }
+}
+
+/// The mode, unless a flag was given that it doesn't use.
+fn unused_flags(
+    flags: &std::collections::BTreeMap<String, String>,
+    mode: Mode,
+) -> Result<Mode, String> {
+    match flags.keys().next() {
+        Some(flag) => Err(format!("`{flag}` doesn't apply here")),
+        None => Ok(mode),
+    }
 }
 
 /// The name and file after `--input`.
@@ -823,6 +862,28 @@ fn register_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
         _ => Err(
             "`--register-service` needs `--input select-scope FILE` and \
              `--input build-protocol-crates FILE`"
+                .to_owned(),
+        ),
+    }
+}
+
+/// The `--run-client-tests` mode, given only the `select-package` and `expose-controls` inputs.
+fn client_mode(inputs: &[(String, PathBuf)], contract: u8) -> Result<Mode, String> {
+    let find = |name: &str| {
+        inputs
+            .iter()
+            .find(|(given, _)| given == name)
+            .map(|(_, path)| path.clone())
+    };
+    match (find("select-package"), find("expose-controls")) {
+        (Some(package), Some(controls)) if inputs.len() == 2 => Ok(Mode::ClientTests {
+            package,
+            controls,
+            contract,
+        }),
+        _ => Err(
+            "`--run-client-tests` needs `--input select-package FILE` and \
+             `--input expose-controls FILE`"
                 .to_owned(),
         ),
     }
@@ -1757,6 +1818,11 @@ fn main() -> ExitCode {
             evaluation,
             contract,
         } => run::acceptance(&evaluation, contract),
+        Mode::ClientTests {
+            package,
+            controls,
+            contract,
+        } => run::client_tests(&package, &controls, contract),
         Mode::Replay {
             docs,
             evaluation,

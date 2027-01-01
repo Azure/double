@@ -3070,7 +3070,7 @@ pub(crate) fn listener_serves_each_protocol() {
 /// Links `link` to `target` where the platform has symbolic links, so a check sees `target`
 /// only through the link, and returns the links it made.
 #[cfg(unix)]
-fn linked(link: &Path, target: &Path) -> Vec<PathBuf> {
+pub(crate) fn linked(link: &Path, target: &Path) -> Vec<PathBuf> {
     std::os::unix::fs::symlink(target, link).unwrap();
     vec![link.to_path_buf()]
 }
@@ -3078,7 +3078,7 @@ fn linked(link: &Path, target: &Path) -> Vec<PathBuf> {
 /// Links `link` to `target` where the platform has symbolic links, so a check sees `target`
 /// only through the link, and returns the links it made.
 #[cfg(not(unix))]
-fn linked(_link: &Path, _target: &Path) -> Vec<PathBuf> {
+pub(crate) fn linked(_link: &Path, _target: &Path) -> Vec<PathBuf> {
     Vec::new()
 }
 
