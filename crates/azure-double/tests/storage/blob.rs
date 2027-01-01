@@ -364,6 +364,25 @@ fn container_properties_and_metadata_are_read_and_replaced() {
         assert_eq!(read.header("x-ms-meta-owner"), None, "{}", read.head);
         assert_eq!(read.header("etag"), set.header("etag"));
     }
+    // Get Container Metadata answers GET and HEAD with the metadata and the version, without
+    // the container's system properties or a body.
+    for method in ["GET", "HEAD"] {
+        let read = call(method, metadata, &[]);
+        assert_eq!(read.status, 200, "{method}: {}", read.head);
+        assert!(read.body.is_empty(), "{method}: {}", read.text());
+        for (name, value) in [
+            ("etag", set.header("etag")),
+            ("last-modified", set.header("last-modified")),
+            ("x-ms-meta-team", Some("blue")),
+            ("x-ms-lease-state", None),
+            ("x-ms-lease-status", None),
+            ("x-ms-has-immutability-policy", None),
+            ("x-ms-has-legal-hold", None),
+            ("x-ms-blob-public-access", None),
+        ] {
+            assert_eq!(read.header(name), value, "{method} {name}: {}", read.head);
+        }
+    }
     // New metadata keeps the container's blobs.
     assert_eq!(call("GET", blob, &[]).status, 200);
     assert_eq!(call("PUT", metadata, &[]).status, 200);
@@ -479,14 +498,39 @@ fn blob_content_headers_are_set_and_cleared() {
         call("GET", blob, &[], b"").header("etag"),
         set.header("etag")
     );
-    // A property the request leaves out is cleared.
+    // A property the request leaves out is cleared. A download still names a content type: Get
+    // Blob's default when the blob has none, which the blob's properties don't return.
     let only = [("x-ms-blob-cache-control", "max-age=60")];
     assert_eq!(call("PUT", properties, &only, b"").status, 200);
-    let read = call("GET", blob, &[], b"");
-    assert_eq!(read.body, b"ten bytes!");
-    assert_eq!(read.header("cache-control"), Some("max-age=60"));
-    for (name, _, _) in values.into_iter().filter(|v| v.0 != "cache-control") {
-        assert_eq!(read.header(name), None, "{}", read.head);
+    for method in ["GET", "HEAD"] {
+        let read = call(method, blob, &[], b"");
+        assert_eq!(read.status, 200, "{method}: {}", read.head);
+        assert_eq!(read.header("cache-control"), Some("max-age=60"));
+        let content_type = (method == "GET").then_some("application/octet-stream");
+        assert_eq!(
+            read.header("content-type"),
+            content_type,
+            "{method}: {}",
+            read.head
+        );
+        for name in [
+            "content-encoding",
+            "content-language",
+            "content-disposition",
+            "content-md5",
+        ] {
+            assert_eq!(read.header(name), None, "{method} {name}: {}", read.head);
+        }
+    }
+    assert_eq!(call("GET", blob, &[], b"").body, b"ten bytes!");
+    let read = call("GET", blob, &[("x-ms-range", "bytes=0-2")], b"");
+    assert_eq!(read.status, 206, "{}", read.head);
+    assert_eq!(read.body, b"ten");
+    for (name, value) in [
+        ("content-type", Some("application/octet-stream")),
+        ("x-ms-blob-content-md5", None),
+    ] {
+        assert_eq!(read.header(name), value, "{name}: {}", read.head);
     }
     let listed = call("GET", list, &[], b"").text();
     assert!(

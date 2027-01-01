@@ -722,6 +722,8 @@ static void test_blob_set_http_headers()
         string.IsNullOrEmpty(cleared.ContentLanguage) && string.IsNullOrEmpty(cleared.ContentDisposition) &&
         string.IsNullOrEmpty(cleared.CacheControl) && (cleared.ContentHash?.Length ?? 0) == 0 &&
         Origin(cleared.Metadata), "A property left out is cleared, and the metadata stays.");
+    Check(blob.DownloadContent().Value.Details.ContentType == "application/octet-stream",
+        "A download without a content type answers the default.");
 }
 
 static void test_blob_set_http_headers_invalid_md5()
