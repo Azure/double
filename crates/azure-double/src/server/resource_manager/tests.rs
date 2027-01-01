@@ -167,21 +167,25 @@ impl Provider for Relay {
 
 const DEPLOYMENT: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Example/deployments/{deploymentName}";
 
-/// What one write that the deployment type dispatched answered: the status code, and the body as
-/// JSON, or `null` when it isn't JSON.
+/// What one write that the deployment type dispatched answered: the status code, the body as
+/// JSON, or `null` when it isn't JSON, and when the dispatch returned on the dispatching thread,
+/// as the monotonic reading of the host clock the test providers share.
 #[derive(Debug)]
 struct Child {
     status: u16,
     body: Value,
+    finished: Duration,
 }
 
 /// A deployment type that only this test declares, `Microsoft.Example/deployments`, behind
 /// Resource Manager's checks. Its `PUT` answers `201` with `provisioningState` `Accepted` at once.
 /// Once its handler has returned, it dispatches each write its body lists, in order, as the caller
 /// the checks admitted, through the clone of [`Call::resource_manager`] that it keeps on a thread
-/// of its own, and sends what the writes answered to `deployed`.
+/// of its own, and sends what the writes answered to `deployed`, with when each returned on
+/// `clock`.
 struct Deployer {
     deployed: mpsc::Sender<Vec<Child>>,
+    clock: SystemClock,
 }
 
 routes! {
@@ -210,6 +214,7 @@ impl Provider for Deployer {
         let resource_manager = Arc::clone(&call.resource_manager);
         let principal = call.admitted.clone().expect("the checks admitted a caller");
         let deployed = self.deployed.clone();
+        let clock = self.clock;
         let (_answering, answered) = mpsc::channel::<()>();
         thread::spawn(move || {
             // Nothing is ever sent, so the wait ends when the handler returns and drops its end.
@@ -227,9 +232,11 @@ impl Provider for Deployer {
                         body: Bytes::from(write["body"].to_string()),
                         if_match: None,
                     });
+                    let finished = clock.now().monotonic;
                     Child {
                         status: answer.status().as_u16(),
                         body: serde_json::from_slice(answer.body()).unwrap_or(Value::Null),
+                        finished,
                     }
                 })
                 .collect();
@@ -252,10 +259,11 @@ type Kept = (mpsc::Sender<()>, mpsc::Receiver<Child>);
 /// A type that only this test declares, `Microsoft.Example/keepers`, without Resource Manager's
 /// checks. Its `PUT` answers `201` at once and keeps the clone of [`Call::resource_manager`] on a
 /// thread of its own, which waits until the test releases it and then dispatches a `PUT` to the
-/// path the request's body names. The keeper alone holds `kept`, so its receiver reports
-/// disconnected once the keeper is dropped.
+/// path the request's body names, with when that write returned on `clock`. The keeper alone holds
+/// `kept`, so its receiver reports disconnected once the keeper is dropped.
 struct Keeper {
     kept: mpsc::Sender<Kept>,
+    clock: SystemClock,
 }
 
 routes! {
@@ -274,6 +282,7 @@ impl Provider for Keeper {
     fn handle(&self, call: &Call<'_>) -> Response {
         let path = String::from_utf8(call.request.body().to_vec()).expect("a path");
         let resource_manager = Arc::clone(&call.resource_manager);
+        let clock = self.clock;
         let (release, released) = mpsc::channel::<()>();
         let (answering, answered) = mpsc::channel();
         thread::spawn(move || {
@@ -286,10 +295,12 @@ impl Provider for Keeper {
                 body: Bytes::from_static(br#"{"size":1}"#),
                 if_match: None,
             });
+            let finished = clock.now().monotonic;
             // A test that has finished no longer waits.
             let _delivered = answering.send(Child {
                 status: answer.status().as_u16(),
                 body: serde_json::from_slice(answer.body()).unwrap_or(Value::Null),
+                finished,
             });
         });
         // A test that has finished no longer waits.
@@ -337,9 +348,59 @@ impl Provider for Latch {
     }
 }
 
+/// What a test holds of a write [`Boundary`] stopped: the sender that lets the write go on to its
+/// latency rule, and the receiver of when it went on, as the monotonic reading of the host clock
+/// the test providers share.
+type Reached = (mpsc::Sender<()>, mpsc::Receiver<Duration>);
+
+/// Stops each `PUT` to a Resource Manager path that ends in `/slow` where its latency hold starts,
+/// before any latency rule is asked about it, until the test lets it go on: it sends the test a
+/// [`Reached`], waits until the test sends on it or drops it, and sends back when the write went
+/// on, read on the dispatching thread from `clock`. It holds the request for no time itself, so
+/// the latency rule that follows it holds the request as it would without it.
+struct Boundary {
+    reached: mpsc::Sender<Reached>,
+    clock: SystemClock,
+}
+
+impl Provider for Boundary {
+    fn routes(&self) -> Vec<Route> {
+        Vec::new()
+    }
+
+    fn handle(&self, _call: &Call<'_>) -> Response {
+        unreachable!("the boundary serves no route")
+    }
+
+    fn delay(
+        &self,
+        host: Host,
+        method: &Method,
+        path: &str,
+        _headers: &azure_double_provider::http::HeaderMap,
+    ) -> Option<Duration> {
+        if host != Host::ResourceManager || method != Method::PUT || !path.ends_with("/slow") {
+            return None;
+        }
+        let (proceed, proceeding) = mpsc::channel::<()>();
+        let (resuming, resumed) = mpsc::channel();
+        // A test that has finished no longer waits.
+        if self.reached.send((proceed, resumed)).is_ok() {
+            // The wait ends when the test sends on, or drops, its end.
+            let _proceeding = proceeding.recv();
+            // A test that has finished no longer waits.
+            let _sent = resuming.send(self.clock.now().monotonic);
+        }
+        None
+    }
+}
+
 /// A fault rule: it answers every `PUT` to a Resource Manager path that ends in `/faulted` before
-/// any route does.
-struct Faulty;
+/// any route does. It counts each request it is asked about in `asked`, and it is the first
+/// interceptor, so `asked` counts every request that reaches the interceptors.
+struct Faulty {
+    asked: Arc<AtomicUsize>,
+}
 
 impl Provider for Faulty {
     fn routes(&self) -> Vec<Route> {
@@ -357,6 +418,7 @@ impl Provider for Faulty {
         path: &str,
         _headers: &azure_double_provider::http::HeaderMap,
     ) -> Option<Response> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         (host == Host::ResourceManager && method == Method::PUT && path.ends_with("/faulted")).then(
             || {
                 json(
@@ -526,6 +588,10 @@ struct Watch {
     kept: mpsc::Receiver<Kept>,
     /// What the test holds of each write the latch holds, once the latch holds it.
     held: mpsc::Receiver<Held>,
+    /// What the test holds of each write the boundary stopped, once the boundary stops it.
+    reached: mpsc::Receiver<Reached>,
+    /// How many requests have reached the interceptors, listener and dispatched alike.
+    intercepted: Arc<AtomicUsize>,
     /// Receives whether the server ran without a failure, once it has stopped.
     stopped: mpsc::Receiver<bool>,
 }
@@ -592,15 +658,32 @@ impl Server {
         let (sending, deployed) = mpsc::channel();
         let (keeping, kept) = mpsc::channel();
         let (holding, held) = mpsc::channel();
+        let (reaching, reached) = mpsc::channel();
+        let intercepted = Arc::new(AtomicUsize::new(0));
+        // The test providers that read the host's clock share one origin, so their readings
+        // compare.
+        let host_clock = SystemClock::new();
         let mut providers: Vec<Arc<dyn Provider>> = vec![
-            Arc::new(Faulty),
+            Arc::new(Faulty {
+                asked: Arc::clone(&intercepted),
+            }),
+            Arc::new(Boundary {
+                reached: reaching,
+                clock: host_clock,
+            }),
             Arc::clone(&faults) as Arc<dyn Provider>,
             Arc::new(Latch { held: holding }),
             Arc::clone(&widgets) as Arc<dyn Provider>,
             Arc::new(Gadgets),
             Arc::new(Relay(Host::ResourceManager)),
-            Arc::new(Deployer { deployed: sending }),
-            Arc::new(Keeper { kept: keeping }),
+            Arc::new(Deployer {
+                deployed: sending,
+                clock: host_clock,
+            }),
+            Arc::new(Keeper {
+                kept: keeping,
+                clock: host_clock,
+            }),
         ];
         let clock = ServiceClock::new();
         let mut admission = None;
@@ -633,6 +716,8 @@ impl Server {
             deployed,
             kept,
             held,
+            reached,
+            intercepted,
             stopped,
         };
         (server, watch)
@@ -1436,15 +1521,20 @@ fn child_group() -> String {
     format!("/subscriptions/{SUBSCRIPTION}/resourcegroups/child?{GROUP_VERSION}")
 }
 
+/// The resource group that [`Boundary`] stops where its latency hold starts.
+fn slow_group() -> String {
+    format!("/subscriptions/{SUBSCRIPTION}/resourcegroups/slow?{GROUP_VERSION}")
+}
+
 /// A write for a deployment to dispatch: a `PUT` of `body` to `path`.
 fn put(path: &str, body: &Value) -> Value {
     value!({"method": "PUT", "path": path, "body": body})
 }
 
 /// A provider keeps its Resource Manager after its handler returns and goes on dispatching: the
-/// deployment answers `201 Accepted`, and the writes it then dispatches on a thread of its own
-/// land as the caller Resource Manager's checks admitted for the deployment, so a later `GET` finds
-/// the resource group one of them created.
+/// deployment answers `201 Created` with `provisioningState` `Accepted`, and the writes it then
+/// dispatches on a thread of its own land as the caller Resource Manager's checks admitted for the
+/// deployment, so a later `GET` finds the resource group one of them created.
 #[test]
 fn a_provider_dispatches_after_its_handler_returns_as_the_admitted_caller() {
     let (server, watch) = Server::watched(Arc::new(LetsRefusalsThrough));
@@ -1512,46 +1602,58 @@ fn a_write_dispatched_after_the_handler_returns_keeps_the_callers_checks() {
 }
 
 /// A latency rule holds a write a provider dispatches after its handler returns, as it holds one
-/// on the listener: the deployment answers `201` at once, a `GET` while the rule holds the write
-/// finds no group, and the write lands once its delay has passed.
+/// on the listener. The write stops where its hold starts until the test lets it go on, so the
+/// deployment has answered `201` and a `GET` finds no group while the write waits there, however
+/// long the test's own steps take. The dispatching thread then measures the time from the start
+/// of the hold until its dispatch returns, which is at least the rule's delay, and the write lands.
 #[test]
 fn a_latency_rule_holds_a_write_dispatched_after_the_handler_returns() {
     const DELAY: Duration = Duration::from_millis(1_000);
     let (server, watch) = Server::watched(Arc::new(LetsRefusalsThrough));
     server.create_group("g");
-    server.hold("slow-child", "/subscriptions/*/resourceGroups/child", DELAY);
-    let clock = SystemClock::new();
-    let sent = clock.now().monotonic;
+    server.hold("slow-child", "/subscriptions/*/resourceGroups/slow", DELAY);
     let accepted = server.deploy(
         "d",
-        &Value::Array(vec![put(&child_group(), &value!({"location": "westus"}))]),
+        &Value::Array(vec![put(&slow_group(), &value!({"location": "westus"}))]),
     );
-    let answered = clock.now().monotonic.saturating_sub(sent);
     assert_eq!(accepted.status, 201, "{}", accepted.body);
-    assert!(
-        answered < DELAY,
-        "the deployment answers without waiting for its writes: {answered:?}"
-    );
-    let held = server.send("GET", &child_group(), "");
     assert_eq!(
-        held.status, 404,
-        "the rule still holds the write: {}",
-        held.body
+        accepted.json(),
+        value!({"properties": {"provisioningState": "Accepted"}})
     );
+    let (proceed, resumed) = watch
+        .reached
+        .recv_timeout(STEP_LIMIT)
+        .expect("the write reaches the start of its hold");
+    let waiting = server.send("GET", &slow_group(), "");
+    assert_eq!(
+        waiting.status, 404,
+        "the write waits where its hold starts: {}",
+        waiting.body
+    );
+    proceed
+        .send(())
+        .expect("the write waits where its hold starts");
+    let started = resumed
+        .recv_timeout(STEP_LIMIT)
+        .expect("the write goes on to its hold");
     let children = watch.writes();
-    let landed = clock.now().monotonic.saturating_sub(sent);
     assert_eq!(children.len(), 1, "{children:?}");
     assert_eq!(children[0].status, 201, "{children:?}");
-    assert!(landed >= DELAY, "the rule holds the write: {landed:?}");
-    let after = server.send("GET", &child_group(), "");
+    let held = children[0].finished.saturating_sub(started);
+    assert!(held >= DELAY, "the rule holds the write: {held:?}");
+    let after = server.send("GET", &slow_group(), "");
     assert_eq!(after.status, 200, "{}", after.body);
 }
 
 /// The server stops without waiting for a provider's background work, and once it stops, no
-/// write a provider dispatches reaches a route: a write that is held when the stop comes answers
-/// Azure Double's `503 ServerStopping` once its hold ends, and so does each later write. Neither
-/// reaches the widget's handler. The test ends the hold itself, only after the server reports that
-/// it stopped, so the hold outlasts the stop however long the stop takes.
+/// write a provider dispatches reaches an interceptor or a route. A worker that kept its handle
+/// from before the stop dispatches a write after the stop, while the latch still holds another
+/// write and so keeps the dispatcher alive: the worker's handle still reaches the dispatcher, and
+/// its write answers Azure Double's `503 ServerStopping` at once, without reaching an interceptor
+/// or the widget's handler. The held write then answers the same `503` once its hold ends. The
+/// test ends the hold itself, only after the worker's write has answered, so the hold outlasts the
+/// stop and the worker's write however long each takes.
 #[test]
 fn a_write_dispatched_once_the_server_stops_answers_503_and_reaches_no_route() {
     let (server, watch) = Server::watched(Arc::new(LetsRefusalsThrough));
@@ -1561,18 +1663,21 @@ fn a_write_dispatched_once_the_server_stops_answers_503_and_reaches_no_route() {
         widget(SUBSCRIPTION, "g", "held", &query),
         widget(SUBSCRIPTION, "g", "later", &query),
     );
-    let accepted = server.deploy(
-        "d",
-        &Value::Array(vec![
-            put(&held, &value!({"size": 1})),
-            put(&later, &value!({"size": 1})),
-        ]),
+    let keeper = format!(
+        "/subscriptions/{SUBSCRIPTION}/resourceGroups/g/providers/Microsoft.Example/keepers/k"
     );
+    let kept = server.send("PUT", &keeper, &later);
+    assert_eq!(kept.status, 201, "{}", kept.body);
+    let (worker, answered) = watch
+        .kept
+        .recv_timeout(STEP_LIMIT)
+        .expect("the keeper's worker keeps its handle");
+    let accepted = server.deploy("d", &Value::Array(vec![put(&held, &value!({"size": 1}))]));
     assert_eq!(accepted.status, 201, "{}", accepted.body);
     let release = watch
         .held
         .recv_timeout(STEP_LIMIT)
-        .expect("the latch holds the first write");
+        .expect("the latch holds the deployment's write");
 
     server.stop.send(()).expect("the server is running");
     let ran = watch
@@ -1580,20 +1685,42 @@ fn a_write_dispatched_once_the_server_stops_answers_503_and_reaches_no_route() {
         .recv_timeout(STEP_LIMIT)
         .expect("the server stops");
     assert!(ran, "the server ran without a failure");
-    release
-        .send(())
-        .expect("the latch still holds the first write");
-    let children = watch.writes();
+    assert!(
+        matches!(watch.kept.try_recv(), Err(mpsc::TryRecvError::Empty)),
+        "the held write keeps the dispatcher, and the keeper it holds, alive"
+    );
+    let intercepted = watch.intercepted.load(Ordering::SeqCst);
+    worker.send(()).expect("the keeper's worker waits");
+    let child = answered
+        .recv_timeout(STEP_LIMIT)
+        .expect("the keeper's worker dispatches");
     let stopping = |path: &str| {
         value!({"error": {"code": "ServerStopping", "message": format!(
             "Azure Double is stopping, so it doesn't dispatch PUT {path}."
         )}})
     };
+    assert_eq!((child.status, &child.body), (503, &stopping(&later)));
+    assert_eq!(
+        watch.intercepted.load(Ordering::SeqCst),
+        intercepted,
+        "the worker's write reaches no interceptor"
+    );
+    assert_eq!(server.handled(), 0);
+
+    release
+        .send(())
+        .expect("the latch still holds the deployment's write");
+    let children = watch.writes();
     let answers: Vec<(u16, &Value)> = children
         .iter()
         .map(|child| (child.status, &child.body))
         .collect();
-    assert_eq!(answers, [(503, &stopping(&held)), (503, &stopping(&later))]);
+    assert_eq!(answers, [(503, &stopping(&held))]);
+    assert_eq!(
+        watch.intercepted.load(Ordering::SeqCst),
+        intercepted,
+        "the held write reaches no interceptor"
+    );
     assert_eq!(server.handled(), 0);
 }
 
