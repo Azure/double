@@ -46,11 +46,11 @@ Version 0.6 of [boon](https://docs.rs/boon), the JSON Schema validator that the 
 |---|---|---|
 | `base64` 0.22.1 | boon 0.6.1 requires `base64` ^0.22. | `base64` 0.23, which `pem` 4 requires through `azure-double-tls` |
 
-Version 9.9 of [zip](https://docs.rs/zip), which the DevOps experiment uses to read VSIX archives, requires one more older version. `zip` requires `zeroize` with its `derive` feature, and the newest `zeroize_derive`, 1.5.0, requires `syn` ^2. No newer release of `zip` or `zeroize_derive` accepts `syn` 3, which the rest of the graph uses.
+Two crates require one more older version, `syn` 2. Version 9.10 of [zip](https://docs.rs/zip), which the DevOps experiment uses to read VSIX archives, requires `zeroize` with its `derive` feature, and the newest `zeroize_derive`, 1.5.0, requires `syn` ^2. [zerocopy](https://docs.rs/zerocopy), which `ahash` and `ppv-lite86` use, requires `zerocopy-derive` of the same version under `cfg(any())`, a condition no platform meets, so Cargo records it in the lockfile but builds it for no target; the newest `zerocopy-derive`, 0.8.66, requires `syn` ^2.0.46. No newer release of `zip`, `zeroize_derive`, `zerocopy`, or `zerocopy-derive` accepts `syn` 3, which the rest of the graph uses.
 
 | Allowed version | Required by | Newer version beside it |
 |---|---|---|
-| `syn` 2.0.119 | `zip` 9.9.0 requires `zeroize` with `derive`, which requires `zeroize_derive` 1.5.0, which requires `syn` ^2. | `syn` 3, which `serde_derive` and the `icu` crates that boon requires through `idna` use |
+| `syn` 2.0.119 | `zip` 9.10.1 requires `zeroize` with `derive`, which requires `zeroize_derive` 1.5.0, which requires `syn` ^2. `zerocopy` 0.8.66, which `ahash` and `ppv-lite86` use, requires `zerocopy-derive` 0.8.66 under `cfg(any())`, and `zerocopy-derive` 0.8.66 requires `syn` ^2.0.46. | `syn` 3, which `serde_derive` and the `icu` crates that boon requires through `idna` use |
 
 Allow a duplicate only when no newer version of the crate that needs it accepts the version the rest of the graph uses. To add an entry:
 
