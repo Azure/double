@@ -42,7 +42,7 @@ These pages are for people who change Azure Double.
 | [Ambient sources](docs/ambient-sources.md) | The `azure-double-ambient` sources for time, location, region, network address, and identifiers, and how to test behavior that reads them |
 | [Ambient conditions](docs/design/ambient-conditions.md) | The design for the inputs a test controls, such as time, location, and randomness |
 | [Feature flags](docs/design/feature-flags.md) | How a flag keeps functionality in preview off by default, how code declares and reads it, and the lifetime rule `cargo xtask flags` enforces |
-| [Runs against real Azure](docs/design/real-azure-runs.md) | How the proposed design makes runs against Azure opt-in, shows their cost, and removes secrets and identifiers from what they write |
+| [Runs against real Azure](docs/design/real-azure-runs.md) | Proposed additions to suite runs against Azure: stricter privacy rules, one command for every suite, and a cost estimate |
 
 ### The factory
 
