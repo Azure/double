@@ -231,15 +231,18 @@ fn take(
         .values()
         .filter_map(|r| r.script.as_deref())
         .collect();
-    // A picture that's still missing afterwards shows that its script didn't write it.
-    for file in &wanted {
-        remove(&root.join(file))?;
-    }
-    let ran = scripts.iter().try_for_each(|script| {
-        writeln!(out, "Running {script}")?;
-        out.flush()?;
-        generator.run(script)
-    });
+    // A picture that's still missing afterwards shows that its script didn't write it. A
+    // delete that fails is a failure like any other, so the pictures deleted before it return.
+    let ran = wanted
+        .iter()
+        .try_for_each(|file| remove(&root.join(file)))
+        .and_then(|()| {
+            scripts.iter().try_for_each(|script| {
+                writeln!(out, "Running {script}")?;
+                out.flush()?;
+                generator.run(script)
+            })
+        });
     let ran = ran.and_then(|()| {
         match selected
             .values()
@@ -254,21 +257,28 @@ fn take(
             .into()),
         }
     });
-    // Scripts take more pictures than the change affects; the others stay as they were.
-    let after = pictures(root)?;
-    for path in after.keys() {
+    // Scripts take more pictures than the change affects; the others stay as they were. Pictures
+    // go back before anything else that can fail, and one that can't be written doesn't keep
+    // the others from going back.
+    let mut unrestored = Ok(());
+    for (path, bytes) in &before {
+        let file = root.join(path);
+        let restore = ran.is_err() || !wanted.contains(path.as_str());
+        if restore
+            && fs::read(&file).ok().as_ref() != Some(bytes)
+            && let Err(error) = fs::write(&file, bytes)
+        {
+            unrestored = Err(format!("can't restore {path}: {error}"));
+        }
+    }
+    unrestored?;
+    for path in pictures(root)?.keys() {
         if !before.contains_key(path) && !wanted.contains(path.as_str()) {
             remove(&root.join(path))?;
             writeln!(
                 out,
                 "Left out {path}, which has no file in portal/screenshots."
             )?;
-        }
-    }
-    for (path, bytes) in &before {
-        let restore = ran.is_err() || !wanted.contains(path.as_str());
-        if restore && after.get(path) != Some(bytes) {
-            fs::write(root.join(path), bytes)?;
         }
     }
     ran?;

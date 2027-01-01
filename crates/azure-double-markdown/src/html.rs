@@ -54,7 +54,8 @@ impl Html {
         }
     }
 
-    /// Takes the URLs of the `src` and `srcset` attributes of the start tags completed so far.
+    /// Takes the URLs of the `src`, `href`, and `srcset` attributes of the start tags completed
+    /// so far.
     pub(crate) fn take_sources(&mut self) -> Vec<String> {
         std::mem::take(&mut self.sources)
     }
@@ -206,6 +207,7 @@ impl Html {
         };
         if !self.end {
             self.sources.extend(first("src"));
+            self.sources.extend(first("href"));
             if let Some(set) = first("srcset") {
                 self.sources
                     .extend(candidates(&set).into_iter().map(str::to_owned));

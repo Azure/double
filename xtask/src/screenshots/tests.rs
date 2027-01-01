@@ -480,6 +480,89 @@ fn cleanup_reads_an_html_block_that_ends_in_a_multibyte_character() {
     assert_eq!(repository.read("docs/images/portal-other.png"), "committed");
 }
 
+#[test]
+fn cleanup_keeps_a_picture_that_only_an_html_link_names() {
+    for doc in [
+        "<a href=\"images/portal-other.png\">Open screenshot</a>\n",
+        "See <a\n  HREF = images/portal-other.png>the screenshot</a>.\n",
+    ] {
+        let repository = Repository::new();
+        repository.write("docs/other.md", doc);
+        let record = "portal/screenshots/portal-other.json";
+        repository.write(
+            record,
+            "{\"file\":\"docs/images/portal-other.png\",\"doc\":\"docs/other.md\",\
+             \"uncovered\":true}\n",
+        );
+
+        let output = repository
+            .command(&mut repository.fake(false))
+            .expect("the command succeeds");
+
+        assert!(!output.contains("No page shows"), "{doc}: {output}");
+        assert_eq!(repository.read("docs/images/portal-other.png"), "committed");
+        assert!(repository.root().join(record).is_file(), "{doc}");
+    }
+}
+
+/// Makes deleting `path` fail until the returned value is dropped.
+#[cfg(windows)]
+fn undeletable(path: &Path) -> Box<dyn std::any::Any> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Other readers and writers may open the file, but nothing may delete it.
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0x1 | 0x2)
+        .open(path)
+        .expect("the file opens");
+    Box::new(file)
+}
+
+#[cfg(unix)]
+fn undeletable(path: &Path) -> Box<dyn std::any::Any> {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Locked(PathBuf);
+    impl Drop for Locked {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    let folder = path.parent().expect("a folder").to_owned();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("the folder locks");
+    Box::new(Locked(folder))
+}
+
+#[test]
+fn a_failed_delete_keeps_the_pictures_deleted_before_it() {
+    let repository = Repository::new();
+    let later = "docs/services/x/images/a.png";
+    repository.write(later, "committed");
+    repository.write("docs/service.md", "![A](services/x/images/a.png)\n");
+    repository.write(
+        "portal/screenshots/x--a.json",
+        &format!(
+            "{{\"file\":\"{later}\",\"doc\":\"docs/service.md\",\"page\":\"management.html\",\
+             \"script\":\"portal/scripts/shots.mjs\"}}\n"
+        ),
+    );
+    repository.git(&["add", "--all"]);
+    repository.write(PICTURE, "local edit");
+    let mut fake = repository.fake(false);
+
+    let locked = undeletable(&repository.root().join(later));
+    let error = command(repository.root(), true, &mut fake, &mut Vec::new())
+        .expect_err("the later picture can't be deleted")
+        .to_string();
+    drop(locked);
+
+    assert!(error.contains("can't delete"), "{error}");
+    assert!(fake.ran.is_empty(), "{:?}", fake.ran);
+    assert_eq!(repository.read(PICTURE), "local edit");
+    assert_eq!(repository.read(later), "committed");
+}
+
 /// Commits a data file and the record, with or without its fingerprint, then changes only the
 /// record's `inputs` to name that file.
 fn name_another_input(recorded: bool) -> Repository {

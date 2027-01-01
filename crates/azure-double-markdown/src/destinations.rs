@@ -7,11 +7,11 @@ use pulldown_cmark::{Event, Tag, TagEnd};
 
 use crate::{html::Html, parser};
 
-/// Returns each link, image, reference definition, and HTML source of `text`.
+/// Returns each link, image, reference definition, and HTML source or link of `text`.
 ///
 /// Each destination comes with the number of the line where it starts, counted from 1. It may
-/// be on a later line than its label. A URL of an HTML tag, from `src` or `srcset`, comes once
-/// for each line of the tag.
+/// be on a later line than its label. A URL of an HTML tag, from `src`, `href`, or `srcset`,
+/// comes once for each line of the tag.
 #[must_use]
 pub fn destinations(text: &str) -> Vec<(usize, String)> {
     // Bytes, because the last byte of an event can be inside a character.
