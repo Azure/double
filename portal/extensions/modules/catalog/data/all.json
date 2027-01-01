@@ -2826,8 +2826,8 @@
         "tests/acceptance/storage/update/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 104,
-        "passedRecorded": 16,
+        "requiredScenarios": 115,
+        "passedRecorded": 27,
         "clients": [
           "Azure.Storage.Common 12.29.1",
           "Azure.Storage.Queues 12.28.2",
@@ -3044,6 +3044,149 @@
           "service": "storage",
           "id": "common-shared-key-blob-flow",
           "name": "Common shared key blob flow",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "container-get-properties",
+          "name": "Container get properties",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "container-set-metadata",
+          "name": "Container set metadata",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "container-set-metadata-invalid",
+          "name": "Container set metadata invalid",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-set-metadata",
+          "name": "Blob set metadata",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-set-metadata-invalid",
+          "name": "Blob set metadata invalid",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-set-http-headers",
+          "name": "Blob set http headers",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-set-http-headers-invalid-md5",
+          "name": "Blob set http headers invalid md5",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-download-range",
+          "name": "Blob download range",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-download-range-invalid",
+          "name": "Blob download range invalid",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-download-chunked",
+          "name": "Blob download chunked",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-download-if-match-stale",
+          "name": "Blob download if match stale",
           "apiVersion": "2026-10-06",
           "surface": "data-plane",
           "state": "emulated",
