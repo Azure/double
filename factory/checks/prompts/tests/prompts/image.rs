@@ -5,8 +5,8 @@
 //! records each host cargo run and fails. A small workspace whose `xtask` prints given findings
 //! stands in for the task.
 use crate::engine::{
-    BREAK, CHECKED, CRATES_FAIL, FAIL_CREATED, MOVE, NO_CARGO, NOT_FOUND, PROVISIONED,
-    STAND_IN_IMAGE, committed_pins, options,
+    BREAK, CHECKED, CRATES_FAIL, CSHARP_ERROR, FAIL_CREATED, MOVE, NO_CARGO, NOT_FOUND,
+    PROVISIONED, STAND_IN_IMAGE, committed_pins, options,
 };
 use crate::owned::{
     check_claim, check_claim_from, check_claim_integrated, check_claim_under, check_claim_with,
@@ -679,6 +679,419 @@ pub(crate) fn a_claimed_pass_on_a_tree_that_does_not_compile_fails() {
     );
 }
 
+/// The SDK image the fixture's suite pins.
+const SDK: &str = "mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd";
+
+/// Runs the check under `contract` on a Graph build whose Rust package compiles and whose suite
+/// holds a .NET test program with the statement `statement`. As in the Key Vault suite, the
+/// program sits in a folder below the Containerfile that names its SDK image, which the suite
+/// `image` holds.
+fn check_client_program(tree: &Tree, image: &str, statement: &str, contract: &str) -> Checked {
+    check_client_project(
+        tree,
+        image,
+        &format!("FROM {SDK}"),
+        "dotnet/Client.csproj",
+        statement,
+        contract,
+    )
+}
+
+/// [`check_client_program`] with the project at `project` below the Graph suite, in the image
+/// that the Containerfile instruction `from` names.
+fn check_client_project(
+    tree: &Tree,
+    image: &str,
+    from: &(impl AsRef<[u8]> + ?Sized),
+    project: &str,
+    statement: &str,
+    contract: &str,
+) -> Checked {
+    let (base, own) = client_project(tree, image, from, project, statement);
+    check_under(tree, &base, &own, "graph", contract, &[])
+}
+
+/// The base and build commits of the Graph build that [`check_client_project`] checks.
+fn client_project(
+    tree: &Tree,
+    image: &str,
+    from: &(impl AsRef<[u8]> + ?Sized),
+    project: &str,
+    statement: &str,
+) -> (String, String) {
+    let work = tree.work();
+    let containerfile = work
+        .join("tests/acceptance")
+        .join(image)
+        .join("Client.Containerfile");
+    fs::create_dir_all(containerfile.parent().unwrap()).unwrap();
+    // A test that puts a link there keeps it.
+    if !containerfile.is_symlink() {
+        fs::write(containerfile, [from.as_ref(), b" AS dotnet\n"].concat()).unwrap();
+    }
+    let (base, _) = package_graph(tree, COMPILES);
+    let project = work.join("tests/acceptance/graph").join(project);
+    let folder = project.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    fs::write(&project, "<Project Sdk=\"Microsoft.NET.Sdk\" />\n").unwrap();
+    fs::write(folder.join("packages.lock.json"), "{}\n").unwrap();
+    fs::write(folder.join("Program.cs"), statement).unwrap();
+    (base, commit(&work, "Write the client test program"))
+}
+
+/// The images of the containers that compiled a .NET program.
+fn sdk_containers(tree: &Tree) -> Vec<String> {
+    tree.engine_commands()
+        .into_iter()
+        .filter(|args| args.iter().any(|arg| arg.contains("dotnet build")))
+        .map(|args| {
+            let script = args.iter().position(|arg| arg == "-euc").unwrap();
+            args[script - 2].clone()
+        })
+        .collect()
+}
+
+/// A project in a folder with a space in its name compiles.
+pub(crate) fn a_client_test_program_in_a_folder_with_a_space_compiles() {
+    let tree = Tree::new("client-space");
+    tree.install_engine();
+    let result = check_client_project(
+        &tree,
+        "graph",
+        &format!("FROM {SDK}"),
+        "client tests/Client.csproj",
+        "int answer = 42;",
+        "58",
+    );
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK]);
+}
+
+/// A project file with a quote in its name compiles.
+pub(crate) fn a_client_test_program_with_a_quote_in_its_name_compiles() {
+    let tree = Tree::new("client-quote");
+    tree.install_engine();
+    let result = check_client_project(
+        &tree,
+        "graph",
+        &format!("FROM {SDK}"),
+        "dotnet/Client's.csproj",
+        "int answer = 42;",
+        "58",
+    );
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK]);
+}
+
+/// A project file whose name starts with a dash compiles, since `dotnet` doesn't read it as an
+/// option.
+pub(crate) fn a_client_test_program_named_with_a_leading_dash_compiles() {
+    let tree = Tree::new("client-dash");
+    tree.install_engine();
+    let result = check_client_project(
+        &tree,
+        "graph",
+        &format!("FROM {SDK}"),
+        "dotnet/-Client.csproj",
+        "int answer = 42;",
+        "58",
+    );
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK]);
+}
+
+/// An SDK image without both a tag and a digest fails the check, naming the Containerfile, and
+/// never reaches the engine.
+pub(crate) fn an_unpinned_client_sdk_image_never_reaches_the_engine() {
+    let (tagged, digest) = SDK.split_once('@').unwrap();
+    let untagged = format!("mcr.microsoft.com/dotnet/sdk@{digest}");
+    refuses_sdk("client-tag", "FROM", tagged);
+    refuses_sdk("client-digest", "FROM", &untagged);
+}
+
+/// A Containerfile can name an SDK "image" that the engine would read as one of its own
+/// options. The check refuses it, naming the Containerfile, and never starts the engine.
+pub(crate) fn a_client_sdk_image_that_reads_as_an_option_never_reaches_the_engine() {
+    let (pin, digest) = SDK.split_once('@').unwrap();
+    let (_, tag) = pin.rsplit_once(':').unwrap();
+    let mount = format!("-v/:/host/dotnet/sdk:{tag}@{digest}");
+    refuses_sdk("client-option-mount", "FROM", &mount);
+    let privileged = format!("-privileged/dotnet/sdk:{tag}@{digest}");
+    refuses_sdk("client-option-privileged", "FROM", &privileged);
+}
+
+/// An empty tag isn't a tag.
+pub(crate) fn a_client_sdk_image_with_an_empty_tag_is_refused() {
+    let (_, digest) = SDK.split_once('@').unwrap();
+    let sdk = format!("mcr.microsoft.com/dotnet/sdk:@{digest}");
+    refuses_sdk("client-empty-tag", "FROM", &sdk);
+}
+
+/// A `from` in lower case names the suite's image too.
+pub(crate) fn a_client_sdk_image_after_a_lowercase_from_is_read() {
+    let (tagged, _) = SDK.split_once('@').unwrap();
+    refuses_sdk("client-lowercase", "from", tagged);
+}
+
+/// A flag of `FROM` comes before the suite's image.
+pub(crate) fn a_client_sdk_image_after_a_from_flag_is_read() {
+    let (tagged, _) = SDK.split_once('@').unwrap();
+    refuses_sdk("client-platform", "FROM --platform=linux/amd64", tagged);
+}
+
+/// The start of a `FROM` instruction continued over several lines, with a comment among them.
+const CONTINUED_FROM: &str = "FROM \\\n    --platform=linux/amd64 \\\n# The SDK.\n   ";
+
+/// An unpinned image on a later line of its `FROM` instruction is refused.
+pub(crate) fn a_client_sdk_image_on_a_continued_line_is_refused() {
+    let (tagged, _) = SDK.split_once('@').unwrap();
+    refuses_sdk("client-continued", CONTINUED_FROM, tagged);
+}
+
+/// A pinned image on a later line of its `FROM` instruction is the one that compiles.
+pub(crate) fn a_client_sdk_image_on_a_continued_line_is_read() {
+    let tree = Tree::new("client-continued-pinned");
+    tree.install_engine();
+    let result = check_client_project(
+        &tree,
+        "graph",
+        &format!("{CONTINUED_FROM} {SDK}"),
+        "dotnet/Client.csproj",
+        "int answer = 42;",
+        "58",
+    );
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK]);
+}
+
+/// A Containerfile's `escape` directive names the character that continues a line, so an
+/// unpinned image on a line continued with it is refused.
+pub(crate) fn a_client_sdk_image_on_a_line_continued_by_the_escape_character_is_refused() {
+    let (tagged, _) = SDK.split_once('@').unwrap();
+    refuses_sdk("client-escape", "# escape=`\nFROM `\n   ", tagged);
+}
+
+/// A pinned image on a line continued with the escape character is the one that compiles. The
+/// directive's name is in any case, spaces can surround its parts, and it can follow another.
+pub(crate) fn a_client_sdk_image_on_a_line_continued_by_the_escape_character_is_read() {
+    let tree = Tree::new("client-escape-pinned");
+    tree.install_engine();
+    let from = "# syntax=docker/dockerfile:1\n#  Escape = ` \nFROM `\n# The SDK.\n   ";
+    let result = check_client_project(
+        &tree,
+        "graph",
+        &format!("{from} {SDK}"),
+        "dotnet/Client.csproj",
+        "int answer = 42;",
+        "58",
+    );
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK]);
+}
+
+/// A byte order mark before the first instruction doesn't hide it.
+pub(crate) fn a_client_sdk_image_after_a_byte_order_mark_is_read() {
+    let (tagged, _) = SDK.split_once('@').unwrap();
+    refuses_sdk("client-bom", "\u{feff}FROM", tagged);
+}
+
+/// An image that a build argument gives isn't a literal one, so the check doesn't compile in
+/// another suite's image instead.
+pub(crate) fn a_client_sdk_image_from_a_build_argument_is_refused() {
+    refuses_sdk("client-argument", "ARG SDK\nFROM", "$SDK");
+    let (_, pin) = SDK.split_once(':').unwrap();
+    let sdk = format!("${{REGISTRY}}/dotnet/sdk:{pin}");
+    refuses_sdk("client-argument-registry", "ARG REGISTRY\nFROM", &sdk);
+}
+
+/// A Containerfile that can't be read, here because it isn't UTF-8, is refused too.
+pub(crate) fn an_unreadable_client_containerfile_is_refused() {
+    let containerfile = [b"# \xff\nFROM ", SDK.as_bytes()].concat();
+    refuses_containerfile("client-unreadable", &containerfile);
+}
+
+/// A Containerfile that is a link is refused, whether it leads to a pinned one or nowhere: a
+/// link can lead out of the committed files.
+#[cfg(unix)]
+pub(crate) fn a_client_containerfile_that_is_a_link_is_refused() {
+    for (name, target) in [
+        ("client-link", "../key-vault/Client.Containerfile"),
+        ("client-dangling-link", "missing"),
+    ] {
+        let tree = Tree::new(name);
+        tree.install_engine();
+        let suites = tree.work().join("tests/acceptance");
+        for suite in ["graph", "key-vault"] {
+            fs::create_dir_all(suites.join(suite)).unwrap();
+        }
+        fs::write(
+            suites.join("key-vault/Client.Containerfile"),
+            format!("FROM {SDK}\n"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(target, suites.join("graph/Client.Containerfile")).unwrap();
+        let result = check_client_program(&tree, "graph", "int answer = 42;", "58");
+        assert_refused(&tree, name, "graph", &result);
+    }
+}
+
+/// Where Git makes no links, as is common on Windows, it checks out a committed link as a file
+/// that holds the link's target. The commit still says it's a link, so it's refused.
+pub(crate) fn a_client_containerfile_committed_as_a_link_is_refused() {
+    let tree = Tree::new("client-committed-link");
+    tree.install_engine();
+    let work = tree.work();
+    git(&work, &["init", "--quiet"]);
+    git(&work, &["config", "core.symlinks", "false"]);
+    let containerfile = "tests/acceptance/graph/Client.Containerfile";
+    fs::create_dir_all(work.join("tests/acceptance/graph")).unwrap();
+    fs::write(work.join(containerfile), "placeholder").unwrap();
+    let blob = git(&work, &["hash-object", "-w", containerfile]);
+    let link = format!("120000,{blob},{containerfile}");
+    git(&work, &["update-index", "--add", "--cacheinfo", &link]);
+    // The target reads as a pinned Containerfile, so only its mode tells that it's a link.
+    let result = check_client_program(&tree, "graph", "int answer = 42;", "58");
+    let entry = git(&work, &["ls-tree", "HEAD", "--", containerfile]);
+    assert!(entry.starts_with("120000 "), "{entry}");
+    assert_refused(&tree, "client-committed-link", "graph", &result);
+    assert!(
+        result.stderr.contains("must be a regular file"),
+        "{}",
+        result.stderr
+    );
+}
+
+/// The Containerfile of the suite that stands in isn't read through a linked folder either.
+#[cfg(unix)]
+pub(crate) fn a_client_containerfile_in_a_linked_folder_is_refused() {
+    let tree = Tree::new("client-linked-folder");
+    tree.install_engine();
+    let suites = tree.work().join("tests/acceptance");
+    fs::create_dir_all(suites.join("images")).unwrap();
+    std::os::unix::fs::symlink("images", suites.join("key-vault")).unwrap();
+    // The project is the Graph suite's, which has no Containerfile of its own.
+    let result = check_client_program(&tree, "key-vault", "int answer = 42;", "58");
+    assert_refused(&tree, "client-linked-folder", "key-vault", &result);
+}
+
+/// Asserts that the check failed, naming the suite's Containerfile, and compiled in no image.
+fn assert_refused(tree: &Tree, name: &str, suite: &str, result: &Checked) {
+    assert_eq!(result.code, Some(1), "{name}: {}", result.stderr);
+    assert!(
+        result.stderr.contains("client-tests-build-failed")
+            && result
+                .stderr
+                .contains(&format!("tests/acceptance/{suite}/Client.Containerfile")),
+        "{name}: {}",
+        result.stderr
+    );
+    assert_eq!(sdk_containers(tree), [""; 0], "{name}");
+}
+
+/// Asserts that the check refuses the image `sdk` that `instruction` names, naming the
+/// Containerfile, and compiles in no image at all.
+fn refuses_sdk(name: &str, instruction: &str, sdk: &str) {
+    refuses_containerfile(name, format!("{instruction} {sdk}").as_bytes());
+}
+
+/// [`refuses_sdk`] for a whole Containerfile.
+fn refuses_containerfile(name: &str, containerfile: &[u8]) {
+    let tree = Tree::new(name);
+    tree.install_engine();
+    // A pinned image that the check must not fall back to.
+    let fallback = tree.work().join("tests/acceptance/key-vault");
+    fs::create_dir_all(&fallback).unwrap();
+    fs::write(
+        fallback.join("Client.Containerfile"),
+        format!("FROM {SDK}\n"),
+    )
+    .unwrap();
+    let result = check_client_project(
+        &tree,
+        "graph",
+        containerfile,
+        "dotnet/Client.csproj",
+        "int answer = 42;",
+        "58",
+    );
+    assert_refused(&tree, name, "graph", &result);
+}
+
+/// A .NET test program that doesn't compile fails the check with the compiler's output.
+pub(crate) fn a_client_test_program_that_does_not_compile_fails() {
+    let tree = Tree::new("client-broken");
+    tree.install_engine();
+    let result = check_client_program(&tree, "graph", CSHARP_ERROR, "58");
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert!(
+        result.stderr.contains(
+            "build-the-fake: client-tests-build-failed: tests/acceptance/graph/dotnet/Client.csproj"
+        ),
+        "{}",
+        result.stderr
+    );
+    assert!(result.stderr.contains("error CS0029"), "{}", result.stderr);
+    assert!(
+        !result.stderr.contains("package-failed"),
+        "{}",
+        result.stderr
+    );
+}
+
+/// A .NET test program that compiles passes, compiled in the SDK image its suite pins.
+pub(crate) fn a_client_test_program_that_compiles_passes() {
+    let tree = Tree::new("client-compiles");
+    tree.install_engine();
+    let result = check_client_program(&tree, "graph", "int answer = 42;", "58");
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK]);
+}
+
+/// Code that only the `Test` configuration compiles, which the suites that define it publish,
+/// is compiled too.
+pub(crate) fn a_client_test_program_compiles_its_test_configuration() {
+    let tree = Tree::new("client-test-configuration");
+    tree.install_engine();
+    let statement = format!("#if AZURE_DOUBLE_TEST\n{CSHARP_ERROR}\n#endif\n");
+    let result = check_client_program(&tree, "graph", &statement, "58");
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert!(result.stderr.contains("error CS0029"), "{}", result.stderr);
+}
+
+/// Each of two programs in one folder compiles, since the command names its project file.
+pub(crate) fn two_client_test_programs_in_one_folder_compile() {
+    let tree = Tree::new("client-two-projects");
+    tree.install_engine();
+    let folder = tree.work().join("tests/acceptance/graph/dotnet");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("Other.csproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk\" />\n",
+    )
+    .unwrap();
+    let result = check_client_program(&tree, "graph", "int answer = 42;", "58");
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK, SDK]);
+}
+
+/// A suite with no `Client.Containerfile` yet compiles in the image the Key Vault suite pins.
+pub(crate) fn a_client_test_program_of_a_suite_without_an_image_compiles() {
+    let tree = Tree::new("client-no-image");
+    tree.install_engine();
+    let result = check_client_program(&tree, "key-vault", "int answer = 42;", "58");
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), [SDK]);
+}
+
+/// A run pinned to an earlier contract doesn't compile the test programs.
+pub(crate) fn an_earlier_contract_compiles_no_client_test_program() {
+    let tree = Tree::new("client-earlier-contract");
+    tree.install_engine();
+    let result = check_client_program(&tree, "graph", CSHARP_ERROR, "57");
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), Vec::<String>::new());
+}
+
 /// A driver defect the build routes back to the scenarios step excuses a failed package only
 /// while it names a scenario the build leaves not implemented: then the check doesn't build the
 /// package, and a defect that names only implemented scenarios still fails `package-failed`.
@@ -1099,8 +1512,8 @@ pub(crate) fn an_unlisted_build_whose_package_builds_is_asked_for_its_list() {
 
 /// A build image that can't be provisioned because the input cache lacks a locked crate makes
 /// the check exit 6, naming the crate, so the runner parks the run instead of sending the build
-/// back. A provisioning step that fails on what the build committed, such as a stale lock file,
-/// stays an ordinary failure.
+/// back, without compiling a client test program. A provisioning step that fails on what the
+/// build committed, such as a stale lock file, stays an ordinary failure.
 pub(crate) fn a_missing_locked_input_is_not_the_builds_failure() {
     let tree = Tree::new("package-unprovisioned");
     tree.install_engine();
@@ -1131,6 +1544,24 @@ pub(crate) fn a_missing_locked_input_is_not_the_builds_failure() {
         assert!(result.stderr.contains(said), "{}", result.stderr);
     }
     assert_eq!(package_containers(&tree), Vec::<Vec<String>>::new());
+    // An engine it can't reach doesn't compile a client test program either, so a build with
+    // one still parks.
+    let tree = Tree::new("package-unprovisioned-client");
+    tree.install_engine();
+    let from = format!("FROM {SDK}");
+    let (base, own) = client_project(&tree, "graph", &from, "dotnet/Client.csproj", CSHARP_ERROR);
+    let unreachable = "Error: Cannot connect to Podman";
+    let result = check_under(
+        &tree,
+        &base,
+        &own,
+        "graph",
+        "58",
+        &[(CRATES_FAIL, unreachable)],
+    );
+    assert_eq!(result.code, Some(6), "{}", result.stderr);
+    assert!(result.stderr.contains(unreachable), "{}", result.stderr);
+    assert_eq!(sdk_containers(&tree), Vec::<String>::new());
 }
 
 /// Package builds of two fixtures whose packages share a name, run with a shared target folder,

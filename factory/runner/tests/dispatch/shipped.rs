@@ -37,7 +37,6 @@ const CHANGED: &[&str] = &[
     "crates/azure-double/src/graph/query.rs",
     "docs/services/graph/routes.md",
     "tests/acceptance/graph/Fixture.cs",
-    "tests/acceptance/graph/Graph.Acceptance.csproj",
     "tests/acceptance/graph/Program.cs",
 ];
 

@@ -1005,7 +1005,12 @@ fn emulates((before, after): &(String, String), service: &str) -> (String, Strin
 /// and declared crate, the `shared` files every service build may change, the crate table of the
 /// architecture page, its own suites' entries in the lists of suites, and its own entry and
 /// record in the portal's service catalog. With `package`, the target base's commit, the check
-/// also builds the package and runs its tests at the build commit, in `place`.
+/// also builds the package and runs its tests at the build commit, in `place`, and with `clients`
+/// it compiles the service's client test programs there.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is an input of its own rule"
+)]
 pub(crate) fn owned(
     build: &Value,
     scenarios: Option<&Value>,
@@ -1014,6 +1019,7 @@ pub(crate) fn owned(
     shared: &[String],
     place: Option<Place>,
     package: Option<&str>,
+    clients: bool,
 ) -> Vec<Defect> {
     let base = text(build, "base");
     let commit = text(build, "commit");
@@ -1080,7 +1086,15 @@ pub(crate) fn owned(
             .iter()
             .map(|operation| (short.to_owned(), (*operation).to_owned()))
             .collect();
-        defects.extend(tasks(root, commit, (short, page), &waiting, place, package));
+        defects.extend(tasks(
+            root,
+            commit,
+            (short, page),
+            &waiting,
+            place,
+            package,
+            clients.then_some(occupied),
+        ));
     }
     defects
 }
@@ -1088,9 +1102,10 @@ pub(crate) fn owned(
 /// The defects of the tasks the check runs at the build commit, in `place`: the findings of
 /// `cargo xtask coverage --check` when the service has a `spec` pin there or the build changes the
 /// services `page`, whose table counts every pinned service, and, with `package`, whether the
-/// package builds and passes its tests. The `waiting` operations need no covering test. The tasks
-/// run in the working directory, or the build image's clone of its `HEAD`, so that directory must
-/// be at the build commit.
+/// package builds and passes its tests. With `clients`, the service's registered paths, also
+/// whether each client test program there compiles, unless the build image can't be provisioned.
+/// The `waiting` operations need no covering test. The tasks run in the working directory, or the build image's clone of its `HEAD`, so
+/// that directory must be at the build commit.
 fn tasks(
     root: &Path,
     commit: &str,
@@ -1098,6 +1113,7 @@ fn tasks(
     waiting: &[(String, String)],
     place: Place,
     package: Option<&str>,
+    clients: Option<&[String]>,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
     let coverage = match text_at(root, commit, pins::REGISTRY) {
@@ -1134,9 +1150,15 @@ fn tasks(
     }
     match git(root, &["rev-parse", "HEAD"]) {
         Ok(head) if String::from_utf8_lossy(&head).trim() == commit => {
-            defects.extend(crate::operations::build(
-                root, place, coverage, waiting, package,
-            ));
+            let built = crate::operations::build(root, place, coverage, waiting, package);
+            let unprovisioned = built
+                .iter()
+                .any(|found| found.code == crate::operations::UNPROVISIONED);
+            defects.extend(built);
+            // The engine the compilation needs is the one the build couldn't provision.
+            if let Some(patterns) = clients.filter(|_| !unprovisioned) {
+                defects.extend(crate::clients::build(root, commit, patterns));
+            }
         }
         Ok(head) => failed(&mut defects, &|task| {
             format!(

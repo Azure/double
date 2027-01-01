@@ -233,6 +233,9 @@ fn podman(args: &[String]) -> ExitCode {
         ["exec", _, "rpm", "-qa"] | ["ps", "--filter", ..] => listed(words[0]),
         ["run", ..] if fails_created(args, &words) => ExitCode::from(125),
         ["run", "--pull=never", "--rm", .., "rustc", "--version"] => rustc(),
+        ["run", "--rm", .., _] if args.iter().any(|arg| arg.contains("dotnet restore")) => {
+            sdk_container(args)
+        }
         ["run", "--rm", ..] => cargo_container(args, &words),
         ["container" | "image" | "volume", "exists", name] => {
             ExitCode::from(u8::from(!state(words[0], name).exists()))
@@ -317,6 +320,158 @@ fn listed(command: &str) -> ExitCode {
         say(&mut io::stdout(), &listed);
     }
     ExitCode::SUCCESS
+}
+
+/// The one type error the stand-in's .NET compiler knows.
+pub(crate) const CSHARP_ERROR: &str = "int answer = \"forty-two\";";
+
+/// Plays the SDK container that restores and compiles a .NET program of the tree mounted at
+/// `/source`: it fails when a C# source in the program's folder holds [`CSHARP_ERROR`]. It reads
+/// its script and arguments as `bash` would. As the engine and `dotnet` do, it prints pull
+/// progress to standard error and compile errors to standard output, needs a project named in a
+/// folder with several, and compiles what `#if AZURE_DOUBLE_TEST` holds only in the `Test`
+/// configuration.
+fn sdk_container(args: &[String]) -> ExitCode {
+    say(&mut io::stderr(), "Trying to pull the SDK image...");
+    let volumes = options(args, "--volume");
+    let source = volumes
+        .iter()
+        .find_map(|volume| volume.strip_suffix(":/source:ro"))
+        .unwrap();
+    let at = args.iter().position(|arg| arg == "-euc").unwrap();
+    // The argument after the script is `$0`.
+    let arguments = args.get(at + 3..).unwrap_or_default();
+    let Some(commands) = shell_commands(&args[at + 1], arguments) else {
+        say(
+            &mut io::stdout(),
+            "bash: unexpected EOF looking for a quote",
+        );
+        return ExitCode::from(2);
+    };
+    let cd = commands.iter().find(|words| words[0] == "cd").unwrap();
+    if cd.len() != 2 {
+        say(&mut io::stdout(), "bash: line 1: cd: too many arguments");
+        return ExitCode::from(1);
+    }
+    let project = Path::new(source).join(cd[1].strip_prefix("/build/").unwrap());
+    let dotnet = |task: &str| {
+        commands
+            .iter()
+            .find(|words| words.starts_with(&["dotnet".to_owned(), task.to_owned()]))
+    };
+    let (Some(restore), Some(build)) = (dotnet("restore"), dotnet("build")) else {
+        say(
+            &mut io::stdout(),
+            "bash: the quoting left no command to run",
+        );
+        return ExitCode::from(1);
+    };
+    let named = |words: &[String]| words.iter().find(|word| word.ends_with(".csproj")).cloned();
+    if [restore, build]
+        .into_iter()
+        .filter_map(|words| named(words))
+        .any(|file| file.starts_with('-'))
+    {
+        say(
+            &mut io::stdout(),
+            "MSBUILD : error MSB1001: Unknown switch.",
+        );
+        return ExitCode::from(1);
+    }
+    if [restore, build]
+        .into_iter()
+        .filter_map(|words| named(words))
+        .any(|file| !project.join(file).is_file())
+    {
+        say(
+            &mut io::stdout(),
+            "MSBUILD : error MSB1009: no such project",
+        );
+        return ExitCode::from(1);
+    }
+    let files: Vec<_> = fs::read_dir(project)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    let has = |file: &Path, wanted: &str| file.extension().is_some_and(|found| found == wanted);
+    let projects = files.iter().filter(|file| has(file, "csproj")).count();
+    if projects > 1 && named(restore).is_none() {
+        say(
+            &mut io::stdout(),
+            "MSBUILD : error MSB1011: more than one project file",
+        );
+        return ExitCode::from(1);
+    }
+    let test = build.windows(2).any(|pair| pair == ["-c", "Test"]);
+    for file in files.iter().filter(|file| has(file, "cs")) {
+        let mut source = fs::read_to_string(file).unwrap();
+        if !test && let Some((before, _)) = source.split_once("#if AZURE_DOUBLE_TEST") {
+            source = before.to_owned();
+        }
+        if source.contains(CSHARP_ERROR) {
+            say(
+                &mut io::stdout(),
+                "Program.cs(1,14): error CS0029: Cannot implicitly convert type 'string' to 'int'",
+            );
+            return ExitCode::from(1);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// The words of each `&&` command of `script`, with the quotes and the parameters `$1` and
+/// `${1:+word}` that `arguments` give, as `bash` reads them. `None` for a quote left open.
+fn shell_commands(script: &str, arguments: &[String]) -> Option<Vec<Vec<String>>> {
+    let parameter = |digit: char| {
+        let at = digit.to_digit(10).unwrap() as usize;
+        arguments.get(at - 1).cloned().unwrap_or_default()
+    };
+    let mut commands = vec![Vec::new()];
+    let mut word: Option<String> = None;
+    let mut chars = script.chars().peekable();
+    let mut expanding = false;
+    while let Some(next) = chars.next() {
+        let words = commands.last_mut().unwrap();
+        match next {
+            ' ' => words.extend(word.take()),
+            '&' if chars.next_if_eq(&'&').is_some() => {
+                words.extend(word.take());
+                commands.push(Vec::new());
+            }
+            '\'' | '"' => {
+                let word = word.get_or_insert_default();
+                loop {
+                    match chars.next()? {
+                        end if end == next => break,
+                        '$' if next == '"' => word.push_str(&parameter(chars.next()?)),
+                        other => word.push(other),
+                    }
+                }
+            }
+            '$' if chars.next_if_eq(&'{').is_some() => {
+                let value = parameter(chars.next()?);
+                chars.next_if_eq(&':')?;
+                chars.next_if_eq(&'+')?;
+                if value.is_empty() {
+                    chars.by_ref().find(|end| *end == '}')?;
+                } else {
+                    expanding = true;
+                }
+            }
+            '}' if expanding => expanding = false,
+            '$' => {
+                for (index, part) in parameter(chars.next()?).split(' ').enumerate() {
+                    if index > 0 {
+                        words.extend(word.take());
+                    }
+                    word.get_or_insert_default().push_str(part);
+                }
+            }
+            other => word.get_or_insert_default().push(other),
+        }
+    }
+    commands.last_mut().unwrap().extend(word);
+    Some(commands)
 }
 
 /// Runs the cargo container that `args`, `words` as text, describes with the fixture's cargo, in

@@ -439,14 +439,7 @@ impl<'a> Task<'a> {
         if output.status.success() {
             return None;
         }
-        // The task prints its findings to standard output and their count to standard error. A
-        // repair task keeps the end, so the findings follow standard error.
-        let text = [&output.stderr, &output.stdout]
-            .map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned())
-            .into_iter()
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = both(&output.stdout, &output.stderr);
         Some(defect(
             "content-lint",
             if text.is_empty() {
@@ -694,8 +687,20 @@ fn due(mut found: Vec<String>, waiting: &[(String, String)]) -> Vec<String> {
     found
 }
 
+/// Both streams of a task that prints its findings to standard output and other text, such as
+/// their count or an engine's progress, to standard error. A repair task keeps the end, so
+/// standard output is last.
+pub(crate) fn both(stdout: &[u8], stderr: &[u8]) -> String {
+    [stderr, stdout]
+        .map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned())
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The text a task printed: its standard error, or its standard output when it printed no error.
-fn printed(stdout: &[u8], stderr: &[u8]) -> String {
+pub(crate) fn printed(stdout: &[u8], stderr: &[u8]) -> String {
     let stderr = String::from_utf8_lossy(stderr);
     if stderr.trim().is_empty() {
         String::from_utf8_lossy(stdout).trim().to_owned()

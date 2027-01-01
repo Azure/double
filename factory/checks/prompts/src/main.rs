@@ -22,7 +22,7 @@
 //!   error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 56` to every step, the official-integration
+//!   The service-build workflow passes `--contract 58` to every step, the official-integration
 //!   workflow `--contract 52`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
@@ -204,6 +204,13 @@
 //!   with the host's cargo in the worktree instead. A run that started under contract 26 or
 //!   earlier fails `package-failed` when the build records a failed package, under the same
 //!   exceptions. `--draft` leaves the package build out and lists it as skipped.
+//!
+//!   From contract 58, the check then compiles each .NET test program, a `*.csproj`, that the
+//!   committed tree holds under the service's acceptance suite, in the `Test` configuration and
+//!   the SDK image the suite's `Client.Containerfile` pins, and fails
+//!   `client-tests-build-failed` for each one that doesn't compile. It compiles no other
+//!   language and runs no test. It skips them when it skips the package, in a draft, and when
+//!   the package check finds the build image can't be provisioned.
 //!
 //!   From contract 53, build-protocol-crates names the protocols it implemented or reused in
 //!   `protocols` instead of listing crates in `crates`, and the protocol registry,
@@ -415,12 +422,15 @@
 //!   (`run-not-blocked-on-target-base`), and the update may change any path but must be another
 //!   commit (`update-not-later`). It prints each path the update changes.
 //!   Exit status 2 is a usage, file, or Git error.
+mod clients;
 mod coverage;
 mod crates;
 mod credentials;
 #[path = "../../../runner/src/run/digest.rs"]
 mod digest;
 mod docs;
+#[path = "../../../../xtask/src/acceptance_suite/dotnet.rs"]
+mod dotnet;
 mod driver;
 mod external;
 mod flaky;
@@ -442,6 +452,8 @@ mod protocols;
 mod provided;
 mod question;
 mod record;
+#[path = "../../acceptance/src/reference.rs"]
+mod reference;
 mod register;
 mod registry;
 mod rerun;
@@ -552,10 +564,11 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// the published result, contract 52, [`official::COMMITTED`], takes the official
 /// integration only as a commit, contract 53, [`crates::REGISTERED`], records where each
 /// protocol is implemented in the protocol registry, contract 54, [`late::NOT_EMULATED`], lets a
-/// build remove its own service from the services that aren't emulated, and contract 56,
+/// build remove its own service from the services that aren't emulated, contract 56,
 /// [`docs::MATRIX_WORDING`], holds the scope text the coverage matrix copies to the content wording
-/// rules.
-const CURRENT: u8 = docs::MATRIX_WORDING;
+/// rules, and contract 58, [`clients::CLIENT_TESTS`], has the build-the-fake check compile the
+/// client test programs.
+const CURRENT: u8 = clients::CLIENT_TESTS;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
@@ -1356,20 +1369,18 @@ fn build_the_fake<'v>(
                 short,
             ));
         }
+        let builds = builds_package(output, contract, input, draft);
         defects.extend(late::owned(
             output,
             input("write-and-validate-scenarios"),
             &registry,
             &root,
             &allowed,
-            if draft {
-                None
-            } else {
-                Some(operations::place(contract)?)
-            },
-            builds_package(output, contract, input, draft)
+            (!draft).then(|| operations::place(contract)).transpose()?,
+            builds
                 .then(|| target_base(&root, contract, input))
                 .as_deref(),
+            builds && contract >= clients::CLIENT_TESTS,
         ));
         if registered {
             defects.extend(late::services_page(
@@ -1575,6 +1586,20 @@ fn skipped(step: &str, contract: u8) {
             (
                 "content-lint",
                 "`cargo xtask lint-content` needs the build image",
+            ),
+        ],
+        "build-the-fake" if contract >= clients::CLIENT_TESTS => &[
+            (
+                "operations-check",
+                "`cargo xtask coverage --check` on the build commit needs the build image",
+            ),
+            (
+                "package-failed",
+                "`cargo test --workspace --locked` on the build commit needs the build image",
+            ),
+            (
+                clients::CODE,
+                "compiling the client test programs needs the SDK image",
             ),
         ],
         "build-the-fake" if contract >= operations::PACKAGE_BUILD => &[

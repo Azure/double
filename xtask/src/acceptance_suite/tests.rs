@@ -9,10 +9,11 @@ use yaml_rust2::YamlLoader;
 use crate::scratch::Scratch;
 
 use super::azure::{Client, Fixture, Program, staged};
+use super::dotnet::dotnet_run;
 use super::{
     DOTNET_SDK, GRAPH_UNRECORDED, IDENTITY_UNRECORDED, ROOT, SUITES, Suite, TOOLS, Target,
-    copy_tree, dotnet_script, exit_status, has_addresses, parse, pin, pinned_image, prepare,
-    suite_directory, tools_tag,
+    copy_tree, exit_status, has_addresses, parse, pin, pinned_image, prepare, suite_directory,
+    tools_tag,
 };
 use crate::workspace_root;
 
@@ -530,9 +531,9 @@ fn a_program_for_azure_is_built_with_every_file_its_project_includes() {
 fn a_program_for_azure_is_built_in_its_projects_folder() {
     let scratch = Scratch::new("xtask", "suite-project");
     for (name, folder) in [
-        ("storage", "/build/."),
-        ("storage/blob", "/build/blob/."),
-        ("key-vault", "/build/dotnet"),
+        ("storage", "."),
+        ("storage/blob", "blob/."),
+        ("key-vault", "dotnet"),
     ] {
         let suite = SUITES.iter().find(|suite| suite.name == name).expect(name);
         let client = suite.azure.as_ref().expect(name);
@@ -542,13 +543,7 @@ fn a_program_for_azure_is_built_in_its_projects_folder() {
         });
         let work = scratch.path(name);
         let staged = staged(workspace_root(), suite, &work).expect("a copy");
-        assert_eq!(
-            dotnet_script(&staged.project(project.expect(name)), "dotnet publish"),
-            format!(
-                "cp -r /source /build && cd {folder} && dotnet restore --locked-mode && \
-                 dotnet publish"
-            )
-        );
+        assert_eq!(staged.project(project.expect(name)), folder);
     }
     scratch.remove().expect("the scratch folder is removed");
 }
@@ -565,6 +560,49 @@ fn the_harness_builds_in_the_sdk_image_of_its_containerfile() {
         assert!(image.contains("@sha256:"), "{image}");
     }
     assert_eq!(pinned_image("FROM scratch", DOTNET_SDK), None);
+}
+
+/// The SDK image comes from a Containerfile the service owns, so a token the engine would read
+/// as an option, or that isn't a full pinned reference, never becomes a command. A pinned one
+/// follows `--`, after which the engine reads no option.
+#[test]
+fn an_sdk_image_that_is_not_a_pinned_reference_never_reaches_the_engine() {
+    const DIGEST: &str = "@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd";
+    let pinned = format!("mcr.microsoft.com/dotnet/sdk:10.0.405{DIGEST}");
+    let run = |sdk: &str| dotnet_run("podman", sdk, Path::new("tree"), ".", None, None, "true");
+    for sdk in [
+        "--privileged".to_owned(),
+        "-v/:/host".to_owned(),
+        format!("-v/:/host/dotnet/sdk:10.0.405{DIGEST}"),
+        format!("--privileged/dotnet/sdk:10.0.405{DIGEST}"),
+        format!("mcr.microsoft.com/dotnet/sdk:10.0.405 {DIGEST}"),
+        format!("mcr.microsoft.com/dotnet/sdk:10.0.405\t{DIGEST}"),
+        format!("dotnet/sdk:10.0.405{DIGEST}"),
+        format!("mcr.microsoft.com/dotnet/SDK:10.0.405{DIGEST}"),
+        format!("mcr.microsoft.com//sdk:10.0.405{DIGEST}"),
+        format!("mcr.microsoft.com/dotnet..x/sdk:10.0.405{DIGEST}"),
+        format!("mcr.microsoft.com/dotnet/sdk:-10{DIGEST}"),
+        format!("mcr.microsoft.com/dotnet/sdk{DIGEST}"),
+        format!("mcr.microsoft.com/dotnet/sdk:{DIGEST}"),
+        "mcr.microsoft.com/dotnet/sdk:10.0.405".to_owned(),
+        format!("{pinned}0"),
+        format!(
+            "mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:{}",
+            DIGEST["@sha256:".len()..].to_uppercase()
+        ),
+    ] {
+        assert!(run(&sdk).is_err(), "{sdk}");
+    }
+    for sdk in [pinned, format!("localhost:5000/dotnet/sdk:10.0{DIGEST}")] {
+        let command = run(&sdk).unwrap_or_else(|error| panic!("{sdk}: {error}"));
+        let args: Vec<_> = command.get_args().collect();
+        let at = args
+            .iter()
+            .position(|arg| *arg == "--")
+            .expect("an end of options");
+        assert_eq!(args[at + 1], sdk.as_str());
+        assert!(!args[..at].contains(&std::ffi::OsStr::new(&sdk)), "{sdk}");
+    }
 }
 
 #[test]
