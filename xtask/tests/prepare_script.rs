@@ -187,12 +187,12 @@ fn tools_downloads_the_tools_for_the_machine_architecture() {
     for (arch, rustup, deny) in [
         (
             "x86_64",
-            "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55",
+            "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13",
             "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c",
         ),
         (
             "aarch64",
-            "9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282",
+            "62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125",
             "7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d",
         ),
     ] {
@@ -209,7 +209,7 @@ fn tools_downloads_the_tools_for_the_machine_architecture() {
             scratch.lines("urls"),
             [
                 format!(
-                    "https://static.rust-lang.org/rustup/archive/1.29.3/{arch}-unknown-linux-gnu/rustup-init"
+                    "https://static.rust-lang.org/rustup/archive/1.29.4/{arch}-unknown-linux-gnu/rustup-init"
                 ),
                 format!(
                     "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-{arch}-unknown-linux-musl.tar.gz"

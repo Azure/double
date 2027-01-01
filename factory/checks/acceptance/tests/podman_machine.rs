@@ -204,7 +204,7 @@ fn succeeded(output: &Output) {
 }
 
 const RUSTUP_URL: &str =
-    "https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init";
+    "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init";
 const ZIG_URL: &str = "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz";
 /// Where the script writes its cc and ar, relative to the scratch folder, given `HOME` there.
 const SHIMS: &str = "home/.local/share/azure-double/bin";
@@ -228,7 +228,7 @@ fn a_second_run_downloads_nothing_and_keeps_the_cargo_configuration() {
     assert_eq!(checked.len(), 2, "{checked:?}");
     assert!(
         checked[0]
-            .starts_with("b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55  "),
+            .starts_with("dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  "),
         "{checked:?}"
     );
     assert!(
@@ -467,7 +467,7 @@ fn the_env_file_restores_custom_homes() {
 fn a_failed_download_is_neither_run_nor_unpacked() {
     let zig = "home/.local/share/azure-double/zig-0.17.1";
     for (case, failing, curl) in [
-        ("bad-rustup", "b1c8cb14", ""),
+        ("bad-rustup", "dd881cd2", ""),
         ("bad-zig", "3581863e", ""),
         (
             "lost-zig",
