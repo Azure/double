@@ -19,6 +19,7 @@ use std::io::{self, Write};
 use std::net::IpAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use azure_double_cloud::CloudProfile;
 
@@ -126,6 +127,22 @@ pub trait Provider: Send + Sync {
         _path: &str,
         _headers: &http::HeaderMap,
     ) -> Option<Response> {
+        None
+    }
+
+    /// How long to hold a request before the server asks the interceptors and matches it to any
+    /// provider's route, such as a fault rule that slows requests down. The server asks every
+    /// registered provider, in the order they're listed, and holds the request for the first
+    /// answer without blocking other requests; then the request goes on as usual. A request that
+    /// a provider dispatches through Resource Manager waits on the dispatching thread. Returns
+    /// `None` to go on at once. The default never holds a request.
+    fn delay(
+        &self,
+        _host: Host,
+        _method: &http::Method,
+        _path: &str,
+        _headers: &http::HeaderMap,
+    ) -> Option<Duration> {
         None
     }
 

@@ -1,7 +1,9 @@
 //! Answers one request: the matching provider route on the listener's host answers it, or, on the
 //! portal, the management API, an embedded file, or the status report does, or it gets an error.
-//! A provider that intercepts the request, such as a fault rule, answers it before any route
-//! does. A managed identity request missing its required header is refused before routing. Each answered request is recorded in the request log.
+//! A provider that holds the request, such as a latency fault rule, delays it first without
+//! blocking other requests, and a provider that intercepts it, such as an error fault rule,
+//! answers it before any route does. A managed identity request missing its required header is
+//! refused before routing. Each answered request is recorded in the request log.
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
@@ -249,6 +251,22 @@ impl Served {
         (intercepted.map(Full::new), by, service)
     }
 
+    /// Holds a request that arrived on the listener for `host` for the delay a provider sets, such
+    /// as a latency fault rule, and then gives the answer a provider intercepts it with, such as
+    /// an error fault rule. The task waits without blocking the server's thread, so requests held
+    /// at the same time wait side by side.
+    async fn hold_and_intercept(
+        &self,
+        host: Host,
+        request: &Request<Incoming>,
+    ) -> Option<Response<Bytes>> {
+        let (method, path, headers) = (request.method(), request.uri().path(), request.headers());
+        if let Some(wait) = self.dispatcher.delay(host, method, path, headers) {
+            tokio::time::sleep(wait).await;
+        }
+        self.dispatcher.intercept(host, method, path, headers)
+    }
+
     /// Answers a request that arrived on the listener for `host`, and says what answered it and
     /// the service whose route the request matches, if any.
     async fn answer(
@@ -261,13 +279,7 @@ impl Served {
             let response = manage::respond(catalog, &self.management, origins, request).await;
             return (response, Answerer::Management, None);
         }
-        let intercepted = self.dispatcher.intercept(
-            host,
-            request.method(),
-            request.uri().path(),
-            request.headers(),
-        );
-        if let Some(intercepted) = intercepted {
+        if let Some(intercepted) = self.hold_and_intercept(host, &request).await {
             return self.intercepted(host, request, intercepted).await;
         }
         if let Some((refused, by)) = self.identity_refusal(host, &request) {

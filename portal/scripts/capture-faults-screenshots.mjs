@@ -44,12 +44,16 @@ try {
   const made = await cli(["fault", "set", "--name", "graph-users", "--host", "graph", "--path", "/v1.0/users/*",
     "--count", "4", "--retry-after", "2"], rules, executable);
   assert.equal(made.code, 0, made.stderr);
+  const delayed = await cli(["fault", "set", "--name", "slow-writes", "--host", "resourceManager", "--method", "PUT",
+    "--path", "/subscriptions/*/resourceGroups/*/providers/*/*/*", "--latency-ms", "1500", "--count", "3"],
+    rules, executable);
+  assert.equal(delayed.code, 0, delayed.stderr);
   const page = await openFaults(rules);
   const form = page.locator('form[data-command="azure-double fault set"]');
   // The form holds the saved rule's values, so Command shows the command that saves the same rule.
   await form.getByLabel("Name", { exact: true }).fill("graph-users");
   await form.getByLabel("Path", { exact: true }).fill("/v1.0/users/*");
-  await form.getByLabel("Requests to refuse", { exact: true }).fill("4");
+  await form.getByLabel("Requests to match", { exact: true }).fill("4");
   await form.getByLabel("Retry after (seconds)", { exact: true }).fill("2");
   await form.locator("[data-command-line]", { hasText: "--retry-after 2" }).waitFor();
   await page.evaluate(() => document.activeElement?.blur());
@@ -64,7 +68,7 @@ try {
   const rule = refused.locator('form[data-command="azure-double fault set"]');
   await rule.getByLabel("Name", { exact: true }).fill("sample-users");
   await rule.getByLabel("Path", { exact: true }).fill("/v1.0/users");
-  await rule.getByLabel("Requests to refuse", { exact: true }).fill("2");
+  await rule.getByLabel("Requests to match", { exact: true }).fill("2");
   const body = rule.getByLabel("Answer body (JSON)", { exact: true });
   await body.fill('{"error":{"id":9007199254740993}}');
   await rule.getByRole("button", { name: "Save rule" }).click();

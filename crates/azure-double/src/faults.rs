@@ -1,5 +1,5 @@
-//! Fault rules: test controls that make Azure Double answer chosen requests with an error, so a
-//! test can check how a client copes.
+//! Fault rules: test controls that make Azure Double answer chosen requests with an error, or hold
+//! them for a set time before they reach the routes, so a test can check how a client copes.
 //!
 //! A rule names a listener by its host, such as `graph` or `resourceManager`, and a path on it.
 //! The next requests that match get the rule's answer before any provider route runs, as many as
@@ -15,18 +15,31 @@
 //! host, a rule names its own body, and a rule that can't answer with a documented body is
 //! refused.
 //!
+//! A rule that names a latency, from 1 to 60000 milliseconds, never answers. It holds each
+//! matching request for that long and then lets it reach the routes, which answer as they always
+//! do, as many requests as its count. It names no part of an answer, so a rule is either an error
+//! rule or a latency rule. The wait is real time on the host, not service time, so a test that
+//! stops the service clock still sees requests slow down. Requests it holds at the same time wait
+//! side by side: the server waits without blocking its listeners, and a write that a provider
+//! dispatches through Resource Manager waits on the thread that dispatched it. When a latency rule
+//! and an error rule both match a request, the request waits, and then gets the error if the
+//! error rule still matches it and has a count left.
+//!
 //! A rule matches the host of the listener a request arrives on, not how it arrives, so it answers
-//! on a plain HTTP listener and an HTTPS listener alike.
+//! on a plain HTTP listener and an HTTPS listener alike. A rule for `resourceManager` also matches
+//! each request a provider dispatches through Resource Manager in-process, through
+//! `call.resource_manager`.
 //!
 //! [`Faults`] is a provider like any other: an executable opts into it with
 //! [`Faults::declaration`], and only then does it serve the `azure-double fault`
 //! commands, the `/api/management/faults` routes, and the portal form. It declares no HTTP
 //! routes of its own; instead it answers a matching request through
-//! [`Provider::intercept`](azure_double_provider::Provider::intercept), before the server tries
+//! [`Provider::intercept`](azure_double_provider::Provider::intercept), and names the time to hold
+//! one through [`Provider::delay`](azure_double_provider::Provider::delay), before the server tries
 //! any provider's routes.
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use azure_double_ambient::{Clock, Randomness, ServiceClock, SystemClock};
 use azure_double_guid::Guid;
@@ -48,6 +61,11 @@ use crate::{
     management::{LISTENERS, Listeners},
     utc,
 };
+
+/// The longest a latency rule holds a request, in milliseconds: one minute, longer than the
+/// timeouts tests usually set on a single request, and short enough that a mistyped rule can't
+/// stall a test run for long.
+const LATENCY_LIMIT_MS: u64 = 60_000;
 
 const LIST: &str = "fault-list";
 const SHOW: &str = "fault-show";
@@ -87,42 +105,42 @@ const HOST: Field = Field {
     name: "host",
     kind: Kind::Text,
     required: false,
-    summary: "The listener whose requests the rule answers, using its endpoint name from azure-double start. Without it, graph.",
+    summary: "The listener whose requests the rule matches, using its endpoint name from azure-double start. Without it, graph.",
 };
 
 const METHOD: Field = Field {
     name: "method",
     kind: Kind::Text,
     required: false,
-    summary: "The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method.",
+    summary: "The HTTP method the rule matches: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule matches every method.",
 };
 
 const PATH: Field = Field {
     name: "path",
     kind: Kind::Text,
     required: true,
-    summary: "The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored.",
+    summary: "The request path the rule matches, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored.",
 };
 
 const PRINCIPAL: Field = Field {
     name: "principal",
     kind: Kind::Text,
     required: false,
-    summary: "The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller.",
+    summary: "The object ID of the only caller the rule matches, compared with the oid claim of the request's bearer token. Without it, the rule matches every caller.",
 };
 
 const STATUS: Field = Field {
     name: "status",
     kind: Kind::Integer,
     required: false,
-    summary: "The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests.",
+    summary: "The HTTP status code an error rule answers with, from 400 to 599. An error rule without it answers 429 Too Many Requests.",
 };
 
 const BODY: Field = Field {
     name: "body",
     kind: Kind::Document,
     required: false,
-    summary: "The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429.",
+    summary: "The JSON object an error rule answers with. An error rule without it answers with the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429.",
 };
 
 const HEADER: Field = Field {
@@ -136,14 +154,14 @@ const COUNT: Field = Field {
     name: "count",
     kind: Kind::Integer,
     required: true,
-    summary: "How many matching requests the rule answers.",
+    summary: "How many matching requests the rule answers or holds.",
 };
 
 const REMAINING: Field = Field {
     name: "remaining",
     kind: Kind::Integer,
     required: true,
-    summary: "How many more matching requests the rule answers.",
+    summary: "How many more matching requests the rule answers or holds.",
 };
 
 const RETRY_AFTER_SECONDS: Field = Field {
@@ -151,6 +169,13 @@ const RETRY_AFTER_SECONDS: Field = Field {
     kind: Kind::Integer,
     required: false,
     summary: "The number of seconds the answer's Retry-After header asks the client to wait. Without it, the answer has no Retry-After header.",
+};
+
+const LATENCY: Field = Field {
+    name: "latencyMs",
+    kind: Kind::Integer,
+    required: false,
+    summary: "How long, from 1 to 60000 milliseconds, the rule holds each matching request before it reaches the routes, which answer as usual. A rule with a latency never answers, so it names no status, body, header, or retryAfter.",
 };
 
 const RULE: &[Field] = &[
@@ -162,6 +187,7 @@ const RULE: &[Field] = &[
     STATUS,
     BODY,
     HEADER,
+    LATENCY,
     COUNT,
     REMAINING,
     RETRY_AFTER_SECONDS,
@@ -202,6 +228,8 @@ struct Rule {
     body: Option<Map<String, Value>>,
     /// The headers the answer carries besides `Content-Type` and `Retry-After`.
     header: Vec<(HeaderName, HeaderValue)>,
+    /// How long the rule holds a request, or `None` for a rule that answers with an error.
+    latency: Option<Duration>,
     count: u64,
     remaining: u64,
     retry_after: Option<u64>,
@@ -279,10 +307,10 @@ impl Faults {
         }
     }
 
-    /// Answers a request that arrived on the listener for `host` when a rule with a remaining
-    /// count matches it, and counts the answer against that rule. Rules are tried in name order.
-    /// Returns the rule's name with its answer, or `None` when no rule answers, so the request
-    /// goes on to the provider routes.
+    /// Answers a request that arrived on the listener for `host` when an error rule with a
+    /// remaining count matches it, and counts the answer against that rule. Rules are tried in
+    /// name order. Returns the rule's name with its answer, or `None` when no rule answers, so the
+    /// request goes on to the provider routes.
     pub(crate) fn throttle(
         &self,
         host: Host,
@@ -296,12 +324,32 @@ impl Faults {
         }
         let caller = caller(headers);
         rules.iter().find_map(|(name, _)| {
-            let rule = self.take(name, host, method, path, caller.as_deref())?;
+            let rule = self.take(name, false, host, method, path, caller.as_deref())?;
             let now = self.clock.now();
             Some((
                 name.to_string(),
                 rule.answer(now, || self.next_request_id()),
             ))
+        })
+    }
+
+    /// How long to hold a request for `host` when a latency rule with a remaining count matches
+    /// it, which counts the request against that rule. Rules are tried in name order.
+    fn hold(
+        &self,
+        host: Host,
+        method: &Method,
+        path: &str,
+        headers: &HeaderMap,
+    ) -> Option<Duration> {
+        let rules = self.rules.snapshot();
+        if rules.is_empty() {
+            return None;
+        }
+        let caller = caller(headers);
+        rules.iter().find_map(|(name, _)| {
+            self.take(name, true, host, method, path, caller.as_deref())?
+                .latency
         })
     }
 
@@ -323,13 +371,15 @@ impl Faults {
         }
     }
 
-    /// Takes one answer from the rule `name` if it matches, and returns the rule as it was.
+    /// Takes one answer from the rule `name` if it matches and is a latency rule exactly when
+    /// `latency` is set, and returns the rule as it was.
     ///
     /// The count goes down with a compare-and-swap at the version read, so two requests that race
     /// for the last answer can't both get it. The loser reads the rule again.
     fn take(
         &self,
         name: &str,
+        latency: bool,
         host: Host,
         method: &Method,
         path: &str,
@@ -338,7 +388,10 @@ impl Faults {
         loop {
             let entry = self.rules.get(name)?;
             let rule = &*entry.value;
-            if rule.remaining == 0 || !rule.matches(host, method, path, caller) {
+            if rule.remaining == 0
+                || rule.latency.is_some() != latency
+                || !rule.matches(host, method, path, caller)
+            {
                 return None;
             }
             let next = Rule {
@@ -372,8 +425,8 @@ impl Provider for Faults {
         response
     }
 
-    /// Answers a matching request with `429 Too Many Requests` before the server tries any
-    /// provider's routes.
+    /// Answers a request that an error rule matches with the rule's error before the server tries
+    /// any provider's routes.
     fn intercept(
         &self,
         host: Host,
@@ -384,6 +437,18 @@ impl Provider for Faults {
         let (name, mut response) = self.throttle(host, method, path, headers)?;
         response.extensions_mut().insert(FaultName(name));
         Some(response)
+    }
+
+    /// Holds a request that a latency rule matches for the rule's latency, before the server
+    /// asks the interceptors and tries the routes.
+    fn delay(
+        &self,
+        host: Host,
+        method: &Method,
+        path: &str,
+        headers: &HeaderMap,
+    ) -> Option<Duration> {
+        self.hold(host, method, path, headers)
     }
 
     fn management(&self) -> Vec<Operation> {
@@ -400,7 +465,7 @@ impl Provider for Faults {
             },
             Operation {
                 id: SHOW,
-                summary: "Show one fault rule and how many more requests it answers.",
+                summary: "Show one fault rule and how many more requests it answers or holds.",
                 noun: "fault",
                 verb: "show",
                 method: Method::GET,
@@ -410,7 +475,7 @@ impl Provider for Faults {
             },
             Operation {
                 id: SET,
-                summary: "Answer the next requests on a path with an error, or change such a rule at the version you read.",
+                summary: "Answer the next requests on a path with an error, or hold them for a latency, or change such a rule at the version you read.",
                 noun: "fault",
                 verb: "set",
                 method: Method::PUT,
@@ -424,6 +489,7 @@ impl Provider for Faults {
                     STATUS,
                     BODY,
                     HEADER,
+                    LATENCY,
                     COUNT,
                     RETRY_AFTER_SECONDS,
                 ],
@@ -523,7 +589,7 @@ fn rule(name: &str, call: &Manage<'_>, listeners: &Listeners) -> Result<Rule, Ma
     let principal = call.text(PRINCIPAL.name).map(str::to_owned);
     if principal.as_deref().is_some_and(str::is_empty) {
         return Err(ManagementError::invalid_input(
-            "The principal is empty. Send the object ID of the caller the rule answers, or leave out --principal to answer every caller.",
+            "The principal is empty. Send the object ID of the caller the rule matches, or leave out --principal to match every caller.",
         ));
     }
     let count = call
@@ -535,6 +601,22 @@ fn rule(name: &str, call: &Manage<'_>, listeners: &Listeners) -> Result<Rule, Ma
                 "A rule needs a count of 1 or more. To stop the rule from answering, delete it with 'azure-double fault delete --name {name} --if-match <etag>'."
             ))
         })?;
+    let latency = latency(call)?;
+    if latency.is_some() {
+        return Ok(Rule {
+            host,
+            method,
+            path: path.to_owned(),
+            principal,
+            status: None,
+            body: None,
+            header: Vec::new(),
+            latency,
+            count,
+            remaining: count,
+            retry_after: None,
+        });
+    }
     let status = match call.integer(STATUS.name) {
         None => None,
         Some(code) => Some(error_status(code).ok_or_else(|| {
@@ -569,10 +651,41 @@ fn rule(name: &str, call: &Manage<'_>, listeners: &Listeners) -> Result<Rule, Ma
         status,
         body,
         header,
+        latency: None,
         count,
         remaining: count,
         retry_after,
     })
+}
+
+/// Reads a `fault set` call's latency, and checks that the call names no part of an answer with
+/// it, because a latency rule never answers.
+fn latency(call: &Manage<'_>) -> Result<Option<Duration>, ManagementError> {
+    let Some(milliseconds) = call.integer(LATENCY.name) else {
+        return Ok(None);
+    };
+    let milliseconds = u64::try_from(milliseconds)
+        .ok()
+        .filter(|milliseconds| (1..=LATENCY_LIMIT_MS).contains(milliseconds))
+        .ok_or_else(|| {
+            ManagementError::invalid_input(format!(
+                "--latency-ms must be from 1 to {LATENCY_LIMIT_MS} milliseconds, such as --latency-ms 500, not {milliseconds}."
+            ))
+        })?;
+    let named = [
+        (STATUS.name, "--status"),
+        (BODY.name, "--body"),
+        (HEADER.name, "--header"),
+        (RETRY_AFTER_SECONDS.name, "--retry-after"),
+    ]
+    .into_iter()
+    .find(|(field, _)| call.input.contains_key(*field));
+    if let Some((_, option)) = named {
+        return Err(ManagementError::invalid_input(format!(
+            "A rule either holds requests for a latency or answers them with an error, so it can't name --latency-ms with {option}. Leave out {option} to hold the requests and let the routes answer, or leave out --latency-ms to answer with an error."
+        )));
+    }
+    Ok(Some(Duration::from_millis(milliseconds)))
 }
 
 /// The status for `code` when it's an error status, from 400 to 599.
@@ -752,6 +865,10 @@ fn record(name: &str, rule: &Rule, version: Version) -> Record {
             .collect();
         fields.insert(HEADER.name.to_owned(), Value::Object(header));
     }
+    if let Some(latency) = rule.latency {
+        let milliseconds = u64::try_from(latency.as_millis()).unwrap_or(LATENCY_LIMIT_MS);
+        fields.insert(LATENCY.name.to_owned(), Value::from(milliseconds));
+    }
     fields.insert(COUNT.name.to_owned(), Value::from(rule.count));
     fields.insert(REMAINING.name.to_owned(), Value::from(rule.remaining));
     if let Some(seconds) = rule.retry_after {
@@ -793,8 +910,6 @@ fn stale(name: &str, sent: Option<u64>, failed: PreconditionFailed) -> Managemen
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use azure_double_ambient::HostTime;
     use base64::engine::general_purpose;
 
