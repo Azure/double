@@ -271,6 +271,17 @@ const SUITES: &[Suite] = &[
         azure: None,
     },
     Suite {
+        name: "dns",
+        product: "dns/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/dns-client",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "storage",
         product: "storage/Product.Containerfile",
         clients: &[Client {

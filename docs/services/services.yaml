@@ -409,3 +409,18 @@ services:
         - Recommender
         - Compute Schedule
         - Compute Limit
+  - short: dns
+    name: Azure DNS
+    source: https://learn.microsoft.com/en-us/azure/dns/dns-overview
+    aliases: []
+    provider_crate: azure-double-dns
+    paths:
+      - crates/azure-double/tests/dns.rs
+      - docs/services/dns/**
+      - tests/acceptance/dns/**
+    spec:
+      name: Azure DNS
+      commit: 48a49f06399fbdf21f17406b5042f96a5d573bf0
+      api_version: "2018-05-01"
+      files:
+        - specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json

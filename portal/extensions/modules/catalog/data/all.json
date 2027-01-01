@@ -46,6 +46,10 @@
       "title": "Azure Compute"
     },
     {
+      "id": "dns",
+      "title": "Azure DNS"
+    },
+    {
       "id": "mail",
       "title": "Mail"
     },
@@ -6198,6 +6202,323 @@
           "service": "compute",
           "id": "fetch-signing-keys-from-the-discovery-document-s-jwks-uri",
           "name": "Fetch signing keys from the discovery document's jwks_uri",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
+    },
+    "dns": {
+      "schema": 1,
+      "service": "dns",
+      "title": "Azure DNS",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/dns/clients.md",
+        "docs/services/dns/operations.md",
+        "tests/acceptance/dns/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 12,
+        "passedRecorded": 12,
+        "clients": [
+          "Azure.ResourceManager 1.14.0",
+          "Azure.ResourceManager.Dns 1.1.1"
+        ]
+      },
+      "entries": [
+        {
+          "service": "dns",
+          "id": "dns-zone-create-read",
+          "name": "Dns zone create read",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-zone-apex-records",
+          "name": "Dns zone apex records",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-zone-list",
+          "name": "Dns zone list",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-zone-replace-tags",
+          "name": "Dns zone replace tags",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-zone-delete",
+          "name": "Dns zone delete",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-record-sets-create-read",
+          "name": "Dns record sets create read",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-record-sets-list",
+          "name": "Dns record sets list",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-record-set-if-match-update",
+          "name": "Dns record set if match update",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-record-set-if-match-stale",
+          "name": "Dns record set if match stale",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-record-set-if-none-match-create",
+          "name": "Dns record set if none match create",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-record-set-if-none-match-conflict",
+          "name": "Dns record set if none match conflict",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-record-set-delete",
+          "name": "Dns record set delete",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-cname-conflict",
+          "name": "Dns cname conflict",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "No source gives the status and error code of a CNAME beside another record set of its name, so no scenario asserts it. Azure Double answers 501 and creates nothing.",
+          "source": "https://github.com/Azure/double/issues/1350",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-apex-ns-delete-refused",
+          "name": "Dns apex ns delete refused",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "No source gives the status and error code of a delete of the zone's own NS record set, so no scenario asserts it. Azure Double answers 501 and keeps the record set.",
+          "source": "https://github.com/Azure/double/issues/1350",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-apex-soa-delete-refused",
+          "name": "Dns apex soa delete refused",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "The released client has no method that deletes the SOA record set, so the integration tests cover the refusal: 400 BadRequest.",
+          "source": "https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests/TestRecordSetSOA.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-zone-missing-resource-group",
+          "name": "Dns zone missing resource group",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "No source gives Azure's answer to a zone in a resource group that doesn't exist, so no scenario asserts it. Azure Double answers Resource Manager's 404 ResourceGroupNotFound.",
+          "source": "https://github.com/Azure/double/issues/1350",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "arm-bearer-token-after-cae-challenge",
+          "name": "Arm bearer token after cae challenge",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Azure Double never sends a claims challenge, so the client never resends a token after one.",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "a-dns-resolver-queries-the-zone-s-name-servers-over-port-53-",
+          "name": "A DNS resolver queries the zone's name servers over port 53 and gets the records back.",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "Azure Double serves only the Resource Manager operations, and runs no name server.",
+          "source": "https://learn.microsoft.com/en-us/azure/dns/dns-overview",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "private-dns-zones-and-virtual-network-links-alias-record-set",
+          "name": "Private DNS zones and virtual network links, alias record sets, DNSSEC, zone delegation checks, zone import and export, and Azure Traffic Manager.",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "Azure Double answers 501 to these operations or has no route for them.",
+          "source": "https://learn.microsoft.com/en-us/azure/dns/dns-zones-records",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "resourcegroups-createorupdate",
+          "name": "ResourceGroups_CreateOrUpdate",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "token",
+          "name": "token",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "openid-configuration",
+          "name": "Openid configuration",
           "apiVersion": null,
           "surface": "cross-cutting",
           "state": "discovered",

@@ -1,0 +1,791 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Azure;
+using Azure.Core;
+using Azure.Core.Pipeline;
+using Azure.Identity;
+using Azure.ResourceManager;
+using Azure.ResourceManager.Dns;
+using Azure.ResourceManager.Dns.Models;
+using Azure.ResourceManager.Resources;
+
+if (args is ["--versions", ..])
+{
+    foreach (var name in args.Skip(1)) Console.WriteLine(Version(name));
+    return 0;
+}
+
+var tests = new Dictionary<string, Action>
+{
+    ["dns-zone-create-read"] = test_dns_zone_create_read,
+    ["dns-zone-apex-records"] = test_dns_zone_apex_records,
+    ["dns-zone-list"] = test_dns_zone_list,
+    ["dns-zone-replace-tags"] = test_dns_zone_replace_tags,
+    ["dns-zone-delete"] = test_dns_zone_delete,
+    ["dns-record-sets-create-read"] = test_dns_record_sets_create_read,
+    ["dns-record-sets-list"] = test_dns_record_sets_list,
+    ["dns-record-set-if-match-update"] = test_dns_record_set_if_match_update,
+    ["dns-record-set-if-none-match-create"] = test_dns_record_set_if_none_match_create,
+    ["dns-record-set-if-match-stale"] = test_dns_record_set_if_match_stale,
+    ["dns-record-set-if-none-match-conflict"] = test_dns_record_set_if_none_match_conflict,
+    ["dns-record-set-delete"] = test_dns_record_set_delete,
+};
+if (args is ["--results", var results])
+{
+    var cases = tests.Select(test =>
+    {
+        Exchanges.Seen.Clear();
+        try
+        {
+            test.Value();
+            return Result(test.Key, "passed", "The released Azure.ResourceManager.Dns client matched the expected result.");
+        }
+        catch (RequestFailedException error)
+        {
+            var detail = error.Status == 0
+                ? "The SDK received no HTTP response."
+                : $"Unexpected SDK status {error.Status}, code {error.ErrorCode}.";
+            return Result(test.Key, "failed", detail);
+        }
+        catch (ScenarioFailure error)
+        {
+            return Result(test.Key, "failed", error.Message);
+        }
+        catch (Exception error)
+        {
+            return Result(test.Key, "failed", error.GetType().Name);
+        }
+    }).ToArray();
+    File.WriteAllText(results, JsonSerializer.Serialize(new { cases }));
+    return 0;
+}
+// An unhandled exception leaves the process running in the driver image, so a failing test reports
+// its exception and exits with status 1.
+try
+{
+    tests.Single(test => TestName(test.Key) == args.Single()).Value();
+}
+catch (Exception error)
+{
+    Console.Error.WriteLine(error);
+    return 1;
+}
+return 0;
+
+static string TestName(string id) => "test_" + id.Replace('-', '_');
+
+static object Result(string id, string outcome, string detail) => new
+{
+    id,
+    outcome,
+    detail,
+    tests = new[] { $"tests/acceptance/dns/Program.cs::{TestName(id)}" },
+};
+
+static string Version(string assembly) =>
+    Assembly.Load(assembly).GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
+        .InformationalVersion.Split('+')[0];
+
+static void Check(bool success, string detail)
+{
+    if (!success) throw new ScenarioFailure(detail);
+}
+
+// Checks that the action fails with the status and error code the released client reads.
+static void Reject(Action action, int status, string code)
+{
+    try { action(); }
+    catch (RequestFailedException error) when (error.Status == status && error.ErrorCode == code)
+    {
+        return;
+    }
+    throw new ScenarioFailure($"The SDK did not reject the request with {status} {code}.");
+}
+
+// A zone name no other test uses.
+static string ZoneName(string test) => $"{test}-{Guid.NewGuid().ToString("N")[..12]}.example";
+
+static DnsZoneCollection Zones() =>
+    Setup.Arm.GetResourceGroupResource(
+        ResourceGroupResource.CreateResourceIdentifier(Setup.Subscription, Setup.Group)).GetDnsZones();
+
+static (DnsZoneResource Zone, Response Raw) CreateZone(string name)
+{
+    var created = Zones().CreateOrUpdate(WaitUntil.Completed, name, new DnsZoneData(new AzureLocation("global")));
+    return (created.Value, created.GetRawResponse());
+}
+
+static void CheckZone(DnsZoneData data, string name)
+{
+    Check(data.Name == name, $"The zone's name is {name}.");
+    Check(data.Location.Name == "global", "The zone's location is global.");
+    Check(data.ZoneType == DnsZoneType.Public, "The zone is public.");
+    Check(data.MaxNumberOfRecords == 10000, "The zone takes 10000 record sets.");
+    Check(data.NameServers.Count > 0 && data.NameServers.All(server => server.EndsWith('.')),
+        "The zone has name servers, each ending in a dot.");
+    Check(data.Id == DnsZoneResource.CreateResourceIdentifier(Setup.Subscription, Setup.Group, name),
+        "The zone's ID is in the subscription and resource group.");
+}
+
+static void test_dns_zone_create_read()
+{
+    var name = ZoneName("create-read");
+    var (zone, raw) = CreateZone(name);
+    Check(raw.Status == 201, $"The PUT answers 201, not {raw.Status}.");
+    Check(zone.Data.ETag is { } etag && etag.ToString().Length > 0, "The created zone has an ETag.");
+    CheckZone(zone.Data, name);
+    Check(zone.Data.NumberOfRecords == 2, "A new zone holds 2 record sets.");
+    var read = zone.Get();
+    Check(read.GetRawResponse().Status == 200, "The GET answers 200.");
+    CheckZone(read.Value.Data, name);
+    Check(read.Value.Data.NumberOfRecords == 2, "The read zone holds 2 record sets.");
+    Check(read.Value.Data.NameServers.SequenceEqual(zone.Data.NameServers),
+        "The GET returns the name servers the PUT returned.");
+}
+
+static void test_dns_zone_apex_records()
+{
+    var name = ZoneName("apex");
+    var (zone, _) = CreateZone(name);
+    var servers = zone.Data.NameServers;
+    var ns = zone.GetDnsNSRecord("@");
+    Check(ns.GetRawResponse().Status == 200 && ns.Value.Data.ETag is { } nsTag && nsTag.ToString().Length > 0,
+        "The NS GET answers 200 with an ETag.");
+    var nsData = ns.Value.Data;
+    Check(nsData.Id == RecordSetId(name, "NS", "@"), "The NS record set's ID is in the zone.");
+    Check(nsData.Name == "@" && nsData.TtlInSeconds == 172800, "The apex NS record set is @ with TTL 172800.");
+    Check(nsData.DnsNSRecords.Select(record => record.DnsNSDomainName).ToHashSet().SetEquals(servers),
+        "The NS records name the zone's name servers.");
+    var soa = zone.GetDnsSoaRecord("@");
+    Check(soa.GetRawResponse().Status == 200 && soa.Value.Data.ETag is { } soaTag && soaTag.ToString().Length > 0,
+        "The SOA GET answers 200 with an ETag.");
+    var soaData = soa.Value.Data;
+    var record = soaData.DnsSoaRecord;
+    Check(soaData.Id == RecordSetId(name, "SOA", "@"), "The SOA record set's ID is in the zone.");
+    Check(soaData.Name == "@" && soaData.TtlInSeconds == 3600, "The apex SOA record set is @ with TTL 3600.");
+    Check(record.Host == servers[0], "The SOA host is the zone's first name server.");
+    Check(record.Email == "azuredns-hostmaster.microsoft.com" && record.SerialNumber == 1 &&
+        record.RefreshTimeInSeconds == 3600 && record.RetryTimeInSeconds == 300 &&
+        record.ExpireTimeInSeconds == 2419200 && record.MinimumTtlInSeconds == 300,
+        "The SOA record's email, serial number and timers.");
+}
+
+static void test_dns_zone_list()
+{
+    var name = ZoneName("list");
+    var (zone, _) = CreateZone(name);
+    var id = zone.Data.Id;
+    var inGroup = Zones().GetAll().SingleOrDefault(item => item.Data.Id == id);
+    Check(inGroup != null, "The resource group's zones include the zone.");
+    var inSubscription = Setup.Arm
+        .GetSubscriptionResource(SubscriptionResource.CreateResourceIdentifier(Setup.Subscription))
+        .GetDnsZones().SingleOrDefault(item => item.Data.Id == id);
+    Check(inSubscription != null, "The subscription's zones include the zone.");
+    foreach (var listed in new[] { inGroup!.Data, inSubscription!.Data })
+    {
+        Check(listed.Name == name && listed.Location.Name == "global", "A listed zone's name and location.");
+        Check(listed.NameServers.SequenceEqual(zone.Data.NameServers), "A listed zone's name servers.");
+        Check(listed.NumberOfRecords == 2, "A listed zone's record set count.");
+    }
+}
+
+static void test_dns_zone_replace_tags()
+{
+    var name = ZoneName("tags");
+    var first = new DnsZoneData(new AzureLocation("global"));
+    first.Tags.Add("tag1", "value1");
+    first.Tags.Add("old", "gone");
+    var created = Zones().CreateOrUpdate(WaitUntil.Completed, name, first);
+    Check(created.GetRawResponse().Status == 201, "The first PUT answers 201.");
+    CheckTags(created.Value.Data, ("tag1", "value1"), ("old", "gone"));
+    var read = Zones().Get(name).Value;
+    CheckTags(read.Data, ("tag1", "value1"), ("old", "gone"));
+    Check(read.Data.ETag == created.Value.Data.ETag, "The GET returns the ETag the first PUT returned.");
+    var txt = new DnsTxtRecordData { TtlInSeconds = 3600 };
+    var one = new DnsTxtRecordInfo();
+    one.Values.Add("kept");
+    txt.DnsTxtRecords.Add(one);
+    read.GetDnsTxtRecords().CreateOrUpdate(WaitUntil.Completed, "txt", txt);
+
+    var second = new DnsZoneData(new AzureLocation("global"));
+    second.Tags.Add("tag2", "value2");
+    second.Tags.Add("tag1", "value1");
+    var replaced = Zones().CreateOrUpdate(WaitUntil.Completed, name, second);
+    Check(replaced.GetRawResponse().Status == 200, "The second PUT answers 200.");
+    var after = Zones().Get(name).Value;
+    foreach (var data in new[] { replaced.Value.Data, after.Data })
+    {
+        CheckZone(data, name);
+        CheckTags(data, ("tag1", "value1"), ("tag2", "value2"));
+        Check(data.ETag is { } tag && tag != created.Value.Data.ETag, "The replaced zone has a new ETag.");
+        Check(data.NumberOfRecords == 3, "The replaced zone keeps its 3 record sets.");
+        Check(data.NameServers.SequenceEqual(created.Value.Data.NameServers), "The replaced zone keeps its name servers.");
+    }
+    Check(after.GetDnsTxtRecord("txt").Value.Data.DnsTxtRecords.Single().Values.SequenceEqual(["kept"]),
+        "The replaced zone keeps its TXT record set.");
+}
+
+static void CheckTags(DnsZoneData data, params (string Key, string Value)[] expected) =>
+    Check(data.Tags.Count == expected.Length &&
+        expected.All(tag => data.Tags.TryGetValue(tag.Key, out var value) && value == tag.Value),
+        "The zone has the tags of the last PUT and no others.");
+
+static void test_dns_zone_delete()
+{
+    var name = ZoneName("delete");
+    var (zone, _) = CreateZone(name);
+    Exchanges.Seen.Clear();
+    zone.Delete(WaitUntil.Completed);
+    var deleted = Exchanges.Seen.FirstOrDefault(exchange => exchange.Method == "DELETE");
+    Check(deleted != null && deleted.Status == 202, "The DELETE answers 202.");
+    Check(deleted!.Headers.ContainsKey("Azure-AsyncOperation") && deleted.Headers.ContainsKey("Location") &&
+        deleted.Headers.ContainsKey("Retry-After"),
+        "The DELETE answer has Azure-AsyncOperation, Location and Retry-After headers.");
+    var status = deleted.Headers["Azure-AsyncOperation"];
+    var polls = Exchanges.Seen.Where(exchange => exchange.Method == "GET" && exchange.Uri == status).ToArray();
+    Check(polls.Length > 0 && polls.All(poll => poll.Status == 200), "Each poll answers 200.");
+    Check(polls.All(poll => poll.Body is "InProgress" or "Succeeded") && polls[^1].Body == "Succeeded",
+        "The polls end in Succeeded.");
+    Reject(() => Zones().Get(name), 404, "NotFound");
+}
+
+static void test_dns_record_sets_create_read()
+{
+    var name = ZoneName("records");
+    var (zone, _) = CreateZone(name);
+    CreateRecordSets(zone, name, check: true);
+}
+
+// The record sets CreateRecordSets creates, by type and name, each with its records as text.
+static Dictionary<string, string[]> SentRecords(string zoneName) => new()
+{
+    ["A www"] = ["192.0.2.1", "192.0.2.2"],
+    ["AAAA www"] = ["2001:db8::1", "2001:db8::2"],
+    ["CNAME alias"] = [$"www.{zoneName}"],
+    ["MX @"] = [$"10 mail1.{zoneName}", $"20 mail2.{zoneName}"],
+    ["TXT txt"] = ["first", "second"],
+};
+
+static RecordSet ReadA(DnsARecordData data) => new(data.Id, data.Name, data.Fqdn, data.TtlInSeconds, data.ETag,
+    data.DnsARecords.Select(record => record.IPv4Address.ToString()).ToArray());
+static RecordSet ReadAaaa(DnsAaaaRecordData data) => new(data.Id, data.Name, data.Fqdn, data.TtlInSeconds, data.ETag,
+    data.DnsAaaaRecords.Select(record => record.IPv6Address.ToString()).ToArray());
+static RecordSet ReadCname(DnsCnameRecordData data) => new(data.Id, data.Name, data.Fqdn, data.TtlInSeconds, data.ETag,
+    data.Cname is { } cname ? [cname] : []);
+static RecordSet ReadMx(DnsMXRecordData data) => new(data.Id, data.Name, data.Fqdn, data.TtlInSeconds, data.ETag,
+    data.DnsMXRecords.Select(record => $"{record.Preference} {record.Exchange}").ToArray());
+static RecordSet ReadTxt(DnsTxtRecordData data) => new(data.Id, data.Name, data.Fqdn, data.TtlInSeconds, data.ETag,
+    data.DnsTxtRecords.Select(record => string.Join(",", record.Values)).ToArray());
+
+// A listed record set of any type, with the records of its type as text.
+static RecordSet ReadListed(DnsRecordData data) => new(data.Id, data.Name, data.Fqdn, data.TtlInSeconds, data.ETag,
+    data.ResourceType.GetLastType() switch
+    {
+        "A" => data.DnsARecords.Select(record => record.IPv4Address.ToString()).ToArray(),
+        "AAAA" => data.DnsAaaaRecords.Select(record => record.IPv6Address.ToString()).ToArray(),
+        "CNAME" => data.Cname is { } cname ? [cname] : [],
+        "MX" => data.DnsMXRecords.Select(record => $"{record.Preference} {record.Exchange}").ToArray(),
+        "TXT" => data.DnsTxtRecords.Select(record => string.Join(",", record.Values)).ToArray(),
+        _ => [],
+    });
+
+// The ID of a record set of `type` named `name`, in the zone `zoneName` of the test's resource group.
+static ResourceIdentifier RecordSetId(string zoneName, string type, string name) => new(
+    $"{DnsZoneResource.CreateResourceIdentifier(Setup.Subscription, Setup.Group, zoneName)}/{type}/{name}");
+
+// Checks a record set's ID, name, fqdn, TTL 3600 and records against what CreateRecordSets sent for
+// `key`, its type and name; record arrays compare as sets.
+static void CheckSent(RecordSet set, string key, string zoneName, string what)
+{
+    var (type, name) = (key.Split(' ')[0], key.Split(' ')[1]);
+    var id = RecordSetId(zoneName, type, name);
+    Check(set.Id == id, $"{what} {key} has the ID {id}, not {set.Id}.");
+    Check(set.Name == name, $"{what} {key} has the name {name}, not {set.Name}.");
+    var fqdn = name == "@" ? $"{zoneName}." : $"{name}.{zoneName}.";
+    Check(set.Fqdn == fqdn, $"{what} {key} has the fqdn {fqdn}, not {set.Fqdn}.");
+    Check(set.Ttl == 3600, $"{what} {key} has the TTL 3600, not {set.Ttl}.");
+    Check(set.Records.ToHashSet().SetEquals(SentRecords(zoneName)[key]),
+        $"{what} {key} has the records as sent, not {string.Join(", ", set.Records)}.");
+}
+
+// Creates A www, AAAA www, CNAME alias, MX @ and TXT txt with TTL 3600. With `check`, checks each
+// answer and the read that follows it.
+static void CreateRecordSets(DnsZoneResource zone, string zoneName, bool check)
+{
+    var a = new DnsARecordData { TtlInSeconds = 3600 };
+    a.DnsARecords.Add(new DnsARecordInfo { IPv4Address = IPAddress.Parse("192.0.2.1") });
+    a.DnsARecords.Add(new DnsARecordInfo { IPv4Address = IPAddress.Parse("192.0.2.2") });
+    var aSet = zone.GetDnsARecords().CreateOrUpdate(WaitUntil.Completed, "www", a);
+
+    var aaaa = new DnsAaaaRecordData { TtlInSeconds = 3600 };
+    aaaa.DnsAaaaRecords.Add(new DnsAaaaRecordInfo { IPv6Address = IPAddress.Parse("2001:db8::1") });
+    aaaa.DnsAaaaRecords.Add(new DnsAaaaRecordInfo { IPv6Address = IPAddress.Parse("2001:db8::2") });
+    var aaaaSet = zone.GetDnsAaaaRecords().CreateOrUpdate(WaitUntil.Completed, "www", aaaa);
+
+    var cname = new DnsCnameRecordData { TtlInSeconds = 3600, Cname = $"www.{zoneName}" };
+    var cnameSet = zone.GetDnsCnameRecords().CreateOrUpdate(WaitUntil.Completed, "alias", cname);
+
+    var mx = new DnsMXRecordData { TtlInSeconds = 3600 };
+    mx.DnsMXRecords.Add(new DnsMXRecordInfo { Preference = 10, Exchange = $"mail1.{zoneName}" });
+    mx.DnsMXRecords.Add(new DnsMXRecordInfo { Preference = 20, Exchange = $"mail2.{zoneName}" });
+    var mxSet = zone.GetDnsMXRecords().CreateOrUpdate(WaitUntil.Completed, "@", mx);
+
+    var txt = new DnsTxtRecordData { TtlInSeconds = 3600 };
+    var first = new DnsTxtRecordInfo();
+    first.Values.Add("first");
+    var second = new DnsTxtRecordInfo();
+    second.Values.Add("second");
+    txt.DnsTxtRecords.Add(first);
+    txt.DnsTxtRecords.Add(second);
+    var txtSet = zone.GetDnsTxtRecords().CreateOrUpdate(WaitUntil.Completed, "txt", txt);
+
+    if (!check) return;
+    CheckCreated("A www", aSet.GetRawResponse(), ReadA(aSet.Value.Data), zoneName, () =>
+    {
+        var read = zone.GetDnsARecord("www");
+        return (read.GetRawResponse(), ReadA(read.Value.Data));
+    });
+    CheckCreated("AAAA www", aaaaSet.GetRawResponse(), ReadAaaa(aaaaSet.Value.Data), zoneName, () =>
+    {
+        var read = zone.GetDnsAaaaRecord("www");
+        return (read.GetRawResponse(), ReadAaaa(read.Value.Data));
+    });
+    CheckCreated("CNAME alias", cnameSet.GetRawResponse(), ReadCname(cnameSet.Value.Data), zoneName, () =>
+    {
+        var read = zone.GetDnsCnameRecord("alias");
+        return (read.GetRawResponse(), ReadCname(read.Value.Data));
+    });
+    CheckCreated("MX @", mxSet.GetRawResponse(), ReadMx(mxSet.Value.Data), zoneName, () =>
+    {
+        var read = zone.GetDnsMXRecord("@");
+        return (read.GetRawResponse(), ReadMx(read.Value.Data));
+    });
+    CheckCreated("TXT txt", txtSet.GetRawResponse(), ReadTxt(txtSet.Value.Data), zoneName, () =>
+    {
+        var read = zone.GetDnsTxtRecord("txt");
+        return (read.GetRawResponse(), ReadTxt(read.Value.Data));
+    });
+}
+
+// Checks that a record set's PUT answered 201 with an ETag and the record set as sent, and that
+// the GET `get` sends answers 200 with the same name, fqdn, TTL, records and ETag.
+static void CheckCreated(string key, Response put, RecordSet created, string zoneName, Func<(Response, RecordSet)> get)
+{
+    Check(put.Status == 201, $"The PUT of {key} answers 201, not {put.Status}.");
+    Check(created.ETag is { } tag && tag.ToString().Length > 0, $"The PUT of {key} returns an ETag.");
+    CheckSent(created, key, zoneName, "The PUT of");
+    var (raw, read) = get();
+    Check(raw.Status == 200, $"The GET of {key} answers 200, not {raw.Status}.");
+    CheckSent(read, key, zoneName, "The GET of");
+    Check(read.ETag == created.ETag, $"The GET of {key} returns the ETag its PUT returned.");
+}
+
+static void test_dns_record_sets_list()
+{
+    var name = ZoneName("record-list");
+    var (zone, _) = CreateZone(name);
+    CreateRecordSets(zone, name, check: false);
+    var all = zone.GetAllRecordData().ToArray();
+    var pairs = all.Select(set => $"{set.ResourceType.GetLastType()} {set.Name}").ToHashSet();
+    Check(all.Length == 7 && pairs.SetEquals(["NS @", "SOA @", "A www", "AAAA www", "CNAME alias", "MX @", "TXT txt"]),
+        $"The zone lists exactly its seven record sets, not {string.Join(", ", pairs)}.");
+    Check(all.All(set => set.ETag is { } tag && tag.ToString().Length > 0), "Each listed record set has an ETag.");
+    var sent = SentRecords(name);
+    foreach (var set in all)
+    {
+        var key = $"{set.ResourceType.GetLastType()} {set.Name}";
+        if (sent.ContainsKey(key)) CheckSent(ReadListed(set), key, name, "The listed");
+    }
+    Check(all.All(set => set.Id == RecordSetId(name, set.ResourceType.GetLastType(), set.Name)),
+        "Each listed record set's ID is in the zone.");
+    var ns = all.Single(set => set.ResourceType.GetLastType() == "NS");
+    Check(ns.TtlInSeconds == 172800, $"The listed NS @ has the TTL 172800, not {ns.TtlInSeconds}.");
+    var soa = all.Single(set => set.ResourceType.GetLastType() == "SOA");
+    Check(soa.TtlInSeconds == 3600, $"The listed SOA @ has the TTL 3600, not {soa.TtlInSeconds}.");
+    Check(ns.DnsNSRecords.Select(record => record.DnsNSDomainName).ToHashSet().SetEquals(zone.Data.NameServers),
+        "The listed NS @ has the zone's name servers.");
+    Check(soa.DnsSoaRecordInfo.Host == zone.Data.NameServers[0] &&
+        soa.DnsSoaRecordInfo.Email == "azuredns-hostmaster.microsoft.com",
+        "The listed SOA @ has the zone's first name server and email.");
+    var aList = zone.GetDnsARecords().GetAll().ToArray();
+    Check(aList.Length == 1, $"The A list holds one record set, not {aList.Length}.");
+    CheckSent(ReadA(aList[0].Data), "A www", name, "The A list's");
+    var txtList = zone.GetDnsTxtRecords().GetAll().ToArray();
+    Check(txtList.Length == 1, $"The TXT list holds one record set, not {txtList.Length}.");
+    CheckSent(ReadTxt(txtList[0].Data), "TXT txt", name, "The TXT list's");
+}
+
+// Creates the A record set www with TTL 3600 and 192.0.2.1 and 192.0.2.2 in a new zone.
+static DnsARecordResource CreateWww(string test)
+{
+    var (zone, _) = CreateZone(ZoneName(test));
+    var a = new DnsARecordData { TtlInSeconds = 3600 };
+    a.DnsARecords.Add(new DnsARecordInfo { IPv4Address = IPAddress.Parse("192.0.2.1") });
+    a.DnsARecords.Add(new DnsARecordInfo { IPv4Address = IPAddress.Parse("192.0.2.2") });
+    return zone.GetDnsARecords().CreateOrUpdate(WaitUntil.Completed, "www", a).Value;
+}
+
+static void test_dns_record_set_if_match_update()
+{
+    var www = CreateWww("if-match");
+    var read = www.Get().Value;
+    var e1 = read.Data.ETag ?? throw new ScenarioFailure("The record set has an ETag.");
+    var updated = www.Update(new DnsARecordData { TtlInSeconds = 7200 }, ifMatch: e1);
+    Check(updated.GetRawResponse().Status == 200, "The PATCH answers 200.");
+    var data = updated.Value.Data;
+    Check(data.TtlInSeconds == 7200, "The updated TTL is 7200.");
+    Check(data.DnsARecords.Select(record => record.IPv4Address.ToString()).ToHashSet()
+        .SetEquals(["192.0.2.1", "192.0.2.2"]), "The update leaves the A records unchanged.");
+    var e2 = data.ETag ?? throw new ScenarioFailure("The updated record set has an ETag.");
+    Check(e2.ToString().Length > 0 && e2 != e1, "The update gives a new ETag.");
+    var after = www.Get().Value.Data;
+    Check(after.TtlInSeconds == 7200 && after.ETag == e2, "The following GET returns TTL 7200 and the new ETag.");
+}
+
+static void test_dns_record_set_if_none_match_create()
+{
+    var (zone, _) = CreateZone(ZoneName("if-none-match"));
+    var txt = new DnsTxtRecordData { TtlInSeconds = 3600 };
+    var one = new DnsTxtRecordInfo();
+    one.Values.Add("one");
+    txt.DnsTxtRecords.Add(one);
+    var created = zone.GetDnsTxtRecords().CreateOrUpdate(WaitUntil.Completed, "guarded", txt, ifNoneMatch: "*");
+    Check(created.GetRawResponse().Status == 201, "The guarded PUT answers 201.");
+    var data = created.Value.Data;
+    Check(data.Name == "guarded" && data.TtlInSeconds == 3600 &&
+        data.DnsTxtRecords.Single().Values.SequenceEqual(["one"]), "The guarded record set as sent.");
+    Check(data.ETag is { } tag && tag.ToString().Length > 0, "The guarded record set has an ETag.");
+    var read = zone.GetDnsTxtRecord("guarded");
+    Check(read.GetRawResponse().Status == 200 && read.Value.Data.ETag == data.ETag &&
+        read.Value.Data.TtlInSeconds == 3600 && read.Value.Data.DnsTxtRecords.Single().Values.SequenceEqual(["one"]),
+        "The GET returns the same values and ETag.");
+}
+
+static void test_dns_record_set_if_match_stale()
+{
+    var www = CreateWww("if-match-stale");
+    var stale = www.Get().Value.Data.ETag ?? throw new ScenarioFailure("The record set has an ETag.");
+    var current = www.Update(new DnsARecordData { TtlInSeconds = 7200 }, ifMatch: stale).Value.Data.ETag;
+    var records = Setup.Arm.GetDnsZoneResource(www.Id.Parent!).GetDnsARecords();
+    var put = new DnsARecordData { TtlInSeconds = 60 };
+    put.DnsARecords.Add(new DnsARecordInfo { IPv4Address = IPAddress.Parse("192.0.2.9") });
+    Reject(() => records.CreateOrUpdate(WaitUntil.Completed, "www", put, ifMatch: stale), 412, "PreconditionFailed");
+    Reject(() => www.Delete(WaitUntil.Completed, ifMatch: stale), 412, "PreconditionFailed");
+    var kept = www.Get().Value.Data;
+    Check(kept.ETag == current && kept.TtlInSeconds == 7200 &&
+        kept.DnsARecords.Select(record => record.IPv4Address.ToString()).ToHashSet().SetEquals(["192.0.2.1", "192.0.2.2"]),
+        "The refused requests leave the record set unchanged.");
+}
+
+static void test_dns_record_set_if_none_match_conflict()
+{
+    var www = CreateWww("if-none-match-conflict");
+    var before = www.Get().Value.Data;
+    var records = Setup.Arm.GetDnsZoneResource(www.Id.Parent!).GetDnsARecords();
+    var put = new DnsARecordData { TtlInSeconds = 60 };
+    put.DnsARecords.Add(new DnsARecordInfo { IPv4Address = IPAddress.Parse("192.0.2.9") });
+    Reject(() => records.CreateOrUpdate(WaitUntil.Completed, "www", put, ifNoneMatch: "*"), 412, "PreconditionFailed");
+    var kept = www.Get().Value.Data;
+    Check(kept.ETag == before.ETag && kept.TtlInSeconds == before.TtlInSeconds &&
+        kept.DnsARecords.Select(record => record.IPv4Address.ToString()).ToHashSet().SetEquals(["192.0.2.1", "192.0.2.2"]),
+        "The refused create leaves the record set unchanged.");
+}
+
+static void test_dns_record_set_delete()
+{
+    var www = CreateWww("record-delete");
+    var current = www.Get().Value.Data.ETag;
+    Exchanges.Seen.Clear();
+    www.Delete(WaitUntil.Completed, ifMatch: current);
+    var deleted = Exchanges.Seen.FirstOrDefault(exchange => exchange.Method == "DELETE");
+    Check(deleted != null && deleted.Status == 200, "The DELETE answers 200.");
+    var zone = Setup.Arm.GetDnsZoneResource(www.Id.Parent!);
+    Reject(() => zone.GetDnsARecords().Get("www"), 404, "NotFound");
+}
+
+sealed class ScenarioFailure(string message) : Exception(message);
+
+// One record set as the client read it, with its records as text.
+sealed record RecordSet(ResourceIdentifier Id, string Name, string? Fqdn, long? Ttl, ETag? ETag, string[] Records);
+
+// The tenant, subscription and resource group every test uses, created once through the product's
+// management API and Resource Manager. The tenant's application secret is generated here and never
+// stored.
+static class Setup
+{
+    internal static readonly string Subscription = Guid.NewGuid().ToString();
+    internal const string Group = "dns-acceptance";
+    static readonly Lazy<ArmClient> Client = new(Create);
+    internal static ArmClient Arm => Client.Value;
+
+    static ArmClient Create()
+    {
+        Local.CheckRefusals();
+        var portal = Local.Endpoint("DNS_PORTAL", "http://127.0.0.1:7400/");
+        var authority = Local.Endpoint("DNS_AUTHORITY", "https://localhost:7402/");
+        var resourceManager = Local.Endpoint("DNS_RESOURCE_MANAGER", "https://localhost:7401/");
+        var tenant = Guid.NewGuid().ToString();
+        var application = Guid.NewGuid().ToString();
+        var secret = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        var document = new JsonObject
+        {
+            ["organization"] = new JsonObject
+            {
+                ["id"] = tenant,
+                ["displayName"] = "Synthetic DNS Tenant",
+                ["verifiedDomains"] = new JsonArray(new JsonObject { ["name"] = "synthetic.example", ["isDefault"] = true }),
+            },
+            ["applications"] = new JsonArray(new JsonObject
+            {
+                ["id"] = Guid.NewGuid().ToString(),
+                ["appId"] = application,
+                ["passwordCredentials"] = new JsonArray(new JsonObject
+                {
+                    ["keyId"] = Guid.NewGuid().ToString(),
+                    ["secretText"] = secret,
+                    ["startDateTime"] = "2020-01-01T00:00:00Z",
+                    ["endDateTime"] = "2099-01-01T00:00:00Z",
+                }),
+            }),
+            ["servicePrincipals"] = new JsonArray(
+                new JsonObject { ["id"] = Guid.NewGuid().ToString(), ["appId"] = application },
+                new JsonObject
+                {
+                    ["id"] = Guid.NewGuid().ToString(),
+                    ["appId"] = "797f4846-ba00-4fd7-ba43-dac1f8f63013",
+                    ["servicePrincipalNames"] = new JsonArray(
+                        "797f4846-ba00-4fd7-ba43-dac1f8f63013", "https://management.azure.com/", "https://management.azure.com"),
+                }),
+            ["subscriptions"] = new JsonArray(new JsonObject
+            {
+                ["subscriptionId"] = Subscription,
+                ["displayName"] = "Synthetic DNS Subscription",
+            }),
+        };
+        using (var imported = Local.Http.PostAsJsonAsync(new Uri(portal, "api/management/tenants"),
+            new JsonObject { ["document"] = document }).GetAwaiter().GetResult())
+        {
+            if (!imported.IsSuccessStatusCode)
+                throw new ScenarioFailure($"Setup: the tenant import answered {(int)imported.StatusCode}.");
+        }
+        var credentialOptions = new ClientSecretCredentialOptions
+        {
+            AuthorityHost = authority,
+            Transport = Local.Transport,
+#if AZURE_DOUBLE_TEST
+            // WARNING: Don't keep this setting in production code. It turns off authority
+            // validation, so the client doesn't confirm that its sign-in server is a genuine
+            // Microsoft one. It's off here only because the client can't validate Azure
+            // Double's authority:
+            // https://github.com/Azure/double/blob/main/docs/services/entra/differences.md#client-validation
+            // and https://github.com/Azure/double/issues/986
+            DisableInstanceDiscovery = true,
+#endif
+        };
+        credentialOptions.Retry.MaxRetries = 0;
+        var credential = new ClientSecretCredential(tenant, application, secret, credentialOptions);
+        var options = new ArmClientOptions
+        {
+            Environment = new ArmEnvironment(resourceManager, "https://management.azure.com"),
+            Transport = Local.Transport,
+        };
+        options.Retry.MaxRetries = 0;
+        // Azure.ResourceManager 1.14.0 sends resource groups at 2022-09-01, and Azure Double serves
+        // them at 2024-11-01.
+        options.SetApiVersion(ResourceGroupResource.ResourceType, "2024-11-01");
+        options.AddPolicy(new Exchanges(), HttpPipelinePosition.PerRetry);
+        var arm = new ArmClient(credential, Subscription, options);
+        arm.GetSubscriptionResource(SubscriptionResource.CreateResourceIdentifier(Subscription))
+            .GetResourceGroups().CreateOrUpdate(WaitUntil.Completed, Group, new ResourceGroupData(AzureLocation.WestUS));
+        return arm;
+    }
+}
+
+// The only way out of this process. The tenant import, the sign-in and every Resource Manager request
+// share one handler, which opens a connection to this machine or none. It refuses a remote host
+// before it resolves the name or opens a socket, so an endpoint a server answer names, such as a
+// polling link, can't take a request elsewhere either.
+static class Local
+{
+    static int connections;
+    static readonly SocketsHttpHandler Handler = new()
+    {
+        UseProxy = false,
+        AllowAutoRedirect = false,
+        ConnectCallback = Connect,
+    };
+    internal static readonly HttpClient Http = new(Handler) { Timeout = TimeSpan.FromSeconds(30) };
+    internal static readonly HttpPipelineTransport Transport = new HttpClientTransport(Http);
+
+    // Reads an endpoint setting, and refuses one that names another machine.
+    internal static Uri Endpoint(string setting, string fallback) =>
+        Accept(setting, Environment.GetEnvironmentVariable(setting) ?? fallback, new Uri(fallback).Scheme);
+
+    static Uri Accept(string setting, string value, string scheme)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var endpoint) || endpoint.Scheme != scheme || Loopback(endpoint.IdnHost) is null)
+            throw new ScenarioFailure($"Use a loopback {scheme} URL in {setting}.");
+        return endpoint;
+    }
+
+    // The loopback address a host names, or null for another machine. Azure Double listens on
+    // 127.0.0.1, which localhost stands for without a name lookup.
+    static IPAddress? Loopback(string host) =>
+        host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ? IPAddress.Loopback
+        : IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address) ? address
+        : null;
+
+    static async ValueTask<Stream> Connect(SocketsHttpConnectionContext context, CancellationToken cancellation)
+    {
+        var address = Loopback(context.DnsEndPoint.Host) ?? throw new RemoteRefused();
+        Interlocked.Increment(ref connections);
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(address, context.DnsEndPoint.Port, cancellation);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
+    // Checks, before the first request, that the address chosen for a loopback setting is the one it
+    // names, and that the settings and the shared transport refuse another machine without opening a
+    // connection. The remote names are reserved and reach no one.
+    internal static void CheckRefusals()
+    {
+        foreach (var (local, address) in new[] { ("https://localhost/", "127.0.0.1"), ("https://127.0.0.2/", "127.0.0.2"), ("https://[::1]/", "::1") })
+        {
+            if (!IPAddress.Parse(address).Equals(Loopback(Accept("DNS_RESOURCE_MANAGER", local, "https").IdnHost)))
+                throw new ScenarioFailure($"Setup: the driver doesn't connect to {address} for {local}.");
+        }
+        foreach (var remote in new[] { "https://azure.example/", "https://192.0.2.1/", "https://localhost.example/", "not a URL" })
+        {
+            var refused = false;
+            try { Accept("DNS_RESOURCE_MANAGER", remote, "https"); }
+            catch (ScenarioFailure) { refused = true; }
+            if (!refused) throw new ScenarioFailure($"Setup: the driver accepts {remote} as an endpoint.");
+        }
+        foreach (var remote in new[] { "https://azure.example/", "http://192.0.2.1/", "https://localhost.example/" })
+        {
+            var refused = false;
+            try
+            {
+                Http.GetAsync(remote).GetAwaiter().GetResult().Dispose();
+            }
+            catch (Exception error) when (Causes(error).Any(cause => cause is RemoteRefused))
+            {
+                refused = true;
+            }
+            if (!refused) throw new ScenarioFailure($"Setup: the transport sends a request to {remote}.");
+        }
+        if (connections != 0) throw new ScenarioFailure("Setup: a refused endpoint opened a connection.");
+        CheckDestination();
+    }
+
+    // Checks that the shared transport opens its socket to the address a URL names: a request to
+    // 127.0.0.2 reaches a listener there, and none on 127.0.0.1 at the same port.
+    static void CheckDestination()
+    {
+        var (named, other) = ListenerPair(IPAddress.Parse("127.0.0.2"));
+        try
+        {
+            var port = ((IPEndPoint)named.LocalEndpoint).Port;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var request = Http.GetAsync($"http://127.0.0.2:{port}/", timeout.Token);
+            var atNamed = named.AcceptTcpClientAsync(timeout.Token).AsTask();
+            var atOther = other.AcceptTcpClientAsync(timeout.Token).AsTask();
+            var first = Task.WhenAny(atNamed, atOther, request).GetAwaiter().GetResult();
+            if (first != atNamed || !atNamed.IsCompletedSuccessfully)
+                throw new ScenarioFailure($"Setup: the transport didn't connect to 127.0.0.2 for http://127.0.0.2:{port}/.");
+            using (var client = atNamed.Result)
+            {
+                var stream = client.GetStream();
+                var buffer = new byte[4096];
+                var received = "";
+                while (!received.Contains("\r\n\r\n"))
+                {
+                    var read = stream.ReadAsync(buffer, timeout.Token).AsTask().GetAwaiter().GetResult();
+                    if (read == 0) break;
+                    received += System.Text.Encoding.ASCII.GetString(buffer, 0, read);
+                }
+                stream.Write("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8);
+            }
+            using (var answer = request.GetAwaiter().GetResult())
+            {
+                if (answer.StatusCode != HttpStatusCode.NoContent)
+                    throw new ScenarioFailure($"Setup: the listener on 127.0.0.2 didn't answer the request, which got {(int)answer.StatusCode}.");
+            }
+            if (atOther.IsCompleted || other.Pending())
+                throw new ScenarioFailure("Setup: the transport connected to 127.0.0.1 for a URL that names 127.0.0.2.");
+        }
+        finally
+        {
+            named.Stop();
+            other.Stop();
+        }
+    }
+
+    // A listener on the address, and one on 127.0.0.1 at the same port.
+    static (TcpListener Named, TcpListener Other) ListenerPair(IPAddress address)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var named = new TcpListener(address, 0);
+            named.Start();
+            var other = new TcpListener(IPAddress.Loopback, ((IPEndPoint)named.LocalEndpoint).Port);
+            try
+            {
+                other.Start();
+                return (named, other);
+            }
+            catch (SocketException) when (attempt < 10)
+            {
+                named.Stop();
+            }
+        }
+    }
+
+    static IEnumerable<Exception> Causes(Exception? error)
+    {
+        for (; error != null; error = error.InnerException) yield return error;
+    }
+}
+
+sealed class RemoteRefused() : Exception("The driver connects only to this machine.");
+
+// One request the released client sent and the answer it read.
+sealed record Exchange(string Method, string Uri, int Status, Dictionary<string, string> Headers, string? Body);
+
+// Records each exchange of a test, so a test can check status codes and headers that the typed
+// client doesn't expose.
+sealed class Exchanges : HttpPipelineSynchronousPolicy
+{
+    internal static readonly List<Exchange> Seen = [];
+
+    public override void OnReceivedResponse(HttpMessage message)
+    {
+        var response = message.Response;
+        var headers = response.Headers.ToDictionary(header => header.Name, header => header.Value,
+            StringComparer.OrdinalIgnoreCase);
+        string? status = null;
+        try
+        {
+            if (response.Content.ToString() is { Length: > 0 } text &&
+                JsonNode.Parse(text) is JsonObject body && body["status"] is JsonValue value)
+                status = value.GetValue<string>();
+        }
+        catch (JsonException)
+        {
+        }
+        Seen.Add(new Exchange(message.Request.Method.ToString(), message.Request.Uri.ToString(),
+            response.Status, headers, status));
+    }
+}

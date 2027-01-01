@@ -6429,6 +6429,115 @@
         }
       ],
       "short": "compute"
+    },
+    {
+      "api_version": "2018-05-01",
+      "commit": "48a49f06399fbdf21f17406b5042f96a5d573bf0",
+      "files": [
+        "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json"
+      ],
+      "newer_stable": [],
+      "operations": [
+        {
+          "file": "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "id": "RecordSets_Update",
+          "line": 35,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}/{recordType}/{relativeRecordSetName}"
+        },
+        {
+          "file": "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "id": "RecordSets_CreateOrUpdate",
+          "line": 158,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}/{recordType}/{relativeRecordSetName}"
+        },
+        {
+          "file": "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "id": "RecordSets_Delete",
+          "line": 298,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}/{recordType}/{relativeRecordSetName}"
+        },
+        {
+          "file": "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "id": "RecordSets_Get",
+          "line": 409,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}/{recordType}/{relativeRecordSetName}"
+        },
+        {
+          "file": "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "id": "RecordSets_ListByType",
+          "line": 517,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}/{recordType}"
+        },
+        {
+          "file": "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "id": "RecordSets_ListByDnsZone",
+          "line": 635,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}/recordsets"
+        },
+        {
+          "file": "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "id": "RecordSets_ListAllByDnsZone",
+          "line": 703,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}/all"
+        },
+        {
+          "file": "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "id": "Zones_CreateOrUpdate",
+          "line": 772,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}"
+        },
+        {
+          "file": "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "id": "Zones_Delete",
+          "line": 851,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}"
+        },
+        {
+          "file": "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "id": "Zones_Get",
+          "line": 911,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}"
+        },
+        {
+          "file": "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "id": "Zones_Update",
+          "line": 959,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}"
+        },
+        {
+          "file": "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "id": "Zones_ListByResourceGroup",
+          "line": 1026,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones"
+        },
+        {
+          "file": "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "id": "DnsResourceReference_GetByTargetResources",
+          "line": 1077,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/getDnsResourceReference"
+        },
+        {
+          "file": "specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "id": "Zones_List",
+          "line": 1122,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/dnszones"
+        }
+      ],
+      "short": "dns"
     }
   ]
 }

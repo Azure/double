@@ -30,6 +30,7 @@ mod devops_policy_refusals;
 mod devops_reports;
 mod devops_scenarios;
 mod directory;
+mod dns;
 mod entra;
 mod entra_alias;
 mod entra_grants;

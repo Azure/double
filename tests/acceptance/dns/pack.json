@@ -1,0 +1,257 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "dns-zone-create-read",
+        "kind": "positive",
+        "initial_state": "Azure Double runs with its entra, arm, and dns services. The entra service holds the test's tenant and application, created through Azure Double's management API, and the test reads the application's client secret from that response. The arm service already holds the test's resource group {resourceGroupName} in subscription {subscriptionId}. No DNS zone named {zoneName} exists.",
+        "action": "The test runs on the same machine as Azure Double, offline, with network egress denied, and no Azure subscription is used: the subscription is the one imported into the double. ClientSecretCredential gets the token from the double, and ArmClient from Azure.ResourceManager 1.14.0, with ArmClientOptions.Environment pointing at the double, sends every request. Through the released .NET client Azure.ResourceManager.Dns 1.1.1, the test gets the resource group's DnsZoneCollection and calls CreateOrUpdate(WaitUntil.Completed, {zoneName}, DnsZoneData with location global) to create a public DNS zone in the resource group. This sends PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}?api-version=2018-05-01 with Authorization: Bearer <token>. The test then calls DnsZoneResource.Get(), which sends GET on the same path, and reads the zone's name, name servers (NameServers), and record set count (NumberOfRecords).",
+        "expected_result": "The PUT answers 201 with an ETag and the zone: name {zoneName}, location global, properties.zoneType Public, properties.maxNumberOfRecordSets 10000, properties.numberOfRecordSets 2, and properties.nameServers, a non-empty list of name servers, each a host name ending in a dot. The GET answers 200 with the same name, name servers, and record set count 2, and the client exposes them as DnsZoneData.Name, NameServers, and NumberOfRecords. No request of the test leaves the machine.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/48a49f06399fbdf21f17406b5042f96a5d573bf0/specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "license": "MIT",
+          "version": "48a49f06399fbdf21f17406b5042f96a5d573bf0"
+        },
+        "comparison_rules": "Compare status codes, name, location, zoneType, maxNumberOfRecordSets, and numberOfRecordSets exactly after substituting the test's names. The ETag is generated: it must be non-empty. The name server host names are generated: compare that the list is non-empty, each entry ends in '.', and the GET returns the same list as the PUT. id is compared after substituting subscription, resource group, and zone name. x-ms-request-id, dates, and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; ArmClientOptions.Environment set to the double's endpoint with the Resource Manager audience; ClientSecretCredentialOptions with AuthorityHost at the double and DisableInstanceDiscovery true; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-zone-apex-records",
+        "kind": "state-transition",
+        "initial_state": "dns-zone-create-read created the zone {zoneName} in the test's resource group, and the test holds its DnsZoneResource and the zone's nameServers list. No record set was added.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test reads the NS record set at the zone apex with DnsZoneResource.GetDnsNSRecord(\"@\"), which sends GET .../dnsZones/{zoneName}/NS/@?api-version=2018-05-01, and the SOA record set at the zone apex with DnsZoneResource.GetDnsSoaRecord(\"@\"), which sends GET .../dnsZones/{zoneName}/SOA/@?api-version=2018-05-01, each with Authorization: Bearer <token>.",
+        "expected_result": "Each GET answers 200 with an ETag. The NS record set has name @, properties.TTL 172800, and properties.NSRecords whose nsdname values are the zone's nameServers. The SOA record set has name @, properties.TTL 3600, and properties.SOARecord with host equal to the zone's first name server, email azuredns-hostmaster.microsoft.com, serialNumber 1, refreshTime 3600, retryTime 300, expireTime 2419200, and minimumTTL 300.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/blob/4076270034bfb69b4a5808cc1cee25bd56a8b2a4/net/sdk/dns/Azure.ResourceManager.Dns/tests/SessionRecords/DnsZoneTest/GetAllRecords.json",
+          "license": "MIT",
+          "version": "4076270034bfb69b4a5808cc1cee25bd56a8b2a4"
+        },
+        "comparison_rules": "Compare name, TTL values, and the SOA email, serialNumber, refreshTime, retryTime, expireTime, and minimumTTL exactly. The name server host names are generated: compare that the NS nsdname set equals the zone's nameServers and that SOA host equals the first entry. ETags must be non-empty and aren't compared. id is compared after substituting subscription, resource group, and zone name. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-zone-list",
+        "kind": "positive",
+        "initial_state": "dns-zone-create-read created the zone {zoneName} in the test's resource group {resourceGroupName} in subscription {subscriptionId}.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test lists the zones of a resource group with the resource group's DnsZoneCollection.GetAll(), which sends GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones?api-version=2018-05-01, and the zones of a subscription with SubscriptionResource.GetDnsZones(), which sends GET /subscriptions/{subscriptionId}/providers/Microsoft.Network/dnszones?api-version=2018-05-01, each with Authorization: Bearer <token>. The test builds both resources with ArmClient.GetResourceGroupResource and ArmClient.GetSubscriptionResource from identifiers, which send no request.",
+        "expected_result": "Each list answers 200 with a value array, and the client follows nextLink until it is absent. The zones of the resource group include {zoneName}, and the zones of the subscription include it too, each entry with name {zoneName}, location global, the zone's nameServers, and numberOfRecordSets.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/48a49f06399fbdf21f17406b5042f96a5d573bf0/specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "license": "MIT",
+          "version": "48a49f06399fbdf21f17406b5042f96a5d573bf0"
+        },
+        "comparison_rules": "Match the created zone in each list by id after substituting subscription, resource group, and zone name; other zones may be present and are ignored. Page count and nextLink values aren't compared. Compare name and location exactly, and nameServers equal to those dns-zone-create-read read. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-zone-replace-tags",
+        "kind": "state-transition",
+        "initial_state": "The resource group exists and {zoneName} does not.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test creates {zoneName} with the tags tag1=value1 and old=gone, creates a TXT record set in it, then sends a second PUT .../dnsZones/{zoneName}?api-version=2018-05-01 with the tags tag1=value1 and tag2=value2, and reads the zone after each PUT.",
+        "expected_result": "The first PUT answers 201 and the second 200. Each response and the GET after it return the tags of that PUT and no others. The second PUT gives a new ETag and keeps the name servers and the 3 record sets.",
+        "source": {
+          "location": "https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.ZoneTests/TestZoneCrud.json",
+          "license": "Apache-2.0",
+          "version": "a9aa14d8d366528dabfb833c28ecfd6de6678d13"
+        },
+        "comparison_rules": "Compare statuses, tags, name servers and the record set count exactly. ETags are generated: the second must differ from the first. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; ArmClientOptions.Environment set to the double's endpoint with the Resource Manager audience; ClientSecretCredentialOptions with AuthorityHost at the double and DisableInstanceDiscovery true; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-zone-delete",
+        "kind": "state-transition",
+        "initial_state": "A zone {zoneName} exists in the test's resource group, and the test holds its DnsZoneResource.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test deletes the zone with DnsZoneResource.Delete(WaitUntil.Completed), which sends DELETE /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}?api-version=2018-05-01 with Authorization: Bearer <token> and polls until the operation finishes. The test then reads the zone with DnsZoneCollection.Get({zoneName}), which sends GET on the same path.",
+        "expected_result": "The DELETE answers 202 with Azure-AsyncOperation and Location headers and a Retry-After header. Polls of the Azure-AsyncOperation URL answer 200 with status InProgress or Succeeded, ending in Succeeded, and Delete returns. Reading the zone afterwards fails with the documented not-found error: 404 with error code NotFound, which the client raises as RequestFailedException with Status 404 and ErrorCode NotFound.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/blob/4076270034bfb69b4a5808cc1cee25bd56a8b2a4/net/sdk/dns/Azure.ResourceManager.Dns/tests/SessionRecords/DnsZoneTest/Delete.json",
+          "license": "MIT",
+          "version": "4076270034bfb69b4a5808cc1cee25bd56a8b2a4"
+        },
+        "comparison_rules": "The polling URLs, the operation identifiers in them, the Retry-After value, and the number of InProgress polls aren't compared; the delete must finish with Succeeded. Compare the final GET's status 404 and error code NotFound exactly; the error message text is ignored. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-record-sets-create-read",
+        "kind": "positive",
+        "initial_state": "A zone {zoneName} exists in the test's resource group with only its apex NS and SOA record sets, and the test holds its DnsZoneResource.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test creates five record sets, each with a TTL of 3600, using each type's collection CreateOrUpdate(WaitUntil.Completed, name, data), which sends PUT .../dnsZones/{zoneName}/{recordType}/{name}?api-version=2018-05-01 with Authorization: Bearer <token>: an A record set www with several records (ARecords 192.0.2.1 and 192.0.2.2), an AAAA record set www with several records (AAAARecords 2001:db8::1 and 2001:db8::2), a CNAME record set alias with CNAMERecord cname www.{zoneName}, an MX record set @ with several records (MXRecords preference 10 exchange mail1.{zoneName} and preference 20 exchange mail2.{zoneName}), and a TXT record set txt with several records (TXTRecords [\"first\"] and [\"second\"]). The test then reads each back with that type's Get, which sends GET on the same path.",
+        "expected_result": "Each PUT answers 201 with an ETag and the record set: name as sent, properties.fqdn {name}.{zoneName}. (for @, {zoneName}.), properties.TTL 3600, and the record array or CNAME record as sent. Each GET answers 200 with the same name, fqdn, TTL, records, and ETag as its PUT returned.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/blob/4076270034bfb69b4a5808cc1cee25bd56a8b2a4/net/sdk/dns/Azure.ResourceManager.Dns/tests/SessionRecords/RecordTest/ARecordOperationTest.json",
+          "license": "MIT",
+          "version": "4076270034bfb69b4a5808cc1cee25bd56a8b2a4"
+        },
+        "comparison_rules": "Compare status codes, name, fqdn, TTL, and records exactly after substituting the zone name; record arrays compare as sets. ETags are generated: each must be non-empty, and a GET's ETag must equal its PUT's. id is compared after substituting subscription, resource group, and zone name. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-record-sets-list",
+        "kind": "state-transition",
+        "initial_state": "dns-record-sets-create-read created the A www, AAAA www, CNAME alias, MX @, and TXT txt record sets in {zoneName}, which also holds its apex NS and SOA record sets.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test lists all of them with the zone's list of all record sets (RecordSetsRestOperations ListByDnsZone), which sends GET .../dnsZones/{zoneName}/recordsets?api-version=2018-05-01, and lists by type with DnsARecordCollection.GetAll() and DnsTxtRecordCollection.GetAll(), which send GET .../dnsZones/{zoneName}/A?api-version=2018-05-01 and GET .../dnsZones/{zoneName}/TXT?api-version=2018-05-01, each with Authorization: Bearer <token>.",
+        "expected_result": "Each list answers 200 with a value array, and the client follows nextLink until it is absent. The list of all record sets holds exactly seven: NS @, SOA @, A www, AAAA www, CNAME alias, MX @, and TXT txt, each with its TTL and records. The A list by type holds only A www, and the TXT list by type holds only TXT txt.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/48a49f06399fbdf21f17406b5042f96a5d573bf0/specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json",
+          "license": "MIT",
+          "version": "48a49f06399fbdf21f17406b5042f96a5d573bf0"
+        },
+        "comparison_rules": "Compare the set of (type, name) pairs exactly; order and page count aren't compared. Compare TTL, records, and id of the created record sets as dns-record-sets-create-read does. Compare the TTL of NS @ and SOA @, the NS records with the zone's nameServers, and the SOA host and email, as dns-zone-apex-records does. ETags must be non-empty. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-record-set-if-match-update",
+        "kind": "state-transition",
+        "initial_state": "The A record set www exists in {zoneName} with TTL 3600 and ARecords 192.0.2.1 and 192.0.2.2.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test reads the record set with DnsARecordResource.Get() and keeps its ETag E1, then calls DnsARecordResource.Update(data with TTL 7200, ifMatch: E1), which sends PATCH .../dnsZones/{zoneName}/A/www?api-version=2018-05-01 with If-Match: E1 and Authorization: Bearer <token>, then reads the record set again.",
+        "expected_result": "The PATCH answers 200 with the record set: TTL 7200, ARecords 192.0.2.1 and 192.0.2.2 unchanged, and a new ETag E2 that differs from E1. The following GET returns TTL 7200 and ETag E2.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/blob/4076270034bfb69b4a5808cc1cee25bd56a8b2a4/net/sdk/dns/Azure.ResourceManager.Dns/tests/SessionRecords/RecordTest/ARecordOperationTest.json",
+          "license": "MIT",
+          "version": "4076270034bfb69b4a5808cc1cee25bd56a8b2a4"
+        },
+        "comparison_rules": "Compare status, TTL, and records exactly. ETags are generated: E2 must be non-empty and differ from E1, and the GET's ETag must equal E2. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-record-set-if-none-match-create",
+        "kind": "positive",
+        "initial_state": "A zone {zoneName} exists in the test's resource group, and no TXT record set named guarded exists in it.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test calls DnsTxtRecordCollection.CreateOrUpdate(WaitUntil.Completed, \"guarded\", data with TTL 3600 and TXTRecords [\"one\"], ifNoneMatch: \"*\"), which sends PUT .../dnsZones/{zoneName}/TXT/guarded?api-version=2018-05-01 with If-None-Match: * and Authorization: Bearer <token>, then reads it back with Get.",
+        "expected_result": "The PUT answers 201 with an ETag and the record set: name guarded, TTL 3600, TXTRecords [\"one\"]. The GET answers 200 with the same values and ETag.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/dns/dns-zones-records#etags",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "The Etags table: an update with If-None-Match * succeeds only if the resource doesn't exist."
+        },
+        "comparison_rules": "Compare status, name, TTL, and records exactly. The ETag must be non-empty and the GET's must equal the PUT's. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-record-set-if-match-stale",
+        "kind": "negative",
+        "initial_state": "The A record set www exists in {zoneName} with TTL 3600 and ARecords 192.0.2.1 and 192.0.2.2.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test keeps the ETag E1 of the record set, updates the TTL to 7200, then sends PUT .../dnsZones/{zoneName}/A/www?api-version=2018-05-01 and DELETE of the same URL, each with If-Match: E1, and reads the record set.",
+        "expected_result": "The PUT and the DELETE each answer 412 with the code PreconditionFailed. The GET returns TTL 7200, the two A records and the ETag of the update.",
+        "source": {
+          "location": "https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests/TestRecordSetEtagMismatch.json",
+          "license": "Apache-2.0",
+          "version": "a9aa14d8d366528dabfb833c28ecfd6de6678d13"
+        },
+        "comparison_rules": "Compare the status and error code exactly, and the record set the following GET returns. The error message, x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; ArmClientOptions.Environment set to the double's endpoint with the Resource Manager audience; ClientSecretCredentialOptions with AuthorityHost at the double and DisableInstanceDiscovery true; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-record-set-if-none-match-conflict",
+        "kind": "negative",
+        "initial_state": "The A record set www exists in {zoneName} with TTL 3600 and ARecords 192.0.2.1 and 192.0.2.2.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test sends PUT .../dnsZones/{zoneName}/A/www?api-version=2018-05-01 with If-None-Match: *, then reads the record set.",
+        "expected_result": "The PUT answers 412 with the code PreconditionFailed. The GET returns the record set unchanged, with the same ETag.",
+        "source": {
+          "location": "https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests/TestRecordSetnewAlreadyExists.json",
+          "license": "Apache-2.0",
+          "version": "a9aa14d8d366528dabfb833c28ecfd6de6678d13"
+        },
+        "comparison_rules": "Compare the status and error code exactly, and the record set the following GET returns. The error message, x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; ArmClientOptions.Environment set to the double's endpoint with the Resource Manager audience; ClientSecretCredentialOptions with AuthorityHost at the double and DisableInstanceDiscovery true; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-record-set-delete",
+        "kind": "state-transition",
+        "initial_state": "The A record set www exists in {zoneName}.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test deletes a record set: it reads A www with DnsARecordResource.Get() and keeps its current ETag, then calls DnsARecordResource.Delete(WaitUntil.Completed, ifMatch: <current ETag>), which sends DELETE .../dnsZones/{zoneName}/A/www?api-version=2018-05-01 with If-Match: <current ETag> and Authorization: Bearer <token>. The test then reads the record set with DnsARecordCollection.Get(\"www\"), which sends GET on the same path.",
+        "expected_result": "The DELETE answers 200 and Delete returns. Reading the record set afterwards fails with the documented not-found error: 404 with error code NotFound, which the client raises as RequestFailedException with Status 404 and ErrorCode NotFound.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/blob/4076270034bfb69b4a5808cc1cee25bd56a8b2a4/net/sdk/dns/Azure.ResourceManager.Dns/tests/SessionRecords/RecordTest/ARecordOperationTest.json",
+          "license": "MIT",
+          "version": "4076270034bfb69b4a5808cc1cee25bd56a8b2a4"
+        },
+        "comparison_rules": "Compare the DELETE status 200, the GET status 404, and the error code NotFound exactly; the error message text is ignored. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    }
+  ]
+}

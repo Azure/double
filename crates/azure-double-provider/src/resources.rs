@@ -158,6 +158,14 @@ pub trait Scopes: Send + Sync {
         let _ = (id, admission, resources);
         true
     }
+
+    /// Whether the incarnation that admitted the resource with ID `id`, published under
+    /// `admission`, still lives, even if no write has confirmed the resource yet. The default is
+    /// `true`.
+    fn admits(&self, id: &str, admission: &Admission, resources: &Resources) -> bool {
+        let _ = (id, admission, resources);
+        true
+    }
 }
 
 /// Every provider's [`Holdings`], by the name each registered under. Every clone reads and
@@ -333,6 +341,18 @@ impl Resources {
             .snapshot()
             .iter()
             .all(|(_, scope)| scope.value.reachable(id, admission, self))
+    }
+
+    /// Whether the resource with ID `id`, published under `admission`, can be read now or once
+    /// its write confirms it. A resource this admits that isn't [`reachable`](Self::reachable) is
+    /// one that another write is still publishing; a resource this doesn't admit was left by an
+    /// incarnation that is gone. Call it after reading the resource.
+    #[must_use]
+    pub fn admits(&self, id: &str, admission: &Admission) -> bool {
+        self.scopes
+            .snapshot()
+            .iter()
+            .all(|(_, scope)| scope.value.admits(id, admission, self))
     }
 }
 

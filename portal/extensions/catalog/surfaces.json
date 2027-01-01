@@ -16,6 +16,12 @@
       { "pattern": ".", "surface": "control-plane" }
     ]
   },
+  "dns": {
+    "rules": [
+      { "pattern": "^(token|openid-configuration) |^arm-bearer-token", "surface": "cross-cutting" },
+      { "pattern": ".", "surface": "control-plane" }
+    ]
+  },
   "graph": {
     "rules": [
       { "pattern": "throttl", "surface": "external-trigger" },

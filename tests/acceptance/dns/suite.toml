@@ -1,0 +1,41 @@
+name = "dns"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["127.0.0.1", "localhost"]
+required = [
+    "dns-zone-create-read",
+    "dns-zone-apex-records",
+    "dns-zone-list",
+    "dns-zone-replace-tags",
+    "dns-zone-delete",
+    "dns-record-sets-create-read",
+    "dns-record-sets-list",
+    "dns-record-set-if-match-update",
+    "dns-record-set-if-none-match-create",
+    "dns-record-set-if-match-stale",
+    "dns-record-set-if-none-match-conflict",
+    "dns-record-set-delete",
+]
+
+[excluded]
+"dns-cname-conflict" = "Open (investigation dns-cname-conflict-error): Microsoft Learn forbids a CNAME record set beside another record set of its name, but no source gives the refusal's status or error code. Source: https://learn.microsoft.com/en-us/azure/dns/dns-zones-records#cname-records"
+"dns-apex-ns-delete-refused" = "Open (investigation dns-apex-delete-error): Microsoft Learn says the apex NS record set can't be deleted on its own, but no source gives the refusal's status or error code. Source: https://learn.microsoft.com/en-us/azure/dns/dns-zones-records#ns-records"
+"dns-apex-soa-delete-refused" = "The released client has no method that deletes the SOA record set, so the integration tests cover the refusal. Source: https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests/TestRecordSetSOA.json"
+"dns-zone-missing-resource-group" = "Open (investigation dns-zone-missing-resource-group-error): no source shows the response to a dnsZones PUT in a resource group that doesn't exist. Source: https://github.com/Azure/azure-rest-api-specs/blob/48a49f06399fbdf21f17406b5042f96a5d573bf0/specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json"
+
+# The driver imports its own tenant through the management API, so the product starts with none.
+[product]
+ready = 7401
+args = ["start"]
+
+[[client]]
+name = "dotnet-dns"
+image = "localhost/dns-client"
+results = "/tmp/results-dns.json"
+args = ["--results", "/tmp/results-dns.json"]
+version_command = ["dotnet", "/acceptance/DnsAcceptance.dll", "--versions"]
+
+[client.versions]
+"Azure.ResourceManager" = "1.14.0"
+"Azure.ResourceManager.Dns" = "1.1.1"
