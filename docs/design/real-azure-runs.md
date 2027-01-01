@@ -211,7 +211,7 @@ Some services build a name from other names. AKS names its node resource group [
 
 The writer matches filled templates against text. It doesn't split a name at `_`, because a resource group or cluster name can hold `_`. A name that doesn't match a filled template is an ordinary name.
 
-This design covers these names in recordings only. Making Azure Double create names by the same conventions is outside it and needs its own tracking issue.
+This design covers these names in recordings only. Making Azure Double create names by the same conventions is outside it and tracked in [#1303](https://github.com/Azure/double/issues/1303).
 
 Host names work the same way. A rule lists each public suffix, such as `.queue.core.windows.net` or `.vault.azure.net`, and the writer keeps it and replaces the label before it. A host name under no listed suffix stops the write unless the rules list it.
 
@@ -228,10 +228,10 @@ Pattern checks can't find a person's name or a project's name in a sentence. The
 
 Azure's error messages stay in a recording, because Azure Double reproduces them, and a check reads them. The rules name the fields that hold a message, such as `error.message` in JSON or `<Message>` in XML. They also list each allowed message as a template: its fixed text, with a position where a name or value goes, as in `Deleted Secret not found: {name}`. Azure's messages can name a resource the run didn't create, with or without quotes, so the template marks where a name can appear.
 
-The writer applies the map to a message as to any string. What a template position holds counts as a whole value, so a name that someone chose is replaced there too, and an ordinary run value becomes its placeholder. The writer refuses the recording when a message:
+The writer applies the map to a message as to any string. What a template position holds counts as a whole value, so a name that someone chose is replaced there too, and an ordinary run value becomes its placeholder. A pattern in the rules replaces a time with a placeholder such as `{time}`. The writer refuses the recording when a message:
 
 - matches no template;
-- holds in a position anything but a placeholder, a value that the rules list for that position, or a time;
+- holds in a position anything but a placeholder or a value that the rules list for that position;
 - still holds, in any encoding, a secret or a value in the map that the writer can't replace.
 
 The first two rules need no value of the run, so the [check of committed recordings](#check-committed-recordings) applies them too.
@@ -245,7 +245,7 @@ The [`recordings_hold_only_what_their_rules_allow` test](../../xtask/src/accepta
 - each tracked `azure-exchanges.json` with the `exchange-rules.json` beside it, through `Recording::check`, which gains the tag, resource ID, secret field, and error message rules, including the message templates;
 - each other capture that a list in the test names, through the same rules.
 
-It also refuses a tracked `azure-report.json` file and an unlisted file under a `captures` folder. It fails on a GUID, address, email address, host name, encoded value, resource ID name, tag, or secret field that no rule allows, and on an error message that matches no template or holds an unlisted value in a position. It can't find a capture that follows no naming rule and isn't listed, or a private word with no recognizable form. Captures that are text in a program, such as those in `stand_in.py`, move to JSON files so the test can read them.
+It also refuses a tracked `azure-report.json` file and an unlisted file under a `captures` folder. It fails on a GUID, address, email address, host name, encoded value, resource ID name, tag, or secret field that no rule allows, and on an error message that matches no template or holds in a position anything but a placeholder or a listed value. It can't find a capture that follows no naming rule and isn't listed, or a private word with no recognizable form. Captures that are text in a program, such as those in `stand_in.py`, move to JSON files so the test can read them.
 
 ## Build order
 
@@ -257,7 +257,7 @@ Each step is one small pull request. A test runs the code and checks what it doe
 | 2 | Extend the committed-recordings test | A planted tag, resource name, or secret field fails | Suite guide, "The recording" |
 | 3 | One writer for output and reports | A fake program prints the subscription; none shows | Suite guide, "Read the result" |
 | 4 | One map per recording and resource ID rules | A value in two cases gets one placeholder; an extra value reports one difference | Suite guide, [acceptance check](../../factory/checks/acceptance/README.md#exchanges) |
-| 5 | Tag, name, free-text, and error message rules | An `aks-managed-` tag keeps its name, and its value becomes a placeholder; a `status` value stays; a run value in an error message, including a run name in an allowed template, becomes a placeholder; a value the writer can't replace, an unlisted quoted word, or an unknown name in an unlisted message refuses the recording | Suite guide, acceptance check |
+| 5 | Tag, name, free-text, and error message rules | An `aks-managed-` tag keeps its name, and its value becomes a placeholder; a `status` value stays; with their templates listed, `Deleted Secret not found: {name}` and `A secret with (name/id) {name} was not found` each turn a run's name into a placeholder, and each refuses the recording for a name that the run didn't create and wasn't given; another run value in an error message becomes a placeholder; a value the writer can't replace, an unlisted quoted word, or an unknown name in an unlisted message refuses the recording | Suite guide, acceptance check |
 | 6 | Resource declarations and cost page | Fixture figures total; a missing one is reported; the page says prices vary by region and change | New cost page, linked from the suite guide; [xtask](../xtask.md) |
 | 7 | Move the Azure calls into the gate, with no behavior change | A fake CLI gets the same calls before and after | xtask |
 | 8 | Estimate and confirmation | A fake CLI sees no create call without a valid code and both statements; a code from another subscription is refused | Suite guide, [evidence rules](../../.github/instructions/evidence.md#azure-runs) |
