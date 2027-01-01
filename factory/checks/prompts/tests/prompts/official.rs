@@ -211,7 +211,7 @@ pub(crate) fn contract_22_asks_the_return_step_for_no_commit() {
     let tree = tree("official-run-22");
     let file = tree.work().join(WORKFLOW);
     let text = fs::read_to_string(&file).unwrap();
-    let text = text.replace("--contract, \"61\"", "--contract, \"22\"");
+    let text = text.replace("--contract, \"62\"", "--contract, \"22\"");
     fs::write(&file, text).unwrap();
     tree.edit(
         WORKFLOW,
