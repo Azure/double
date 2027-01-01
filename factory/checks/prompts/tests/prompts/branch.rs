@@ -296,6 +296,50 @@ pub(crate) fn a_new_services_registration_passes_the_branch() {
     check_branch(&tree, &inputs).1.passes("check-branch");
 }
 
+/// The registration's commit, after the target base, declares the provider crate and holds the
+/// new registry entry, so the branch may change that crate. A file outside the lane beside it is
+/// refused, and so is a later edit to another service's registry entry.
+pub(crate) fn a_registration_after_the_base_admits_only_its_crate() {
+    let (tree, base) = workspace("branch-registration-beside");
+    let registration = registered(&register(&tree, NEW_SERVICE, &base));
+    assert_ne!(registration["commit"], base.as_str());
+    let outside = "crates/azure-double/src/server/routes.rs";
+    change(
+        &tree,
+        "crates/azure-double-contoso-widgets/src/store.rs",
+        "//\n",
+    );
+    change(&tree, outside, "// routes\n");
+    let mut inputs = inputs(NEW_SERVICE, &base);
+    inputs.push(("register-service", registration));
+    let refused = |tree: &Tree| -> Vec<String> {
+        let (_, checked) = check_branch(tree, &inputs);
+        checked
+            .stderr
+            .lines()
+            .filter(|line| line.starts_with("check-branch: "))
+            .map(str::to_owned)
+            .collect()
+    };
+    let path = format!("check-branch: path-not-owned: {outside}");
+    assert_eq!(refused(&tree), std::slice::from_ref(&path));
+
+    let services = "docs/services/services.yaml";
+    let registry = fs::read_to_string(tree.work().join(services)).unwrap();
+    let edited = registry.replacen(
+        "      - tests/acceptance/graph/**\n",
+        "      - tests/acceptance/graph/**\n      - tests/acceptance/graph-more/**\n",
+        1,
+    );
+    assert_ne!(edited, registry);
+    change(&tree, services, &edited);
+    let pin = format!(
+        "check-branch: pin-not-owned: {services}: the build changes more than the `spec` pin of \
+         contoso-widgets"
+    );
+    assert_eq!(refused(&tree), [path, pin]);
+}
+
 /// The crate table's row for a new provider crate passes.
 pub(crate) fn a_new_services_crate_row_passes_the_branch() {
     let (tree, _) = workspace("branch-provider-row");

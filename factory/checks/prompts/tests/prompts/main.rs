@@ -80,6 +80,10 @@ const TESTS: &[harness::Test] = &[
         branch::a_new_services_registration_passes_the_branch,
     ),
     (
+        "a_registration_after_the_base_admits_only_its_crate",
+        branch::a_registration_after_the_base_admits_only_its_crate,
+    ),
+    (
         "a_new_services_crate_row_passes_the_branch",
         branch::a_new_services_crate_row_passes_the_branch,
     ),
