@@ -24,7 +24,7 @@
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
 //!   The service-build workflow passes `--contract 56` to every step, the official-integration
-//!   workflow `--contract 61`, the version-update workflow `--contract 22`, and the pr-review
+//!   workflow `--contract 62`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -273,7 +273,8 @@
 //!   A scenario whose runner reports no client the scope pins at its version fails
 //!   `client-run-unpinned`, which only another client run corrects. At every contract,
 //!   `client-runner-mismatch` names the packages a scenario's runner reports when none is the
-//!   case's client.
+//!   case's client, and a `client-report-uncited` citation built from the report's own `run`,
+//!   the acceptance run's ID, says so.
 //!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
@@ -621,8 +622,9 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// client that the controls list in `unserved` because the official package serves none of its
 /// operations, and contract 60, [`official::CLIENT_ERROR`], has a failed client case record its
 /// error and brings that error to the repair, and contract 61, [`official::CLIENT_REPAIR`],
-/// returns a client test that fails only on its own output to the client test.
-const CURRENT: u8 = official::CLIENT_REPAIR;
+/// returns a client test that fails only on its own output to the client test, and contract 62,
+/// [`official::REPORT_PATH`], gives the client test the exact path of the kept client report.
+const CURRENT: u8 = official::REPORT_PATH;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
