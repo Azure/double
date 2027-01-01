@@ -121,11 +121,10 @@ fn pin_changes(
     defects
 }
 
-/// A defect when `commit` changes the services page since `base` outside the coverage table,
-/// which is read by its markers, other than, when `removes`, to remove the service named `own`
-/// from the table of services that aren't emulated. Every service shares the page.
-/// `cargo xtask coverage` writes only the coverage table, and its check fails while a registered
-/// service is listed as not emulated.
+/// The check reports edits outside the coverage table. When `removes` is true, the build may also
+/// remove the service named by `own` from Not Emulated. The coverage table is read by its
+/// markers. Every service shares the page. `cargo xtask coverage` writes only the coverage table,
+/// and its check fails while a registered service is listed as not emulated.
 pub(crate) fn services_page(
     root: &Path,
     base: &str,
