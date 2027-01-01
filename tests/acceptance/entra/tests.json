@@ -1,0 +1,14 @@
+{
+  "msal-instance-discovery": [
+    "tests/acceptance/entra/instance_discovery.py::instance_discovery"
+  ],
+  "msal-authorize-error": [
+    "tests/acceptance/entra/authorize_error.py::authorize_error"
+  ],
+  "msal-voluntary-claims": [
+    "tests/acceptance/entra/voluntary_claims.py::voluntary_claims"
+  ],
+  "msal-own-cloud-sign-in": [
+    "tests/acceptance/entra/own_cloud_sign_in.py::own_cloud_sign_in"
+  ]
+}

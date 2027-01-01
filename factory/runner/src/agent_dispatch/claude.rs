@@ -67,6 +67,17 @@ const UNATTENDED: &str = "Nobody watches this session, so don't wait for an answ
                           files only in the working directory and in the directory of the \
                           result file.";
 
+/// The sentence that takes [`UNATTENDED`]'s place for an agent that only reads.
+const UNATTENDED_READER: &str = "Nobody watches this session, so don't wait for an answer. You \
+                                 can read and search files, and you change none.";
+
+/// The options that keep an agent to the files in the directories the call gives it, and deny
+/// what would need someone's approval.
+const READER: [&str; 3] = ["--restricted", "--permission-mode", "dontAsk"];
+
+/// The kinds of tool an agent that only reads gets, of those its definition grants.
+const READS: [&str; 2] = ["read", "search"];
+
 /// A dollar in the billionths of a cent that backends report spending in.
 const DOLLAR: f64 = 100_000_000_000.0;
 
@@ -89,6 +100,8 @@ pub(super) struct Claude {
     events: PathBuf,
     /// What the final event says the call cost, in dollars.
     cost: Option<f64>,
+    /// Whether that cost is a 0 that a crash can have put in place of what the call spent.
+    zeroed: bool,
 }
 
 impl Backend for Claude {
@@ -108,12 +121,17 @@ impl Backend for Claude {
                 step.name
             ));
         }
-        let (granted, instructions) = definition(step.plugin, step.agent)?;
+        let (granted, instructions) = definition(step.plugin, step.agent, step.read_only)?;
         let mut system = instructions;
         if step.work.join("AGENTS.md").is_file() {
             system = format!("{system}\n\n{REPOSITORY}");
         }
-        let system = format!("{system}\n\n{UNATTENDED}\n");
+        let unattended = if step.read_only {
+            UNATTENDED_READER
+        } else {
+            UNATTENDED
+        };
+        let system = format!("{system}\n\n{unattended}\n");
         let keep = |name: &str, text: String| {
             let file = step.dir.join(name);
             fs::write(&file, text)
@@ -134,6 +152,9 @@ impl Backend for Claude {
             "--append-system-prompt-file".into(),
             instructions.into(),
         ]);
+        if step.read_only {
+            args.extend(READER.map(OsString::from));
+        }
         self.events = step.dir.join("claude-events.jsonl");
         match fs::remove_file(&self.events) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
@@ -187,6 +208,8 @@ impl Backend for Claude {
         let reply = last["result"].as_str().unwrap_or_default().to_owned();
         let subtype = last["subtype"].as_str().unwrap_or("success");
         if last["is_error"].as_bool() == Some(true) || subtype != "success" {
+            // The result of a session that crashed can carry its cost zeroed after it spent.
+            self.zeroed = subtype == "error_during_execution" && self.cost == Some(0.0);
             // An event of a failed call has `errors` in place of `result`.
             let errors: Vec<&str> = last["errors"]
                 .as_array()
@@ -215,6 +238,13 @@ impl Backend for Claude {
                   the cast is charged as the largest one"
     )]
     fn spent(&self) -> Result<u64, String> {
+        if self.zeroed {
+            return Err(
+                "Claude Code reported a cost of 0 in an `error_during_execution` result, which \
+                 can hide what the call spent"
+                    .to_owned(),
+            );
+        }
         self.cost
             .filter(|cost| cost.is_finite() && *cost >= 0.0)
             .map(|cost| (cost * DOLLAR).round() as u64)
@@ -223,8 +253,13 @@ impl Backend for Claude {
 }
 
 /// Claude Code's tools for agent `agent` of the plugin in `plugin`, and the agent's
-/// instructions, from its definition.
-fn definition(plugin: &Path, agent: &str) -> Result<(Vec<&'static str>, String), String> {
+/// instructions, from its definition. An agent that only reads gets the tools that read and
+/// search, and no others.
+fn definition(
+    plugin: &Path,
+    agent: &str,
+    read_only: bool,
+) -> Result<(Vec<&'static str>, String), String> {
     let file = agent::file(plugin, agent);
     let name = file.display().to_string();
     let text = String::from_utf8(read(&file)?)
@@ -242,14 +277,21 @@ fn definition(plugin: &Path, agent: &str) -> Result<(Vec<&'static str>, String),
         ));
     }
     // A definition without problems grants only kinds that `tools` knows.
-    let granted = definition
+    let granted: Vec<&str> = definition
         .tools
         .unwrap_or_default()
         .iter()
+        .filter(|kind| !read_only || READS.contains(&kind.as_str()))
         .filter_map(|kind| tools(kind))
         .flatten()
         .copied()
         .collect();
+    if read_only && granted.is_empty() {
+        return Err(format!(
+            "the agent definition `{name}` grants neither `read` nor `search`, and its step \
+             allows no other tool"
+        ));
+    }
     Ok((granted, agent::instructions(&text)))
 }
 

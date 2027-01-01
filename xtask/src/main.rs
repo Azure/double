@@ -12,6 +12,7 @@ mod bench;
 mod ci;
 mod cli_guide;
 mod client_endpoints;
+mod clients;
 mod content;
 mod contoso_sample;
 mod coverage;
@@ -48,6 +49,7 @@ mod sbom;
 mod scratch;
 mod version;
 mod verus;
+mod watch;
 mod watcher;
 mod workspace_lints;
 
@@ -95,13 +97,15 @@ Tasks:
                  Podman, offline.
                  --browser-image <image> --sample-image <image>
                  [--output-directory <directory>]
-  coverage [--check | --refresh] [<root>]
+  coverage [--check | --refresh | --refresh-discovery] [<root>]
                  Write the operations table of each service page, and the
                  counts of each API on the services page, from the pinned
                  REST specifications, the routes that name their
                  operations, and the test markers. --check fails on a stale
                  table or a disagreement; --refresh reads the operations
-                 snapshot again from the specs repository
+                 snapshot again from the pinned repositories;
+                 --refresh-discovery reads each saved discovery document
+                 again from its source
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
@@ -191,7 +195,10 @@ Tasks:
                  Verify the listed Rust functions offline.
                  See docs/local-checks.md for the pinned tools and setup.
                  --list-manifests prints each listed proof's manifest,
-                 read as the check reads the list, and verifies nothing";
+                 read as the check reads the list, and verifies nothing
+  watch pr-watch <copilot | claude>
+                 Start the unattended pull request watcher from a checkout of
+                 main";
 
 #[expect(
     clippy::disallowed_methods,
@@ -253,6 +260,7 @@ fn main() -> ExitCode {
         Some("sample") => sample::run(args),
         Some("version") => version::run(args),
         Some("verus") => verus::run(args),
+        Some("watch") => watch::run(args),
         _ => Err(USAGE.into()),
     };
     match result {

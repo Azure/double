@@ -43,7 +43,7 @@ exit 1
 
 ## Pages, navigation, and status
 
-The portal has eight pages: **Overview**, **Services**, **Management**, **Directory**, **Faults**, **Feature flags**, **Azure DevOps**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page loads its document. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. [Manage the emulated services](#manage-the-emulated-services) describes the management pages. See [Install and run Request Review](services/azure-devops/extensions.md) for local VSIX installation and the reviewer tab.
+The portal has eight built-in pages: **Overview**, **Services**, **Management**, **Directory**, **Faults**, **Feature flags**, **Azure DevOps**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a built-in page loads its document. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. Providers can add pages, such as [Observability](#observe-services), that open without loading a new document. [Manage the emulated services](#manage-the-emulated-services) describes the management pages. See [Install and run Request Review](services/azure-devops/extensions.md) for local VSIX installation and the reviewer tab.
 
 The runtime status shows the product version, the loopback address, and available CLI capabilities. It comes from `GET /api/status`, which returns JSON with `status`, `version`, `portal.status`, `portal.address`, `capabilities`, `addressing`, `endpoints`, and `bindAddresses` fields. `addressing` is `named` when the instance serves Azure Double's own cloud and `localhost` under the default. `endpoints` maps each running listener, such as `resourceManager` or `keyVault`, to the origin it serves at. `bindAddresses` maps the same listener names to their bound IP addresses. [`azure-double status`](cli.md#check-readiness) reads these fields to check each name and certificate without sending a DNS lookup. When Resource Manager, sign-in, and Microsoft Graph are running, a `cloud` field gives the cloud they make up: its `name`, the `resourceManager`, `authority`, and `graph` addresses the running instance serves, the `resourceManagerAudience`, and, when the Key Vault origin is a wildcard such as `https://*.vault.azure-double.localhost:7404/`, the `keyVaultDnsSuffix`. `azure-double cloud register` reads this field, so it registers the addresses of the instance that is running. The endpoint reports **ready** only after the listener accepts requests. It reports `directory check` as an available capability; it does not claim that a service emulator is running.
 
@@ -87,6 +87,18 @@ The **Services** page shows what the running instance of Azure Double runs and w
 
 The platform core always runs, so **Running services** always has rows. **Integrations** says **No integrations** when no running service declares one, and **Services not running** says **Every service is running** when the instance runs every service, as it does with no `--service` option.
 
+## Observe services
+
+Run `azure-double start`, open the portal URL it prints and select **Observe services** in the header, or **Monitoring** > **Observability** in the navigation. Blue boxes are running services. Dashed gray boxes say **Not loaded**. Turn on **Hide services that are not loaded** to see only the services in this run. A line runs to each service from **Resource Manager** for Resource Manager requests, and from **Clients** for the rest.
+
+Send a request from your application after the graph appears. A dot travels out and returns. It ends at the running service that the request log entry names, or else at the only running service on its listener, or else at **Unrouted**. The recorded status sets its color: green below 400, and red otherwise. With reduced motion, the dot stays at the receiver. The portal's own requests don't appear.
+
+Select a dot, or **Open trace** on a recent request, to see its entry in the [request log](management.md#request-log): its method, path, status, timing and, when the log has them, the service, the client and the correlation ID. It omits the query string, headers and bodies. Press Escape to return to the graph or table.
+
+To link to one request's trace, add its sequence number to the page's address, such as `<portal>/index.html#page?provider=observability&id=view&sequence=42`. When the log no longer holds that request, the pane says so.
+
+Expand a service with **+** to see resources from successful writes in the Activity Log. This isn't an inventory: a resource with no recorded write doesn't appear. A resource deleted with a `202 Accepted` answer stays until a client reads it again and gets 404. The [observability design](design/portal-observability.md#attribution) explains how the page connects a write to its request.
+
 ## Manage the emulated services
 
 Four pages change a running instance: **Management**, **Directory**, and **Faults** work with what the emulated services hold, and **Feature flags** turns functionality in preview on or off. Every action on them sends the same management request as an `azure-double` command, and the page shows that command, so a script or an agent can repeat any change made in the portal. [Portal actions and their commands](#portal-actions-and-their-commands) pairs each action with its request and command, and the [management reference](management-reference.md) lists each command's options and output.
@@ -109,16 +121,18 @@ For JSON documents in **Management**, **Directory**, and **Faults**, use integer
 
 A service that declares new operations appears on this page without portal changes. The request log is one: `azure-double request list` and `azure-double request show` have no page of their own. The list form on this page filters the recent requests by host, status, time, and count, or reads them forward from a sequence, and the show form returns one request by its sequence.
 
-To reproduce the screenshots below, request a page the portal doesn't have, such as `/missing.html`, so the request log holds a 404. Then, on the `azure-double request list` form, enter **status** `404` and **limit** `5`, and select **Run**.
+To reproduce the screenshots below, request two pages the portal doesn't have, `/favicon.ico` and `/missing.html`, so the request log holds two 404s. Then, on the `azure-double request list` form, enter **status** `404` and **limit** `2`, and select **Run**. `portal/scripts/capture-management-screenshots.mjs` takes these screenshots and the two after them.
 
-![The Request section of the Management page in the light theme: the azure-double request list form after Run with status 404 and limit 5, with callouts on the form's command, its request, the status field, the Command line, the Run button, and the result table, which holds the request for /missing.html.](images/portal-management-light-1280.png)
+Both pictures of the form, light and dark, show made-up requests to a local instance.
+
+![The Request section of the Management page in the light theme: the azure-double request list form after Run with status 404 and limit 2, with callouts on the form's command, its request, the status field, the Command line, the Run button, and the result table, which holds the requests for /missing.html and /favicon.ico.](images/portal-management-light-1280.png)
 
 1. The form's heading is the command it runs.
 2. The request the form sends, `GET /api/management/requests`.
 3. Each input has a field named after it. **status** holds `404`.
-4. **Command** shows `azure-double request list --status 404 --limit 5`, which sends the same request.
+4. **Command** shows `azure-double request list --status 404 --limit 2`, which sends the same request.
 5. **Run** sends the request.
-6. **Result** lists the answer, one row per matching request, here the request for `/missing.html`.
+6. **Result** lists the answer, one row per matching request, here the requests for `/missing.html` and `/favicon.ico`.
 
 The dark theme keeps the same layout.
 
@@ -142,7 +156,9 @@ The **Directory** page manages the Microsoft Entra ID directory that Azure Doubl
 3. Choose a **Collection**. The table lists its resources. Select **Edit** on a row, or **New** above the table, to open the editor below it.
 4. Change the fields and select **Save**. **Resource file** shows the JSON that Save sends, and **Command** shows the command that sends the same file.
 
-![Directory page in the light theme, showing the Users collection of the Contoso tenant, with callouts on the tenant picker, tenant panel, collection picker, New user button, and user table.](images/portal-directory-light-1280.png)
+The pictures in this section come from [`capture-directory-screenshots.mjs`](../portal/scripts/capture-directory-screenshots.mjs), which loads a fictional tenant. To retake them, run `node portal/scripts/capture-directory-screenshots.mjs` from the repository root, with the [portal dependencies](../portal/README.md) installed, `AZURE_DOUBLE` set to the built `azure-double` executable, and Microsoft Edge installed or `PORTAL_BROWSER` set to another browser.
+
+![Directory page in the light theme, showing the Users collection of the Contoso Harness tenant, with callouts on the tenant picker, tenant panel, collection picker, New user button, and user table.](images/portal-directory-light-1280.png)
 
 1. **Tenant** chooses the tenant to manage.
 2. The tenant panel shows the tenant's name, ID, and resource counts, and **Delete tenant**.
@@ -192,7 +208,9 @@ The **Faults** page sets rules that make a listener answer the next matching req
 2. To answer another service's requests, choose its **Service**. To answer with another error, enter an **Answer status** from 400 to 599. A rule for anything other than Microsoft Graph's 429 needs an **Answer body (JSON)**. **Answer headers (JSON)** adds headers, as a JSON object of names and text values.
 3. Select **Save rule**. The rule appears under **Rules**.
 
-![Faults page in the light theme with one rule, with callouts on the rule form, its command, the Save rule button, and the rule's remaining requests.](images/portal-faults-light-1280.png)
+The pictures in this section come from `node portal/scripts/capture-faults-screenshots.mjs`.
+
+![Faults page in the light theme with one fictional rule, with callouts on the rule form, its command, the Save rule button, and the rule's remaining requests.](images/portal-faults-light-1280.png)
 
 1. **Set a rule** holds the rule's fields.
 2. **Command** shows the `azure-double fault set` command that saves the same rule.

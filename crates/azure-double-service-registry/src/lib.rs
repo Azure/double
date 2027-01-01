@@ -3,12 +3,16 @@
 //! occupy, and may name its provider crate. The factory's `prompts` check and
 //! `cargo xtask coverage` read the registry with this crate, so both accept the same file and
 //! patterns, match a file the same way, and accept the same `spec` pins. Both also read the
-//! services page's table of services that aren't emulated, with [`not_emulated`].
+//! services page's coverage table, with [`coverage`], and its table of services that aren't
+//! emulated, with [`not_emulated`].
 //!
 //! No shipped crate depends on this crate.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use yaml_rust2::{Yaml, YamlLoader};
 
+pub mod coverage;
 pub mod not_emulated;
 
 /// The service entries of the registry text `text`, in file order. Each caller reads the fields
@@ -128,6 +132,9 @@ pub fn provider_crate(service: &Yaml) -> Result<Option<String>, String> {
     }
 }
 
+/// The GitHub repository that a `spec` pin without a `repository` reads.
+pub const SPECS: &str = "Azure/azure-rest-api-specs";
+
 /// The valid `spec` pin of a registry entry: the REST specification from which
 /// `cargo xtask coverage` writes the operations table of the service's page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,16 +143,31 @@ pub struct Spec {
     pub short: String,
     /// The specification's name, such as `Key Vault secrets`.
     pub name: String,
-    /// The full commit of Azure/azure-rest-api-specs that the pin reads.
+    /// The GitHub repository that holds the specification, as `owner/name`: [`SPECS`] unless the
+    /// pin gives another.
+    pub repository: String,
+    /// The full commit of `repository` that the pin reads.
     pub commit: String,
     /// The API version Azure Double emulates.
     pub api_version: String,
-    /// The specification files, relative to the specs repository. There is at least one.
+    /// The specification files, relative to `repository`. There is at least one.
     pub files: Vec<String>,
+    /// The paths whose operations the pin counts, for each of `files` that it counts only in part.
+    pub only_paths: BTreeMap<String, Vec<String>>,
+    /// The paths of each area whose operations the pin counts, when it counts only some areas of a
+    /// large specification. Each path stands for itself, not for those below it.
+    pub areas: BTreeMap<String, Vec<String>>,
     /// The operations whose final version capture a route may leave out.
     pub optional_version: Vec<String>,
-    /// Each operation group with the path a request sends before the operation's path.
+    /// Each operation group with the path a request sends before the operation's path. The group `*`
+    /// stands for every group without its own path.
     pub endpoint_paths: Vec<(String, String)>,
+    /// The names of the service's APIs that the pin leaves out, or `None` when the pin doesn't
+    /// say. An empty list says that `files` hold every API of the service.
+    pub unpinned: Option<Vec<String>>,
+    /// The last API version at which all of the service was implemented, or `None` when it never
+    /// was or the pin has no earlier version to name.
+    pub complete_as_of: Option<String>,
 }
 
 /// The `spec` pin of a registry entry, or `None` when the entry has no `spec`.
@@ -175,13 +197,45 @@ pub fn spec(service: &Yaml) -> Result<Option<Spec>, String> {
     }
     Ok(Some(Spec {
         name: field("name")?,
+        repository: repository(spec, &short)?,
         api_version: field("api_version")?,
+        only_paths: only_paths(spec, &short, &files)?,
+        areas: areas(spec, &short)?,
         optional_version: list(spec, "optional_version", &short)?,
         endpoint_paths: endpoint_paths(spec, &short)?,
+        unpinned: unpinned(spec, &short)?,
+        complete_as_of: complete_as_of(spec, &short)?,
         commit,
         files,
         short,
     }))
+}
+
+/// The `repository` of the `spec` entry of `short`, or [`SPECS`] without the field.
+fn repository(spec: &Yaml, short: &str) -> Result<String, String> {
+    let value = &spec["repository"];
+    if value.is_badvalue() {
+        return Ok(SPECS.to_owned());
+    }
+    let plain = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('.')
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+    };
+    value
+        .as_str()
+        .filter(|text| {
+            text.split_once('/')
+                .is_some_and(|(owner, name)| plain(owner) && plain(name))
+        })
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            format!(
+                "The spec pin of {short} has a `repository` that isn't a GitHub repository. Write its owner and name, such as `{SPECS}`."
+            )
+        })
 }
 
 /// The strings in the list at `key` in the `spec` entry of `short`, or none when it has no such
@@ -197,6 +251,149 @@ fn list(spec: &Yaml, key: &str, short: &str) -> Result<Vec<String>, String> {
             })
         })
         .collect()
+}
+
+/// The paths of each file in the `only_paths` mapping of the `spec` entry of `short`, whose pinned
+/// files are `files`, or none without the field. A file without paths is an error, because the pin
+/// would count none of its operations.
+fn only_paths(
+    spec: &Yaml,
+    short: &str,
+    files: &[String],
+) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let value = &spec["only_paths"];
+    if value.is_badvalue() {
+        return Ok(BTreeMap::new());
+    }
+    let malformed = || {
+        format!(
+            "The spec pin of {short} has an `only_paths` that doesn't map each file to a list of paths. Write the file from `files`, then the paths whose operations the pin counts."
+        )
+    };
+    let mapping = value
+        .as_hash()
+        .filter(|mapping| !mapping.is_empty())
+        .ok_or_else(malformed)?;
+    mapping
+        .iter()
+        .map(|(file, paths)| {
+            let file = file.as_str().ok_or_else(malformed)?;
+            let paths = paths
+                .as_vec()
+                .filter(|paths| !paths.is_empty())
+                .and_then(|paths| {
+                    paths
+                        .iter()
+                        .map(|path| path.as_str().map(str::to_owned))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .ok_or_else(malformed)?;
+            if !files.iter().any(|pinned| pinned == file) {
+                return Err(format!(
+                    "The spec pin of {short} gives paths in `only_paths` for {file}, which `files` doesn't list."
+                ));
+            }
+            for path in &paths {
+                if !plain_path(path) {
+                    return Err(format!(
+                        "The spec pin of {short} gives {file} the path `{path}` in `only_paths`. Write a path that starts with `/` and has no trailing `/` or query."
+                    ));
+                }
+            }
+            Ok((file.to_owned(), paths))
+        })
+        .collect()
+}
+
+/// The paths of each area in the `areas` mapping of the `spec` entry of `short`, or none without the
+/// field. A path that is there twice is an error, because its operations would belong to two areas.
+/// So is `only_paths` beside it, because each field alone says what the pin counts.
+fn areas(spec: &Yaml, short: &str) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let value = &spec["areas"];
+    if value.is_badvalue() {
+        return Ok(BTreeMap::new());
+    }
+    if !spec["only_paths"].is_badvalue() {
+        return Err(format!(
+            "The spec pin of {short} has both `areas` and `only_paths`. Keep the one that says what the pin counts."
+        ));
+    }
+    let malformed = || {
+        format!(
+            "The spec pin of {short} has an `areas` that doesn't map each area to a list of paths. Write the area's name, then the paths whose operations it holds."
+        )
+    };
+    let mapping = value
+        .as_hash()
+        .filter(|mapping| !mapping.is_empty())
+        .ok_or_else(malformed)?;
+    let mut areas = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for (area, paths) in mapping {
+        let area = area
+            .as_str()
+            .filter(|area| !area.trim().is_empty())
+            .ok_or_else(malformed)?;
+        let items = paths
+            .as_vec()
+            .filter(|paths| !paths.is_empty())
+            .ok_or_else(malformed)?;
+        let mut paths = Vec::new();
+        for path in items {
+            let path = path.as_str().ok_or_else(malformed)?;
+            if !plain_path(path) {
+                return Err(format!(
+                    "The spec pin of {short} gives the area {area} the path `{path}` in `areas`. Write a path that starts with `/` and has no trailing `/` or query."
+                ));
+            }
+            if !seen.insert(path) {
+                return Err(format!(
+                    "The spec pin of {short} lists the path `{path}` twice in `areas`. Give it to one area."
+                ));
+            }
+            paths.push(path.to_owned());
+        }
+        areas.insert(area.to_owned(), paths);
+    }
+    Ok(areas)
+}
+
+/// Whether `path` starts with `/` and has no trailing `/` or query.
+fn plain_path(path: &str) -> bool {
+    path.starts_with('/') && !path.ends_with('/') && !path.contains('?')
+}
+
+/// The names in the `unpinned` list of the `spec` entry of `short`, or `None` without the field. A
+/// value that isn't a list is an error, so that it can't pass for an empty one, and so is a blank
+/// name.
+fn unpinned(spec: &Yaml, short: &str) -> Result<Option<Vec<String>>, String> {
+    match &spec["unpinned"] {
+        Yaml::BadValue => Ok(None),
+        Yaml::Array(_) => {
+            let names = list(spec, "unpinned", short)?;
+            if names.iter().any(|name| name.trim().is_empty()) {
+                return Err(format!(
+                    "The spec pin of {short} has a blank name in `unpinned`. Name the API, or remove the item."
+                ));
+            }
+            Ok(Some(names))
+        }
+        _ => Err(format!(
+            "The spec pin of {short} has an `unpinned` that isn't a list. List the APIs of the service that `files` leave out, or write `[]` when they leave out none."
+        )),
+    }
+}
+
+/// The version in `complete_as_of` of the `spec` entry of `short`, or `None` without the field. A
+/// value that isn't a string is an error, because YAML reads an unquoted `7.10` as a number.
+fn complete_as_of(spec: &Yaml, short: &str) -> Result<Option<String>, String> {
+    match &spec["complete_as_of"] {
+        Yaml::BadValue => Ok(None),
+        Yaml::String(version) if !version.trim().is_empty() => Ok(Some(version.clone())),
+        _ => Err(format!(
+            "The spec pin of {short} has a `complete_as_of` that isn't an API version. Quote a value such as `7.5`."
+        )),
+    }
 }
 
 /// The group and path of each item in the `endpoint_paths` mapping of the `spec` entry of `short`,
@@ -219,7 +416,7 @@ fn endpoint_paths(spec: &Yaml, short: &str) -> Result<Vec<(String, String)>, Str
                     "The spec pin of {short} has an item in `endpoint_paths` that isn't an operation group and a path."
                 ));
             };
-            if !path.starts_with('/') || path.ends_with('/') || path.contains('?') {
+            if !plain_path(path) {
                 return Err(format!(
                     "The spec pin of {short} gives {group} the endpoint path `{path}`. Write a path that starts with `/` and has no trailing `/` or query."
                 ));
@@ -242,6 +439,184 @@ mod tests {
 
     fn entry(text: &str) -> Yaml {
         YamlLoader::load_from_str(text).expect("YAML").remove(0)
+    }
+
+    #[test]
+    fn a_pin_says_which_apis_it_leaves_out() {
+        let read = |field: &str| {
+            spec(&entry(&format!(
+                "short: vault\nspec:\n  name: Vault\n  commit: 0123456789abcdef0123456789abcdef01234567\n  api_version: '7.5'\n  files: [a.json]\n{field}"
+            )))
+            .map(|spec| spec.expect("a pin").unpinned)
+        };
+
+        assert_eq!(read(""), Ok(None));
+        assert_eq!(read("  unpinned: []\n"), Ok(Some(Vec::new())));
+        assert_eq!(
+            read("  unpinned: [Keys]\n"),
+            Ok(Some(vec!["Keys".to_owned()]))
+        );
+        assert_eq!(
+            read("  unpinned: [Keys, ' ']\n"),
+            Err("The spec pin of vault has a blank name in `unpinned`. Name the API, or remove the item.".to_owned())
+        );
+        for field in ["  unpinned:\n", "  unpinned: none\n"] {
+            assert_eq!(
+                read(field),
+                Err("The spec pin of vault has an `unpinned` that isn't a list. List the APIs of the service that `files` leave out, or write `[]` when they leave out none.".to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn a_pin_can_name_another_repository() {
+        let read = |field: &str| {
+            spec(&entry(&format!(
+                "short: vault\nspec:\n  name: Vault\n  commit: 0123456789abcdef0123456789abcdef01234567\n  api_version: '7.5'\n  files: [a.json]\n{field}"
+            )))
+            .map(|spec| spec.expect("a pin").repository)
+        };
+
+        assert_eq!(read(""), Ok("Azure/azure-rest-api-specs".to_owned()));
+        assert_eq!(
+            read("  repository: Contoso/vault_specs.v2\n"),
+            Ok("Contoso/vault_specs.v2".to_owned())
+        );
+        for field in [
+            "",
+            " specs",
+            " /specs",
+            " Contoso/",
+            " Contoso/..",
+            " Contoso/specs/7.5",
+            " https://github.com/Contoso/specs",
+            " Contoso/specs?ref=main",
+            " [Contoso/specs]",
+        ] {
+            assert_eq!(
+                read(&format!("  repository:{field}\n")),
+                Err("The spec pin of vault has a `repository` that isn't a GitHub repository. Write its owner and name, such as `Azure/azure-rest-api-specs`.".to_owned()),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pin_can_count_part_of_a_file() {
+        let read = |field: &str| {
+            spec(&entry(&format!(
+                "short: vault\nspec:\n  name: Vault\n  commit: 0123456789abcdef0123456789abcdef01234567\n  api_version: '7.5'\n  files: [a.json, b.json]\n{field}"
+            )))
+            .map(|spec| spec.expect("a pin").only_paths)
+        };
+
+        assert_eq!(read(""), Ok(BTreeMap::new()));
+        assert_eq!(
+            read("  only_paths: {b.json: [/keys, '/secrets/{name}']}\n"),
+            Ok(BTreeMap::from([(
+                "b.json".to_owned(),
+                vec!["/keys".to_owned(), "/secrets/{name}".to_owned()]
+            )]))
+        );
+        for field in [
+            "",
+            " {}",
+            " [/keys]",
+            " {b.json: /keys}",
+            " {b.json: []}",
+            " {b.json: [7]}",
+            " {7: [/keys]}",
+        ] {
+            assert_eq!(
+                read(&format!("  only_paths:{field}\n")),
+                Err("The spec pin of vault has an `only_paths` that doesn't map each file to a list of paths. Write the file from `files`, then the paths whose operations the pin counts.".to_owned()),
+                "{field}"
+            );
+        }
+        assert_eq!(
+            read("  only_paths: {c.json: [/keys]}\n"),
+            Err("The spec pin of vault gives paths in `only_paths` for c.json, which `files` doesn't list.".to_owned())
+        );
+        for path in ["", "/", "keys", "/keys/", "/keys?comp=list"] {
+            assert_eq!(
+                read(&format!("  only_paths: {{b.json: ['/keys', '{path}']}}\n")),
+                Err(format!(
+                    "The spec pin of vault gives b.json the path `{path}` in `only_paths`. Write a path that starts with `/` and has no trailing `/` or query."
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn a_pin_can_count_some_areas() {
+        let read = |field: &str| {
+            spec(&entry(&format!(
+                "short: vault\nspec:\n  name: Vault\n  commit: 0123456789abcdef0123456789abcdef01234567\n  api_version: '7.5'\n  files: [a.json]\n{field}"
+            )))
+            .map(|spec| spec.expect("a pin").areas)
+        };
+
+        assert_eq!(read(""), Ok(BTreeMap::new()));
+        assert_eq!(
+            read("  areas: {Keys: [/keys, '/keys/{name}'], Secrets: [/secrets]}\n"),
+            Ok(BTreeMap::from([
+                (
+                    "Keys".to_owned(),
+                    vec!["/keys".to_owned(), "/keys/{name}".to_owned()]
+                ),
+                ("Secrets".to_owned(), vec!["/secrets".to_owned()])
+            ]))
+        );
+        for field in [
+            "",
+            " {}",
+            " [/keys]",
+            " {Keys: /keys}",
+            " {Keys: []}",
+            " {Keys: [7]}",
+            " {' ': [/keys]}",
+        ] {
+            assert_eq!(
+                read(&format!("  areas:{field}\n")),
+                Err("The spec pin of vault has an `areas` that doesn't map each area to a list of paths. Write the area's name, then the paths whose operations it holds.".to_owned()),
+                "{field}"
+            );
+        }
+        assert_eq!(
+            read("  areas: {Keys: [/keys/]}\n"),
+            Err("The spec pin of vault gives the area Keys the path `/keys/` in `areas`. Write a path that starts with `/` and has no trailing `/` or query.".to_owned())
+        );
+        assert_eq!(
+            read("  areas: {Keys: [/keys], Secrets: [/secrets, /keys]}\n"),
+            Err("The spec pin of vault lists the path `/keys` twice in `areas`. Give it to one area.".to_owned())
+        );
+        assert_eq!(
+            read("  areas: {Keys: [/keys]}\n  only_paths: {a.json: [/keys]}\n"),
+            Err("The spec pin of vault has both `areas` and `only_paths`. Keep the one that says what the pin counts.".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_pin_names_the_last_version_the_service_was_complete_at() {
+        let read = |field: &str| {
+            spec(&entry(&format!(
+                "short: vault\nspec:\n  name: Vault\n  commit: 0123456789abcdef0123456789abcdef01234567\n  api_version: '7.6'\n  files: [a.json]\n{field}"
+            )))
+            .map(|spec| spec.expect("a pin").complete_as_of)
+        };
+
+        assert_eq!(read(""), Ok(None));
+        assert_eq!(
+            read("  complete_as_of: '7.5'\n"),
+            Ok(Some("7.5".to_owned()))
+        );
+        for field in ["", " 7.5", " ' '", " ['7.5']"] {
+            assert_eq!(
+                read(&format!("  complete_as_of:{field}\n")),
+                Err("The spec pin of vault has a `complete_as_of` that isn't an API version. Quote a value such as `7.5`.".to_owned()),
+                "{field}"
+            );
+        }
     }
 
     #[test]

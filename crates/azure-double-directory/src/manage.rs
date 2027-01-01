@@ -1,9 +1,11 @@
-//! The directory's management operations: import, list, show, and delete tenants, and list,
-//! show, set, and delete the resources in a tenant. Each one is an HTTP request under
-//! `/api/management`, an `azure-double tenant ...` command, and a portal form.
+//! The directory's management operations: import, list, show, and delete tenants, list, show,
+//! set, and delete the resources in a tenant, and add a client secret to an application. Each
+//! one is an HTTP request under `/api/management`, an `azure-double tenant ...` command, and a
+//! portal form.
 
 use std::sync::Arc;
 
+use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
     Bytes, Call, Field, Kind, Manage, ManagementError, Operation, Output, Provider, Record, Reply,
@@ -23,6 +25,7 @@ const RESOURCE_LIST: &str = "tenant-resource-list";
 const RESOURCE_SHOW: &str = "tenant-resource-show";
 const RESOURCE_SET: &str = "tenant-resource-set";
 const RESOURCE_DELETE: &str = "tenant-resource-delete";
+const ADD_PASSWORD: &str = "tenant-application-add-password";
 
 const TENANT: Field = Field {
     name: "tenant",
@@ -144,18 +147,65 @@ const RESOURCE_OUT: &[Field] = &[
     },
 ];
 
+const APPLICATION_ID: Field = Field {
+    name: "id",
+    kind: Kind::Text,
+    required: true,
+    summary: "The application's object id, not its appId.",
+};
+
+const PASSWORD_CREDENTIAL: Field = Field {
+    name: "passwordCredential",
+    kind: Kind::Document,
+    required: false,
+    summary: "The new secret's displayName, startDateTime, and endDateTime, each optional, as {\"displayName\": \"ci\"}.",
+};
+
+const fn credential(name: &'static str, required: bool, summary: &'static str) -> Field {
+    Field {
+        name,
+        kind: Kind::Text,
+        required,
+        summary,
+    }
+}
+
+const ADD_PASSWORD_OUT: &[Field] = &[
+    credential("customKeyIdentifier", false, "Always null."),
+    credential("displayName", false, "The displayName given, or null."),
+    credential(
+        "endDateTime",
+        true,
+        "When the secret stops working, in UTC.",
+    ),
+    credential("hint", true, "The first three characters of the secret."),
+    credential("keyId", true, "The new credential's id."),
+    credential(
+        "secretText",
+        true,
+        "The client secret. No other response holds it.",
+    ),
+    credential(
+        "startDateTime",
+        true,
+        "When the secret starts to work, in UTC.",
+    ),
+];
+
 /// Serves the [`Directory`]'s management operations. Register it with `azure-double start`, and
 /// give the same `Arc<Directory>` to every provider that reads the directory.
 #[derive(Debug, Clone)]
 pub struct Management {
     directory: Arc<Directory>,
+    clock: ServiceClock,
 }
 
 impl Management {
-    /// Serves the management operations of `directory`.
+    /// Serves the management operations of `directory`, with new secrets starting at the time
+    /// of `clock`.
     #[must_use]
-    pub fn new(directory: Arc<Directory>) -> Self {
-        Self { directory }
+    pub fn with_clock(directory: Arc<Directory>, clock: ServiceClock) -> Self {
+        Self { directory, clock }
     }
 
     /// The directory this provider manages.
@@ -182,7 +232,26 @@ impl Provider for Management {
     }
 
     fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
+        if call.operation == ADD_PASSWORD {
+            let empty = Map::new();
+            let fields = self.directory.add_password(
+                call.text(TENANT.name).unwrap_or_default(),
+                call.text(APPLICATION_ID.name).unwrap_or_default(),
+                call.document(PASSWORD_CREDENTIAL.name).unwrap_or(&empty),
+                self.clock.now(),
+            )?;
+            return Ok(Reply::Item(Record {
+                fields,
+                version: None,
+            }));
+        }
         run(&self.directory, call)
+    }
+
+    /// Adding a password only appends a new credential, so it overwrites nothing and, as in
+    /// Graph, takes no version.
+    fn unversioned_operations(&self) -> &'static [&'static str] {
+        &[ADD_PASSWORD]
     }
 }
 
@@ -269,6 +338,16 @@ fn operations() -> Vec<Operation> {
             path: resource,
             input: &[TENANT, COLLECTION, ID],
             output: Output::Nothing,
+        },
+        Operation {
+            id: ADD_PASSWORD,
+            summary: "Add a client secret to an application, as Microsoft Graph's addPassword does. The response is the only place the secret appears.",
+            noun: "tenant application",
+            verb: "add-password",
+            method: Method::POST,
+            path: "/tenants/{tenant}/applications/{id}/add-password",
+            input: &[TENANT, APPLICATION_ID, PASSWORD_CREDENTIAL],
+            output: Output::Item(ADD_PASSWORD_OUT),
         },
     ]
 }

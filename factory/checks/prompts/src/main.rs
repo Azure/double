@@ -15,11 +15,14 @@
 //!   `evidence-missing`, `schema-invalid`, `generated-value-seen`, `evaluation-file-missing`, or
 //!   `package-record-missing`. Exit status 5 prints the same lines when a defect is one only a
 //!   new version of a run input fixes, such as `target-base-unresolved`, and prints each such
-//!   input's name, such as `target-base`, on its own line of standard output. Exit status 2 is a
-//!   usage or file error.
+//!   input's name, such as `target-base`, on its own line of standard output. Exit status 6 prints
+//!   the same lines when every defect is that this machine can't provision the build image a task
+//!   runs in, such as when the input cache lacks a locked crate (`environment-unprovisioned`); with
+//!   any other defect the check exits as it would for that one. Exit status 2 is a usage or file
+//!   error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 54` to every step, the official-integration
+//!   The service-build workflow passes `--contract 56` to every step, the official-integration
 //!   workflow `--contract 52`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
@@ -191,8 +194,10 @@
 //!
 //!   From contract 27, the build-the-fake check builds the package and runs its tests itself
 //!   with `cargo test --workspace --locked`, in the build image's clone of the committed `HEAD`,
-//!   with no network, the same image the coverage task runs in, and fails `package-failed` with
-//!   what the command printed. The build's `package.result` doesn't pass or fail the step, and
+//!   with no network, the same image the coverage task runs in.
+//!   [The factory guide](https://github.com/Azure/double/blob/main/docs/factory/README.md#prompts-check-rules)
+//!   says when the check runs a failed command again and which output `package-failed`
+//!   reports. The build's `package.result` doesn't pass or fail the step, and
 //!   a build whose commit isn't the working directory's `HEAD` fails `package-failed`. The check
 //!   skips the package during a review, or while a question waits for a scenario that exists
 //!   and that the build leaves not implemented. `DOUBLE_PROMPTS_HOST_CARGO=1` runs the command
@@ -218,6 +223,11 @@
 //!   A run that started under contract 52 or earlier keeps `crates`, a crate for every protocol
 //!   other than HTTP, and a listener for every one with a default port, except, from contract 16,
 //!   a protocol whose every answered operation sets `served_in`.
+//!
+//!   From contract 56, select-scope fails `matrix-wording` when the text the coverage matrix
+//!   copies breaks a content wording rule of `cargo xtask lint-content`: the `experience`,
+//!   `tradeoffs`, and `sources` of each experience whose `choice` is `not-emulated`, each alone
+//!   and in the matrix row made from them.
 //!
 //!   A test-client-view output a run retains cites, as each scenario's `artifact`, only files
 //!   that attempt wrote in the run's `client-view` folder, failing `client-file-missing` or
@@ -355,6 +365,9 @@
 //! - `prompts --copy-input --input NAME FILE` prints `FILE` as it is. The pr-review workflow's
 //!   `check-input` command step runs it, so the step's check holds the `pull-request` input to
 //!   its schema before an agent runs. Exit status 2 is a usage or file error.
+//! - `prompts --draft-flaky-test-issues --input build-the-fake FILE` prints the step output: a
+//!   draft issue for each flaky test that a build check reported, read from the record of the run
+//!   that retains `FILE`. It files nothing. Exit status 2 is a usage or file error.
 //! - `prompts --register-service --input select-scope FILE --input build-protocol-crates FILE`
 //!   registers the scope's service in the repository whose root is the working directory, which
 //!   is at the protocol crates' commit and clean. For a service `docs/services/services.yaml`
@@ -396,7 +409,11 @@
 //!   directory, and the official repository: `run-not-stopped`, `outcome-not-double`,
 //!   `update-not-later`, `work-above-base`, `worktree-changed` for each changed path, or
 //!   `update-not-on-main`. `--target` is the branch the operator says the run's change targets,
-//!   which the record doesn't hold, and any branch but `main` is `target-not-main`.
+//!   which the record doesn't hold, and any branch but `main` is `target-not-main`. With
+//!   `--blocked-on-target-base` and a run's `--state` and `--run` in place of `--from`, the run's
+//!   record must show it blocked with cause `missing-input` on `target-base`
+//!   (`run-not-blocked-on-target-base`), and the update may change any path but must be another
+//!   commit (`update-not-later`). It prints each path the update changes.
 //!   Exit status 2 is a usage, file, or Git error.
 mod coverage;
 mod crates;
@@ -406,8 +423,10 @@ mod digest;
 mod docs;
 mod driver;
 mod external;
+mod flaky;
 mod forms;
 mod guides;
+mod issues;
 mod late;
 mod listeners;
 mod lists;
@@ -462,12 +481,14 @@ const USAGE: &str =
        prompts --coverage-matrix [--contract N] --input NAME FILE... [--details ROW]...
        prompts --provided-operations --input select-scope FILE
        prompts --copy-input --input NAME FILE
+       prompts --draft-flaky-test-issues --input build-the-fake FILE
        prompts --register-service --input select-scope FILE --input build-protocol-crates FILE
                 [--contract N]
        prompts --service-links DIR
        prompts --target-base-update --from FILE --to FILE
        prompts --target-base-update --before-build --target BRANCH --state DIR --run RUN
                 --to FILE
+       prompts --target-base-update --blocked-on-target-base --state DIR --run RUN --to FILE
        prompts --xtask-coverage [--check | --refresh]";
 
 /// One defect in a step's output: a stable code and what it concerns.
@@ -513,7 +534,7 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
     "package-record-missing",
 ];
 
-/// The newest step contract this check knows, [`late::NOT_EMULATED`]. Contract 19 adds
+/// The newest step contract this check knows, [`docs::MATRIX_WORDING`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
@@ -530,9 +551,11 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// evaluation that records a repair for the builder to the build and carries its follow-ups to
 /// the published result, contract 52, [`official::COMMITTED`], takes the official
 /// integration only as a commit, contract 53, [`crates::REGISTERED`], records where each
-/// protocol is implemented in the protocol registry, and contract 54, [`late::NOT_EMULATED`],
-/// lets a build remove its own service from the services that aren't emulated.
-const CURRENT: u8 = late::NOT_EMULATED;
+/// protocol is implemented in the protocol registry, contract 54, [`late::NOT_EMULATED`], lets a
+/// build remove its own service from the services that aren't emulated, and contract 56,
+/// [`docs::MATRIX_WORDING`], holds the scope text the coverage matrix copies to the content wording
+/// rules.
+const CURRENT: u8 = docs::MATRIX_WORDING;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
@@ -541,6 +564,10 @@ const INPUT_ONLY: [(&str, &str); 1] = [("target-base-unresolved", "target-base")
 
 /// The exit status that says some finding needs a new version of a run input.
 const INPUT_ONLY_STATUS: u8 = 5;
+
+/// The exit status that says the machine couldn't provision what a task needs, so the output
+/// wasn't fully checked. The runner waits for the environment instead of counting an attempt.
+const UNPROVISIONED_STATUS: u8 = 6;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -585,6 +612,9 @@ enum Mode {
     Copy {
         file: PathBuf,
     },
+    DraftFlakyTestIssues {
+        build: PathBuf,
+    },
     Register {
         scope: PathBuf,
         crates: PathBuf,
@@ -611,7 +641,7 @@ fn arguments() -> Result<Mode, String> {
     let (mut inputs, mut shared, mut details) = (Vec::new(), Vec::new(), Vec::new());
     let (mut acceptance, mut replay, mut matrix, mut provided) = (false, false, false, false);
     let (mut xtask, mut draft, mut register, mut update) = (false, false, false, false);
-    let mut copy = false;
+    let (mut copy, mut flaky) = (false, false);
     let mut task_flags = Vec::new();
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -621,18 +651,15 @@ fn arguments() -> Result<Mode, String> {
             "--provided-operations" => provided = true,
             "--register-service" => register = true,
             "--copy-input" => copy = true,
+            "--draft-flaky-test-issues" => flaky = true,
             "--target-base-update" => update = true,
-            "--before-build" => drop(flags.insert(flag, String::new())),
+            "--before-build" | "--blocked-on-target-base" => flags.extend([(flag, String::new())]),
             "--xtask-coverage" => xtask = true,
             "--draft" => draft = true,
             "--check" | "--refresh" => task_flags.push(flag),
             "--input" => inputs.push(input_argument(&mut args)?),
             "--details" => details.push(args.next().ok_or("`--details` needs a row")?),
-            "--shared" => {
-                let path = args.next().ok_or("`--shared` needs a path")?;
-                registry::pattern(&path)?;
-                shared.push(path);
-            }
+            "--shared" => shared.push(shared_argument(&mut args)?),
             "--workflow" | "--step" | "--output" | "--contract" | "--evaluation"
             | "--service-links" | "--docs" | "--acceptance" | "--from" | "--to" | "--state"
             | "--run" | "--target" => {
@@ -644,7 +671,7 @@ fn arguments() -> Result<Mode, String> {
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
-    let command = acceptance || replay || matrix || provided || register || update || copy;
+    let command = acceptance || replay || matrix || provided || register || update || copy || flaky;
     if xtask || !task_flags.is_empty() {
         let modes = command || draft || !flags.is_empty();
         let other = modes || !inputs.is_empty() || !shared.is_empty() || !details.is_empty();
@@ -677,6 +704,8 @@ fn arguments() -> Result<Mode, String> {
         register_mode(&inputs)?
     } else if copy {
         copy_mode(&inputs)?
+    } else if flaky {
+        flaky_mode(&inputs)?
     } else if links {
         Mode::ServiceLinks {
             dir: take("--service-links")?.into(),
@@ -708,6 +737,13 @@ fn arguments() -> Result<Mode, String> {
     flags.keys().next().map_or(Ok(mode), unused)
 }
 
+/// The path pattern after `--shared`.
+fn shared_argument(args: &mut impl Iterator<Item = String>) -> Result<String, String> {
+    let path = args.next().ok_or("`--shared` needs a path")?;
+    registry::pattern(&path)?;
+    Ok(path)
+}
+
 /// The name and file after `--input`.
 fn input_argument(args: &mut impl Iterator<Item = String>) -> Result<(String, PathBuf), String> {
     let name = args.next().ok_or("`--input` needs a name and a file")?;
@@ -733,8 +769,19 @@ fn copy_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
     }
 }
 
-/// The `--target-base-update` mode, given `--to` and either `--from` or `--before-build` with
-/// `--target`, `--state`, and `--run`, all taken from `flags`, and no input.
+/// The `--draft-flaky-test-issues` mode, given only the `build-the-fake` input.
+fn flaky_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
+    match inputs {
+        [(name, build)] if name == "build-the-fake" => Ok(Mode::DraftFlakyTestIssues {
+            build: build.clone(),
+        }),
+        _ => Err("`--draft-flaky-test-issues` needs `--input build-the-fake FILE`".to_owned()),
+    }
+}
+
+/// The `--target-base-update` mode, given `--to` and one of `--from`, `--before-build` with
+/// `--target`, `--state`, and `--run`, or `--blocked-on-target-base` with `--state` and `--run`,
+/// all taken from `flags`, and no input.
 fn update_mode(
     inputs: &[(String, PathBuf)],
     flags: &mut std::collections::BTreeMap<String, String>,
@@ -748,6 +795,11 @@ fn update_mode(
         from: if take("--before-build").is_ok() {
             update::From::Run {
                 target: take("--target")?,
+                state: take("--state")?.into(),
+                run: take("--run")?,
+            }
+        } else if take("--blocked-on-target-base").is_ok() {
+            update::From::Blocked {
                 state: take("--state")?.into(),
                 run: take("--run")?,
             }
@@ -931,6 +983,13 @@ fn protocol_crates<'v>(
     defects
 }
 
+/// What [`numbers::exact`] finds in the text of the output file `path`.
+fn numbers_as_written(path: &Path) -> Result<Option<Defect>, String> {
+    let text = fs::read_to_string(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    Ok(numbers::exact(&text))
+}
+
 /// Checks one step's output under `contract`; the defects, or an error that stops the check.
 fn check_step(
     workflow: &Path,
@@ -949,9 +1008,7 @@ fn check_step(
         Err(error) => return Ok(vec![defect("output-not-json", error)]),
     };
     if contract >= ROUTING {
-        let text = fs::read_to_string(retained)
-            .map_err(|error| format!("cannot read {}: {error}", retained.display()))?;
-        defects.extend(numbers::exact(&text));
+        defects.extend(numbers_as_written(retained)?);
     }
     let read = read_inputs(inputs, &mut defects)?;
     let input = |name: &str| {
@@ -1117,6 +1174,9 @@ fn routed<'v>(
         if contract >= crates::REGISTERED {
             defects.extend(crates::retired(value));
         }
+        if contract >= docs::MATRIX_WORDING {
+            defects.extend(docs::wording(value));
+        }
     } else {
         let conditions = workflow::ambient_conditions(workflow)?;
         let registry = Registry::load(workflow)?;
@@ -1235,13 +1295,8 @@ fn build_the_fake<'v>(
     } else {
         ("build-protocol-crates", "protocol crates'")
     };
-    let mut defects = crates::based(
-        output,
-        input(from),
-        label,
-        &workflow::root(workflow),
-        contract >= 4,
-    );
+    let root = workflow::root(workflow);
+    let mut defects = crates::based(output, input(from), label, &root, contract >= 4);
     if contract >= register::FROM && input(from).is_none() {
         defects.push(defect("input-missing", from));
     }
@@ -1263,7 +1318,6 @@ fn build_the_fake<'v>(
                 }
             }
             if let (Some(scope), Some(_)) = (input("select-scope"), input("discover-behavior")) {
-                let root = workflow::root(workflow);
                 defects.extend(listeners::addressed(
                     output,
                     input("write-and-validate-scenarios"),
@@ -1296,7 +1350,7 @@ fn build_the_fake<'v>(
                 .and_then(|scenarios| registry.serving(scope::text(scenarios, "service")))
         {
             allowed.extend(protocols::portal_module(
-                &workflow::root(workflow),
+                &root,
                 scope::text(output, "commit"),
                 input("build-protocol-crates"),
                 short,
@@ -1306,30 +1360,32 @@ fn build_the_fake<'v>(
             output,
             input("write-and-validate-scenarios"),
             &registry,
-            &workflow::root(workflow),
+            &root,
             &allowed,
             if draft {
                 None
             } else {
                 Some(operations::place(contract)?)
             },
-            builds_package(output, contract, input, draft),
+            builds_package(output, contract, input, draft)
+                .then(|| target_base(&root, contract, input))
+                .as_deref(),
         ));
         if registered {
             defects.extend(late::services_page(
                 output,
                 input("write-and-validate-scenarios"),
                 &registry,
-                &workflow::root(workflow),
+                &root,
                 contract,
             ));
         }
         if contract >= credentials::FROM {
-            defects.extend(credentials::sourced(output, &workflow::root(workflow)));
+            defects.extend(credentials::sourced(output, &root));
         }
     }
     if contract >= trailers::FROM {
-        defects.extend(trailers::check(output, &workflow::root(workflow)));
+        defects.extend(trailers::check(output, &root));
     }
     Ok(defects)
 }
@@ -1371,6 +1427,36 @@ fn builds_package<'v>(
 ) -> bool {
     let scenarios = input("write-and-validate-scenarios");
     contract >= operations::PACKAGE_BUILD && !draft && !late::package_may_fail(output, scenarios)
+}
+
+/// The commit a failing test must be unchanged since to run once more, or an empty string when the
+/// check can't tell. The build's own `base` holds what earlier steps of the run committed, so it's
+/// the target base: from contract [`official::COMMITTED`] the commit the `target-base` input
+/// gives, because under `both` the protocol crates start from the integration that the run
+/// committed on it, and before that contract the crates' own `base`. The crates' `base` must
+/// descend from it. [`flaky::unchanged`] refuses a name here, because a branch can move onto the
+/// run's own commits.
+fn target_base<'v>(root: &Path, contract: u8, input: &dyn Fn(&str) -> Option<&'v Value>) -> String {
+    let started = input("build-protocol-crates").map_or("", |built| scope::text(built, "base"));
+    if contract < official::COMMITTED {
+        return started.to_owned();
+    }
+    input("target-base")
+        .and_then(Value::as_str)
+        .and_then(|target| target.trim().lines().next())
+        .map(str::trim_end)
+        .filter(|&target| {
+            let descends = [
+                "merge-base",
+                "--is-ancestor",
+                "--end-of-options",
+                target,
+                started,
+            ];
+            late::commit_id(started) && late::git(root, &descends).is_ok()
+        })
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// The `run-acceptance` rules: every contract proves implemented claims. A pinned run passes no
@@ -1532,6 +1618,13 @@ fn register_service(scope: &Path, crates: &Path) -> Result<ExitCode, String> {
     }
 }
 
+/// Prints the step output: a draft issue for each flaky test the checks of `build`'s run reported.
+fn draft_flaky_test_issues(build: &Path) -> Result<ExitCode, String> {
+    writeln!(io::stdout().lock(), "{}", issues::drafts(build)?)
+        .map_err(|error| format!("cannot write the output: {error}"))?;
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Checks that the target base `to` names may replace the one `from` gives on a run in
 /// progress.
 fn target_base_update(from: &update::From, to: &Path) -> Result<ExitCode, String> {
@@ -1540,29 +1633,50 @@ fn target_base_update(from: &update::From, to: &Path) -> Result<ExitCode, String
     };
     let to = read(to)?;
     let (defects, passed) = match from {
-        update::From::File(from) => (
-            update::check(Path::new("."), &read(from)?, &to, false)?,
-            "the update descends from the target base and changes only factory files",
-        ),
+        update::From::File(from) => {
+            let rule = update::Rule::FactoryFiles;
+            (
+                update::check(Path::new("."), &read(from)?, &to, rule)?,
+                "the update descends from the target base and changes only factory files".into(),
+            )
+        }
         update::From::Run { target, state, run } => (
             if let Some(defect) = update::other_target(target) {
                 vec![defect]
             } else {
                 match update::stopped(state, run)? {
-                    Ok((workdir, base)) => update::check(&workdir, &read(&base)?, &to, true)?,
+                    Ok((workdir, base)) => {
+                        let rule = update::Rule::BeforeBuild;
+                        update::check(&workdir, &read(&base)?, &to, rule)?
+                    }
                     Err(defect) => vec![defect],
                 }
             },
-            "the update is a later commit of `main`, and the run stopped before it built anything",
+            "the update is a later commit of `main`, and the run stopped before it built anything"
+                .into(),
         ),
+        update::From::Blocked { state, run } => match update::blocked(state, run)? {
+            Ok((workdir, base)) => {
+                let base = read(&base)?;
+                let defects = update::check(&workdir, &base, &to, update::Rule::Corrected)?;
+                let passed = if defects.is_empty() {
+                    update::entered(&workdir, &base, &to)?
+                } else {
+                    String::new()
+                };
+                (defects, passed)
+            }
+            Err(defect) => (vec![defect], String::new()),
+        },
     };
-    Ok(report("target-base-update", defects, passed))
+    Ok(report("target-base-update", defects, &passed))
 }
 
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status:
 /// 5 when a defect is one only a new version of a run input fixes, with each such input's name
-/// on its own line of standard output, 3 when a `scenarios-unlisted` defect says that only the
-/// list describing committed work is missing, otherwise 1.
+/// on its own line of standard output, 6 when every defect is that a task couldn't run because
+/// this machine can't provision the build image, 3 when a `scenarios-unlisted` defect says that
+/// only the list describing committed work is missing, otherwise 1.
 fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
     if defects.is_empty() {
         let _ = writeln!(io::stdout().lock(), "{passed}");
@@ -1580,6 +1694,9 @@ fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
     let unlisted = defects
         .iter()
         .any(|found| found.code == "scenarios-unlisted");
+    let unprovisioned = defects
+        .iter()
+        .all(|found| found.code == operations::UNPROVISIONED);
     let mut stderr = io::stderr().lock();
     for found in defects.into_iter().collect::<BTreeSet<_>>() {
         // Indenting the later lines of a detail keeps them with their finding when the factory
@@ -1593,6 +1710,8 @@ fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
             let _ = writeln!(stdout, "{input}");
         }
         ExitCode::from(INPUT_ONLY_STATUS)
+    } else if unprovisioned {
+        ExitCode::from(UNPROVISIONED_STATUS)
     } else if unlisted {
         ExitCode::from(3)
     } else {
@@ -1652,6 +1771,7 @@ fn main() -> ExitCode {
         Mode::Provided { scope } => provided_operations(&scope),
         Mode::Register { scope, crates } => register_service(&scope, &crates),
         Mode::Copy { file } => copy_input(&file),
+        Mode::DraftFlakyTestIssues { build } => draft_flaky_test_issues(&build),
         Mode::XtaskCoverage { flag } => operations::coverage(flag.as_deref()),
         Mode::ServiceLinks { dir } => docs::service_links(&dir).map(|defects| {
             let passed = format!("every link in {} resolves", dir.display());

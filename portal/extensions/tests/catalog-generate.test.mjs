@@ -84,6 +84,81 @@ describe("reading a service document", () => {
     assert.equal(byId("page-things").surface, "data-plane");
   });
 
+  test("a matrix with status icons and a Note column reads as the one in words does", () => {
+    const NOTED = [
+      ["| Behavior | Status | Evidence or reason |", "| Behavior | Status | Note | Evidence or reason |"],
+      ["\n|---|---|---|\n| `read-things`", "\n|---|---|---|---|\n| `read-things`"],
+      ["` | Supported |", "` | ✅ |  |"],
+      ["| Not implemented |", "| ❌ | not implemented |"],
+      ["| Unsupported |", "| ❌ | unsupported |"],
+      ["(../authority/README.md) |", "(../authority/README.md) |  |"],
+    ].reduce((page, [words, icons]) => {
+      assert.ok(page.includes(words), words);
+      return page.replaceAll(words, icons);
+    }, DOC);
+    const noted = parseDocument(NOTED, RULES);
+    assert.deepEqual(noted, parsed);
+    assert.deepEqual(applyCaseVersions(noted.entries, PACK), applyCaseVersions(parsed.entries, PACK));
+  });
+
+  test("the note tells a scenario of the pack from an item that no scenario covers", () => {
+    const rows = [
+      ["`never-created`", "❌", "not implemented", true],
+      ["`missing-parent`", "open", "not compared", true],
+      ["`regions`", "❌", "unsupported", false],
+      ["`references`", "🟡", "partial", false],
+      ["`listener`", "🟡", "not tested", false],
+      ["`old-links`", "open", "no scenario", false],
+    ];
+    const read = parseDocument([
+      "<!-- coverage-matrix:start -->",
+      "| Behavior | Status | Note | Evidence or reason |",
+      "|---|---|---|---|",
+      ...rows.map(([behavior, status, note]) => `| ${behavior} | ${status} | ${note} | Why. Source: https://example.test/why |`),
+      "<!-- coverage-matrix:end -->",
+    ].join("\n"), RULES);
+    assert.deepEqual(read.problems, []);
+    assert.deepEqual(read.entries.map((entry) => [entry.state, entry.reason]), rows.map(() => ["discovered", "Why."]));
+    // A case's version labels only a row that names a scenario.
+    const pack = { scenarios: rows.map(([behavior]) => ({ case: { id: behavior.replaceAll("`", ""), api_version: "v9.1" } })) };
+    assert.deepEqual(applyCaseVersions(read.entries, pack).map((entry) => entry.apiVersion), rows.map(([, , , scenario]) => (scenario ? "v9.1" : null)));
+  });
+
+  test("a page reads one table per protocol, in either layout", () => {
+    const read = parseDocument([
+      "<!-- coverage-matrix:start -->",
+      "Over `amqp`:",
+      "",
+      "| Behavior | Status | Note | Evidence or reason |",
+      "|---|---|---|---|",
+      "| `send-message` | ✅ |  | Required. Acceptance: passed. |",
+      "",
+      "Over `http`:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| `send-message` | Supported | Required. Acceptance: passed. |",
+      "| `list-queues` | Not implemented | Later. |",
+      "<!-- coverage-matrix:end -->",
+    ].join("\n"), RULES);
+    assert.deepEqual(read.problems, []);
+    assert.deepEqual(read.entries.map((entry) => [entry.name, entry.state]), [["Send message", "emulated"], ["List queues", "discovered"]]);
+  });
+
+  test("a status and note that don't go together are reported and not read", () => {
+    for (const [status, note] of [["✅", "partial"], ["🟡", ""], ["❌", ""], ["Supported", ""], ["open", "partial"], ["", "✅"], ["❌ not implemented", ""]]) {
+      const read = parseDocument([
+        "<!-- coverage-matrix:start -->",
+        "| Behavior | Status | Note | Evidence or reason |",
+        "|---|---|---|---|",
+        `| \`write-things\` | ${status} | ${note} | Why. |`,
+        "<!-- coverage-matrix:end -->",
+      ].join("\n"), RULES);
+      assert.deepEqual(read.entries, [], `${status} ${note}`);
+      assert.ok(read.problems[0].startsWith(`write-things: status "${status} | ${note}" isn't one`), read.problems[0]);
+    }
+  });
+
   test("an operation another service provides stays visible as discovered and names that service", () => {
     const provided = parsed.entries.filter((entry) => entry.name === "login" && !entry.request);
     assert.equal(provided.length, 1);
@@ -416,7 +491,7 @@ describe("reading a service document", () => {
     ].join("\n");
     const read = parseDocument(graphShape, RULES);
     assert.deepEqual(read.entries, []);
-    assert.match(read.problems[0], /generated header/);
+    assert.match(read.problems[0], /a header the catalog reads/);
   });
 
   test("an escaped pipe stays inside its cell", () => {
@@ -668,7 +743,10 @@ describe("generating the files", () => {
 
 describe("this repository's services", () => {
   const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
-  const STATES = { Supported: "emulated", "Not implemented": "discovered", Unsupported: "discovered" };
+  const STATES = {
+    Supported: "emulated", "Not implemented": "discovered", Unsupported: "discovered",
+    "✅": "emulated", "🟡": "discovered", "❌": "discovered", open: "discovered",
+  };
   // Each generated matrix row, as [name, status], read from the page between the markers.
   const matrixRows = (markdown) => markdown.replace(/\r\n/g, "\n").split("<!-- coverage-matrix:start -->\n")[1].split("<!-- coverage-matrix:end -->")[0]
     .split("\n").slice(2).filter(Boolean).map((line) => line.split(/(?<!\\)\|/).slice(1, 3).map((cell) => cell.trim()));

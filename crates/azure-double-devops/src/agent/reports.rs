@@ -14,15 +14,15 @@ routes! {
     /// A report from the worker on the job it runs.
     #[derive(Clone, Copy, Debug)]
     pub(super) enum ReportRoute<'a> on DevOps {
-        #[route(PATCH, "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/timelines/{timelineId}/records")]
+        #[route(PATCH, "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/timelines/{timelineId}/records", operation = "Records_Update")]
         UpdateRecords { organization, scopeIdentifier, hubName, planId, timelineId } = "devops.agent.records.update",
         #[route(POST, "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/timelines/{timelineId}/records/{recordId}/feed")]
         AppendFeed { organization, scopeIdentifier, hubName, planId, timelineId, recordId } = "devops.agent.feed",
-        #[route(POST, "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/logs")]
+        #[route(POST, "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/logs", operation = "Logs_Create")]
         CreateLog { organization, scopeIdentifier, hubName, planId } = "devops.agent.logs.create",
-        #[route(POST, "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/logs/{logId}")]
+        #[route(POST, "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/logs/{logId}", operation = "Logs_Append Log Content")]
         AppendLog { organization, scopeIdentifier, hubName, planId, logId } = "devops.agent.logs.append",
-        #[route(POST, "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/events")]
+        #[route(POST, "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/events", operation = "Events_Post Event")]
         SendEvent { organization, scopeIdentifier, hubName, planId } = "devops.agent.events",
     }
 }

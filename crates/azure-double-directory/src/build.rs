@@ -110,7 +110,11 @@ pub(crate) fn build(
     parts.assignments(document)?;
     parts.grants(document)?;
     parts.subscriptions(document)?;
-    Ok(parts.finish(previous, versions))
+    let mut tenant = parts.finish(previous, versions);
+    if let Some(previous) = previous {
+        tenant.keep_generated_secrets(previous);
+    }
+    Ok(tenant)
 }
 
 /// The fields that `tenant` holds in another form than `document`, the document it was built from.
@@ -748,12 +752,10 @@ impl Parts {
 
     /// Checks the document's subscriptions, which ARM, not Graph, describes.
     fn subscriptions(&mut self, document: &Object) -> Result<(), Problem> {
-        for (id, subscription) in subscription::check(document, &self.tenant)? {
-            self.insert(
-                Collection::Subscriptions,
-                id,
-                (subscription.clone(), subscription),
-            );
+        for (id, document) in subscription::check(document, &self.tenant)? {
+            let mut resource = document.clone();
+            resource.remove(subscription::REGISTERED_PROVIDERS);
+            self.insert(Collection::Subscriptions, id, (document, resource));
         }
         Ok(())
     }
@@ -967,6 +969,7 @@ fn password_credentials(document: &mut Object, at: &str) -> Result<Vec<ClientSec
                 secret: secret.clone(),
                 start: text("startDateTime"),
                 end: text("endDateTime"),
+                generated: None,
             }),
             Some(_) => {
                 return Err(Problem::at(format!("{at}.secretText"), "needs to be text."));

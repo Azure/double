@@ -1,0 +1,88 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "msal-instance-discovery",
+        "kind": "positive",
+        "initial_state": "A tenant holds a confidential client with a password credential.",
+        "action": "Create ConfidentialClientApplication with instance_discovery set to the authority's own discovery address, and call acquire_token_for_client. Repeat with an authority on another host, with the default instance discovery, and with a wrong client secret.",
+        "expected_result": "The first client validates the authority and gets a token. The authority on another host is refused as invalid_instance. The default client tries only login.microsoftonline.com and fails to connect. After the wrong secret's 401, the client looks up aliases on login.microsoftonline.com and fails to connect.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/58efb896bd5d332d0afc5c74230a1682187a4087/msal/authority.py#L150-L195",
+          "license": "MIT",
+          "version": "58efb896bd5d332d0afc5c74230a1682187a4087"
+        },
+        "comparison_rules": "Compare each request's method, path, and status exactly. Compare every host the first and the default client connect to, and the last host after the wrong secret. Ignore the token's value and lifetime.",
+        "api_version": "omitted",
+        "conditions": "Trusted HTTPS on localhost with authority validation on, no faults, and no network other than loopback.",
+        "client": {
+          "name": "msal",
+          "version": "1.40.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "msal-authorize-error",
+        "kind": "negative",
+        "initial_state": "A tenant holds a member, a confidential client with a registered callback, and a delegated grant for one permission of a synthetic API.",
+        "action": "Request a permission outside the grant with initiate_auth_code_flow, in the default response mode and with form_post. Post the member's name and password to the address the client built, and give the callback's fields to acquire_token_by_auth_code_flow. Then request the granted permission.",
+        "expected_result": "Each refusal reaches the callback with error, error_description, and state. The client returns unsupported_operation without a token request. The granted permission redeems a code for a token.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/58efb896bd5d332d0afc5c74230a1682187a4087/msal/application.py#L1406-L1475",
+          "license": "MIT",
+          "version": "58efb896bd5d332d0afc5c74230a1682187a4087"
+        },
+        "comparison_rules": "Compare the callback's fields, the error, its description, and the token requests' statuses exactly. Ignore the values of state, codes, and tokens.",
+        "api_version": "omitted",
+        "conditions": "Trusted HTTPS on localhost with authority validation on, no faults, and no network other than loopback.",
+        "client": {
+          "name": "msal",
+          "version": "1.40.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "msal-voluntary-claims",
+        "kind": "positive",
+        "initial_state": "A tenant holds a member, a confidential client with a registered callback, and a delegated grant for one permission of a synthetic API.",
+        "action": "With the client capability cp1, pass voluntary ID token claims as claims_challenge to acquire_token_for_client and to initiate_auth_code_flow, and redeem the code. Then request an essential ID token claim.",
+        "expected_result": "Both requests with voluntary claims get tokens. The essential claim returns unsupported_operation to the callback without a token request.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/58efb896bd5d332d0afc5c74230a1682187a4087/msal/application.py#L105-L113",
+          "license": "MIT",
+          "version": "58efb896bd5d332d0afc5c74230a1682187a4087"
+        },
+        "comparison_rules": "Compare the claims parameter the client sends and the token requests' statuses exactly. Ignore the values of codes and tokens.",
+        "api_version": "omitted",
+        "conditions": "Trusted HTTPS on localhost with authority validation on, no faults, and no network other than loopback.",
+        "client": {
+          "name": "msal",
+          "version": "1.40.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "msal-own-cloud-sign-in",
+        "kind": "positive",
+        "initial_state": "Azure Double runs its own cloud at team.localhost. A tenant holds a member, a confidential client with a registered callback, and a delegated grant for Microsoft Graph.",
+        "action": "Request User.Read with initiate_auth_code_flow, post the member's name and password to the address the client built, and redeem the code. Then call acquire_token_silent with force_refresh. Read /v1.0/me with each token.",
+        "expected_result": "Both access tokens are v1.0 tokens for https://graph.team.localhost from https://sts.team.localhost/{tenant}/. Microsoft Graph returns the member for each. The client connects only to localhost.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/58efb896bd5d332d0afc5c74230a1682187a4087/msal/application.py#L1732-L1765",
+          "license": "MIT",
+          "version": "58efb896bd5d332d0afc5c74230a1682187a4087"
+        },
+        "comparison_rules": "Compare ver, aud, iss, the member's ID, the hosts the client connects to, and the token requests' statuses exactly. Ignore other claims.",
+        "api_version": "omitted",
+        "conditions": "Trusted HTTPS on localhost with authority validation on, no faults, and no network other than loopback.",
+        "client": {
+          "name": "msal",
+          "version": "1.40.0"
+        }
+      }
+    }
+  ]
+}

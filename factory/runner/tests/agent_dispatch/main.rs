@@ -14,10 +14,13 @@
 mod claude;
 mod claude_stand_in;
 mod dispatch;
+#[path = "../../../../xtask/tests/support/executable_copy.rs"]
+mod executable_copy;
 #[path = "../shared/harness.rs"]
 mod harness;
 mod models;
 mod outputs;
+mod readers;
 mod replies;
 mod spending;
 mod stand_in;
@@ -76,18 +79,23 @@ macro_rules! shared {
             models::model_for_agent_replaces_the_shared_model,
             models::malformed_model_for_is_refused,
             models::repair_attempt_runs_on_the_repair_model,
+            readers::a_readers_reply_is_the_output,
+            readers::a_reader_accepts_only_a_model_and_an_effort,
+            readers::a_reader_starts_without_github_tokens,
         ]
     };
 }
 
-/// Each test of what only Copilot does.
+/// Each test of what only Copilot does, and of the test support, which needs to run only once.
 const COPILOT: &[harness::Test] = tests!["copilot":
+    support::scratch_folders_of_the_same_name_are_separate,
     outputs::output_file_beats_a_reply_that_lost_events,
     dispatch::runs_the_step_agent_with_its_prompt,
     dispatch::a_unit_is_ten_ai_credits_by_default,
     dispatch::long_prompt_goes_to_a_file,
     dispatch::unknown_agent_program_is_refused,
     dispatch::missing_agent_program_is_refused,
+    readers::a_caller_can_ask_for_support_of_readers,
     dispatch::spending_in_a_huge_unit_rounds_up_to_one,
     dispatch::limit_under_copilot_minimum_is_refused,
     dispatch::trust_folder_is_refused,
@@ -118,6 +126,7 @@ const COPILOT: &[harness::Test] = tests!["copilot":
     spending::time_limit_stop_without_a_record_charges_the_reservation,
     spending::a_rewritten_record_withdraws_its_spending,
     spending::chosen_sessions_get_no_session_id_or_spending,
+    readers::copilot_reads_with_a_home_of_its_own,
 ];
 
 /// Each test of what only Claude Code does.
@@ -130,12 +139,16 @@ const CLAUDE: &[harness::Test] = tests!["claude":
     claude::failed_call_fails_whatever_the_exit_status,
     claude::failed_call_with_a_reply_says_the_reply,
     claude::cost_that_is_no_amount_charges_the_reservation,
+    claude::failed_call_that_reports_no_cost_charges_the_reservation,
+    claude::failed_call_outside_a_crash_is_charged_a_cost_of_0,
     claude::call_without_a_result_event_charges_the_reservation,
     claude::earlier_events_are_removed,
     spending::time_limit_stop_without_a_record_charges_the_reservation,
     claude::agent_without_a_definition_is_refused,
     claude::definition_with_an_unknown_tool_is_refused,
     claude::step_that_may_spend_nothing_is_refused,
+    readers::claude_reads_with_the_tools_that_read,
+    readers::claude_without_a_tool_that_reads_is_refused,
 ];
 
 #[expect(

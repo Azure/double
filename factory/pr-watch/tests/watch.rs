@@ -1,6 +1,7 @@
 //! The watcher claims, reviews, and posts through the programs it drives.
 //!
-//! This test binary also plays `gh`, `runner`, `pr-dispatch`, and `contribution-review`. Before
+//! This test binary also plays `gh`, `runner`, `agent-dispatch`, `pr-dispatch`, and
+//! `contribution-review`. Before
 //! any test starts, `main` copies it under each of those names into a folder of its own, with the
 //! built watcher beside it, and each test runs that copy with the folder and Git's folder as its
 //! only `PATH` entries, so the watcher finds the stand-ins and the real Git. Started under one of
@@ -34,7 +35,13 @@ use std::{
 const ANSWERS: &str = "PR_WATCH_TEST_ANSWERS";
 
 /// The programs this binary plays.
-const STAND_INS: [&str; 4] = ["gh", "runner", "pr-dispatch", "contribution-review"];
+const STAND_INS: [&str; 5] = [
+    "gh",
+    "runner",
+    "agent-dispatch",
+    "pr-dispatch",
+    "contribution-review",
+];
 
 /// Where the stand-in runner's status says the review is, relative to the runner's state.
 const OUTPUT: &str = "runs/stand-in/steps/review/1";
@@ -52,10 +59,56 @@ const WORKFLOW: &str = include_str!("../../workflows/pr-review.yaml");
 const COMMENTS: &str = "api --paginate --slurp repos/Azure/double/issues/7/comments";
 const REVIEWS: &str = "api --paginate --slurp repos/Azure/double/pulls/7/reviews";
 
+/// A contribution report that no watcher posted.
+const REPORT: &str = "Human review required.\n\n### Contribution review: changes needed\n\nReviewed head `HEAD` against base `BASE`.";
+
+/// The stand-in GitHub's comparison of a base with a head.
+const COMPARE: &str = "api repos/Azure/double/compare/";
+
 /// How old a claim is when another watcher takes it over.
 const STALE: u64 = 3 * 60 * 60;
 
 const TESTS: &[harness::Test] = &[
+    (
+        "the_files_text_says_what_it_leaves_out",
+        the_files_text_says_what_it_leaves_out,
+    ),
+    (
+        "the_files_text_says_which_files_are_too_long_together",
+        the_files_text_says_which_files_are_too_long_together,
+    ),
+    (
+        "the_diff_ignores_the_operators_attributes",
+        the_diff_ignores_the_operators_attributes,
+    ),
+    (
+        "a_re_reviews_fix_holds_a_merge_fix_and_not_the_target_change",
+        a_re_reviews_fix_holds_a_merge_fix_and_not_the_target_change,
+    ),
+    (
+        "a_re_reviews_fix_lists_conflicting_paths",
+        a_re_reviews_fix_lists_conflicting_paths,
+    ),
+    (
+        "an_older_dispatcher_starts_no_review",
+        an_older_dispatcher_starts_no_review,
+    ),
+    (
+        "the_diffs_name_the_files_they_dont_show",
+        the_diffs_name_the_files_they_dont_show,
+    ),
+    (
+        "the_commit_comparison_names_binary_files_changed_back",
+        the_commit_comparison_names_binary_files_changed_back,
+    ),
+    (
+        "a_workflow_that_doesnt_only_read_is_skipped_before_the_claim",
+        a_workflow_that_doesnt_only_read_is_skipped_before_the_claim,
+    ),
+    (
+        "an_agent_argument_that_sets_permissions_is_refused",
+        an_agent_argument_that_sets_permissions_is_refused,
+    ),
     (
         "a_first_review_claims_the_head_and_edits_the_claim_into_the_review",
         a_first_review_claims_the_head_and_edits_the_claim_into_the_review,
@@ -63,6 +116,26 @@ const TESTS: &[harness::Test] = &[
     (
         "a_head_another_watcher_claimed_or_reviewed_is_skipped",
         a_head_another_watcher_claimed_or_reviewed_is_skipped,
+    ),
+    (
+        "a_head_someone_else_reviewed_is_skipped",
+        a_head_someone_else_reviewed_is_skipped,
+    ),
+    (
+        "a_head_reviewed_against_another_base_is_reviewed_again",
+        a_head_reviewed_against_another_base_is_reviewed_again,
+    ),
+    (
+        "a_base_that_cant_be_compared_starts_no_review",
+        a_base_that_cant_be_compared_starts_no_review,
+    ),
+    (
+        "a_review_someone_else_posts_during_the_run_withdraws_the_claim",
+        a_review_someone_else_posts_during_the_run_withdraws_the_claim,
+    ),
+    (
+        "a_re_review_starts_from_someone_elses_report",
+        a_re_review_starts_from_someone_elses_report,
     ),
     (
         "a_failed_run_removes_the_claim_and_counts_the_failure",
@@ -157,6 +230,10 @@ const TESTS: &[harness::Test] = &[
         a_stacked_pull_request_runs_the_trusted_branchs_workflow,
     ),
     (
+        "a_review_with_rules_from_another_branch_is_refused",
+        a_review_with_rules_from_another_branch_is_refused,
+    ),
+    (
         "a_second_run_in_the_same_second_gets_its_own_name",
         a_second_run_in_the_same_second_gets_its_own_name,
     ),
@@ -195,6 +272,22 @@ const TESTS: &[harness::Test] = &[
     (
         "a_pull_request_that_moves_during_the_review_keeps_its_label",
         a_pull_request_that_moves_during_the_review_keeps_its_label,
+    ),
+    (
+        "a_pull_request_that_moves_during_the_run_withdraws_the_claim",
+        a_pull_request_that_moves_during_the_run_withdraws_the_claim,
+    ),
+    (
+        "a_pull_request_whose_head_cant_be_read_after_the_run_withdraws_the_claim",
+        a_pull_request_whose_head_cant_be_read_after_the_run_withdraws_the_claim,
+    ),
+    (
+        "a_dry_run_doesnt_read_the_head_after_the_run",
+        a_dry_run_doesnt_read_the_head_after_the_run,
+    ),
+    (
+        "watch_once_logs_an_unreadable_head_after_the_run",
+        watch_once_logs_an_unreadable_head_after_the_run,
     ),
     (
         "a_label_that_cant_be_set_leaves_the_review_posted",
@@ -285,9 +378,14 @@ impl Case {
                     0,
                 ),
                 ("api -X DELETE", String::new(), 0),
+                (COMPARE, merge_base(&case.base), 0),
             ],
         );
         case.runner(0);
+        case.answer(
+            "agent-dispatch",
+            &[("--supports read-only", "read-only\n".to_owned(), 0)],
+        );
         case.answer(
             "contribution-review",
             &[("--base", "The fix changed `file`.".to_owned(), 1)],
@@ -302,6 +400,32 @@ impl Case {
         fs::create_dir_all(output.parent().unwrap()).unwrap();
         fs::write(output, review.to_string()).unwrap();
         case
+    }
+
+    /// Makes pull request 7's head `head`, for GitHub, the dispatcher, and the review.
+    fn moves_to(&mut self, head: &str) {
+        let source = self.dir.join("source");
+        git(&source, &["update-ref", "refs/pull/7/head", head]);
+        for program in ["gh", "pr-dispatch"] {
+            let mut answers = self.answers_of(program);
+            for answer in &mut answers {
+                answer.1 = answer.1.replace(&self.head, head);
+            }
+            self.answer_times(program, &answers);
+        }
+        let output = self.state().join("runner").join(OUTPUT);
+        let review = fs::read_to_string(&output).unwrap();
+        fs::write(&output, review.replace(&self.head, head)).unwrap();
+        head.clone_into(&mut self.head);
+    }
+
+    /// Makes GitHub list a review of `earlier` by a member.
+    fn reviewed_earlier(&self) {
+        let body = format!(
+            "<!-- pr-watch {{\"head\":\"{}\",\"state\":\"reviewed\",\"at\":5}} -->\nOld review.\n",
+            self.earlier
+        );
+        self.comments(&json!([member(1, &body)]));
     }
 
     fn state(&self) -> PathBuf {
@@ -384,7 +508,7 @@ impl Case {
         fs::read_to_string(self.answers().join(name)).unwrap_or_default()
     }
 
-    /// Runs the watcher with `args`, then `-- copilot --allow-tool=write`.
+    /// Runs the watcher with `args`, then `-- copilot --model stand-in`.
     fn run(&self, args: &[&str]) -> Output {
         self.run_in(&self.dir, &self.state(), args)
     }
@@ -406,7 +530,7 @@ impl Case {
             .arg(state)
             .arg("--source")
             .arg(self.dir.join("source"))
-            .args(["--", "copilot", "--allow-tool=write"])
+            .args(["--", "copilot", "--model", "stand-in"])
             .env("PATH", search_path())
             .env(ANSWERS, self.answers())
             .env_remove("GH_PROMPT_DISABLED")
@@ -430,6 +554,28 @@ impl Case {
             "### Contribution review: {result}\n\n{line}### Checks\n\n| | Check | Result |\n|:-:|---|---|"
         ));
         fs::write(output, review.to_string()).unwrap();
+    }
+
+    /// Makes GitHub's `list`, the comments or the reviews, hold a member's review of the head after
+    /// `reads` reads without it. `body` can name the head as `HEAD` and the base as `BASE`.
+    fn theirs(&self, list: &str, body: &str, state: &str, reads: u32) {
+        let body = body.replace("HEAD", &self.head).replace("BASE", &self.base);
+        let mut found = member(56, &body);
+        if list == REVIEWS {
+            let fields = found.as_object_mut().unwrap();
+            fields.insert("state".to_owned(), json!(state));
+            fields.insert("commit_id".to_owned(), json!(self.head));
+        }
+        let mut answers = self.answers_of("gh");
+        let index = answers.iter().position(|answer| answer.0 == list).unwrap();
+        let answer = (list.to_owned(), json!([[found]]).to_string(), 0, 0);
+        if reads == 0 {
+            answers[index] = answer;
+        } else {
+            answers[index].3 = reads;
+            answers.insert(index + 1, answer);
+        }
+        self.answer_times("gh", &answers);
     }
 
     /// Makes GitHub list `labels` on the pull request.
@@ -525,7 +671,7 @@ fn a_first_review_claims_the_head_and_edits_the_claim_into_the_review() {
         .find(|call| call.starts_with("runner run "))
         .unwrap();
     assert!(
-        run.ends_with(" -- agent-dispatch copilot --allow-tool=write"),
+        run.ends_with(" -- agent-dispatch copilot --model stand-in"),
         "{run}"
     );
     let input = case.input();
@@ -536,14 +682,33 @@ fn a_first_review_claims_the_head_and_edits_the_claim_into_the_review() {
     assert_eq!(input["checks"], "passed");
     assert_eq!(input["description"], "It adds a thing.");
     assert_eq!(input["earlier"], Value::Null);
-    assert_eq!(bundle_heads(&case), ["refs/heads/review-7"]);
+    for name in ["diff", "files", "commits", "fix"] {
+        assert!(run.contains(&format!(" --input {name}=")), "{run}");
+    }
+    let diff = evidence(&case, "diff");
+    assert!(
+        diff.starts_with(&format!(
+            "## This is the diff from {} to {head}\n\nComplete.\n",
+            case.base
+        )),
+        "{diff}"
+    );
+    assert!(diff.contains("\n+head\n"), "{diff}");
+    let files = evidence(&case, "files");
+    assert!(files.contains("\n1|head\n"), "{files}");
+    let commits = evidence(&case, "commits");
+    let order = [&case.earlier, head].map(|sha| commits.find(&format!("commit {sha}")).unwrap());
+    assert!(order[0] < order[1], "{commits}");
+    assert!(evidence(&case, "fix").starts_with("This is a first review"));
     assert!(!case.called("contribution-review"));
     let api: Vec<String> = case
         .calls()
         .into_iter()
         .filter(|call| call.contains(" api "))
         .collect();
-    assert_eq!(api.len(), 7, "{api:?}");
+    // The watcher reads the comments and the reviews before the claim, twice, after it, and before
+    // it posts the review.
+    assert_eq!(api.len(), 12, "{api:?}");
     for call in api {
         assert!(call.contains(" --hostname github.com"), "{call}");
     }
@@ -620,8 +785,8 @@ fn a_pull_request_that_moves_during_the_review_keeps_its_label() {
         .iter()
         .position(|answer| answer.0 == "pr view 7")
         .unwrap();
-    // The two reads before the claim see the reviewed head; the read after the review doesn't.
-    answers[view].3 = 2;
+    // The reads before the claim and review edit see the head; the label-time read doesn't.
+    answers[view].3 = 3;
     let moved = answers[view].1.replace(&case.head, &case.base);
     answers.insert(view + 1, ("pr view 7".to_owned(), moved, 0, 0));
     case.answer_times("gh", &answers);
@@ -633,6 +798,182 @@ fn a_pull_request_that_moves_during_the_review_keeps_its_label() {
         case.base
     )));
     assert_eq!(case.label_changes(), Vec::<String>::new());
+}
+
+fn a_pull_request_that_moves_during_the_run_withdraws_the_claim() {
+    let case = Case::new("run-moved");
+    case.reviewed("ready for maintainer review", true);
+    let mut answers = case.answers_of("gh");
+    let view = answers
+        .iter()
+        .position(|answer| answer.0 == "pr view 7")
+        .unwrap();
+    answers[view].3 = 2;
+    let moved = answers[view].1.replace(&case.head, &case.base);
+    answers.insert(view + 1, ("pr view 7".to_owned(), moved, 0, 0));
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&["review", "7"]);
+    let calls = case.calls();
+    let reads: Vec<usize> = calls
+        .iter()
+        .enumerate()
+        .filter_map(|(index, call)| call.contains(" pr view 7 ").then_some(index))
+        .collect();
+    assert_eq!(reads.len(), 3, "{calls:?}");
+    let run = calls
+        .iter()
+        .position(|call| call.starts_with("runner run "))
+        .unwrap();
+    let status = calls
+        .iter()
+        .position(|call| call.starts_with("runner status "))
+        .unwrap();
+    assert!(
+        reads[1] < run && run < status && status < reads[2],
+        "{calls:?}"
+    );
+    assert!(
+        case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"),
+        "{calls:?}"
+    );
+    let deleted = calls
+        .iter()
+        .position(|call| call.contains("api -X DELETE repos/Azure/double/issues/comments/55"))
+        .unwrap();
+    assert!(reads[2] < deleted, "{calls:?}");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let log = text(&out.stderr);
+    assert!(
+        log.contains(&case.head) && log.contains(&case.base) && log.contains("moved"),
+        "{log}"
+    );
+    assert_eq!(case.bodies().len(), 1);
+    assert!(
+        !case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X PATCH"),
+        "{calls:?}"
+    );
+    assert_eq!(case.label_changes(), Vec::<String>::new());
+    assert!(!case.state().join("failed").exists());
+}
+
+fn a_pull_request_whose_head_cant_be_read_after_the_run_withdraws_the_claim() {
+    let case = Case::new("run-unread");
+    case.reviewed("ready for maintainer review", true);
+    let mut answers = case.answers_of("gh");
+    let view = answers
+        .iter()
+        .position(|answer| answer.0 == "pr view 7")
+        .unwrap();
+    answers[view].3 = 2;
+    answers.insert(view + 1, ("pr view 7".to_owned(), String::new(), 1, 0));
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&["review", "7"]);
+    let calls = case.calls();
+    let reads: Vec<usize> = calls
+        .iter()
+        .enumerate()
+        .filter_map(|(index, call)| call.contains(" pr view 7 ").then_some(index))
+        .collect();
+    assert_eq!(reads.len(), 3, "{calls:?}");
+    let status = calls
+        .iter()
+        .position(|call| call.starts_with("runner status "))
+        .unwrap();
+    assert!(status < reads[2], "{calls:?}");
+    assert!(
+        case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"),
+        "{calls:?}"
+    );
+    let deleted = calls
+        .iter()
+        .position(|call| call.contains("api -X DELETE repos/Azure/double/issues/comments/55"))
+        .unwrap();
+    assert!(reads[2] < deleted, "{calls:?}");
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(case.bodies().len(), 1);
+    assert!(
+        !case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X PATCH"),
+        "{calls:?}"
+    );
+    assert_eq!(case.label_changes(), Vec::<String>::new());
+    assert!(!case.state().join("failed").exists());
+    let log = text(&out.stderr);
+    assert!(
+        log.lines().any(|line| {
+            line.contains(&case.head)
+                && line.contains("was not posted")
+                && line.contains("GitHub CLI failed with exit code 1")
+        }),
+        "{log}"
+    );
+}
+
+fn a_dry_run_doesnt_read_the_head_after_the_run() {
+    let case = Case::new("dry-run-unread");
+    let mut answers = case.answers_of("gh");
+    let view = answers
+        .iter()
+        .position(|answer| answer.0 == "pr view 7")
+        .unwrap();
+    answers[view].3 = 2;
+    answers.insert(view + 1, ("pr view 7".to_owned(), String::new(), 1, 0));
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&["review", "7", "--dry-run"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("### Contribution review: no problems found"));
+    let calls = case.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.contains(" pr view 7 "))
+            .count(),
+        2,
+        "{calls:?}"
+    );
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
+    assert!(!case.state().join("failed").exists());
+}
+
+fn watch_once_logs_an_unreadable_head_after_the_run() {
+    let case = Case::new("watch-unread-after-run");
+    case.reviewed("ready for maintainer review", true);
+    let mut answers = case.answers_of("gh");
+    let view = answers
+        .iter()
+        .position(|answer| answer.0 == "pr view 7")
+        .unwrap();
+    answers[view].3 = 2;
+    answers.insert(view + 1, ("pr view 7".to_owned(), String::new(), 1, 0));
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&["watch", "--once", "--wait", "0"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    assert!(
+        case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"),
+        "{calls:?}"
+    );
+    assert_eq!(case.bodies().len(), 1);
+    assert!(
+        !case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X PATCH"),
+        "{calls:?}"
+    );
+    assert_eq!(case.label_changes(), Vec::<String>::new());
+    assert!(!case.state().join("failed").exists());
+    let log = text(&out.stderr);
+    assert!(
+        log.lines().any(|line| {
+            line.split_once("#7: ").is_some_and(|(_, message)| {
+                message.contains(&case.head)
+                    && message.contains("was not posted")
+                    && message.contains("GitHub CLI failed with exit code 1")
+            })
+        }),
+        "{log}"
+    );
 }
 
 /// A label GitHub won't read, add, or remove, or a lookup for a newer review that fails, fails the
@@ -663,10 +1004,10 @@ fn a_label_that_cant_be_set_leaves_the_review_posted() {
         case.labels(present);
         let mut answers = case.answers_of("gh");
         let mut at = 0;
-        if call == COMMENTS {
-            // The three reads up to the claim succeed.
-            answers[1].3 = 3;
-            at = 2;
+        if let Some(list) = [COMMENTS, REVIEWS].iter().position(|list| *list == call) {
+            // The four reads up to the review succeed.
+            answers[list + 1].3 = 4;
+            at = list + 2;
         }
         answers.insert(at, (call.to_owned(), answer.to_owned(), code, 0));
         case.answer_times("gh", &answers);
@@ -686,8 +1027,10 @@ fn a_label_that_cant_be_set_leaves_the_review_posted() {
     }
 }
 
-/// Whether the report needs a maintainer or not, a review step below contract 44 changes no label,
-/// even when the workflow's other step or a comment passes 44, or the list spans lines.
+/// When `main` of the repository that `--source` names has a review step below contract 44, the
+/// review changes no label, whether or not the report needs a maintainer, even when the branch the
+/// pull request merges into, the workflow's other step, or a comment passes 44, or the list spans
+/// lines.
 fn a_trusted_branch_with_an_older_contract_keeps_the_label() {
     let current = WORKFLOW
         .lines()
@@ -703,7 +1046,16 @@ fn a_trusted_branch_with_an_older_contract_keeps_the_label() {
         for (needed, labels) in [(true, &[][..]), (false, &["needs human review"][..])] {
             let case = Case::new("label-contract");
             let source = case.dir.join("source");
-            git(&source, &["switch", "--quiet", "-c", "older"]);
+            git(&source, &["branch", "feature"]);
+            for program in ["gh", "pr-dispatch"] {
+                let mut answers = case.answers_of(program);
+                for answer in &mut answers {
+                    answer.1 = answer
+                        .1
+                        .replace(r#""baseRefName":"main""#, r#""baseRefName":"feature""#);
+                }
+                case.answer_times(program, &answers);
+            }
             fs::write(
                 source.join("factory/workflows/pr-review.yaml"),
                 WORKFLOW.replace(current, &older),
@@ -713,7 +1065,7 @@ fn a_trusted_branch_with_an_older_contract_keeps_the_label() {
             commit(&source, "older rules");
             case.reviewed("changes needed", needed);
             case.labels(labels);
-            let out = case.run(&["review", "7", "--trusted-branch", "older"]);
+            let out = case.run(&["review", "7"]);
             assert!(out.status.success(), "{}", text(&out.stderr));
             assert_eq!(case.bodies().len(), 2);
             assert_eq!(case.label_changes(), Vec::<String>::new(), "{contract}");
@@ -730,8 +1082,9 @@ fn a_trusted_branch_with_an_older_contract_keeps_the_label() {
 
 /// A newer report of the head keeps the label, as a comment, as another watcher's edited claim, and
 /// as a GitHub review. An older report that someone edits later doesn't, and neither does a review
-/// that only quotes a report. A review's `Reviewed head` line decides over the head it was
-/// submitted on, which counts without the line, and over a line that an HTML comment hides.
+/// that only quotes a report, one whose report names no head, or a dismissed one. A review's
+/// `Reviewed head` line decides, whatever head it was submitted on, and over a line that an HTML
+/// comment hides.
 fn a_newer_review_of_the_same_head_keeps_its_label() {
     let (before, after) = ("2027-01-15T07:59:59Z", "2027-01-15T08:00:01Z");
     let heading = "### Contribution review: no problems found\n\n";
@@ -745,6 +1098,7 @@ fn a_newer_review_of_the_same_head_keeps_its_label() {
     let comment =
         |created: &str, updated: &str| json!({ "created_at": created, "updated_at": updated });
     let review = |at: &str, head: &str| json!({ "submitted_at": at, "commit_id": head });
+    let dismissed = json!({ "submitted_at": after, "commit_id": "HEAD", "state": "DISMISSED" });
     for (list, body, fields, kept) in [
         (COMMENTS, &report, comment(after, after), true),
         (COMMENTS, &report, comment(before, before), false),
@@ -755,8 +1109,8 @@ fn a_newer_review_of_the_same_head_keeps_its_label() {
         (REVIEWS, &report, review(after, "BASE"), true),
         (REVIEWS, &report, review(before, "HEAD"), false),
         (REVIEWS, &hidden, review(after, "BASE"), true),
-        (REVIEWS, &unnamed, review(after, "HEAD"), true),
-        (REVIEWS, &unnamed, review(before, "HEAD"), false),
+        (REVIEWS, &unnamed, review(after, "HEAD"), false),
+        (REVIEWS, &report, dismissed, false),
         (REVIEWS, &quoted, review(after, "HEAD"), false),
     ] {
         let case = Case::new("label-newer");
@@ -771,13 +1125,10 @@ fn a_newer_review_of_the_same_head_keeps_its_label() {
             .replace("HEAD", &case.head)
             .replace("BASE", &case.base);
         let mut answers = case.answers_of("gh");
-        let mut at = 0;
-        if list == COMMENTS {
-            // The three reads up to the claim don't have the comment yet.
-            answers[1].3 = 3;
-            at = 2;
-        }
-        answers.insert(at, (list.to_owned(), newer.clone(), 0, 0));
+        // The four reads up to the review don't have the newer one yet.
+        let index = if list == COMMENTS { 1 } else { 2 };
+        answers[index].3 = 4;
+        answers.insert(index + 1, (list.to_owned(), newer.clone(), 0, 0));
         case.answer_times("gh", &answers);
         let out = case.run(&["review", "7"]);
         assert!(out.status.success(), "{}", text(&out.stderr));
@@ -846,7 +1197,7 @@ fn a_claim_that_cant_be_posted_removes_the_run_and_counts_the_failure() {
 
 /// A pull request stacked on a branch whose workflow differs runs the trusted branch's
 /// workflow: the run's repository comes from `main`, and the target branch's commits reach the
-/// review only in the bundle.
+/// review only as text.
 fn a_stacked_pull_request_runs_the_trusted_branchs_workflow() {
     let case = Case::new("stacked");
     let source = case.dir.join("source");
@@ -889,20 +1240,333 @@ fn a_stacked_pull_request_runs_the_trusted_branchs_workflow() {
         "{isolate}"
     );
     assert_eq!(case.input()["base"], json!(target));
-    let runs: Vec<PathBuf> = fs::read_dir(case.state().join("runs"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    let verified = git(
+    let diff = evidence(&case, "diff");
+    assert!(!diff.contains("tampered"), "{diff}");
+    let files = evidence(&case, "files");
+    let (own, below) = files
+        .split_once("## Files that only the branches below this pull request change")
+        .unwrap();
+    assert!(own.contains(" file\n"), "{files}");
+    assert!(
+        below.contains(" M factory/workflows/pr-review.yaml\n")
+            && below.contains("\n1|name: tampered\n"),
+        "{files}"
+    );
+}
+
+/// The files text names each changed file, and says why it doesn't hold the content of some.
+fn the_files_text_says_what_it_leaves_out() {
+    let mut case = Case::new("files");
+    let source = case.dir.join("source");
+    git(&source, &["switch", "--quiet", "-c", "work"]);
+    fs::write(source.join("gone"), "gone\n").unwrap();
+    fs::write(source.join("gone-binary"), [0, 1]).unwrap();
+    fs::write(source.join("old"), "a line\nanother line\nthe last line\n").unwrap();
+    git(&source, &["add", "gone", "gone-binary", "old"]);
+    // Git records a link and a submodule from the index alone, so this works on every system.
+    let link = |target: &str| {
+        fs::write(case.dir.join("target"), target).unwrap();
+        let target = case.dir.join("target");
+        let blob = git(
+            &source,
+            &[
+                "hash-object",
+                "-w",
+                "--no-filters",
+                target.to_str().unwrap(),
+            ],
+        );
+        let entry = format!("120000,{blob},link");
+        git(&source, &["update-index", "--add", "--cacheinfo", &entry]);
+    };
+    link("gone");
+    commit(&source, "below");
+    git(&source, &["update-ref", "refs/heads/main", "HEAD"]);
+    git(&source, &["rm", "--quiet", "gone", "gone-binary"]);
+    git(&source, &["mv", "old", "new"]);
+    link("new");
+    let module = format!("160000,{},module", case.base);
+    git(&source, &["update-index", "--add", "--cacheinfo", &module]);
+    fs::write(source.join("a name é"), "named\n").unwrap();
+    fs::write(source.join("binary"), [0, 1, 2]).unwrap();
+    fs::write(source.join("latin"), [b'a', 0xe9, b'\n']).unwrap();
+    fs::write(source.join("long"), "x\n".repeat(300_000)).unwrap();
+    fs::write(source.join("wide"), format!("{}\n", "y".repeat(1_500))).unwrap();
+    git(
+        &source,
+        &["add", "a name é", "binary", "latin", "long", "wide"],
+    );
+    case.moves_to(&commit(&source, "change files"));
+    git(&source, &["switch", "--quiet", "--force", "main"]);
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let files = evidence(&case, "files");
+    for line in [
+        "- A binary: not shown: a binary file",
+        "- D gone: deleted",
+        "- D gone-binary: deleted, a binary file whose content isn't shown",
+        &format!(
+            "- A module (mode 160000): not shown: a submodule at commit {}",
+            case.base
+        ),
+        "## M link (mode 120000)",
+        "1|new",
+        "## A a name é",
+        "- A latin: not shown: its text isn't UTF-8",
+        "- A long: not shown: too long, with 600000 bytes",
+        "## R new (was old)",
+        "3|the last line",
+    ] {
+        assert!(files.lines().any(|found| found == line), "{line}: {files}");
+    }
+    assert!(
+        files.contains(&format!(
+            "\n1|{}\n~{}\n",
+            "y".repeat(1_000),
+            "y".repeat(500)
+        )),
+        "{files}"
+    );
+}
+
+/// Files that are too long together are named without their content, and the ones before them keep
+/// theirs.
+fn the_files_text_says_which_files_are_too_long_together() {
+    let mut case = Case::new("files-together");
+    let source = case.dir.join("source");
+    git(&source, &["switch", "--quiet", "-c", "work"]);
+    for number in 0..9 {
+        let name = format!("part{number}");
+        fs::write(source.join(&name), format!("{number}\n").repeat(250_000)).unwrap();
+        git(&source, &["add", &name]);
+    }
+    case.moves_to(&commit(&source, "add parts"));
+    git(&source, &["switch", "--quiet", "main"]);
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let files = evidence(&case, "files");
+    let found = |line: &str| files.lines().any(|found| found == line);
+    assert!(found("## A part7"));
+    assert!(found(
+        "- A part8: not shown: the changed files are too long together"
+    ));
+    assert!(evidence(&case, "diff").contains("\n\nNot complete: "));
+}
+
+/// The attributes file of whoever runs the watcher doesn't change what the diff shows.
+fn the_diff_ignores_the_operators_attributes() {
+    let case = Case::new("attributes");
+    let config = case.dir.join("config");
+    fs::create_dir_all(config.join("git")).unwrap();
+    fs::write(config.join("git/attributes"), "* -diff\n").unwrap();
+    let out = case
+        .command(&case.dir, &case.state(), &["review", "7"])
+        .env("XDG_CONFIG_HOME", &config)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let diff = evidence(&case, "diff");
+    assert!(diff.contains("\n+head\n"), "{diff}");
+}
+
+/// When the pull request merged the target branch and made a fix in the merge commit, the fix
+/// diff holds that fix and leaves out what the target changed.
+fn a_re_reviews_fix_holds_a_merge_fix_and_not_the_target_change() {
+    let mut case = Case::new("fix-merged");
+    let source = case.dir.join("source");
+    fs::write(source.join("target"), "target only\n").unwrap();
+    git(&source, &["add", "target"]);
+    commit(&source, "target only");
+    git(&source, &["switch", "--quiet", "-c", "work", &case.earlier]);
+    git(
         &source,
         &[
-            "bundle",
-            "verify",
-            runs[0].join("commits.bundle").to_str().unwrap(),
+            "merge",
+            "--quiet",
+            "--no-ff",
+            "--no-commit",
+            "-X",
+            "ours",
+            "main",
         ],
     );
-    assert!(verified.contains(&case.base), "{verified}");
-    assert!(!verified.contains(&target), "{verified}");
+    fs::write(source.join("merged"), "fixed in the merge\n").unwrap();
+    git(&source, &["add", "merged"]);
+    git(&source, &["commit", "--quiet", "-m", "merge main and fix"]);
+    case.moves_to(&git(&source, &["rev-parse", "HEAD"]));
+    git(&source, &["switch", "--quiet", "main"]);
+    case.reviewed_earlier();
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let fix = evidence(&case, "fix");
+    assert!(fix.contains("\n+fixed in the merge\n"), "{fix}");
+    assert!(!fix.contains("+target only"), "{fix}");
+}
+
+/// Paths that the earlier change and the target branch both changed are listed, with their diff
+/// from the earlier head.
+fn a_re_reviews_fix_lists_conflicting_paths() {
+    let mut case = Case::new("fix-conflict");
+    let source = case.dir.join("source");
+    fs::write(source.join("file"), "target\n").unwrap();
+    git(&source, &["add", "file"]);
+    git(&source, &["commit", "--quiet", "-m", "target"]);
+    git(&source, &["switch", "--quiet", "-c", "work"]);
+    fs::write(source.join("file"), "resolved\n").unwrap();
+    git(&source, &["commit", "--quiet", "-a", "-m", "resolved"]);
+    case.moves_to(&git(&source, &["rev-parse", "HEAD"]));
+    git(&source, &["switch", "--quiet", "main"]);
+    case.reviewed_earlier();
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let fix = evidence(&case, "fix");
+    let (_, conflicts) = fix.split_once("## Conflicting paths\n").unwrap();
+    assert!(conflicts.contains("\n- file\n"), "{fix}");
+    assert!(conflicts.contains("\n-earlier\n+resolved\n"), "{fix}");
+}
+
+/// A trusted branch whose workflow doesn't take the prepared files, or whose review step isn't
+/// read-only, is skipped before the watcher claims the head.
+fn a_workflow_that_doesnt_only_read_is_skipped_before_the_claim() {
+    for (name, from, to) in [
+        ("old-inputs", "diff, files, commits, fix", "commits"),
+        ("old-step", "    read_only: true\n", ""),
+    ] {
+        let mut case = Case::new(name);
+        let source = case.dir.join("source");
+        let changed = WORKFLOW.replace(from, to);
+        assert_ne!(changed, WORKFLOW);
+        fs::write(source.join("factory/workflows/pr-review.yaml"), changed).unwrap();
+        git(&source, &["add", "factory"]);
+        commit(&source, "another workflow");
+        git(&source, &["switch", "--quiet", "-c", "work"]);
+        case.moves_to(&commit(&source, "work"));
+        git(&source, &["switch", "--quiet", "main"]);
+        let out = case.run(&["review", "7"]);
+        let stderr = text(&out.stderr);
+        assert!(
+            stderr.contains("doesn't take the files that this watcher prepares"),
+            "{stderr}"
+        );
+        assert_eq!(case.bodies(), Vec::<String>::new());
+        assert!(!case.called("runner "));
+    }
+}
+
+/// An `agent-dispatch` that doesn't say it supports steps that only read gets no review, and the
+/// watcher claims nothing. An older one refuses the question with exit code 2.
+fn an_older_dispatcher_starts_no_review() {
+    let refused = json!({ "started": false, "reason": "`--supports` isn't an agent program" });
+    for (name, answer, code) in [
+        ("older-dispatcher", refused.to_string(), 2),
+        ("silent-dispatcher", String::new(), 0),
+    ] {
+        let case = Case::new(name);
+        case.answer("agent-dispatch", &[("--supports read-only", answer, code)]);
+        let out = case.run(&["review", "7"]);
+        let stderr = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains("doesn't support steps that only read"),
+            "{stderr}"
+        );
+        assert_eq!(case.bodies(), Vec::<String>::new());
+        assert!(!case.called("runner "));
+    }
+}
+
+/// The diff and the fix diff name a binary file that became text, and a file whose text isn't
+/// UTF-8, because neither shows all of what changed there.
+fn the_diffs_name_the_files_they_dont_show() {
+    let mut case = Case::new("unshown");
+    let source = case.dir.join("source");
+    git(&source, &["switch", "--quiet", "-c", "work"]);
+    fs::write(source.join("data"), [0, 1]).unwrap();
+    fs::write(source.join("latin"), "cafe\n").unwrap();
+    git(&source, &["add", "data", "latin"]);
+    commit(&source, "below");
+    git(&source, &["update-ref", "refs/heads/main", "HEAD"]);
+    case.earlier = commit(&source, "first try");
+    fs::write(source.join("data"), "text\n").unwrap();
+    fs::write(source.join("latin"), b"caf\xe9\n").unwrap();
+    git(&source, &["add", "data", "latin"]);
+    case.moves_to(&commit(&source, "second try"));
+    git(&source, &["switch", "--quiet", "--force", "main"]);
+    case.reviewed_earlier();
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(evidence(&case, "files").contains("\n1|text\n"));
+    for name in ["diff", "fix"] {
+        let diff = evidence(&case, name);
+        assert!(
+            diff.contains(
+                "\n\nNot complete: it doesn't show all of what changed in these files:\n\n\
+                 - a/data b/data: a binary file\n\
+                 - a/latin b/latin: its text isn't UTF-8\n\n"
+            ),
+            "{name}: {diff}"
+        );
+    }
+}
+
+/// The comparison of the commits names a binary file that one commit changed and a later one changed
+/// back, which no diff between two heads shows, whether the earlier change or the current one did.
+fn the_commit_comparison_names_binary_files_changed_back() {
+    for in_earlier in [true, false] {
+        let mut case = Case::new("changed-back");
+        let source = case.dir.join("source");
+        git(&source, &["switch", "--quiet", "-c", "work"]);
+        fs::write(source.join("data"), [0, 1]).unwrap();
+        git(&source, &["add", "data"]);
+        commit(&source, "below");
+        git(&source, &["update-ref", "refs/heads/main", "HEAD"]);
+        let plain = commit(&source, "one try");
+        git(&source, &["switch", "--quiet", "--detach", "main"]);
+        fs::write(source.join("data"), [0, 2]).unwrap();
+        git(&source, &["add", "data"]);
+        commit(&source, "change the data");
+        fs::write(source.join("data"), [0, 1]).unwrap();
+        git(&source, &["add", "data"]);
+        let back = commit(&source, "change it back");
+        let head = if in_earlier {
+            case.earlier = back;
+            plain
+        } else {
+            case.earlier = plain;
+            back
+        };
+        case.moves_to(&head);
+        git(&source, &["switch", "--quiet", "--force", "main"]);
+        case.reviewed_earlier();
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let fix = evidence(&case, "fix");
+        let (diff, comparison) = fix
+            .split_once("## This is how the commits changed")
+            .unwrap();
+        assert!(!diff.contains("data"), "{fix}");
+        assert!(
+            comparison.contains(
+                "\n\nNot complete: it doesn't show all of what changed in these files:\n\n\
+                 - data: a binary file\n\n"
+            ),
+            "{fix}"
+        );
+    }
+}
+
+/// An agent argument that sets permissions is refused before the watcher asks GitHub anything.
+fn an_agent_argument_that_sets_permissions_is_refused() {
+    let case = Case::new("permissions");
+    let out = case
+        .command(&case.dir, &case.state(), &["review", "7"])
+        .arg("--allow-tool=write")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("remove `--allow-tool=write`"), "{stderr}");
+    assert!(case.calls().is_empty(), "{:?}", case.calls());
 }
 
 /// Two reviews of a head in the same second keep their runs apart.
@@ -950,7 +1614,7 @@ fn a_relative_state_directory_is_resolved_where_the_watcher_starts() {
     let case = Case::new("relative");
     let out = case.run_in(&case.dir, Path::new("state"), &["review", "7"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(bundle_heads(&case), ["refs/heads/review-7"]);
+    assert!(evidence(&case, "fix").starts_with("This is a first review"));
     let state = case.state();
     for call in case
         .calls()
@@ -982,6 +1646,188 @@ fn a_head_another_watcher_claimed_or_reviewed_is_skipped() {
     }
     assert_eq!(case.bodies(), Vec::<String>::new());
     assert!(!case.called("runner"));
+}
+
+/// `watch` skips a head that someone approved, requested changes on, or posted a contribution report
+/// of, although no watcher posted it. `review` skips only a head with a report, because merging needs
+/// one. A review with a report's heading that names no head is no report, and a dismissed report
+/// counts for neither.
+fn a_head_someone_else_reviewed_is_skipped() {
+    let unnamed = "### Contribution review: changes needed\n\nFix the thing.";
+    for (list, body, state) in [
+        (REVIEWS, "", "APPROVED"),
+        (REVIEWS, "Fix the thing.", "CHANGES_REQUESTED"),
+        (REVIEWS, unnamed, "CHANGES_REQUESTED"),
+        (REVIEWS, REPORT, "COMMENTED"),
+        (COMMENTS, REPORT, ""),
+    ] {
+        let case = Case::new("someone-else");
+        case.theirs(list, body, state, 0);
+        let why = if body == REPORT {
+            "reviewed"
+        } else {
+            "decided"
+        };
+        let out = case.run(&["watch", "--once", "--wait", "0"]);
+        let log = text(&out.stderr);
+        assert!(out.status.success(), "{log}");
+        let expected = format!("#7: skipped {}, {why}", case.head);
+        assert!(log.contains(&expected), "{log}");
+        assert_eq!(case.bodies(), Vec::<String>::new());
+        assert!(!case.called("runner"));
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let posted = if body == REPORT { 0 } else { 2 };
+        assert_eq!(case.bodies().len(), posted, "{}", text(&out.stderr));
+    }
+    for command in [&["watch", "--once", "--wait", "0"][..], &["review", "7"]] {
+        let case = Case::new("someone-else-dismissed");
+        case.theirs(REVIEWS, REPORT, "DISMISSED", 0);
+        let out = case.run(command);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(case.bodies().len(), 2, "{}", text(&out.stderr));
+    }
+}
+
+/// A report of the head holds off a review only when the head left the base it names where it left
+/// the target branch: that commit or a newer tip fits, and another base or one GitHub doesn't know
+/// doesn't. The watcher's own marker records the base, so its fresh review ends the re-reviews.
+fn a_head_reviewed_against_another_base_is_reviewed_again() {
+    let tip = "0123456789abcdef0123456789abcdef01234567";
+    for command in [&["watch", "--once", "--wait", "0"][..], &["review", "7"]] {
+        for (named, answer, code, fits) in [
+            (Some(tip), None, 0, true),
+            (Some(tip), Some(r#"{"status":"404"}"#), 1, false),
+            (None, Some("earlier"), 0, false),
+        ] {
+            let case = Case::new("another-base");
+            let named = named.unwrap_or(&case.earlier);
+            let mut answers = case.answers_of("gh");
+            if let Some(answer) = answer {
+                let answer = if code == 0 {
+                    merge_base(named)
+                } else {
+                    answer.to_owned()
+                };
+                answers.insert(0, (format!("{COMPARE}{named}..."), answer, code, 0));
+                // `Case::comments` finds the comments by their place.
+                answers.swap(0, 1);
+                case.answer_times("gh", &answers);
+            }
+            let body = REPORT.replace("BASE", named);
+            case.theirs(REVIEWS, &body, "COMMENTED", 0);
+            let out = case.run(command);
+            let log = text(&out.stderr);
+            assert!(out.status.success(), "{log}");
+            let bodies = case.bodies();
+            if fits {
+                assert!(
+                    log.contains(&format!("skipped {}, reviewed", case.head)),
+                    "{log}"
+                );
+                assert_eq!(bodies, Vec::<String>::new());
+                continue;
+            }
+            assert_eq!(bodies.len(), 2, "{log}");
+            let marker = format!(
+                "<!-- pr-watch {{\"head\":\"{}\",\"state\":\"reviewed\",\"at\":{NOW},\"base\":\"{}\"}} -->\n",
+                case.head, case.base
+            );
+            assert!(bodies[1].starts_with(&marker), "{}", bodies[1]);
+            let earlier = &case.input()["earlier"];
+            if answer == Some("earlier") {
+                assert_eq!(earlier["base"], json!(case.earlier));
+            } else {
+                // A base outside the head's history leaves nothing to compare.
+                assert_eq!(*earlier, Value::Null);
+                assert!(log.contains("it read another base"), "{log}");
+                continue;
+            }
+            assert_eq!(earlier["head"], json!(case.head));
+            assert_eq!(earlier["report"], json!(body.replace("HEAD", &case.head)));
+            case.theirs(COMMENTS, &bodies[1], "", 0);
+            let out = case.run(command);
+            assert!(out.status.success(), "{}", text(&out.stderr));
+            assert_eq!(case.bodies().len(), 2, "{}", text(&out.stderr));
+        }
+    }
+}
+
+/// A base that GitHub can't compare fails the look instead of starting a second review.
+fn a_base_that_cant_be_compared_starts_no_review() {
+    let case = Case::new("base-unreadable");
+    let mut answers = case.answers_of("gh");
+    for answer in &mut answers {
+        if answer.0 == COMPARE {
+            r#"{"status":"502"}"#.clone_into(&mut answer.1);
+            answer.2 = 1;
+        }
+    }
+    case.answer_times("gh", &answers);
+    case.theirs(REVIEWS, REPORT, "COMMENTED", 0);
+    let out = case.run(&["review", "7"]);
+    let log = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(log.contains("GitHub couldn't compare main with"), "{log}");
+    assert_eq!(case.bodies(), Vec::<String>::new());
+}
+
+/// The watcher looks again right before it posts. A report of the head from someone else, or lists
+/// it can't read, remove the claim, change no label, and don't count as a failed review.
+fn a_review_someone_else_posts_during_the_run_withdraws_the_claim() {
+    for (list, state, readable) in [
+        (REVIEWS, "CHANGES_REQUESTED", true),
+        (COMMENTS, "", true),
+        (REVIEWS, "", false),
+        (COMMENTS, "", false),
+    ] {
+        let case = Case::new("reviewed-meanwhile");
+        case.reviewed("changes needed", true);
+        // The reads before the claim, twice, and after it don't have the review yet.
+        case.theirs(list, REPORT, state, 3);
+        if !readable {
+            let mut answers = case.answers_of("gh");
+            let last = answers.iter().rposition(|answer| answer.0 == list).unwrap();
+            answers[last].1 = String::new();
+            answers[last].2 = 1;
+            case.answer_times("gh", &answers);
+        }
+        let out = case.run(&["review", "7"]);
+        let log = text(&out.stderr);
+        assert_eq!(out.status.success(), readable, "{log}");
+        let expected = if readable {
+            format!(
+                "#7: skipped {}, someone else posted a report of it during the run",
+                case.head
+            )
+        } else {
+            format!("the review of {} was not posted", case.head)
+        };
+        assert!(log.contains(&expected), "{log}");
+        assert!(case.called("runner run"));
+        assert!(case.called(
+            "gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"
+        ));
+        assert_eq!(case.bodies().len(), 1);
+        assert_eq!(case.label_changes(), Vec::<String>::new());
+        assert!(!case.state().join("failed").exists());
+    }
+}
+
+/// After a push, someone else's report of the older head is the earlier review.
+fn a_re_review_starts_from_someone_elses_report() {
+    let case = Case::new("re-review-someone-else");
+    let report = REPORT
+        .replace("HEAD", &case.earlier)
+        .replace("BASE", &case.base);
+    case.theirs(REVIEWS, &report, "CHANGES_REQUESTED", 0);
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let earlier = &case.input()["earlier"];
+    assert_eq!(earlier["head"], json!(case.earlier));
+    assert_eq!(earlier["base"], json!(case.base));
+    assert_eq!(earlier["report"], json!(report));
+    assert_eq!(case.bodies().len(), 2);
 }
 
 fn a_failed_run_removes_the_claim_and_counts_the_failure() {
@@ -1060,10 +1906,9 @@ fn a_re_review_sends_the_earlier_review_its_head_and_the_fix() {
                 "contribution-review --base {tip} --head review-7 --since {earlier} --since-base {earlier_base}"
             )
         );
-        assert_eq!(
-            bundle_heads(&case),
-            ["refs/heads/earlier-7", "refs/heads/review-7"]
-        );
+        let fix = evidence(&case, "fix");
+        assert!(fix.contains("\n-earlier\n+head\n"), "{fix}");
+        assert!(fix.contains("## This is how the commits changed"), "{fix}");
     }
 }
 
@@ -1104,7 +1949,7 @@ fn a_re_review_whose_earlier_head_is_gone_reviews_from_the_start() {
     assert!(text(&out.stderr).contains("reviewing from the start"));
     assert_eq!(case.input().get("earlier"), Some(&Value::Null));
     assert!(!case.called("contribution-review "));
-    assert_eq!(bundle_heads(&case), ["refs/heads/review-7"]);
+    assert!(evidence(&case, "fix").starts_with("This is a first review"));
 }
 
 fn a_re_review_whose_fix_cant_be_checked_reviews_from_the_start() {
@@ -1120,7 +1965,7 @@ fn a_re_review_whose_fix_cant_be_checked_reviews_from_the_start() {
     assert!(text(&out.stderr).contains("reviewing from the start"));
     assert!(case.called("contribution-review --base"));
     assert_eq!(case.input().get("earlier"), Some(&Value::Null));
-    assert_eq!(bundle_heads(&case), ["refs/heads/review-7"]);
+    assert!(evidence(&case, "fix").starts_with("This is a first review"));
 }
 
 fn a_dry_run_prints_the_review_and_posts_nothing() {
@@ -1158,7 +2003,7 @@ fn a_claim_posted_during_the_wait_is_respected() {
     let mut answers = case.answers_of("gh");
     answers[1].3 = 1;
     let later = json!([[member(3, &theirs)]]).to_string();
-    answers.insert(2, ("api --paginate".to_owned(), later, 0, 0));
+    answers.insert(2, (COMMENTS.to_owned(), later, 0, 0));
     case.answer_times("gh", &answers);
     let out = case.run(&["watch", "--once", "--wait", "1"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
@@ -1372,11 +2217,11 @@ fn an_earlier_claim_posted_meanwhile_withdraws_mine() {
     // The reads before the claim see no claim; the read after it sees theirs.
     answers[1].3 = 2;
     let later = json!([[member(3, &theirs)]]).to_string();
-    answers.insert(2, ("api --paginate".to_owned(), later, 0, 0));
+    answers.insert(2, (COMMENTS.to_owned(), later, 0, 0));
     case.answer_times("gh", &answers);
     let out = case.run(&["review", "7"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(text(&out.stderr).contains("another watcher claimed it first"));
+    assert!(text(&out.stderr).contains("someone else claimed or reviewed it first"));
     assert!(case.called(
         "gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X DELETE repos/Azure/double/issues/comments/55"
     ));
@@ -1436,7 +2281,7 @@ fn a_claim_whose_recheck_fails_is_withdrawn() {
     let case = Case::new("recheck");
     let mut answers = case.answers_of("gh");
     answers[1].3 = 2;
-    answers.insert(2, ("api --paginate".to_owned(), String::new(), 1, 0));
+    answers.insert(2, (COMMENTS.to_owned(), String::new(), 1, 0));
     case.answer_times("gh", &answers);
     let out = case.run(&["review", "7"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
@@ -1460,6 +2305,29 @@ fn a_failed_dry_run_isnt_counted() {
     assert_eq!(out.status.code(), Some(1));
     assert!(!case.state().join("failed").exists());
     assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
+}
+
+/// No option makes a review use another branch's rules: the watcher refuses `--trusted-branch`
+/// before it calls anything, even when the branch exists.
+fn a_review_with_rules_from_another_branch_is_refused() {
+    let case = Case::new("other-rules");
+    git(
+        &case.dir.join("source"),
+        &["branch", "other-rules", &case.earlier],
+    );
+    for args in [
+        ["review", "7", "--trusted-branch", "other-rules"].as_slice(),
+        ["watch", "--once", "--trusted-branch", "other-rules"].as_slice(),
+    ] {
+        let out = case.run(args);
+        assert!(!out.status.success(), "{args:?}");
+        assert!(
+            text(&out.stderr).contains("`--trusted-branch` isn't an option of this command"),
+            "{}",
+            text(&out.stderr)
+        );
+        assert_eq!(case.calls(), Vec::<String>::new());
+    }
 }
 
 fn a_trusted_branch_without_the_workflow_is_skipped_before_a_claim() {
@@ -1502,32 +2370,24 @@ fn a_workflow_that_cant_be_read_fails_before_a_claim() {
     assert!(!case.called("runner"));
 }
 
+/// GitHub's comparison of two commits whose merge base is `commit`.
+fn merge_base(commit: &str) -> String {
+    json!({ "merge_base_commit": { "sha": commit } }).to_string()
+}
+
 /// A comment by a member of the repository, as GitHub returns it.
 fn member(id: u64, body: &str) -> Value {
     json!({ "id": id, "body": body, "user": { "login": "member" }, "author_association": "MEMBER" })
 }
 
-/// The refs in the commits bundle of the case's only run.
-fn bundle_heads(case: &Case) -> Vec<String> {
+/// The text file `name` of the case's only run.
+fn evidence(case: &Case, name: &str) -> String {
     let runs: Vec<PathBuf> = fs::read_dir(case.state().join("runs"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .collect();
     assert_eq!(runs.len(), 1, "{runs:?}");
-    let heads = git(
-        &case.dir,
-        &[
-            "bundle",
-            "list-heads",
-            runs[0].join("commits.bundle").to_str().unwrap(),
-        ],
-    );
-    let mut heads: Vec<String> = heads
-        .lines()
-        .map(|line| line.split(' ').nth(1).unwrap().to_owned())
-        .collect();
-    heads.sort();
-    heads
+    fs::read_to_string(runs[0].join(format!("{name}.txt"))).unwrap()
 }
 
 /// Runs Git in `dir` and returns its output.

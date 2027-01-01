@@ -26,11 +26,35 @@ const versionUrl = (text, version) =>
 const humanize = (id) => (/^[a-z0-9]+(-[a-z0-9]+)+$/.test(id) ? `${id[0].toUpperCase()}${id.slice(1).replaceAll("-", " ")}` : id);
 const slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "row";
 
-// The coverage matrix the factory's generator writes (factory/checks/prompts/src/docs.rs): this
-// header, one of its four statuses on each row, and an optional link to the page's detailed
-// evidence table at the end of the evidence cell.
+// A page's coverage matrix: one of these two headers with its delimiter row, a status on each row,
+// and an optional link to the page's detailed evidence table at the end of the evidence cell. Under
+// the first header, which the factory's generator writes (factory/checks/prompts/src/docs.rs), the
+// status is in words. Under the second it is an icon, or `open`, with the reason in a Note column.
 const COVERAGE_HEADER = "| Behavior | Status | Evidence or reason |";
+const NOTED_HEADER = "| Behavior | Status | Note | Evidence or reason |";
+const DELIMITERS = new Map([[COVERAGE_HEADER, "|---|---|---|"], [NOTED_HEADER, "|---|---|---|---|"]]);
 const DETAILS_LINK = "[Details](#coverage-details)";
+// The status in words of each status and note. The note tells a scenario of the pack ("Supported" or
+// "Not implemented") from an item that no scenario covers ("Unsupported").
+const STATUS_WORDS = new Map([
+  ["✅ | ", "Supported"],
+  ["❌ | not implemented", "Not implemented"],
+  ["open | not compared", "Not implemented"],
+  ["❌ | unsupported", "Unsupported"],
+  ["🟡 | partial", "Unsupported"],
+  ["🟡 | not tested", "Unsupported"],
+  ["open | no scenario", "Unsupported"],
+]);
+
+/** The behavior, status in words, and evidence cells of a coverage matrix row under `header`. */
+function coverageCells(header, row) {
+  if (header !== NOTED_HEADER) return row;
+  const [behavior, status = "", note = "", evidence = ""] = row;
+  const provided = status.startsWith("Provided by ") && note === "";
+  const pair = `${status} | ${note}`;
+  // A pair that isn't listed stays as its two cells, which the reader then reports.
+  return [behavior, STATUS_WORDS.get(pair) ?? (provided ? status : pair), evidence];
+}
 
 function tableAfter(lines, from) {
   const rows = [];
@@ -169,7 +193,7 @@ export function parseDocument(markdown, rules) {
     let shape = true;
     for (let index = start + 1; index < end && shape; index++) {
       const line = lines[index];
-      if (line === COVERAGE_HEADER && lines[index + 1] === "|---|---|---|") {
+      if (DELIMITERS.has(line) && lines[index + 1] === DELIMITERS.get(line)) {
         headers.push(index);
         index += 1;
         while (index + 1 < end && lines[index + 1].trim().startsWith("|")) index++;
@@ -192,7 +216,7 @@ export function parseDocument(markdown, rules) {
       const named = lines.slice(start + 1, header).reverse().find((line) => /^Over `[^`]+`:$/.test(line) || line === "Not tied to one protocol:");
       const protocol = named?.match(/^Over `([^`]+)`:$/)?.[1];
       const http = named === undefined || protocol === "http" || named === "Not tied to one protocol:";
-      const table = tableAfter(lines.slice(0, end), header).map((row) => ({ cells: row, protocol: protocol && /^Provided by /.test(row[1] ?? "") ? protocol : undefined, http }));
+      const table = tableAfter(lines.slice(0, end), header).map((row) => coverageCells(lines[header], row)).map((row) => ({ cells: row, protocol: protocol && /^Provided by /.test(row[1] ?? "") ? protocol : undefined, http }));
       const key = (row) => JSON.stringify(row.protocol ? [row.protocol, ...row.cells] : row.cells);
       const added = new Map();
       for (const row of table) {
@@ -206,7 +230,7 @@ export function parseDocument(markdown, rules) {
       for (const [text, row] of added) earlier.set(text, row);
     }
     if (!shape || headers.length === 0) {
-      problems.push(`The coverage matrix doesn't start with the generated header ${COVERAGE_HEADER}; its rows were left out.`);
+      problems.push(`The coverage matrix doesn't start with a header the catalog reads, ${COVERAGE_HEADER} or ${NOTED_HEADER}; its rows were left out.`);
     } else {
       // A coverage row for an operation that the operations matrix lists is that operation, so it adds
       // no row of its own: the matrix row already carries the operation's plane, versions and
@@ -223,7 +247,7 @@ export function parseDocument(markdown, rules) {
         const provider = status.match(/^Provided by \[([^\]]+)\]\([^)]*\)$/)?.[1];
         const emulated = status === "Supported";
         if (!emulated && !provider && status !== "Not implemented" && status !== "Unsupported") {
-          problems.push(`${plain(behavior)}: status "${status}" isn't one the coverage matrix generator writes; the row was left out.`);
+          problems.push(`${plain(behavior)}: status "${status}" isn't one the catalog reads; the row was left out.`);
           continue;
         }
         const name = plain(behavior);

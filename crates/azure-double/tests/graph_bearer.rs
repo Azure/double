@@ -155,6 +155,7 @@ fn altered(token: &str, part: usize, change: impl FnOnce(&mut Value)) -> String 
 
 /// Microsoft Graph accepts a token for each of its three resource identifiers, with the scheme
 /// in any case, and refuses one whose `aud` differs from them in case.
+// covers: graph users.user.GetUser
 #[test]
 fn graph_accepts_each_of_its_audiences() {
     let server = Server::start();
@@ -295,6 +296,7 @@ fn graph_checks_the_token_lifetime_on_the_service_clock() {
 }
 
 /// A signed-in member's delegated token reads the member's own profile.
+// covers: graph me.user.GetUser
 #[test]
 fn graph_accepts_a_delegated_member_token() {
     let server = Server::start();

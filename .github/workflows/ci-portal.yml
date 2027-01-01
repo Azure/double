@@ -11,6 +11,8 @@ jobs:
   portal-browser-tests:
     name: Check the built portal pages
     runs-on: ubuntu-24.04
+    # docs/continuous-integration.md says how to set this limit.
+    timeout-minutes: 10
     defaults:
       run:
         shell: bash
@@ -38,5 +40,4 @@ jobs:
       # The script runs the image's checks as four groups side by side, each in a container of
       # its own, and prints each group's lines as they come.
       - name: Check the built portal pages and management browser tests
-        timeout-minutes: 20
         run: bash xtask/ci/portal-check.sh "$PORTAL_CHECK_IMAGE" "$RUNNER_TEMP"

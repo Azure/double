@@ -2,49 +2,24 @@
 //! CI gets a pre-release build, and calls the release workflow for one that does.
 //!
 //! The comparison tests run the workflow's own step, with Bash as GitHub runs it, in a checkout of
-//! a local repository. The other tests read the two workflow files.
-//!
-//! Every process starts with a cleared environment that holds only `PATH`, `HOME`, and the test's
-//! own variables.
+//! a local repository. The newer push tests run the workflow's step with a controlled GitHub API
+//! response. The other tests read the workflow files.
 #[path = "support/scratch.rs"]
 mod scratch;
+#[path = "support/workflow_step.rs"]
+mod workflow_step;
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use scratch::Scratch;
-use yaml_rust2::{Yaml, YamlLoader};
+use serde_json::{Value, json};
+use workflow_step::{Response, StepRun, command, run_step, source, workflow};
+use yaml_rust2::Yaml;
 
 const RELEASE: &str = ".github/workflows/release.yml";
 const NEXT: &str = ".github/workflows/next-pre-release.yml";
 const BUILDS: &str = "needs.check.outputs.builds == 'true'";
-
-fn source(path: &str) -> String {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("xtask lives in the workspace");
-    fs::read_to_string(root.join(path)).expect("the workflow reads")
-}
-
-fn workflow(path: &str) -> Yaml {
-    let parsed = YamlLoader::load_from_str(&source(path)).expect("the workflow parses");
-    parsed[0].clone()
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness supplies the workflow environment and scratch directories"
-)]
-fn command(program: &str, scratch: &Scratch, dir: &Path) -> Command {
-    let mut command = Command::new(program);
-    command
-        .current_dir(dir)
-        .env_clear()
-        .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("HOME", &scratch.0);
-    command
-}
 
 fn git(scratch: &Scratch, dir: &Path, args: &[&str]) -> String {
     let output = command("git", scratch, dir)
@@ -113,28 +88,16 @@ fn comparison(name: &str, tested: Option<&str>) -> (String, String, String) {
         &["checkout", "--quiet", "--detach", &current],
     );
 
-    let next = workflow(NEXT);
-    let step = next["jobs"]["check"]["steps"]
-        .as_vec()
-        .expect("the check job has steps")
-        .iter()
-        .find(|step| step["id"].as_str() == Some("compare"))
-        .expect("the check job compares the release workflows");
-    let output = command("bash", &scratch, &checkout)
-        .env("GITHUB_OUTPUT", scratch.path("output"))
-        .env("TESTED", &tested)
-        .args(["--noprofile", "--norc", "-eo", "pipefail", "-c"])
-        .arg(step["run"].as_str().expect("the step runs a script"))
-        .output()
-        .expect("Bash runs");
-    let log = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    let run = run_step(
+        &scratch,
+        &checkout,
+        &workflow(NEXT)["jobs"]["check"],
+        "compare",
+        &[("${{ github.event.workflow_run.head_sha }}", &tested)],
+        &[],
     );
-    assert!(output.status.success(), "{log}");
-    let written = fs::read_to_string(scratch.path("output")).expect("the comparison is written");
-    (tested, written, log)
+    assert!(run.passed, "{}", run.log);
+    (tested, run.output, run.log)
 }
 
 fn assert_skipped(name: &str, release: Option<&str>) {
@@ -183,6 +146,110 @@ fn a_commit_without_a_release_workflow_gets_no_build() {
     assert_skipped("none", None);
 }
 
+/// A successful CI run of a push with this number.
+fn passed(number: u32) -> Value {
+    json!({
+        "run_number": number,
+        "head_sha": format!("commit-{number}"),
+        "head_repository": {"full_name": "example/double"}
+    })
+}
+
+/// Runs the workflow's step that looks for a newer push, for CI run 10.
+fn newer_push(name: &str, response: &str, curl_status: u8) -> StepRun {
+    let scratch = Scratch::new("release-tool-newest", name);
+    let check = &workflow(NEXT)["jobs"]["check"];
+    assert_eq!(check["permissions"]["actions"].as_str(), Some("read"));
+    run_step(
+        &scratch,
+        &scratch.0,
+        check,
+        "newest",
+        &[
+            ("${{ github.event.workflow_run.head_sha }}", "commit-10"),
+            ("${{ github.event.workflow_run.run_number }}", "10"),
+            ("${{ github.event.repository.default_branch }}", "main"),
+            ("${{ github.token }}", "fictional-token"),
+        ],
+        &[Response {
+            status: curl_status,
+            body: response.to_owned(),
+            seconds: 0,
+        }],
+    )
+}
+
+#[test]
+fn the_newest_push_that_passed_ci_gets_a_build() {
+    let mut fork = passed(12);
+    fork["head_repository"]["full_name"] = json!("other/double");
+    for (name, runs) in [
+        ("itself", json!([passed(10), passed(9)])),
+        ("none", json!([])),
+        ("fork", json!([fork, passed(10)])),
+    ] {
+        let response = json!({"workflow_runs": runs}).to_string();
+        let run = newer_push(name, &response, 0);
+        assert!(run.passed, "{}", run.log);
+        assert_eq!(run.output, "builds=true\n", "{}", run.log);
+        for argument in [
+            "https://api.example.invalid/repos/example/double/actions/workflows/ci.yml/runs",
+            "branch=main",
+            "event=push",
+            "status=success",
+        ] {
+            assert!(
+                run.request.lines().any(|line| line == argument),
+                "{}",
+                run.request
+            );
+        }
+    }
+}
+
+/// A build of the older push would take a higher version than the newer code.
+#[test]
+fn a_push_that_passes_ci_after_a_newer_one_gets_no_build() {
+    let response = json!({"workflow_runs": [passed(11), passed(12), passed(10)]}).to_string();
+    let run = newer_push("newer", &response, 0);
+    assert!(run.passed, "{}", run.log);
+    assert_eq!(run.requests, 1, "{}", run.log);
+    assert_eq!(run.output, "builds=false\n", "{}", run.log);
+    assert_eq!(
+        run.log,
+        "::notice::Skipping commit-10. The newer commit commit-12 has already passed CI.\n"
+    );
+}
+
+#[test]
+fn a_failed_lookup_of_newer_pushes_builds_nothing() {
+    for (name, response, status) in [
+        ("http", "", 22),
+        ("message", r#"{"message":"API rate limit exceeded"}"#, 0),
+        ("text", "not JSON", 0),
+        ("empty", "", 0),
+    ] {
+        let run = newer_push(name, response, status);
+        assert!(!run.passed, "{name}: {}", run.log);
+        assert!(run.output.is_empty(), "{name}: {}", run.output);
+    }
+}
+
+/// GitHub cancels the run that waits in a concurrency group when another one enters it, so pushes
+/// must not share a group. The revisions of a pull request share one.
+#[test]
+fn pushes_do_not_share_a_ci_group() {
+    let ci = workflow(".github/workflows/ci.yml");
+    assert_eq!(
+        ci["concurrency"]["group"].as_str(),
+        Some("${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}")
+    );
+    assert_eq!(
+        ci["concurrency"]["cancel-in-progress"].as_str(),
+        Some("${{ github.event_name == 'pull_request' }}")
+    );
+}
+
 /// GitHub cancels the run or job that waits in a concurrency group when another one enters it. A
 /// run that builds nothing must therefore stay out of the group that the builds wait in.
 #[test]
@@ -195,7 +262,9 @@ fn only_a_run_that_builds_enters_the_queue() {
     assert!(check["concurrency"].is_badvalue());
     assert_eq!(
         check["outputs"]["builds"].as_str(),
-        Some("${{ steps.compare.outputs.builds }}")
+        Some(
+            "${{ steps.compare.outputs.builds == 'true' && steps.newest.outputs.builds == 'true' }}"
+        )
     );
 
     let build = &next["jobs"]["build"];

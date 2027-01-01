@@ -23,6 +23,11 @@
 //! `--repair-model <model>` does the same for every repair attempt: an order that repeats its
 //! step or carries repair tasks from a failed check.
 //!
+//! An order with `read_only` runs an agent that only reads and searches files. It can write no
+//! result file, so its reply ends with the JSON object. The backend sets everything that limits
+//! the agent, so the only arguments for the agent program that such an order accepts are the
+//! model and the effort.
+//!
 //! Each agent program is a [`Backend`], which holds everything that differs from one agent
 //! program to the next, and [`BACKENDS`] lists them.
 //!
@@ -30,7 +35,12 @@
 //! agent-dispatch <agent program> [--program <executable>] [--plugin-dir <directory>]
 //!                [--cents-per-unit <cents>] [--model-for <agent>=<model>]...
 //!                [--repair-model <model>] [<argument for the agent program>...] <work order>
+//! agent-dispatch --supports read-only
 //! ```
+//!
+//! The second form starts nothing. It prints `read-only` and exits with 0, so a caller can tell
+//! that this program sets the limits of an order with `read_only`. One that doesn't takes
+//! `--supports` for an agent program it doesn't know, and exits with 2.
 #[path = "agent_dispatch/claude.rs"]
 mod claude;
 #[path = "agent_dispatch/copilot.rs"]
@@ -58,7 +68,11 @@ use std::{
 const USAGE: &str = "usage: agent-dispatch <agent program> [--program <executable>] \
                      [--plugin-dir <directory>] [--cents-per-unit <cents>] \
                      [--model-for <agent>=<model>]... [--repair-model <model>] \
-                     [<argument for the agent program>...] <work order>";
+                     [<argument for the agent program>...] <work order>\n       \
+                     agent-dispatch --supports read-only";
+
+/// What `--supports` answers for: an order with `read_only`.
+const READ_ONLY: &str = "read-only";
 
 /// What makes an agent program's backend.
 type Make = fn() -> Box<dyn Backend>;
@@ -141,6 +155,8 @@ struct Step<'a> {
     cents: u64,
     /// The arguments passed to the agent program unchanged.
     extra: &'a [String],
+    /// Whether the agent only reads and searches files.
+    read_only: bool,
 }
 
 /// A backend's part of a call.
@@ -191,6 +207,23 @@ fn reply(file: &Path) -> String {
     )
 }
 
+/// The sentence that takes [`reply()`]'s place for an agent that only reads.
+const REPLY_ONLY: &str = "When you finish, end your reply with the JSON object, with nothing \
+                          after it.";
+
+/// The options for the agent program that an order with `read_only` accepts, which every agent
+/// program knows. Each takes a value.
+const CHOICES: [&str; 2] = ["--model", "--effort"];
+
+/// The variables that hold a GitHub token other than an agent program's own. An agent that only
+/// reads needs none of them, so its call starts without them.
+const GITHUB: [&str; 4] = [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+];
+
 /// A cent in the billionths that backends report spending in.
 const NANO: u64 = 1_000_000_000;
 
@@ -226,8 +259,8 @@ struct Call {
     input: Option<PathBuf>,
     /// Where the agent's whole reply is kept.
     reply: PathBuf,
-    /// Where the agent writes its result, when it can write a file.
-    result: PathBuf,
+    /// Where the agent writes its result, unless it only reads.
+    result: Option<PathBuf>,
     /// Where the agent's result goes.
     output: PathBuf,
     /// The step's spending reservation, in the runner's units.
@@ -236,6 +269,24 @@ struct Call {
     prompt: Option<PathBuf>,
     /// The step's route backs, where a question its agent asks goes.
     routes: Vec<RouteBack>,
+    /// Whether the agent only reads and searches files.
+    read_only: bool,
+}
+
+/// Says on standard output that orders with `read_only` are supported.
+fn say_read_only() -> ExitCode {
+    match writeln!(io::stdout().lock(), "{READ_ONLY}") {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+/// Reports what the call spent, and the file that holds its prompt when it has one.
+fn report_spent(spent: u64, prompt: Option<&Path>) {
+    match prompt {
+        Some(prompt) => report(&json!({ "spent": spent, "prompt": prompt })),
+        None => report(&json!({ "spent": spent })),
+    }
 }
 
 #[expect(
@@ -243,7 +294,11 @@ struct Call {
     reason = "tooling reads its configuration from its own command line and environment"
 )]
 fn main() -> ExitCode {
-    let (mut backend, options) = match options(env::args().skip(1).collect()) {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args == ["--supports", READ_ONLY] {
+        return say_read_only();
+    }
+    let (mut backend, options) = match options(args) {
         Ok(options) => options,
         Err(error) => return refuse(&error),
     };
@@ -251,15 +306,10 @@ fn main() -> ExitCode {
         Ok(call) => call,
         Err(error) => return refuse(&error),
     };
-    // A result file left from an earlier call would pass for this call's result.
-    match fs::remove_file(&call.result) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            return refuse(&format!(
-                "cannot remove the earlier result `{}`: {error}",
-                call.result.display()
-            ));
-        }
-        _ => {}
+    if let Some(result) = &call.result
+        && let Err(error) = remove_earlier(result)
+    {
+        return refuse(&error);
     }
     let started = match start(backend.as_ref(), &options.program, &call) {
         Ok(started) => started,
@@ -292,8 +342,11 @@ fn main() -> ExitCode {
     // counts when the agent program kept that reply. Otherwise the file stands.
     // When the agent program says the call failed, its reason stands, whatever the file holds.
     let mut written = None;
-    if status.success() && failure.is_none() {
-        match from_file(&call.result) {
+    if status.success()
+        && failure.is_none()
+        && let Some(result) = &call.result
+    {
+        match from_file(result) {
             Ok(found) => written = found,
             Err(error) => failure = Some(error),
         }
@@ -339,10 +392,7 @@ fn main() -> ExitCode {
     } else {
         charged(backend.as_ref(), options.per_unit, call.reserved)
     };
-    match &call.prompt {
-        Some(prompt) => report(&json!({ "spent": spent, "prompt": prompt })),
-        None => report(&json!({ "spent": spent })),
-    }
+    report_spent(spent, call.prompt.as_deref());
     if let Some(failure) = failure {
         warn(&format!(
             "{failure}; the whole reply is in `{}`",
@@ -354,6 +404,18 @@ fn main() -> ExitCode {
         .code()
         .and_then(|code| u8::try_from(code).ok())
         .map_or(ExitCode::FAILURE, ExitCode::from)
+}
+
+/// Removes the result file `result` that an earlier call left, which would pass for this call's
+/// result.
+fn remove_earlier(result: &Path) -> Result<(), String> {
+    match fs::remove_file(result) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(format!(
+            "cannot remove the earlier result `{}`: {error}",
+            result.display()
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Passes on why the reply says the agent is blocked, when it does.
@@ -392,6 +454,11 @@ fn start(backend: &dyn Backend, program: &str, call: &Call) -> Result<Child, Str
         .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
+    if call.read_only {
+        for token in GITHUB {
+            command.env_remove(token);
+        }
+    }
     backend.environment(&mut command);
     command
         .spawn()
@@ -509,21 +576,33 @@ fn call(backend: &mut dyn Backend, options: &Options) -> Result<Call, String> {
     let current = env::current_dir()
         .map_err(|error| format!("cannot read the working directory: {error}"))?;
     let dir = current.join(options.order.parent().unwrap_or(Path::new(".")));
-    let result = result_file(&dir)?;
+    let read_only = order["read_only"].as_bool().unwrap_or_default();
+    if read_only {
+        only_choices(step, &options.extra)?;
+    }
+    let result = if read_only {
+        None
+    } else {
+        Some(result_file(&dir)?)
+    };
+    let ending = result
+        .as_deref()
+        .map_or_else(|| REPLY_ONLY.to_owned(), reply);
     let prepared = backend.prepare(&Step {
         name: step,
         agent,
         prompt: prompt.trim_end(),
-        ending: &reply(&result),
+        ending: &ending,
         dir: &dir,
         plugin: &current.join(&options.plugin),
         work: &current,
         reserved,
         cents,
         extra: &options.extra,
+        read_only,
     })?;
     let mut args = prepared.args;
-    for added in readable(&order, prepared.prompt.as_deref(), &result) {
+    for added in readable(&order, prepared.prompt.as_deref(), result.as_deref()) {
         args.extend(["--add-dir".into(), added.into()]);
     }
     match model(options, &order, step, agent) {
@@ -543,7 +622,32 @@ fn call(backend: &mut dyn Backend, options: &Options) -> Result<Call, String> {
         reserved,
         prompt: prepared.prompt,
         routes: routes(&order),
+        read_only,
     })
+}
+
+/// Refuses the arguments for the agent program that `step`, whose agent only reads, doesn't
+/// accept: every argument that isn't one of [`CHOICES`] with its value.
+fn only_choices(step: &str, extra: &[String]) -> Result<(), String> {
+    let mut args = extra.iter();
+    while let Some(arg) = args.next() {
+        let accepted = match arg.split_once('=') {
+            Some((option, _)) => CHOICES.contains(&option),
+            None => {
+                CHOICES.contains(&arg.as_str())
+                    && args.next().is_some_and(|value| !value.starts_with('-'))
+            }
+        };
+        if !accepted {
+            return Err(format!(
+                "remove `{arg}`: the agent of step `{step}` only reads and searches files, and \
+                 `agent-dispatch` sets what it may use. The step accepts only {} for the agent \
+                 program, each with a value",
+                CHOICES.map(|option| format!("`{option}`")).join(" and ")
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The work order's route backs, each a step that answers and the output pointer that asks it.
@@ -572,11 +676,11 @@ fn result_file(dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// The directories the agent reaches beyond the working directory: those it reads, the one that
-/// holds the prompt file, when there is one, and the one it writes its result in.
-fn readable(order: &Value, prompt: Option<&Path>, result: &Path) -> BTreeSet<PathBuf> {
+/// holds the prompt file, when there is one, and the one it writes its result in, if it does.
+fn readable(order: &Value, prompt: Option<&Path>, result: Option<&Path>) -> BTreeSet<PathBuf> {
     let mut dirs = reachable(order);
     dirs.extend(prompt.and_then(Path::parent).map(Path::to_path_buf));
-    dirs.extend(result.parent().map(Path::to_path_buf));
+    dirs.extend(result.and_then(Path::parent).map(Path::to_path_buf));
     dirs
 }
 

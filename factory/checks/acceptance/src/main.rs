@@ -50,7 +50,7 @@ use serde_json::{Value, json};
 
 use args::Args;
 use engine::{Run, podman};
-use factory_build_image::Cargo;
+use factory_build_image::{Cargo, Failure};
 use session::Product;
 
 const USAGE: &str = "usage: acceptance --image IMAGE --suite FILE --report FILE|- \
@@ -64,14 +64,19 @@ fn main() -> ExitCode {
     match check() {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
-        Err(error) => {
+        // The factory runner waits for the environment on this status and counts no attempt.
+        Err(Failure::Environment(error)) => {
+            let _ = writeln!(io::stderr(), "{error}");
+            ExitCode::from(6)
+        }
+        Err(Failure::Other(error)) => {
             let _ = writeln!(io::stderr(), "{error}\n{USAGE}");
             ExitCode::from(2)
         }
     }
 }
 
-fn check() -> Result<bool, String> {
+fn check() -> Result<bool, Failure> {
     let args = args::parse()?;
     let text =
         fs::read_to_string(&args.suite).map_err(|e| format!("{}: {e}", args.suite.display()))?;
@@ -82,7 +87,7 @@ fn check() -> Result<bool, String> {
     if let Some(plan) = &plan
         && let Err(refused) = setup::environment(&plan.setup, &plan.demonstrations)
     {
-        return refused_setup(&args, &suite, plan, &refused);
+        return Ok(refused_setup(&args, &suite, plan, &refused)?);
     }
     // Provisioning starts containers, so in build-image mode a refused address setup stops the
     // check before it; otherwise the check refuses it just before the run starts.
@@ -116,7 +121,7 @@ fn check() -> Result<bool, String> {
             continue;
         }
         let log = build.as_ref().and_then(factory_build_image::Build::log);
-        return finish(&args, outcome, log);
+        return Ok(finish(&args, outcome, log)?);
     }
 }
 
@@ -202,9 +207,15 @@ fn accepted(args: &Args, suite: &suite::Suite, cargo: &Cargo) -> Result<Outcome,
         report[key] = value.clone();
     }
     let summary = [
-        "passed", "failed", "skipped", "errors", "missing", "excluded",
+        "passed",
+        "failed",
+        "skipped",
+        "errors",
+        "missing",
+        "excluded",
+        "not_compared",
     ]
-    .map(|k| format!("{k} {}", counts[k]))
+    .map(|k| format!("{} {}", k.replace('_', " "), counts[k]))
     .join(", ");
     let summary = format!("required {}: {summary}", counts["required"]);
     // A product that fails its own suite already fails; the control would show nothing.
@@ -224,7 +235,7 @@ fn accepted(args: &Args, suite: &suite::Suite, cargo: &Cargo) -> Result<Outcome,
 fn build_image(
     kept: Option<&Path>,
     disable_selinux_labels: bool,
-) -> Result<(Cargo, factory_build_image::Build), String> {
+) -> Result<(Cargo, factory_build_image::Build), Failure> {
     let (cargo, build) =
         factory_build_image::build_image(Path::new("."), kept, disable_selinux_labels)?;
     show(&cargo, &build);

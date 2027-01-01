@@ -28,9 +28,9 @@ A `virtualMachineProfile` holds only `storageProfile`, `osProfile` and `networkP
 ## Full Compute Operation Reference
 
 <!-- operations:start -->
-Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, from [azure-rest-api-specs at 3afe65f](https://github.com/Azure/azure-rest-api-specs/tree/3afe65f7239e0e1f26202c75d960266adddb1eeb). The pinned specifications also publish the newer stable version 2026-03-02.
+Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, from [azure-rest-api-specs at 3afe65f](https://github.com/Azure/azure-rest-api-specs/tree/3afe65f7239e0e1f26202c75d960266adddb1eeb). `DiskRP.json` at the newer stable version 2026-03-02 isn't pinned. More APIs have no pinned specification and aren't counted: Disks, Galleries, Cloud Services, Resource SKUs, Bulk Actions, Diagnostics, Recommender, Compute Schedule, Compute Limit.
 
-✅ Implemented; the icon links to its test. ❌ Not implemented.
+✅ Implemented; the icon links to a test. ❌ Not implemented.
 
 ### In a Resource Group
 

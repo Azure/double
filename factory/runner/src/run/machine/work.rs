@@ -39,6 +39,7 @@ impl Run {
             "output": self.store.path(&output),
             "minutes": step.limits.minutes,
             "reserved": pending.reserved,
+            "read_only": step.read_only,
             "route_back": self.route_backs(&pending.step)?,
         }))
     }
@@ -181,11 +182,15 @@ impl Run {
     /// `factory/com.github.copilot/agents/AGENT.agent.md` under the working directory, read as
     /// the `agent-routing` check reads it, grants `shell`. An agent without a definition there
     /// can. A definition that reader rejects is an error naming the file, since
-    /// `agent-routing` rejects it too.
+    /// `agent-routing` rejects it too. The agent of a `read_only` step can't, whatever its
+    /// definition grants.
     fn runs_commands(&self, step: &Step) -> Result<bool, String> {
         let Some(agent) = &step.agent else {
             return Ok(true);
         };
+        if step.read_only {
+            return Ok(false);
+        }
         let file = crate::agent::file(&self.record.workdir.join("factory"), agent);
         match fs::read_to_string(&file) {
             Ok(text) => {
@@ -276,7 +281,8 @@ impl Run {
     fn dispatched(&self, id: &str) -> Result<Pending, String> {
         match &self.record.pending {
             Some(pending) if pending.step == id && pending.checking.is_some() => Err(format!(
-                "step `{id}`'s result is recorded and waits for `runner pin` to check it"
+                "step `{id}`'s result is recorded and waits for its check; {}",
+                self.awaited()
             )),
             Some(pending) if pending.step == id && self.step(id)?.kind != Some(Kind::Command) => {
                 Ok(pending.clone())

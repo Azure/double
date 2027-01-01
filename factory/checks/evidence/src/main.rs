@@ -113,11 +113,24 @@ fn options(args: impl Iterator<Item = OsString>) -> Result<Options, String> {
     })
 }
 
-/// The description, with Windows line endings read as `\n`.
+/// The description, without a byte order mark, which GitHub ignores and the Markdown parser
+/// doesn't, and with Windows line endings read as `\n`. GitHub and the Markdown parser split
+/// lines differently at any other carriage return, a vertical tab, or a form feed, so a
+/// description with one can't be checked.
 fn read(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path)
-        .map(|text| text.replace("\r\n", "\n"))
-        .map_err(|error| format!("cannot read {}: {error}", path.display()))
+    let text = fs::read_to_string(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?
+        .replace("\r\n", "\n");
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    if let Some(at) = text.find(['\r', '\x0b', '\x0c']) {
+        return Err(format!(
+            "{} has the control character {:?} on line {}: remove it",
+            path.display(),
+            &text[at..=at],
+            text[..at].matches('\n').count() + 1
+        ));
+    }
+    Ok(text.to_owned())
 }
 
 /// Checks the description against the run's record and the pull request's commits, and returns

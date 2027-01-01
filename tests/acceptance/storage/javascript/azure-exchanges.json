@@ -8,6 +8,7 @@
   "skipped": {
     "duplicate-entity-preserves-original": "This case needs a Table listener and accounts provisioned through local Resource Manager.",
     "entity-insert-read-delete": "This case needs a Table listener and accounts provisioned through local Resource Manager.",
+    "entity-limits-enforced": "This case needs a Table listener and accounts provisioned through local Resource Manager.",
     "reserved-table-name-refused": "This case needs a Table listener and accounts provisioned through local Resource Manager.",
     "stale-etag-preserves-entity": "This case needs a Table listener and accounts provisioned through local Resource Manager.",
     "table-and-entity-account-isolation": "This case needs a Table listener and accounts provisioned through local Resource Manager.",

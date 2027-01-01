@@ -1,0 +1,7 @@
+{
+  "file": "docs/images/portal-directory-group-kind-light.png",
+  "doc": "docs/portal.md",
+  "page": "directory.html",
+  "script": "portal/scripts/capture-directory-screenshots.mjs",
+  "inputs": ["portal/tests/management/fixtures/contoso-tenant.json"]
+}

@@ -10,6 +10,10 @@
 //! comment's `author_association`, and the logins the watcher is told to trust. It never reads
 //! the markers of the pull request's author, who could otherwise hold off a review of their own
 //! pull request.
+//!
+//! People and other tools review pull requests too, without a marker. A watcher reads the
+//! contribution reports and the review decisions of the same authors, and leaves a head that
+//! already has one alone.
 use azure_double_markdown::{Block, top_level};
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +32,9 @@ const HEADING: &str = "### Contribution review: ";
 
 /// The start of the paragraph in a report's header that says which head the report read.
 const REVISION: &str = "Reviewed head `";
+
+/// What comes between the head and the base in that paragraph.
+const BASE: &str = " against base `";
 
 /// The start of the note that ends each comment.
 const NOTE_START: &str = "\n\n---\n";
@@ -51,6 +58,17 @@ pub(crate) struct Marker {
     pub(crate) head: String,
     pub(crate) state: State,
     pub(crate) at: u64,
+    /// The base that the head's review compared it with. A claim has none, and neither has the
+    /// marker of an older watcher.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) base: Option<String>,
+}
+
+/// What a review read: the head, and the base it names, if it names one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Read {
+    head: String,
+    base: Option<String>,
 }
 
 impl Marker {
@@ -66,9 +84,13 @@ impl Marker {
         let line = body.lines().next()?.trim_end();
         let json = line.strip_prefix(OPEN)?.strip_suffix(CLOSE)?;
         let marker: Self = serde_json::from_str(json).ok()?;
-        let sha = marker.head.len() == 40 && marker.head.bytes().all(|b| b.is_ascii_hexdigit());
-        sha.then_some(marker)
+        full_sha(&marker.head).then_some(marker)
     }
+}
+
+/// Whether `text` is a full commit SHA.
+fn full_sha(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// A comment on the pull request, or a review submitted on it, as GitHub returns it.
@@ -87,13 +109,21 @@ pub(crate) struct Comment {
     /// When the comment last changed. A submitted review has none.
     #[serde(default)]
     pub(crate) updated_at: Option<String>,
-    /// The head a review was submitted on, which can be newer than the head it read. A comment has
-    /// none.
+    /// The head a review was submitted on, which can be newer than the head it read, so it says
+    /// what a decision is on and never what a report read. A comment has none.
     #[serde(default)]
     pub(crate) commit_id: Option<String>,
+    /// What a submitted review decided, such as `APPROVED`, or `PENDING` for a draft that only its
+    /// author sees. A comment has none.
+    #[serde(default)]
+    pub(crate) state: Option<String>,
 }
 
 impl Comment {
+    /// The states of a review that decided on the pull request. A dismissed review doesn't count,
+    /// because it was withdrawn, and neither does one that only comments.
+    const DECIDED: [&'static str; 2] = ["APPROVED", "CHANGES_REQUESTED"];
+
     /// When the comment's review was posted. A watcher edits its claim into the review, and only
     /// the marker of such a comment says `reviewed`, so that review dates from the edit. Any other
     /// review dates from when it was created, because a later edit, such as a fixed typo, doesn't
@@ -105,19 +135,62 @@ impl Comment {
         edited.unwrap_or(&self.created_at)
     }
 
-    /// Whether the comment holds a contribution report of `head`. The report's `Reviewed head`
-    /// paragraph says which head it read. Only a submitted review without that paragraph counts for
-    /// the head it was submitted on.
-    fn reports(&self, head: &str) -> bool {
-        header(&self.body).is_some_and(|paragraphs| {
-            paragraphs
-                .iter()
-                .find_map(|paragraph| paragraph.strip_prefix(REVISION))
-                .map_or(self.commit_id.as_deref() == Some(head), |read| {
-                    read.strip_prefix(head)
-                        .is_some_and(|rest| rest.starts_with('`'))
-                })
+    /// The head and base that the comment's contribution report is of, if it holds a report. The report's
+    /// `Reviewed head` paragraph must name the full head and the full base it read. A dismissed
+    /// review was withdrawn, so its report doesn't count.
+    fn reported(&self) -> Option<(&str, &str)> {
+        if self.state.as_deref() == Some("DISMISSED") {
+            return None;
+        }
+        let read = header(&self.body)?
+            .into_iter()
+            .find_map(|paragraph| paragraph.strip_prefix(REVISION))?;
+        let (head, rest) = read.split_once('`')?;
+        let (base, _) = rest.strip_prefix(BASE)?.split_once('`')?;
+        (full_sha(head) && full_sha(base)).then_some((head, base))
+    }
+
+    /// The head and the base that the comment's `reviewed` marker or its contribution report is of.
+    /// A marker without a base takes the one that its own report names.
+    fn reviewed(&self) -> Option<Read> {
+        let reported = self.reported();
+        if let Some(marker) = Marker::read(&self.body) {
+            let named = || {
+                reported
+                    .filter(|(head, _)| *head == marker.head)
+                    .map(|(_, base)| base.to_owned())
+            };
+            return (marker.state == State::Reviewed).then(|| Read {
+                base: marker.base.clone().or_else(named),
+                head: marker.head.clone(),
+            });
+        }
+        reported.map(|(head, base)| Read {
+            head: head.to_owned(),
+            base: Some(base.to_owned()),
         })
+    }
+
+    /// The head that a submitted review without a report approved or requested changes on.
+    fn decided(&self) -> Option<&str> {
+        let decided = self
+            .state
+            .as_deref()
+            .is_some_and(|state| Self::DECIDED.contains(&state));
+        self.commit_id
+            .as_deref()
+            .filter(|_| decided && self.reported().is_none())
+    }
+
+    /// The review in the comment, for a re-review to check: its report and the head it read.
+    fn earlier(&self) -> Option<Earlier> {
+        let head = self.reviewed().filter(|read| full_sha(&read.head))?.head;
+        let report = if Marker::read(&self.body).is_some() {
+            report(&self.body)
+        } else {
+            self.body.trim().to_owned()
+        };
+        Some(Earlier { head, report })
     }
 }
 
@@ -175,38 +248,42 @@ impl Trust {
     }
 }
 
-/// An earlier review of another head, which a re-review checks.
+/// An earlier review of another head, or of this one against another base, which a re-review checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Earlier {
     pub(crate) head: String,
-    /// The review's report, without the marker line and the closing note.
+    /// The review's report, without a watcher's marker line and closing note.
     pub(crate) report: String,
 }
 
 /// Whether to review a pull request's head now.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Decision {
-    /// Another watcher reviewed or is reviewing the head.
+    /// Someone reviewed the head, or another watcher is reviewing it.
     Skip(&'static str),
     /// Review the head, as a re-review of `earlier` when it's given.
     Review { earlier: Option<Earlier> },
 }
 
-/// What a watcher reads from the comments: when it reads them, how old a claim may be before
-/// another watcher takes the head over, whose markers it reads, and the pull request's author,
-/// whose markers it doesn't.
+/// What a watcher reads from the comments and submitted reviews: when it reads them, how old a
+/// claim may be before another watcher takes the head over, whose it reads, the pull request's
+/// author, whose it doesn't, whether a decision without a report holds off a review, and the bases
+/// that a review of the head can name and still hold one off.
 pub(crate) struct Reading<'a> {
     pub(crate) now: u64,
     pub(crate) stale: u64,
     pub(crate) trust: &'a Trust,
     pub(crate) author: &'a str,
+    pub(crate) decisions: bool,
+    pub(crate) bases: &'a [String],
 }
 
 impl Reading<'_> {
-    /// Whether the watcher reads `comment`: a trusted author wrote it, who isn't the pull
-    /// request's author.
+    /// Whether the watcher reads `comment`: a trusted author posted it, who isn't the pull
+    /// request's author. A draft review isn't posted yet.
     fn reads(&self, comment: &Comment) -> bool {
-        self.trust.trusts(comment)
+        comment.state.as_deref() != Some("PENDING")
+            && self.trust.trusts(comment)
             && !comment
                 .user
                 .as_ref()
@@ -214,44 +291,72 @@ impl Reading<'_> {
     }
 }
 
-/// Decides from the pull request's `comments` whether to review `head`. A claim of the head
-/// that is `stale` seconds old or older is taken over: its watcher stopped, or its run took
-/// longer than any run should. A claim dated more than `SKEW` ahead of `now` doesn't count. The
-/// earlier review is the newest review of another head.
+/// Decides from the pull request's `comments`, which include its submitted reviews, whether to
+/// review `head`. A claim of the head that is `stale` seconds old or older is taken over: its
+/// watcher stopped, or its run took longer than any run should. A claim dated more than `SKEW`
+/// ahead of `now` doesn't count. The earlier review is the newest report of another head, or of this
+/// one against a base that no longer fits. A watcher
+/// posts a review only while its head is current, so the order in which the comments were created is
+/// the order of their heads, and a later edit of one doesn't change it.
 pub(crate) fn decide(comments: &[Comment], head: &str, reading: &Reading<'_>) -> Decision {
     let Reading { now, stale, .. } = *reading;
-    let markers: Vec<(Marker, &Comment)> = comments
-        .iter()
-        .filter(|comment| reading.reads(comment))
-        .filter_map(|comment| Marker::read(&comment.body).map(|marker| (marker, comment)))
-        .collect();
-    let mut claimed = false;
-    for (marker, _) in markers.iter().filter(|(marker, _)| marker.head == head) {
-        match marker.state {
-            State::Reviewed => return Decision::Skip("reviewed"),
-            State::Reviewing => {
-                claimed |=
-                    marker.at <= now.saturating_add(SKEW) && now.saturating_sub(marker.at) < stale;
-            }
-        }
+    if reviewed_already(comments, head, reading) {
+        return Decision::Skip("reviewed");
     }
+    let read = || comments.iter().filter(|comment| reading.reads(comment));
+    if reading.decisions && read().any(|comment| comment.decided() == Some(head)) {
+        return Decision::Skip("decided");
+    }
+    let claimed = read()
+        .filter_map(|comment| Marker::read(&comment.body))
+        .any(|marker| {
+            marker.head == head
+                && marker.state == State::Reviewing
+                && marker.at <= now.saturating_add(SKEW)
+                && now.saturating_sub(marker.at) < stale
+        });
     if claimed {
         return Decision::Skip("claimed");
     }
-    let earlier = markers
-        .iter()
-        .filter(|(marker, _)| marker.head != head && marker.state == State::Reviewed)
-        .max_by_key(|(marker, comment)| (marker.at, comment.id))
-        .map(|(marker, comment)| Earlier {
-            head: marker.head.clone(),
-            report: report(&comment.body),
-        });
+    let earlier = read()
+        .filter_map(|comment| comment.earlier().map(|earlier| (comment, earlier)))
+        .max_by_key(|(comment, _)| {
+            let at = Marker::read(&comment.body).map(|marker| marker.at);
+            (&comment.created_at, at, comment.id)
+        })
+        .map(|(_, earlier)| earlier);
     Decision::Review { earlier }
 }
 
-/// Whether, after a watcher posted its claim `mine`, an earlier comment already reviews or
-/// claims `head`, so the watcher withdraws its claim. A later claim doesn't count: its watcher
-/// withdraws instead.
+/// The bases that the reviews of `head` in `comments` name, each once. A marker can hold anything as
+/// its base, and only a full SHA is one.
+pub(crate) fn bases(comments: &[Comment], head: &str, reading: &Reading<'_>) -> Vec<String> {
+    let mut bases: Vec<String> = comments
+        .iter()
+        .filter(|comment| reading.reads(comment))
+        .filter_map(|comment| comment.reviewed().filter(|read| read.head == head)?.base)
+        .filter(|base| full_sha(base))
+        .collect();
+    bases.sort_unstable();
+    bases.dedup();
+    bases
+}
+
+/// Whether `comments` hold a contribution report of `head`, whoever posted it and with whatever
+/// tool, against one of the bases that fit. A review that names no base counts.
+pub(crate) fn reviewed_already(comments: &[Comment], head: &str, reading: &Reading<'_>) -> bool {
+    comments.iter().any(|comment| {
+        reading.reads(comment)
+            && comment.reviewed().is_some_and(|read| {
+                read.head == head && read.base.is_none_or(|base| reading.bases.contains(&base))
+            })
+    })
+}
+
+/// Whether, after a watcher posted its claim `mine`, anyone's review or an earlier claim of `head`
+/// holds it off, so the watcher withdraws its claim. A later claim doesn't count: its watcher
+/// withdraws instead. GitHub numbers submitted reviews apart from comments, so their IDs don't say
+/// which came first.
 pub(crate) fn outranked(
     comments: &[Comment],
     head: &str,
@@ -260,7 +365,11 @@ pub(crate) fn outranked(
 ) -> bool {
     let earlier: Vec<Comment> = comments
         .iter()
-        .filter(|comment| comment.id < mine)
+        .filter(|comment| {
+            let claim =
+                Marker::read(&comment.body).is_some_and(|marker| marker.state == State::Reviewing);
+            !claim || comment.id < mine
+        })
         .cloned()
         .collect();
     matches!(decide(&earlier, head, reading), Decision::Skip(_))
@@ -280,7 +389,7 @@ pub(crate) fn superseded(
         comment.id != mine
             && comment.posted() >= posted
             && reading.reads(comment)
-            && comment.reports(head)
+            && comment.reported().is_some_and(|(read, _)| read == head)
     })
 }
 
@@ -307,6 +416,7 @@ pub(crate) fn claim(head: &str, at: u64, login: &str, agent: &str) -> String {
         head: head.to_owned(),
         state: State::Reviewing,
         at,
+        base: None,
     };
     format!(
         "{}\nReviewing `{head}`. This comment changes to the review when it's done.{}",
@@ -315,12 +425,20 @@ pub(crate) fn claim(head: &str, at: u64, login: &str, agent: &str) -> String {
     )
 }
 
-/// The comment that holds the review of `head`, done at `at`.
-pub(crate) fn reviewed(head: &str, at: u64, report: &str, login: &str, agent: &str) -> String {
+/// The comment that holds the review of `head` against `base`, done at `at`.
+pub(crate) fn reviewed(
+    head: &str,
+    base: &str,
+    at: u64,
+    report: &str,
+    login: &str,
+    agent: &str,
+) -> String {
     let marker = Marker {
         head: head.to_owned(),
         state: State::Reviewed,
         at,
+        base: Some(base.to_owned()),
     };
     format!("{}\n{}{}", marker.line(), report.trim(), note(login, agent))
 }
@@ -332,6 +450,7 @@ mod tests {
     const HEAD: &str = "1111111111111111111111111111111111111111";
     const OLD: &str = "2222222222222222222222222222222222222222";
     const OLDER: &str = "3333333333333333333333333333333333333333";
+    const BASE: &str = "4444444444444444444444444444444444444444";
     const HOUR: u64 = 3600;
 
     /// A comment by a member of the repository.
@@ -350,18 +469,38 @@ mod tests {
             created_at: String::new(),
             updated_at: None,
             commit_id: None,
+            state: None,
         }
+    }
+
+    /// A review that a member submitted on `commit`.
+    fn submitted(id: u64, body: &str, state: &str, commit: &str) -> Comment {
+        Comment {
+            commit_id: Some(commit.to_owned()),
+            state: Some(state.to_owned()),
+            ..comment(id, body.to_owned())
+        }
+    }
+
+    /// A contribution report of `head`.
+    fn report_of(head: &str) -> String {
+        format!(
+            "### Contribution review: changes needed\n\nReviewed head `{head}` against base `{OLDER}`."
+        )
     }
 
     fn decide_at(comments: &[Comment], now: u64) -> Decision {
         let trust = Trust {
             logins: vec!["Watcher".to_owned()],
         };
+        let fits = [BASE.to_owned(), OLDER.to_owned()];
         let reading = Reading {
             now,
             stale: HOUR,
             trust: &trust,
             author: "author",
+            decisions: true,
+            bases: &fits,
         };
         decide(comments, HEAD, &reading)
     }
@@ -374,7 +513,8 @@ mod tests {
             Some(Marker {
                 head: HEAD.to_owned(),
                 state: State::Reviewing,
-                at: 100
+                at: 100,
+                base: None
             })
         );
         assert_eq!(Marker::read("Looks good to me."), None);
@@ -399,7 +539,7 @@ mod tests {
         let fresh = [comment(1, claim(HEAD, now - HOUR + 1, "a", "copilot"))];
         assert_eq!(decide_at(&fresh, now), Decision::Skip("claimed"));
         let report = "### Contribution review: no problems found";
-        let done = [comment(1, reviewed(HEAD, 0, report, "a", "claude"))];
+        let done = [comment(1, reviewed(HEAD, BASE, 0, report, "a", "claude"))];
         assert_eq!(decide_at(&done, now), Decision::Skip("reviewed"));
     }
 
@@ -422,7 +562,7 @@ mod tests {
     #[test]
     fn the_pull_request_authors_markers_dont_count() {
         let report = "### Contribution review: no problems found";
-        let body = reviewed(HEAD, 0, report, "a", "copilot");
+        let body = reviewed(HEAD, BASE, 0, report, "a", "copilot");
         let theirs = [by(1, body, "Author", "MEMBER")];
         assert_eq!(decide_at(&theirs, 10), Decision::Review { earlier: None });
     }
@@ -437,7 +577,7 @@ mod tests {
     #[test]
     fn only_trusted_authors_markers_count() {
         let report = "### Contribution review: no problems found";
-        let body = reviewed(HEAD, 0, report, "a", "copilot");
+        let body = reviewed(HEAD, BASE, 0, report, "a", "copilot");
         let outsider = [by(1, body.clone(), "outsider", "CONTRIBUTOR")];
         assert_eq!(decide_at(&outsider, 10), Decision::Review { earlier: None });
         let anonymous = [Comment {
@@ -462,8 +602,8 @@ mod tests {
         let first = "### Contribution review: changes needed\n\nFirst.";
         let second = "### Contribution review: changes needed\n\nSecond.";
         let comments = [
-            comment(1, reviewed(OLDER, 5, first, "a", "copilot")),
-            comment(2, reviewed(OLD, 9, second, "b", "claude")),
+            comment(1, reviewed(OLDER, BASE, 5, first, "a", "copilot")),
+            comment(2, reviewed(OLD, BASE, 9, second, "b", "claude")),
             comment(3, "A person's comment.".to_owned()),
         ];
         assert_eq!(
@@ -480,11 +620,14 @@ mod tests {
     #[test]
     fn an_earlier_claim_outranks_mine_and_a_later_one_doesnt() {
         let trust = Trust { logins: Vec::new() };
+        let fits = [BASE.to_owned(), OLDER.to_owned()];
         let reading = Reading {
             now: 10,
             stale: HOUR,
             trust: &trust,
             author: "author",
+            decisions: true,
+            bases: &fits,
         };
         let comments = [
             comment(4, claim(HEAD, 9, "a", "copilot")),
@@ -498,11 +641,14 @@ mod tests {
     #[test]
     fn only_a_trusted_newer_report_of_the_head_supersedes_mine() {
         let trust = Trust { logins: Vec::new() };
+        let fits = [BASE.to_owned(), OLDER.to_owned()];
         let reading = Reading {
             now: 10,
             stale: HOUR,
             trust: &trust,
             author: "author",
+            decisions: true,
+            bases: &fits,
         };
         let (before, posted, after) = (
             "2026-12-30T09:59:59Z",
@@ -541,27 +687,32 @@ mod tests {
     }
 
     #[test]
-    fn a_review_without_its_head_line_counts_for_the_head_it_was_submitted_on() {
+    fn a_report_counts_only_for_the_head_it_names() {
         let trust = Trust { logins: Vec::new() };
+        let fits = [BASE.to_owned(), OLDER.to_owned()];
         let reading = Reading {
             now: 10,
             stale: HOUR,
             trust: &trust,
             author: "author",
+            decisions: true,
+            bases: &fits,
         };
         let longer = format!("{HEAD}0");
-        for (line, commit, expected) in [
-            (None, Some(HEAD), true),
-            (None, Some(OLD), false),
-            (None, None, false),
-            (Some(HEAD), Some(OLD), true),
-            (Some(OLD), Some(HEAD), false),
-            (Some(longer.as_str()), Some(HEAD), false),
+        let short = &HEAD[..12];
+        let line =
+            |head: &str, base: &str| format!("Reviewed head `{head}` against base `{base}`.");
+        for (read, commit, expected) in [
+            ("It adds a thing.".to_owned(), Some(HEAD), false),
+            ("It adds a thing.".to_owned(), None, false),
+            (line(HEAD, OLDER), Some(OLD), true),
+            (line(HEAD, OLDER), None, true),
+            (line(OLD, OLDER), Some(HEAD), false),
+            (line(&longer, OLDER), Some(HEAD), false),
+            (line(short, OLDER), Some(HEAD), false),
+            (line(HEAD, short), Some(HEAD), false),
+            (format!("Reviewed head `{HEAD}`."), Some(HEAD), false),
         ] {
-            let read = line.map_or_else(
-                || "It adds a thing.".to_owned(),
-                |head| format!("Reviewed head `{head}` against base `{OLDER}`."),
-            );
             let body = format!("### Contribution review: changes needed\n\n{read}");
             let mut review = by(6, body, "someone", "MEMBER");
             review.commit_id = commit.map(str::to_owned);
@@ -573,7 +724,7 @@ mod tests {
     #[test]
     fn only_an_edited_claim_dates_from_its_edit() {
         let (created, edited) = ("2026-12-30T09:59:59Z", "2026-12-30T10:00:01Z");
-        let review = reviewed(HEAD, 9, "The report.", "a", "copilot");
+        let review = reviewed(HEAD, BASE, 9, "The report.", "a", "copilot");
         for (body, updated, expected) in [
             (review.clone(), Some(edited), edited),
             (review, None, created),
@@ -589,49 +740,240 @@ mod tests {
 
     #[test]
     fn a_report_starts_at_the_first_heading() {
+        let line = |head: &str| format!("Reviewed head `{head}` against base `{OLDER}`.");
         let report = "### Contribution review: changes needed\n\nIt adds a thing.";
-        for (before, after, expected) in [
-            ("", "", true),
-            ("Human review required: Decide.\r\n\r\n", "", true),
-            ("<!-- a marker -->\nThanks.\n\n#12 is fixed.\n\n", "", true),
+        // `between` stands above the report's own line, and `LINE` in it names another head.
+        for (before, between, after, expected) in [
+            ("", "", "", true),
+            ("Human review required: Decide.\r\n\r\n", "", "", true),
             (
-                "See <https://example.com>:\n\n<https://example.com>\n\n",
+                "<!-- a marker -->\nThanks.\n\n#12 is fixed.\n\n",
+                "",
                 "",
                 true,
             ),
-            ("Run this:\n\n    # a comment\n\n", "", true),
-            ("```sh\n# a comment\n```\n\n", "", true),
+            (
+                "See <https://example.com>:\n\n<https://example.com>\n\n",
+                "",
+                "",
+                true,
+            ),
+            ("Run this:\n\n    # a comment\n\n", "", "", true),
+            ("```sh\n# a comment\n```\n\n", "", "", true),
             // The line under another heading isn't in the report's header.
-            ("", "\n\n### Checks\n\nReviewed head `0`", true),
-            ("", "\n\nReviewed head `0`", false),
+            ("", "\n\n### Checks", "", false),
+            ("", "", "\n\n### Checks\n\nLINE", true),
+            ("", "\n\nLINE", "", false),
             // Neither is one that another block holds.
-            ("", "\n\n```text\nReviewed head `0`\n```", true),
-            ("", "\n\n    Reviewed head `0`", true),
-            ("", "\n\n<!--\nReviewed head `0`\n-->", true),
-            ("", "\n\n<!--\n\nReviewed head `0`\n\n-->", true),
-            ("", "\n\n<div>\nReviewed head `0`\n</div>", true),
-            ("", "\n\n> Reviewed head `0`", true),
-            ("", "\n\n- Reviewed head `0`", true),
-            ("", "\n\n1. Item\n\n   Reviewed head `0`", true),
-            ("", "\n\n[^1]: Reviewed head `0`", true),
-            ("", "\n\n| Head |\n|---|\n| Reviewed head `0` |", true),
-            ("", "\n\n[head]: # (\nReviewed head `0`\n)", true),
-            ("", " <!--\nReviewed head `0`\n-->", true),
-            ("For example:\n\n```markdown\n", "\n```", false),
-            ("For example:\n\n~~~\n", "\n~~~", false),
-            ("<pre>\n", "\n</pre>", false),
-            ("<!--\n", "\n-->", false),
-            ("> ", "", false),
-            ("> ### Contribution review: ready\n\n", "", true),
-            ("Status\n---\n\n", "", true),
-            ("- # Item\n\n", "", true),
-            ("", "\n\n> ### Old\n\nReviewed head `0`", false),
-            ("### Status\n\n", "", false),
+            ("", "\n\n```text\nLINE\n```", "", true),
+            ("", "\n\n    LINE", "", true),
+            ("", "\n\n<!--\nLINE\n-->", "", true),
+            ("", "\n\n<!--\n\nLINE\n\n-->", "", true),
+            ("", "\n\n<div>\nLINE\n</div>", "", true),
+            ("", "\n\n> LINE", "", true),
+            ("", "\n\n- LINE", "", true),
+            ("", "\n\n1. Item\n\n   LINE", "", true),
+            ("", "\n\n[^1]: LINE", "", true),
+            ("", "\n\n| Head |\n|---|\n| LINE |", "", true),
+            ("", "\n\n[head]: # (\nLINE\n)", "", true),
+            ("", " <!--\nLINE\n-->", "", true),
+            ("For example:\n\n```markdown\n", "", "\n```", false),
+            ("For example:\n\n~~~\n", "", "\n~~~", false),
+            ("<pre>\n", "", "\n</pre>", false),
+            ("<!--\n", "", "\n-->", false),
+            ("> ", "", "", false),
+            ("> ### Contribution review: ready\n\n", "", "", true),
+            ("Status\n---\n\n", "", "", true),
+            ("- # Item\n\n", "", "", true),
+            ("", "\n\n> ### Old", "", true),
+            ("### Status\n\n", "", "", false),
         ] {
-            let body = format!("{before}{report}{after}");
+            let body = format!("{before}{report}{between}\n\nOWN{after}")
+                .replace("LINE", &line(OLD))
+                .replace("OWN", &line(HEAD));
             let mut review = by(6, body, "someone", "MEMBER");
             review.commit_id = Some(HEAD.to_owned());
-            assert_eq!(review.reports(HEAD), expected, "{review:?}");
+            assert_eq!(
+                review.reported() == Some((HEAD, OLDER)),
+                expected,
+                "{review:?}"
+            );
         }
+    }
+
+    #[test]
+    fn anyones_review_of_the_head_skips_it() {
+        let report = report_of(HEAD);
+        let heading = "### Contribution review: changes needed\n\nFix this.";
+        let skip = Decision::Skip("reviewed");
+        let decided = Decision::Skip("decided");
+        let review = Decision::Review { earlier: None };
+        for (found, expected) in [
+            (comment(1, report.clone()), &skip),
+            (submitted(1, "", "APPROVED", HEAD), &decided),
+            (
+                submitted(1, "Fix this.", "CHANGES_REQUESTED", HEAD),
+                &decided,
+            ),
+            (submitted(1, "", "DISMISSED", HEAD), &review),
+            (submitted(1, &report, "DISMISSED", HEAD), &review),
+            // A report that names no head is a decision like any other.
+            (submitted(1, heading, "CHANGES_REQUESTED", HEAD), &decided),
+            (submitted(1, heading, "COMMENTED", HEAD), &review),
+            (submitted(1, &report, "COMMENTED", HEAD), &skip),
+            // The report says which head it read, whatever the review was submitted on.
+            (submitted(1, &report, "APPROVED", OLD), &skip),
+            (submitted(1, "A question.", "COMMENTED", HEAD), &review),
+            (submitted(1, "", "APPROVED", OLD), &review),
+            (submitted(1, &report, "PENDING", HEAD), &review),
+            (comment(1, "Looks good to me.".to_owned()), &review),
+            (by(1, report.clone(), "author", "MEMBER"), &review),
+            (by(1, report.clone(), "stranger", "NONE"), &review),
+        ] {
+            let decision = decide_at(std::slice::from_ref(&found), 10);
+            assert_eq!(&decision, expected, "{found:?}");
+        }
+    }
+
+    /// A marker whose head or base isn't a full SHA names no base and no earlier review.
+    #[test]
+    fn a_marker_names_only_full_shas() {
+        let trust = Trust { logins: Vec::new() };
+        let reading = Reading {
+            now: 10,
+            stale: HOUR,
+            trust: &trust,
+            author: "author",
+            decisions: true,
+            bases: &[],
+        };
+        let found = [comment(
+            1,
+            reviewed(HEAD, "main", 5, "No line.", "a", "copilot"),
+        )];
+        assert_eq!(bases(&found, HEAD, &reading), Vec::<String>::new());
+        assert!(!reviewed_already(&found, HEAD, &reading));
+        let found = [comment(
+            1,
+            reviewed("main", BASE, 5, "No line.", "a", "copilot"),
+        )];
+        let decision = decide(&found, HEAD, &reading);
+        assert_eq!(decision, Decision::Review { earlier: None });
+    }
+
+    /// A review of the head against a base that no longer fits holds nothing off and is the earlier
+    /// review. One that names no base still counts.
+    #[test]
+    fn a_review_against_another_base_doesnt_hold_the_head() {
+        let trust = Trust { logins: Vec::new() };
+        let reading = |bases| Reading {
+            now: 10,
+            stale: HOUR,
+            trust: &trust,
+            author: "author",
+            decisions: true,
+            bases,
+        };
+        let report = report_of(HEAD);
+        let old_marker =
+            format!("<!-- pr-watch {{\"head\":\"{HEAD}\",\"state\":\"reviewed\",\"at\":5}} -->\n");
+        let fits = [OLDER.to_owned()];
+        for (body, base) in [
+            (report.clone(), Some(OLDER)),
+            (format!("{old_marker}{report}"), Some(OLDER)),
+            (format!("{old_marker}No line."), None),
+            // The marker says what the watcher compared, whatever the report's line says.
+            (reviewed(HEAD, BASE, 5, &report, "a", "copilot"), Some(BASE)),
+        ] {
+            let found = [comment(1, body)];
+            let named: Vec<String> = base.iter().map(|base| (*base).to_owned()).collect();
+            assert_eq!(bases(&found, HEAD, &reading(&[])), named);
+            assert_eq!(bases(&found, OLD, &reading(&[])), Vec::<String>::new());
+            let holds = base != Some(BASE);
+            assert_eq!(reviewed_already(&found, HEAD, &reading(&fits)), holds);
+            if !holds {
+                let Decision::Review { earlier } = decide(&found, HEAD, &reading(&fits)) else {
+                    panic!("{found:?}");
+                };
+                assert_eq!(earlier.unwrap().head, HEAD);
+            }
+        }
+    }
+
+    #[test]
+    fn a_report_of_another_head_is_the_earlier_review_whoever_posted_it() {
+        let at = |mut comment: Comment, time: &str| {
+            time.clone_into(&mut comment.created_at);
+            comment
+        };
+        let watcher = "### Contribution review: changes needed\n\nFrom a watcher.";
+        let theirs = report_of(OLD);
+        let mut comments = vec![
+            at(
+                submitted(9, &theirs, "CHANGES_REQUESTED", HEAD),
+                "2026-12-30T10:00:01Z",
+            ),
+            at(
+                comment(80, reviewed(OLDER, BASE, 9, watcher, "a", "copilot")),
+                "2026-12-30T10:00:00Z",
+            ),
+            // A decision without a report leaves a re-review nothing to check.
+            at(submitted(10, "", "APPROVED", OLDER), "2026-12-30T10:00:02Z"),
+            at(comment(81, report_of("main")), "2026-12-30T10:00:03Z"),
+        ];
+        let earlier = |head: &str, report: &str| Decision::Review {
+            earlier: Some(Earlier {
+                head: head.to_owned(),
+                report: report.to_owned(),
+            }),
+        };
+        assert_eq!(decide_at(&comments, 10), earlier(OLD, &theirs));
+        // An edit, such as a fixed typo, doesn't make an older review the newest.
+        comments[1].updated_at = Some("2026-12-30T10:00:09Z".to_owned());
+        assert_eq!(decide_at(&comments, 10), earlier(OLD, &theirs));
+        comments[1].created_at = "2026-12-30T10:00:02Z".to_owned();
+        assert_eq!(decide_at(&comments, 10), earlier(OLDER, watcher));
+    }
+
+    #[test]
+    fn a_submitted_review_outranks_a_claim_whatever_its_id() {
+        let trust = Trust { logins: Vec::new() };
+        let fits = [BASE.to_owned(), OLDER.to_owned()];
+        let reading = Reading {
+            now: 10,
+            stale: HOUR,
+            trust: &trust,
+            author: "author",
+            decisions: true,
+            bases: &fits,
+        };
+        for (commit, expected) in [(HEAD, true), (OLD, false)] {
+            let review = submitted(9, "", "APPROVED", commit);
+            assert_eq!(outranked(&[review], HEAD, 5, &reading), expected);
+        }
+        let later = comment(9, report_of(HEAD));
+        assert!(outranked(&[later], HEAD, 5, &reading));
+        let later = comment(9, claim(HEAD, 9, "a", "copilot"));
+        assert!(!outranked(&[later], HEAD, 5, &reading));
+    }
+
+    #[test]
+    fn a_decision_without_a_report_can_be_passed_over() {
+        let trust = Trust { logins: Vec::new() };
+        let fits = [BASE.to_owned()];
+        let mut reading = Reading {
+            now: 10,
+            stale: HOUR,
+            trust: &trust,
+            author: "author",
+            decisions: true,
+            bases: &fits,
+        };
+        let found = [submitted(1, "", "APPROVED", HEAD)];
+        assert_eq!(decide(&found, HEAD, &reading), Decision::Skip("decided"));
+        assert!(!reviewed_already(&found, HEAD, &reading));
+        reading.decisions = false;
+        let review = Decision::Review { earlier: None };
+        assert_eq!(decide(&found, HEAD, &reading), review);
     }
 }

@@ -5,7 +5,7 @@
 //! `<this binary> heartbeat <file>` is a grandchild process the stand-in can start.
 //! `<this binary> judge <expected> <actual>` is a check program that a test can replace.
 //! `<this binary> listed <expected> <actual>` is a check program that exits 3 for an empty list.
-//! `<this binary> noisy <expected> <actual>` is a check program that prints a long log on failure.
+//! `<this binary> noisy <expected> <actual>` is a check program that prints a long log.
 //! `<this binary> needs <expected> <actual>` is a check program that exits 5 naming a run input.
 //! A plain test harness lets one binary play both parts.
 #![expect(
@@ -43,6 +43,10 @@ use std::{env, process::ExitCode};
 /// Each test, by name.
 const TESTS: &[harness::Test] = &[
     (
+        "scratch_folders_of_the_same_name_are_separate",
+        support::scratch_folders_of_the_same_name_are_separate,
+    ),
+    (
         "dispatch_uses_runner_work_order",
         run::dispatch_uses_runner_work_order,
     ),
@@ -53,6 +57,10 @@ const TESTS: &[harness::Test] = &[
     (
         "agent_without_a_definition_gets_the_draft_check",
         run::agent_without_a_definition_gets_the_draft_check,
+    ),
+    (
+        "a_read_only_step_gets_no_draft_check",
+        run::a_read_only_step_gets_no_draft_check,
     ),
     (
         "rejected_agent_definition_fails_the_dispatch",
@@ -298,6 +306,10 @@ const TESTS: &[harness::Test] = &[
         repair::repair_prompt_keeps_the_end_of_a_long_check_output,
     ),
     (
+        "a_checks_reports_are_in_the_summary",
+        repair::a_checks_reports_are_in_the_summary,
+    ),
+    (
         "repair_task_survives_an_earlier_attempt_that_went_elsewhere",
         repair::repair_task_survives_an_earlier_attempt_that_went_elsewhere,
     ),
@@ -524,6 +536,18 @@ const TESTS: &[harness::Test] = &[
     (
         "blocked_reply_naming_an_input_blocks_on_it",
         halt::blocked_reply_naming_an_input_blocks_on_it,
+    ),
+    (
+        "build_blocked_on_target_base_blocks_on_it",
+        halt::build_blocked_on_target_base_blocks_on_it,
+    ),
+    (
+        "unprovisioned_check_parks_and_rechecks_the_same_output",
+        halt::unprovisioned_check_parks_and_rechecks_the_same_output,
+    ),
+    (
+        "unprovisioned_command_step_parks_without_an_attempt",
+        halt::unprovisioned_command_step_parks_without_an_attempt,
     ),
     (
         "worker_count_forms_select_the_same_tests",

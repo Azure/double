@@ -28,6 +28,7 @@ pub fn declaration() -> Declaration {
 - `.hosts(&[Host::Graph])` lists the platform hosts on which the service serves routes, so a request can report when the service isn't running.
 - `.endpoints(&[Endpoint { ... }])` declares a dedicated, opt-in listener. Its provider supplies the host, labels, protocol, and options. Only that provider can serve routes on its host. See [Declare a listener](providers.md#declare-a-listener).
 - `.management(&["mail"])` lists the management roots the service owns, the first path segment after `/api/management/`.
+- `.manifest(Manifest { ... })` declares what the service's Resource Manager routes can't say: the namespace, each resource type's locations and capabilities, and an optional default resource, as [Routes](providers.md#routes) describes.
 - `.core()` marks a service of the platform, which starts whatever you select. `--service` can't name it.
 
 A `Handle<T>` is a name and a type, defined once in a crate that both sides depend on, such as `MAILBOX` in the mail crate. The platform holds no mail type. A need whose type differs from what the offerer built is refused at startup.
@@ -59,7 +60,7 @@ The product includes the fault rules as a platform service. Azure DevOps is a se
 $ azure-double start --service mail
 ```
 
-These plans fail before any listener binds, with a message that says what to change: a name that isn't a service, a need that no service offers, two services that offer one handle name, a cycle among needs, and two services that serve one route.
+These plans fail before any listener binds, with a message that says what to change: a name that isn't a service, a need that no service offers, two services that offer one handle name, a cycle among needs, two services that serve one route, and a manifest that disagrees with its service's routes or leaves out its default resource's type.
 
 A request for a service that isn't running gets `503` with an error that names the option that starts it: a management path of the service, and a request on a host that only that service serves. The command line gives the same message.
 

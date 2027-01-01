@@ -9,10 +9,13 @@
 //! [`Registry::start`] resolves the whole plan before anything runs, and returns an error that
 //! names the problem for an unknown service name, a needed handle that nothing offers, a handle
 //! offered twice, a cycle, a handle offered as one type and asked for as another, two services
-//! that serve overlapping routes on one host, and two services that serve one Resource Manager
-//! resource type, with any method, on a resource or the collection, at any scope. The caller binds
-//! no listener until it succeeds. [`Running::resource_types`] says
-//! which service serves each resource type, read from the routes the services declare.
+//! that serve overlapping routes on one host, two services that serve one Resource Manager
+//! resource type, with any method, on a resource or the collection, at any scope, and a
+//! [`Manifest`] that disagrees with its service's routes or leaves out its default resource's type.
+//! The caller binds no listener until it succeeds. [`Running::resource_types`] says which service
+//! serves each resource type, read from the routes the services declare, and
+//! [`Running::manifests`] holds each service's manifest, which adds what those routes can't say.
+//! A service that needs [`MANIFESTS`] reads them, with the api-versions the routes declare.
 //!
 //! A [`Handle`] is a typed key defined once by the crate that owns the value, such as a
 //! `Mailbox` handle in the mail crate. The registry stores the value type-erased, so it knows no
@@ -56,9 +59,11 @@ use crate::stream::StreamHandler;
 use crate::{Host, Provider, Route};
 
 mod endpoint;
+mod manifest;
 mod resource_types;
 
 pub use endpoint::{Endpoint, Protocol};
+pub use manifest::{DefaultResource, MANIFESTS, Manifest, ManifestType, Manifests};
 pub use resource_types::{ResourceTypes, Scope, Served, Target};
 
 /// The instance's one service clock, offered by the clock service that every instance starts.
@@ -251,6 +256,7 @@ pub struct Declaration {
     hosts: &'static [Host],
     endpoints: &'static [Endpoint],
     management: &'static [&'static str],
+    manifest: Option<Manifest>,
     needs: Vec<Key>,
     integrates: Vec<Key>,
     offers: Vec<Key>,
@@ -274,6 +280,7 @@ impl Declaration {
             hosts: &[],
             endpoints: &[],
             management: &[],
+            manifest: None,
             needs: Vec::new(),
             integrates: Vec::new(),
             offers: Vec::new(),
@@ -323,6 +330,13 @@ impl Declaration {
     #[must_use]
     pub fn management(mut self, roots: &'static [&'static str]) -> Self {
         self.management = roots;
+        self
+    }
+
+    /// What the service's Resource Manager routes can't say about its control plane.
+    #[must_use]
+    pub fn manifest(mut self, manifest: Manifest) -> Self {
+        self.manifest = Some(manifest);
         self
     }
 
@@ -571,6 +585,7 @@ pub struct Running {
     roster: Roster,
     handles: Handles,
     resource_types: ResourceTypes,
+    manifests: Vec<(&'static str, Manifest)>,
     streams: StreamHandlers,
 }
 
@@ -603,6 +618,13 @@ impl Running {
     #[must_use]
     pub fn resource_types(&self) -> &ResourceTypes {
         &self.resource_types
+    }
+
+    /// Each running service's manifest, with the service's name, in build order. Each type a
+    /// manifest names is served by that service's routes.
+    #[must_use]
+    pub fn manifests(&self) -> &[(&'static str, Manifest)] {
+        &self.manifests
     }
 
     /// The handler of each stream listener that a running service declares, from the provider of
@@ -738,7 +760,7 @@ impl Registry {
     /// Starts the services named in `selection`, the core services, and what they need, or every
     /// service when `selection` is empty, in an order that builds each after what it needs and
     /// after each present service it integrates with. `platform` holds the values the platform
-    /// itself supplies.
+    /// itself supplies, to which the registry adds [`MANIFESTS`].
     ///
     /// # Errors
     ///
@@ -746,15 +768,19 @@ impl Registry {
     /// service name is unknown, a needed handle has no offerer, two services offer one handle or
     /// one name, or the order has a cycle, and after building when a service fails, offers other
     /// than it declared, declares a stream listener without a handler, serves a route on a stream
-    /// listener, serves a route another service serves, or serves a Resource Manager resource type
+    /// listener, serves a route another service serves, serves a Resource Manager resource type
     /// that another service serves, with any method, on a resource or the collection, at any scope
-    /// ([`ResourceTypes::new`]).
+    /// ([`ResourceTypes::new`]), or declares a [`Manifest`] that lists a type none of its routes
+    /// serves or a default resource whose type it doesn't list or none of its routes writes with
+    /// `PUT` in a resource group.
     pub fn start(
         mut self,
         selection: &[&str],
         platform: Handles,
     ) -> Result<Running, RegistryError> {
         self.endpoints()?;
+        let published = Manifests::default();
+        let platform = platform.with(&MANIFESTS, published.clone());
         let offerers = self.offerers(&platform)?;
         let members = self.members(selection, &offerers)?;
         let order = self.order(&members, &offerers)?;
@@ -769,8 +795,12 @@ impl Registry {
         let mut streams = StreamHandlers::new();
         let mut services = Vec::new();
         let mut routes: Vec<(&'static str, Vec<Route>)> = Vec::new();
+        let mut manifests = Vec::new();
         for &index in &order {
             let declaration = &self.declarations[index];
+            if let Some(manifest) = declaration.manifest {
+                manifests.push((declaration.name, manifest));
+            }
             let construct = builds[index].take().ok_or_else(|| {
                 RegistryError::new(format!(
                     "The service '{}' was built twice.",
@@ -811,12 +841,15 @@ impl Registry {
         }
         check_routes(&routes)?;
         let resource_types = ResourceTypes::new(&routes)?;
+        manifest::check(&manifests, &resource_types)?;
+        published.publish(&manifests, &resource_types, &routes, &providers);
         Ok(Running {
             providers,
             services,
             roster,
             handles,
             resource_types,
+            manifests,
             streams,
         })
     }

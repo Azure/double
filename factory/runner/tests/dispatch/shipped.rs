@@ -13,7 +13,7 @@ use std::{
 use yaml_rust2::YamlLoader;
 
 /// The repository this test runs from.
-fn repo() -> PathBuf {
+pub(crate) fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
@@ -110,7 +110,7 @@ fn copy_inputs(work: &Path) {
 
 /// The production `step`'s `inputs` list, as written, such as
 /// `[write-and-validate-scenarios, target-base]`.
-fn production_inputs(work: &Path, step: &str) -> String {
+pub(crate) fn production_inputs(work: &Path, step: &str) -> String {
     let production = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
     let step = production
         .split(&format!("  - id: {step}\n"))
@@ -200,6 +200,22 @@ fn scenarios_for(build: &Value) -> Value {
     json!({ "service": "graph", "awaiting_reference": false, "unsupported": [], "scenarios": scenarios })
 }
 
+/// Takes the `spec` pin out of Graph's entry in the copied registry, because the copy has no
+/// `cargo xtask coverage` to check the pin's operations with. The pin is the last field of the
+/// entry.
+fn unpin_graph(work: &Path) {
+    let file = work.join("docs/services/services.yaml");
+    let registry = fs::read_to_string(&file).unwrap();
+    let entry = registry.find("  - short: graph\n").unwrap();
+    let pin = entry + registry[entry..].find("    spec:\n").unwrap();
+    let next = pin + registry[pin..].find("\n  - short: ").unwrap() + 1;
+    assert!(
+        !registry[entry + 1..pin].contains("  - short: "),
+        "the registry pins Graph"
+    );
+    fs::write(file, format!("{}{}", &registry[..pin], &registry[next..])).unwrap();
+}
+
 /// A build that committed its Graph files and returned an empty scenario list fails the shipped
 /// check with exit status 3, so the runner asks the step once for the list instead of using its
 /// only attempt. The production prompt the second dispatch reads names the commit and asks for its
@@ -210,6 +226,7 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
     let scratch = Scratch::new("shipped-unlisted");
     let work = scratch.work.clone();
     copy_inputs(&work);
+    unpin_graph(&work);
     production_prompt(&work);
     fs::write(work.join("flow.yaml"), workflow(&work)).unwrap();
     for path in CHANGED {

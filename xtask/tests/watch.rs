@@ -1,0 +1,171 @@
+//! Tests for `cargo xtask watch`, which starts the pull request watcher.
+//!
+//! [A stand-in](support/watch_stand_in.rs) for Cargo, Git, and the watcher records how each was
+//! started, so no test builds a factory program, calls GitHub, or starts an agent.
+
+use std::env::consts::EXE_SUFFIX;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{self, Command, Output};
+
+/// A home folder and a folder of stand-ins, removed when dropped.
+struct Scratch {
+    dir: PathBuf,
+}
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let dir =
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("watch-{name}-{}", process::id()));
+        if dir.exists() {
+            fs::remove_dir_all(&dir).expect("a stale scratch directory is removed");
+        }
+        for folder in ["programs", "built", "home"] {
+            fs::create_dir_all(dir.join(folder)).expect("the folder is created");
+        }
+        let scratch = Self { dir };
+        scratch.compile();
+        scratch
+    }
+
+    /// Compiles the stand-in, and gives it the name of each program. The names are links, because
+    /// Linux refuses to run a file that this process may still hold open after it copied it.
+    fn compile(&self) {
+        let programs = self.dir.join("programs");
+        let program = |name: &str| programs.join(format!("{name}{EXE_SUFFIX}"));
+        let built = Command::new("rustc")
+            .args(["--edition", "2024", "-o"])
+            .arg(program("cargo"))
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/watch_stand_in.rs"))
+            .output()
+            .expect("rustc starts");
+        assert!(built.status.success(), "{}", stderr(&built));
+        let link = |to: PathBuf| fs::hard_link(program("cargo"), to).expect("the link is made");
+        link(program("git"));
+        link(self.built());
+    }
+
+    fn built(&self) -> PathBuf {
+        self.dir.join("built").join(format!("pr-watch{EXE_SUFFIX}"))
+    }
+
+    /// The task with `args`, in a checkout that Git says is on `main`.
+    fn command(&self, args: &[&str]) -> Command {
+        let programs = self.dir.join("programs");
+        let message = serde_json::json!({
+            "reason": "compiler-artifact",
+            "target": { "name": "pr-watch" },
+            "executable": self.built(),
+        });
+        let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+        command
+            .arg("watch")
+            .args(args)
+            .env("HOME", self.dir.join("home"))
+            .env("USERPROFILE", self.dir.join("home"))
+            .env("CARGO", programs.join(format!("cargo{EXE_SUFFIX}")))
+            .env("PATH", &programs)
+            .env("STAND_IN_DIR", &self.dir)
+            .env("STAND_IN_BRANCH", "main")
+            .env("STAND_IN_MESSAGE", message.to_string());
+        command
+    }
+
+    fn start(&self, args: &[&str]) {
+        let output = self.command(args).output().expect("the task starts");
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.dir.join(name)).expect("the record is read")
+    }
+
+    /// What a started program records after its arguments.
+    fn place(&self) -> String {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("the crate is in the workspace");
+        format!(
+            "in {}\npath {}",
+            root.display(),
+            self.dir.join("built").display()
+        )
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn wrong_arguments_print_the_usage() {
+    let scratch = Scratch::new("usage");
+    let output = scratch.command(&["pr-watch"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).starts_with("Usage: cargo xtask watch"));
+}
+
+#[test]
+fn the_pull_request_watcher_starts_with_an_agent_program() {
+    let scratch = Scratch::new("pr-watch");
+    for agent in ["copilot", "claude"] {
+        scratch.start(&["pr-watch", agent]);
+        let state = scratch.dir.join("home").join(format!("pr-watch-{agent}"));
+        assert_eq!(
+            scratch.read("record"),
+            format!(
+                "watch\n--state\n{}\n--\n{agent}\n{}",
+                state.display(),
+                scratch.place()
+            )
+        );
+    }
+    assert_eq!(
+        scratch.read("build"),
+        "build --locked -p factory-pr-watch -p factory-pr-dispatch -p factory-runner \
+         -p factory-prompts-check -p factory-contribution-review-check \
+         --message-format json-render-diagnostics"
+    );
+}
+
+#[test]
+fn a_checkout_off_main_starts_nothing() {
+    let scratch = Scratch::new("branch");
+    for (branch, on) in [
+        ("someone/change", "the branch someone/change"),
+        ("", "no branch"),
+    ] {
+        let output = scratch
+            .command(&["pr-watch", "copilot"])
+            .env("STAND_IN_BRANCH", branch)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(stderr(&output).contains(on), "{}", stderr(&output));
+        assert!(!scratch.dir.join("build").exists());
+        assert!(!scratch.dir.join("record").exists());
+    }
+}
+
+#[test]
+fn a_watcher_that_fails_fails_the_task() {
+    let scratch = Scratch::new("fails");
+    let output = scratch
+        .command(&["pr-watch", "claude"])
+        .env("STAND_IN_EXIT", "3")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let ends = if cfg!(windows) {
+        "pr-watch ended with exit code: 3."
+    } else {
+        "pr-watch ended with exit status: 3."
+    };
+    assert!(stderr(&output).contains(ends), "{}", stderr(&output));
+}

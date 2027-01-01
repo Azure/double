@@ -1,12 +1,521 @@
 {
   "services": [
     {
+      "api_version": "v1.0",
+      "areas": {
+        "Directory Objects": [
+          "/directoryObjects",
+          "/directoryObjects/$count",
+          "/directoryObjects/{directoryObject-id}",
+          "/directoryObjects/{directoryObject-id}/checkMemberGroups",
+          "/directoryObjects/{directoryObject-id}/checkMemberObjects",
+          "/directoryObjects/{directoryObject-id}/getMemberGroups",
+          "/directoryObjects/{directoryObject-id}/getMemberObjects"
+        ],
+        "Groups": [
+          "/groups",
+          "/groups/$count",
+          "/groups(uniqueName='{uniqueName}')",
+          "/groups/{group-id}",
+          "/groups/{group-id}/memberOf",
+          "/groups/{group-id}/checkMemberGroups",
+          "/groups/{group-id}/checkMemberObjects",
+          "/groups/{group-id}/getMemberGroups",
+          "/groups/{group-id}/getMemberObjects",
+          "/groups/{group-id}/transitiveMemberOf"
+        ],
+        "Service Principals": [
+          "/servicePrincipals",
+          "/servicePrincipals/$count",
+          "/servicePrincipals(appId='{appId}')",
+          "/servicePrincipals/{servicePrincipal-id}",
+          "/servicePrincipals/{servicePrincipal-id}/memberOf",
+          "/servicePrincipals/{servicePrincipal-id}/checkMemberGroups",
+          "/servicePrincipals/{servicePrincipal-id}/checkMemberObjects",
+          "/servicePrincipals/{servicePrincipal-id}/getMemberGroups",
+          "/servicePrincipals/{servicePrincipal-id}/getMemberObjects",
+          "/servicePrincipals/{servicePrincipal-id}/transitiveMemberOf"
+        ],
+        "Signed-in User": [
+          "/me",
+          "/me/memberOf",
+          "/me/checkMemberGroups",
+          "/me/checkMemberObjects",
+          "/me/getMemberGroups",
+          "/me/getMemberObjects",
+          "/me/transitiveMemberOf"
+        ],
+        "Users": [
+          "/users",
+          "/users/$count",
+          "/users(userPrincipalName='{userPrincipalName}')",
+          "/users/{user-id}",
+          "/users/{user-id}/memberOf",
+          "/users/{user-id}/checkMemberGroups",
+          "/users/{user-id}/checkMemberObjects",
+          "/users/{user-id}/getMemberGroups",
+          "/users/{user-id}/getMemberObjects",
+          "/users/{user-id}/transitiveMemberOf"
+        ]
+      },
+      "commit": "30f6fb54ea37691aef76a9d09cab413f14c82004",
+      "files": [
+        "openapi/v1.0/openapi.yaml"
+      ],
+      "newer_stable": [],
+      "operations": [
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.ListDirectoryObject",
+          "line": 103350,
+          "method": "GET",
+          "path": "/directoryObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.CreateDirectoryObject",
+          "line": 103411,
+          "method": "POST",
+          "path": "/directoryObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.GetDirectoryObject",
+          "line": 103441,
+          "method": "GET",
+          "path": "/directoryObjects/{directoryObject-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.UpdateDirectoryObject",
+          "line": 103479,
+          "method": "PATCH",
+          "path": "/directoryObjects/{directoryObject-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.DeleteDirectoryObject",
+          "line": 103507,
+          "method": "DELETE",
+          "path": "/directoryObjects/{directoryObject-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.checkMemberGroups",
+          "line": 103540,
+          "method": "POST",
+          "path": "/directoryObjects/{directoryObject-id}/checkMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.checkMemberObjects",
+          "line": 103590,
+          "method": "POST",
+          "path": "/directoryObjects/{directoryObject-id}/checkMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.getMemberGroups",
+          "line": 103644,
+          "method": "POST",
+          "path": "/directoryObjects/{directoryObject-id}/getMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.directoryObject.getMemberObjects",
+          "line": 103698,
+          "method": "POST",
+          "path": "/directoryObjects/{directoryObject-id}/getMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "directoryObjects.GetCount-3210",
+          "line": 103782,
+          "method": "GET",
+          "path": "/directoryObjects/$count"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.ListGroup",
+          "line": 257686,
+          "method": "GET",
+          "path": "/groups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.CreateGroup",
+          "line": 257751,
+          "method": "POST",
+          "path": "/groups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.GetGroup",
+          "line": 257781,
+          "method": "GET",
+          "path": "/groups/{group-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.UpdateGroup",
+          "line": 257823,
+          "method": "PATCH",
+          "path": "/groups/{group-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.DeleteGroup",
+          "line": 257851,
+          "method": "DELETE",
+          "path": "/groups/{group-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.ListMemberOf",
+          "line": 265075,
+          "method": "GET",
+          "path": "/groups/{group-id}/memberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.checkMemberGroups",
+          "line": 268144,
+          "method": "POST",
+          "path": "/groups/{group-id}/checkMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.checkMemberObjects",
+          "line": 268194,
+          "method": "POST",
+          "path": "/groups/{group-id}/checkMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.getMemberGroups",
+          "line": 268248,
+          "method": "POST",
+          "path": "/groups/{group-id}/getMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.getMemberObjects",
+          "line": 268302,
+          "method": "POST",
+          "path": "/groups/{group-id}/getMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.ListTransitiveMemberOf",
+          "line": 355932,
+          "method": "GET",
+          "path": "/groups/{group-id}/transitiveMemberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.GetGroupByUniqueName",
+          "line": 357632,
+          "method": "GET",
+          "path": "/groups(uniqueName='{uniqueName}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.UpdateGroupByUniqueName",
+          "line": 357674,
+          "method": "PATCH",
+          "path": "/groups(uniqueName='{uniqueName}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.group.DeleteGroupByUniqueName",
+          "line": 357702,
+          "method": "DELETE",
+          "path": "/groups(uniqueName='{uniqueName}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "groups.GetCount-044a",
+          "line": 357731,
+          "method": "GET",
+          "path": "/groups/$count"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.user.GetUser",
+          "line": 503205,
+          "method": "GET",
+          "path": "/me"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.user.UpdateUser",
+          "line": 503256,
+          "method": "PATCH",
+          "path": "/me"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.ListMemberOf",
+          "line": 552988,
+          "method": "GET",
+          "path": "/me/memberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.checkMemberGroups",
+          "line": 555030,
+          "method": "POST",
+          "path": "/me/checkMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.checkMemberObjects",
+          "line": 555073,
+          "method": "POST",
+          "path": "/me/checkMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.getMemberGroups",
+          "line": 555343,
+          "method": "POST",
+          "path": "/me/getMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.getMemberObjects",
+          "line": 555389,
+          "method": "POST",
+          "path": "/me/getMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "me.ListTransitiveMemberOf",
+          "line": 576729,
+          "method": "GET",
+          "path": "/me/transitiveMemberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.ListServicePrincipal",
+          "line": 648911,
+          "method": "GET",
+          "path": "/servicePrincipals"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.CreateServicePrincipal",
+          "line": 648976,
+          "method": "POST",
+          "path": "/servicePrincipals"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.GetServicePrincipal",
+          "line": 649006,
+          "method": "GET",
+          "path": "/servicePrincipals/{servicePrincipal-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.UpdateServicePrincipal",
+          "line": 649048,
+          "method": "PATCH",
+          "path": "/servicePrincipals/{servicePrincipal-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.DeleteServicePrincipal",
+          "line": 649076,
+          "method": "DELETE",
+          "path": "/servicePrincipals/{servicePrincipal-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.ListMemberOf",
+          "line": 651486,
+          "method": "GET",
+          "path": "/servicePrincipals/{servicePrincipal-id}/memberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.checkMemberGroups",
+          "line": 652300,
+          "method": "POST",
+          "path": "/servicePrincipals/{servicePrincipal-id}/checkMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.checkMemberObjects",
+          "line": 652350,
+          "method": "POST",
+          "path": "/servicePrincipals/{servicePrincipal-id}/checkMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.getMemberGroups",
+          "line": 652404,
+          "method": "POST",
+          "path": "/servicePrincipals/{servicePrincipal-id}/getMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.getMemberObjects",
+          "line": 652458,
+          "method": "POST",
+          "path": "/servicePrincipals/{servicePrincipal-id}/getMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.ListTransitiveMemberOf",
+          "line": 657891,
+          "method": "GET",
+          "path": "/servicePrincipals/{servicePrincipal-id}/transitiveMemberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.GetServicePrincipalByAppId",
+          "line": 658565,
+          "method": "GET",
+          "path": "/servicePrincipals(appId='{appId}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.UpdateServicePrincipalByAppId",
+          "line": 658607,
+          "method": "PATCH",
+          "path": "/servicePrincipals(appId='{appId}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.servicePrincipal.DeleteServicePrincipalByAppId",
+          "line": 658635,
+          "method": "DELETE",
+          "path": "/servicePrincipals(appId='{appId}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "servicePrincipals.GetCount-da6d",
+          "line": 658664,
+          "method": "GET",
+          "path": "/servicePrincipals/$count"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.ListUser",
+          "line": 768023,
+          "method": "GET",
+          "path": "/users"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.CreateUser",
+          "line": 768087,
+          "method": "POST",
+          "path": "/users"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.GetUser",
+          "line": 768117,
+          "method": "GET",
+          "path": "/users/{user-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.UpdateUser",
+          "line": 768159,
+          "method": "PATCH",
+          "path": "/users/{user-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.DeleteUser",
+          "line": 768187,
+          "method": "DELETE",
+          "path": "/users/{user-id}"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.ListMemberOf",
+          "line": 823284,
+          "method": "GET",
+          "path": "/users/{user-id}/memberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.checkMemberGroups",
+          "line": 825554,
+          "method": "POST",
+          "path": "/users/{user-id}/checkMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.checkMemberObjects",
+          "line": 825604,
+          "method": "POST",
+          "path": "/users/{user-id}/checkMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.getMemberGroups",
+          "line": 825945,
+          "method": "POST",
+          "path": "/users/{user-id}/getMemberGroups"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.getMemberObjects",
+          "line": 825999,
+          "method": "POST",
+          "path": "/users/{user-id}/getMemberObjects"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.ListTransitiveMemberOf",
+          "line": 849603,
+          "method": "GET",
+          "path": "/users/{user-id}/transitiveMemberOf"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.GetUserByUserPrincipalName",
+          "line": 850278,
+          "method": "GET",
+          "path": "/users(userPrincipalName='{userPrincipalName}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.UpdateUserByUserPrincipalName",
+          "line": 850320,
+          "method": "PATCH",
+          "path": "/users(userPrincipalName='{userPrincipalName}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.user.DeleteUserByUserPrincipalName",
+          "line": 850348,
+          "method": "DELETE",
+          "path": "/users(userPrincipalName='{userPrincipalName}')"
+        },
+        {
+          "file": "openapi/v1.0/openapi.yaml",
+          "id": "users.GetCount-ee47",
+          "line": 850377,
+          "method": "GET",
+          "path": "/users/$count"
+        }
+      ],
+      "repository": "microsoftgraph/msgraph-metadata",
+      "short": "graph"
+    },
+    {
       "api_version": "2022-12-01",
       "commit": "fa06e2af4f58983b56fcafb486e902eb36601b8d",
       "files": [
         "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json"
       ],
-      "newest_stable": "2022-12-01",
+      "newer_stable": [],
       "operations": [
         {
           "file": "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
@@ -67,7 +576,7 @@
         "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
         "specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json"
       ],
-      "newest_stable": "2026-04-01",
+      "newer_stable": [],
       "operations": [
         {
           "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
@@ -493,13 +1002,2304 @@
       "short": "key-vault"
     },
     {
+      "api_version": "2018-02-01",
+      "commit": "d3bcbfaa6d922b52f8e7a49268b234e3930c628b",
+      "files": [
+        "specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json",
+        "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json"
+      ],
+      "newer_stable": [
+        "specification/imds/data-plane/InstanceMetadataService/stable/2023-07-01/imds.json"
+      ],
+      "only_paths": {
+        "specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json": [
+          "/identity"
+        ]
+      },
+      "operations": [
+        {
+          "file": "specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json",
+          "id": "Identity_GetToken",
+          "line": 119,
+          "method": "GET",
+          "path": "/identity/oauth2/token"
+        },
+        {
+          "file": "specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json",
+          "id": "Identity_GetInfo",
+          "line": 237,
+          "method": "GET",
+          "path": "/identity/info"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "SystemAssignedIdentities_GetByScope",
+          "line": 58,
+          "method": "GET",
+          "path": "/{scope}/providers/Microsoft.ManagedIdentity/identities/default"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "Operations_List",
+          "line": 99,
+          "method": "GET",
+          "path": "/providers/Microsoft.ManagedIdentity/operations"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "UserAssignedIdentities_ListBySubscription",
+          "line": 135,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.ManagedIdentity/userAssignedIdentities"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "UserAssignedIdentities_ListByResourceGroup",
+          "line": 174,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "UserAssignedIdentities_Get",
+          "line": 216,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "UserAssignedIdentities_CreateOrUpdate",
+          "line": 260,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "UserAssignedIdentities_Update",
+          "line": 319,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "UserAssignedIdentities_Delete",
+          "line": 372,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "FederatedIdentityCredentials_List",
+          "line": 418,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}/federatedIdentityCredentials"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "FederatedIdentityCredentials_Get",
+          "line": 483,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}/federatedIdentityCredentials/{federatedIdentityCredentialResourceName}"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "FederatedIdentityCredentials_CreateOrUpdate",
+          "line": 535,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}/federatedIdentityCredentials/{federatedIdentityCredentialResourceName}"
+        },
+        {
+          "file": "specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "id": "FederatedIdentityCredentials_Delete",
+          "line": 602,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{resourceName}/federatedIdentityCredentials/{federatedIdentityCredentialResourceName}"
+        }
+      ],
+      "short": "managed-identity"
+    },
+    {
+      "api_version": "7.1",
+      "commit": "bbb87f6967ffbf35b1621aa7360c85c30b8ec728",
+      "files": [
+        "specification/build/7.1/build.json",
+        "specification/core/7.1/core.json",
+        "specification/distributedTask/7.1/task.json",
+        "specification/distributedTask/7.1/taskAgent.json",
+        "specification/git/7.1/git.json",
+        "specification/operations/7.1/operations.json",
+        "specification/pipelines/7.1/pipelines.json",
+        "specification/policy/7.1/policy.json"
+      ],
+      "info_versions": {
+        "specification/build/7.1/build.json": "7.1",
+        "specification/core/7.1/core.json": "7.1",
+        "specification/distributedTask/7.1/task.json": "7.1",
+        "specification/distributedTask/7.1/taskAgent.json": "7.1",
+        "specification/git/7.1/git.json": "7.1",
+        "specification/operations/7.1/operations.json": "7.1",
+        "specification/pipelines/7.1/pipelines.json": "7.1",
+        "specification/policy/7.1/policy.json": "7.1"
+      },
+      "newer_stable": [],
+      "operations": [
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Controllers_List",
+          "line": 136,
+          "method": "GET",
+          "path": "/{organization}/_apis/build/controllers"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Controllers_Get",
+          "line": 188,
+          "method": "GET",
+          "path": "/{organization}/_apis/build/controllers/{controllerId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Resource Usage_Get",
+          "line": 239,
+          "method": "GET",
+          "path": "/{organization}/_apis/build/resourceusage"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "History_Get",
+          "line": 281,
+          "method": "GET",
+          "path": "/{organization}/_apis/build/retention/history"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Badge_Get",
+          "line": 332,
+          "method": "GET",
+          "path": "/{organization}/_apis/public/build/definitions/{project}/{definitionId}/badge"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Authorizedresources_Authorize Project Resources",
+          "line": 398,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/build/authorizedresources"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Authorizedresources_List",
+          "line": 465,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/authorizedresources"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Builds_List",
+          "line": 531,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Builds_Queue",
+          "line": 940,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/build/builds"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Builds_Update Builds",
+          "line": 1029,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/build/builds"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Builds_Delete",
+          "line": 1096,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Builds_Get",
+          "line": 1145,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Builds_Update Build",
+          "line": 1207,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Attachments_Get",
+          "line": 1283,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/{timelineId}/{recordId}/attachments/{type}/{name}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Artifacts_Create",
+          "line": 1371,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/artifacts"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Artifacts_List",
+          "line": 1438,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/artifacts"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Attachments_List",
+          "line": 1498,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/attachments/{type}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Builds_Get Build Changes",
+          "line": 1565,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/changes"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Builds_Get Retention Leases For Build",
+          "line": 1647,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/leases"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Builds_Get Build Logs",
+          "line": 1707,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/logs"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Builds_Get Build Log",
+          "line": 1768,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/logs/{logId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Properties_Get Build Properties",
+          "line": 1852,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/properties"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Properties_Update Build Properties",
+          "line": 1915,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/properties"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Report_Get",
+          "line": 1984,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/report"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Stages_Update",
+          "line": 2049,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/stages/{stageRefName}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Tags_Add Build Tags",
+          "line": 2120,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/tags"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Tags_Get Build Tags",
+          "line": 2198,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/tags"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Tags_Update Build Tags",
+          "line": 2256,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/tags"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Tags_Add Build Tag",
+          "line": 2328,
+          "method": "PUT",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/tags/{tag}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Tags_Delete Build Tag",
+          "line": 2393,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/tags/{tag}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Timeline_Get",
+          "line": 2460,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/timeline/{timelineId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Builds_Get Build Work Items Refs",
+          "line": 2542,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/workitems"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Builds_Get Build Work Items Refs From Commits",
+          "line": 2608,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/workitems"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Builds_Get Changes Between Builds",
+          "line": 2691,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/changes"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Definitions_Create",
+          "line": 2767,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/build/definitions"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Definitions_List",
+          "line": 2842,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/definitions"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Definitions_Delete",
+          "line": 3045,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/build/definitions/{definitionId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Definitions_Get",
+          "line": 3094,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/definitions/{definitionId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Definitions_Restore Definition",
+          "line": 3180,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/build/definitions/{definitionId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Definitions_Update",
+          "line": 3242,
+          "method": "PUT",
+          "path": "/{organization}/{project}/_apis/build/definitions/{definitionId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Metrics_Get Definition Metrics",
+          "line": 3328,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/definitions/{definitionId}/metrics"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Properties_Get Definition Properties",
+          "line": 3396,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/definitions/{definitionId}/properties"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Properties_Update Definition Properties",
+          "line": 3459,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/build/definitions/{definitionId}/properties"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Resources_Authorize Definition Resources",
+          "line": 3534,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/build/definitions/{definitionId}/resources"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Resources_List",
+          "line": 3609,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/definitions/{definitionId}/resources"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Definitions_Get Definition Revisions",
+          "line": 3669,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/definitions/{definitionId}/revisions"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Tags_Add Definition Tags",
+          "line": 3729,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/build/definitions/{DefinitionId}/tags"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Tags_Get Definition Tags",
+          "line": 3802,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/definitions/{DefinitionId}/tags"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Tags_Update Definition Tags",
+          "line": 3868,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/build/definitions/{DefinitionId}/tags"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Tags_Add Definition Tag",
+          "line": 3940,
+          "method": "PUT",
+          "path": "/{organization}/{project}/_apis/build/definitions/{DefinitionId}/tags/{tag}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Tags_Delete Definition Tag",
+          "line": 4005,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/build/definitions/{DefinitionId}/tags/{tag}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Yaml_Get",
+          "line": 4072,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/definitions/{definitionId}/yaml"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Templates_List",
+          "line": 4160,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/definitions/templates"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Templates_Delete",
+          "line": 4212,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/build/definitions/templates/{templateId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Templates_Get",
+          "line": 4260,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/definitions/templates/{templateId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Templates_Save Template",
+          "line": 4314,
+          "method": "PUT",
+          "path": "/{organization}/{project}/_apis/build/definitions/templates/{templateId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Folders_Create",
+          "line": 4383,
+          "method": "PUT",
+          "path": "/{organization}/{project}/_apis/build/folders"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Folders_Delete",
+          "line": 4450,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/build/folders"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Folders_Update",
+          "line": 4499,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/build/folders"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Folders_List",
+          "line": 4568,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/folders/{path}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "General Settings_Get",
+          "line": 4657,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/generalsettings"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "General Settings_Update",
+          "line": 4704,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/build/generalsettings"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Latest_Get",
+          "line": 4766,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/latest/{definition}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Metrics_Get Project Metrics",
+          "line": 4830,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/metrics/{metricAggregationType}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Options_List",
+          "line": 4898,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/options"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Badge_Get Build Badge Data",
+          "line": 4952,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/repos/{repoType}/badge"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Retention_Get",
+          "line": 5022,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/retention"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Retention_Update",
+          "line": 5069,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/build/retention"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Leases_Add",
+          "line": 5130,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/build/retention/leases"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Leases_Delete",
+          "line": 5195,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/build/retention/leases"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Leases_Get Retention Leases By Minimal Retention Leases",
+          "line": 5244,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/retention/leases"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Leases_Get",
+          "line": 5304,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/retention/leases/{leaseId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Leases_Update",
+          "line": 5359,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/build/retention/leases/{leaseId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Settings_Get",
+          "line": 5428,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/settings"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Settings_Update",
+          "line": 5476,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/build/settings"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Status_Get",
+          "line": 5539,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/status/{definition}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Tags_Get Tags",
+          "line": 5624,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/tags"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Tags_Delete Tag",
+          "line": 5676,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/build/tags/{tag}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Builds_Get Work Items Between Builds",
+          "line": 5735,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/workitems"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Source Providers_List",
+          "line": 5812,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/sourceproviders"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Source Providers_List Branches",
+          "line": 5864,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/sourceProviders/{providerName}/branches"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Source Providers_Get File Contents",
+          "line": 5945,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/sourceProviders/{providerName}/filecontents"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Source Providers_Get Path Contents",
+          "line": 6031,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/sourceProviders/{providerName}/pathcontents"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Source Providers_Get Pull Request",
+          "line": 6119,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/sourceProviders/{providerName}/pullrequests/{pullRequestId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Source Providers_List Repositories",
+          "line": 6197,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/sourceProviders/{providerName}/repositories"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Source Providers_Restore Webhooks",
+          "line": 6306,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/sourceProviders/{providerName}/webhooks"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Source Providers_List Webhooks",
+          "line": 6385,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/sourceProviders/{providerName}/webhooks"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Artifacts_Get Artifact",
+          "line": 6461,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/artifacts?artifactName={artifactName}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Artifacts_Get File",
+          "line": 6526,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/builds/{buildId}/artifacts?artifactName={artifactName}&fileId={fileId}&fileName={fileName}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Leases_Get Retention Leases By User Id",
+          "line": 6605,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/retention/leases?userOwnerId={userOwnerId}"
+        },
+        {
+          "file": "specification/build/7.1/build.json",
+          "id": "Leases_Get Retention Leases By Owner Id",
+          "line": 6681,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/build/retention/leases?"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Processes_List",
+          "line": 55,
+          "method": "GET",
+          "path": "/{organization}/_apis/process/processes"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Processes_Get",
+          "line": 100,
+          "method": "GET",
+          "path": "/{organization}/_apis/process/processes/{processId}"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Projects_List",
+          "line": 150,
+          "method": "GET",
+          "path": "/{organization}/_apis/projects"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Projects_Create",
+          "line": 279,
+          "method": "POST",
+          "path": "/{organization}/_apis/projects"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Projects_Get",
+          "line": 338,
+          "method": "GET",
+          "path": "/{organization}/_apis/projects/{projectId}"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Projects_Delete",
+          "line": 400,
+          "method": "DELETE",
+          "path": "/{organization}/_apis/projects/{projectId}"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Projects_Update",
+          "line": 448,
+          "method": "PATCH",
+          "path": "/{organization}/_apis/projects/{projectId}"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Avatar_Remove Project Avatar",
+          "line": 511,
+          "method": "DELETE",
+          "path": "/{organization}/_apis/projects/{projectId}/avatar"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Avatar_Set Project Avatar",
+          "line": 553,
+          "method": "PUT",
+          "path": "/{organization}/_apis/projects/{projectId}/avatar"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Categorized Teams_Get",
+          "line": 609,
+          "method": "GET",
+          "path": "/{organization}/_apis/projects/{projectId}/categorizedteams/"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Projects_Get Project Properties",
+          "line": 683,
+          "method": "GET",
+          "path": "/{organization}/_apis/projects/{projectId}/properties"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Projects_Set Project Properties",
+          "line": 752,
+          "method": "PATCH",
+          "path": "/{organization}/_apis/projects/{projectId}/properties"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Teams_Create",
+          "line": 816,
+          "method": "POST",
+          "path": "/{organization}/_apis/projects/{projectId}/teams"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Teams_Get Teams",
+          "line": 880,
+          "method": "GET",
+          "path": "/{organization}/_apis/projects/{projectId}/teams"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Teams_Delete",
+          "line": 968,
+          "method": "DELETE",
+          "path": "/{organization}/_apis/projects/{projectId}/teams/{teamId}"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Teams_Get",
+          "line": 1021,
+          "method": "GET",
+          "path": "/{organization}/_apis/projects/{projectId}/teams/{teamId}"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Teams_Update",
+          "line": 1081,
+          "method": "PATCH",
+          "path": "/{organization}/_apis/projects/{projectId}/teams/{teamId}"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Teams_Get Team Members With Extended Properties",
+          "line": 1154,
+          "method": "GET",
+          "path": "/{organization}/_apis/projects/{projectId}/teams/{teamId}/members"
+        },
+        {
+          "file": "specification/core/7.1/core.json",
+          "id": "Teams_Get All Teams",
+          "line": 1236,
+          "method": "GET",
+          "path": "/{organization}/_apis/teams"
+        },
+        {
+          "file": "specification/distributedTask/7.1/task.json",
+          "id": "Events_Post Event",
+          "line": 47,
+          "method": "POST",
+          "path": "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/events"
+        },
+        {
+          "file": "specification/distributedTask/7.1/task.json",
+          "id": "Oidctoken_Create",
+          "line": 117,
+          "method": "POST",
+          "path": "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/jobs/{jobId}/oidctoken"
+        },
+        {
+          "file": "specification/distributedTask/7.1/task.json",
+          "id": "Logs_Create",
+          "line": 206,
+          "method": "POST",
+          "path": "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/logs"
+        },
+        {
+          "file": "specification/distributedTask/7.1/task.json",
+          "id": "Logs_Append Log Content",
+          "line": 281,
+          "method": "POST",
+          "path": "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/logs/{logId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/task.json",
+          "id": "Records_Update",
+          "line": 365,
+          "method": "PATCH",
+          "path": "/{organization}/{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/timelines/{timelineId}/records"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Agentclouds_Add",
+          "line": 81,
+          "method": "POST",
+          "path": "/{organization}/_apis/distributedtask/agentclouds"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Agentclouds_List",
+          "line": 133,
+          "method": "GET",
+          "path": "/{organization}/_apis/distributedtask/agentclouds"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Agentclouds_Delete",
+          "line": 178,
+          "method": "DELETE",
+          "path": "/{organization}/_apis/distributedtask/agentclouds/{agentCloudId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Agentclouds_Get",
+          "line": 226,
+          "method": "GET",
+          "path": "/{organization}/_apis/distributedtask/agentclouds/{agentCloudId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Agentclouds_Update",
+          "line": 274,
+          "method": "PATCH",
+          "path": "/{organization}/_apis/distributedtask/agentclouds/{agentCloudId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Requests_List",
+          "line": 336,
+          "method": "GET",
+          "path": "/{organization}/_apis/distributedtask/agentclouds/{agentCloudId}/requests"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Agentcloudtypes_List",
+          "line": 390,
+          "method": "GET",
+          "path": "/{organization}/_apis/distributedtask/agentcloudtypes"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Pools_Add",
+          "line": 435,
+          "method": "POST",
+          "path": "/{organization}/_apis/distributedtask/pools"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Pools_Get Agent Pools By Ids",
+          "line": 487,
+          "method": "GET",
+          "path": "/{organization}/_apis/distributedtask/pools"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Pools_Delete",
+          "line": 569,
+          "method": "DELETE",
+          "path": "/{organization}/_apis/distributedtask/pools/{poolId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Pools_Get",
+          "line": 611,
+          "method": "GET",
+          "path": "/{organization}/_apis/distributedtask/pools/{poolId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Pools_Update",
+          "line": 696,
+          "method": "PATCH",
+          "path": "/{organization}/_apis/distributedtask/pools/{poolId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Agents_Add",
+          "line": 758,
+          "method": "POST",
+          "path": "/{organization}/_apis/distributedtask/pools/{poolId}/agents"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Agents_List",
+          "line": 818,
+          "method": "GET",
+          "path": "/{organization}/_apis/distributedtask/pools/{poolId}/agents"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Agents_Delete",
+          "line": 915,
+          "method": "DELETE",
+          "path": "/{organization}/_apis/distributedtask/pools/{poolId}/agents/{agentId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Agents_Get Pool Permission",
+          "line": 965,
+          "method": "GET",
+          "path": "/{organization}/_apis/distributedtask/pools/{poolId}/agents/{agentId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Agents_Replace Agent",
+          "line": 1028,
+          "method": "PUT",
+          "path": "/{organization}/_apis/distributedtask/pools/{poolId}/agents/{agentId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Agents_Update",
+          "line": 1096,
+          "method": "PATCH",
+          "path": "/{organization}/_apis/distributedtask/pools/{poolId}/agents/{agentId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Variablegroups_Add",
+          "line": 1166,
+          "method": "POST",
+          "path": "/{organization}/_apis/distributedtask/variablegroups"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Variablegroups_Share Variable Group",
+          "line": 1218,
+          "method": "PATCH",
+          "path": "/{organization}/_apis/distributedtask/variablegroups"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Variablegroups_Delete",
+          "line": 1277,
+          "method": "DELETE",
+          "path": "/{organization}/_apis/distributedtask/variablegroups/{groupId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Variablegroups_Update",
+          "line": 1327,
+          "method": "PUT",
+          "path": "/{organization}/_apis/distributedtask/variablegroups/{groupId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Yamlschema_Get",
+          "line": 1389,
+          "method": "GET",
+          "path": "/{organization}/_apis/distributedtask/yamlschema"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Deploymentgroups_Add",
+          "line": 1439,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/distributedtask/deploymentgroups"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Deploymentgroups_List",
+          "line": 1503,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/deploymentgroups"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Deploymentgroups_Delete",
+          "line": 1657,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/distributedtask/deploymentgroups/{deploymentGroupId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Deploymentgroups_Get",
+          "line": 1711,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/deploymentgroups/{deploymentGroupId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Deploymentgroups_Update",
+          "line": 1829,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/distributedtask/deploymentgroups/{deploymentGroupId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Targets_List",
+          "line": 1903,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/deploymentgroups/{deploymentGroupId}/targets"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Targets_Update",
+          "line": 2130,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/distributedtask/deploymentgroups/{deploymentGroupId}/targets"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Targets_Delete",
+          "line": 2210,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/distributedtask/deploymentgroups/{deploymentGroupId}/targets/{targetId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Targets_Get",
+          "line": 2272,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/deploymentgroups/{deploymentGroupId}/targets/{targetId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Environments_Add",
+          "line": 2376,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/distributedtask/environments"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Environments_List",
+          "line": 2435,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/environments"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Environments_Delete",
+          "line": 2509,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/distributedtask/environments/{environmentId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Environments_Get",
+          "line": 2558,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/environments/{environmentId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Environments_Update",
+          "line": 2637,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/distributedtask/environments/{environmentId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Environmentdeployment Records_List",
+          "line": 2706,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/environments/{environmentId}/environmentdeploymentrecords"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Kubernetes_Add",
+          "line": 2781,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/distributedtask/environments/{environmentId}/providers/kubernetes"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Kubernetes_Delete",
+          "line": 2850,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/distributedtask/environments/{environmentId}/providers/kubernetes/{resourceId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Kubernetes_Get",
+          "line": 2907,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/environments/{environmentId}/providers/kubernetes/{resourceId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Queues_Add",
+          "line": 2972,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/distributedtask/queues"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Queues_Get Agent Queues For Pools",
+          "line": 3039,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/queues"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Queues_Delete",
+          "line": 3129,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/distributedtask/queues/{queueId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Queues_Get",
+          "line": 3179,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/queues/{queueId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Taskgroups_Add",
+          "line": 3266,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/distributedtask/taskgroups"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Taskgroups_Delete",
+          "line": 3332,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/distributedtask/taskgroups/{taskGroupId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Taskgroups_List",
+          "line": 3393,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/taskgroups/{taskGroupId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Taskgroups_Update",
+          "line": 3522,
+          "method": "PUT",
+          "path": "/{organization}/{project}/_apis/distributedtask/taskgroups/{taskGroupId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Variablegroups_Get Variable Groups By Id",
+          "line": 3597,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/variablegroups"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Variablegroups_Get",
+          "line": 3662,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/variablegroups/{groupId}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Pools_Get Agent Pools",
+          "line": 3726,
+          "method": "GET",
+          "path": "/{organization}/_apis/distributedtask/pools?"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Agents_Get Agent",
+          "line": 3839,
+          "method": "GET",
+          "path": "/{organization}/_apis/distributedtask/pools/{poolId}/agents/{agentId}?"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Queues_Get Agent Queues By Names",
+          "line": 3926,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/queues?queueNames={queueNames}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Queues_Get Agent Queues By Ids",
+          "line": 4016,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/queues?queueIds={queueIds}"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Queues_Get Agent Queues",
+          "line": 4106,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/queues?"
+        },
+        {
+          "file": "specification/distributedTask/7.1/taskAgent.json",
+          "id": "Variablegroups_Get Variable Groups",
+          "line": 4195,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/distributedtask/variablegroups?"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Get Deleted Repositories",
+          "line": 175,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/deletedrepositories"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Refs Favorites_Create",
+          "line": 227,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/favorites/refs"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Refs Favorites_List",
+          "line": 286,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/favorites/refs"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Refs Favorites_Delete",
+          "line": 352,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/favorites/refs/{favoriteId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Refs Favorites_Get",
+          "line": 401,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/favorites/refs/{favoriteId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Policy Configurations_Get",
+          "line": 458,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/policy/configurations"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Requests_Get Pull Requests By Project",
+          "line": 553,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/pullrequests"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Requests_Get Pull Request By Id",
+          "line": 766,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/pullrequests/{pullRequestId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Get Recycle Bin Repositories",
+          "line": 829,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/recycleBin/repositories"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Delete Repository From Recycle Bin",
+          "line": 881,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/recycleBin/repositories/{repositoryId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Restore Repository From Recycle Bin",
+          "line": 930,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/recycleBin/repositories/{repositoryId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Create",
+          "line": 999,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_List",
+          "line": 1077,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Delete",
+          "line": 1156,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Get Repository",
+          "line": 1211,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Update",
+          "line": 1274,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Annotated Tags_Create",
+          "line": 1355,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/annotatedtags"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Annotated Tags_Get",
+          "line": 1428,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/annotatedtags/{objectId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Blobs_Get Blobs Zip",
+          "line": 1496,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/blobs"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Blobs_Get Blob",
+          "line": 1576,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/blobs/{sha1}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Cherry Picks_Create",
+          "line": 1675,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/cherryPicks"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Cherry Picks_Get Cherry Pick For Ref Name",
+          "line": 1741,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/cherryPicks"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Cherry Picks_Get Cherry Pick",
+          "line": 1804,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/cherryPicks/{cherryPickId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Commits_Get Push Commits",
+          "line": 1868,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/commits"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Commits_Get",
+          "line": 1964,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/commits/{commitId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Commits_Get Changes",
+          "line": 2044,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/commits/{commitId}/changes"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Statuses_Create",
+          "line": 2129,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/commits/{commitId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Statuses_List",
+          "line": 2209,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/commits/{commitId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Commits_Get Commits Batch",
+          "line": 2305,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/commitsbatch"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Diffs_Get",
+          "line": 2408,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/diffs/commits"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Import Requests_Create",
+          "line": 2629,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/importRequests"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Import Requests_Query",
+          "line": 2700,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/importRequests"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Import Requests_Get",
+          "line": 2774,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/importRequests/{importRequestId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Import Requests_Update",
+          "line": 2841,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/importRequests/{importRequestId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Items_List",
+          "line": 2922,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/items"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Items_Get Items Batch",
+          "line": 3141,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/itemsbatch"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Query_Get",
+          "line": 3218,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequestquery"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Requests_Create",
+          "line": 3287,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequests"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Requests_Get Pull Requests",
+          "line": 3366,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequests"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Requests_Get Pull Request",
+          "line": 3593,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequests/{pullRequestId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Requests_Update",
+          "line": 3694,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequests/{pullRequestId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Attachments_List",
+          "line": 3771,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/attachments"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Attachments_Create",
+          "line": 3839,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/attachments/{fileName}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Attachments_Delete",
+          "line": 3928,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/attachments/{fileName}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Attachments_Get",
+          "line": 3992,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/attachments/{fileName}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Commits_Get Pull Request Commits",
+          "line": 4066,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/commits"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iterations_List",
+          "line": 4149,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iterations_Get",
+          "line": 4224,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iteration Changes_Get",
+          "line": 4297,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}/changes"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Commits_Get Pull Request Iteration Commits",
+          "line": 4402,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}/commits"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iteration Statuses_Create",
+          "line": 4494,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iteration Statuses_List",
+          "line": 4583,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iteration Statuses_Update",
+          "line": 4663,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iteration Statuses_Delete",
+          "line": 4748,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}/statuses/{statusId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Iteration Statuses_Get",
+          "line": 4827,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}/statuses/{statusId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Labels_Create",
+          "line": 4914,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/labels"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Labels_List",
+          "line": 4996,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/labels"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Labels_Delete",
+          "line": 5071,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/labels/{labelIdOrName}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Labels_Get",
+          "line": 5142,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/labels/{labelIdOrName}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Properties_List",
+          "line": 5221,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/properties"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Properties_Update",
+          "line": 5289,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/properties"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_Create Pull Request Reviewers",
+          "line": 5374,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_Create Unmaterialized Pull Request Reviewer",
+          "line": 5455,
+          "method": "PUT",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_List",
+          "line": 5530,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_Update Pull Request Reviewers",
+          "line": 5601,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_Create Pull Request Reviewer",
+          "line": 5675,
+          "method": "PUT",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_Delete",
+          "line": 5765,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_Get",
+          "line": 5834,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Reviewers_Update Pull Request Reviewer",
+          "line": 5909,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Share_Share Pull Request",
+          "line": 5993,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/share"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Statuses_Create",
+          "line": 6064,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Statuses_List",
+          "line": 6151,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Statuses_Update",
+          "line": 6223,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Statuses_Delete",
+          "line": 6300,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses/{statusId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Statuses_Get",
+          "line": 6371,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses/{statusId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Threads_Create",
+          "line": 6450,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Threads_List",
+          "line": 6534,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Threads_Get",
+          "line": 6624,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Threads_Update",
+          "line": 6712,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Thread Comments_Create",
+          "line": 6798,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Thread Comments_List",
+          "line": 6887,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Thread Comments_Delete",
+          "line": 6964,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments/{commentId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Thread Comments_Get",
+          "line": 7043,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments/{commentId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Thread Comments_Update",
+          "line": 7123,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments/{commentId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Comment Likes_Create",
+          "line": 7217,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments/{commentId}/likes"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Comment Likes_Delete",
+          "line": 7291,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments/{commentId}/likes"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Comment Likes_List",
+          "line": 7365,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads/{threadId}/comments/{commentId}/likes"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pull Request Work Items_List",
+          "line": 7450,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/workitems"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pushes_Create",
+          "line": 7518,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pushes"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pushes_List",
+          "line": 7614,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pushes"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Pushes_Get",
+          "line": 7752,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pushes/{pushId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Refs_List",
+          "line": 7837,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/refs"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Refs_Update Ref",
+          "line": 7976,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/refs"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Refs_Update Refs",
+          "line": 8062,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/refs"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Reverts_Create",
+          "line": 8149,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/reverts"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Reverts_Get Revert For Ref Name",
+          "line": 8220,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/reverts"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Reverts_Get Revert",
+          "line": 8288,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/reverts/{revertId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Stats_List",
+          "line": 8352,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/stats/branches"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Suggestions_List",
+          "line": 8482,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/suggestions"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Trees_Get",
+          "line": 8542,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/trees/{sha1}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Merge Bases_List",
+          "line": 8643,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryNameOrId}/commits/{commitId}/mergebases"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Forks_List",
+          "line": 8733,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryNameOrId}/forks/{collectionId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Forks_Create fork sync request",
+          "line": 8808,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryNameOrId}/forkSyncRequests"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Forks_Get Fork Sync Requests",
+          "line": 8882,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryNameOrId}/forkSyncRequests"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Forks_Get fork sync request",
+          "line": 8956,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryNameOrId}/forkSyncRequests/{forkSyncOperationId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Merges_Create",
+          "line": 9028,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryNameOrId}/merges"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Merges_Get",
+          "line": 9108,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryNameOrId}/merges/{mergeOperationId}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Repositories_Get Repository With Parent",
+          "line": 9186,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}?includeParent={includeParent}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Commits_Get Commits",
+          "line": 9250,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/commits?"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Items_Get",
+          "line": 9620,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/items?path={path}"
+        },
+        {
+          "file": "specification/git/7.1/git.json",
+          "id": "Stats_Get",
+          "line": 9850,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/git/repositories/{repositoryId}/stats/branches?name={name}"
+        },
+        {
+          "file": "specification/operations/7.1/operations.json",
+          "id": "Operations_Get",
+          "line": 39,
+          "method": "GET",
+          "path": "/{organization}/_apis/operations/{operationId}"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Pipelines_Create",
+          "line": 50,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/pipelines"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Pipelines_List",
+          "line": 109,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/pipelines"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Pipelines_Get",
+          "line": 183,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Preview_Preview",
+          "line": 248,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}/preview"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Runs_List",
+          "line": 325,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}/runs"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Runs_Run Pipeline",
+          "line": 383,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}/runs"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Runs_Get",
+          "line": 460,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}/runs/{runId}"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Artifacts_Get",
+          "line": 525,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}/runs/{runId}/artifacts"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Logs_List",
+          "line": 621,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}/runs/{runId}/logs"
+        },
+        {
+          "file": "specification/pipelines/7.1/pipelines.json",
+          "id": "Logs_Get",
+          "line": 710,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/pipelines/{pipelineId}/runs/{runId}/logs/{logId}"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Configurations_Create",
+          "line": 51,
+          "method": "POST",
+          "path": "/{organization}/{project}/_apis/policy/configurations"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Configurations_List",
+          "line": 133,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/configurations"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Configurations_Delete",
+          "line": 220,
+          "method": "DELETE",
+          "path": "/{organization}/{project}/_apis/policy/configurations/{configurationId}"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Configurations_Get",
+          "line": 274,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/configurations/{configurationId}"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Configurations_Update",
+          "line": 334,
+          "method": "PUT",
+          "path": "/{organization}/{project}/_apis/policy/configurations/{configurationId}"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Revisions_List",
+          "line": 408,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/configurations/{configurationId}/revisions"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Revisions_Get",
+          "line": 484,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/configurations/{configurationId}/revisions/{revisionId}"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Evaluations_List",
+          "line": 550,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/evaluations"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Evaluations_Get",
+          "line": 633,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/evaluations/{evaluationId}"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Evaluations_Requeue Policy Evaluation",
+          "line": 689,
+          "method": "PATCH",
+          "path": "/{organization}/{project}/_apis/policy/evaluations/{evaluationId}"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Types_List",
+          "line": 746,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/types"
+        },
+        {
+          "file": "specification/policy/7.1/policy.json",
+          "id": "Types_Get",
+          "line": 798,
+          "method": "GET",
+          "path": "/{organization}/{project}/_apis/policy/types/{typeId}"
+        }
+      ],
+      "repository": "MicrosoftDocs/vsts-rest-api-specs",
+      "short": "azure-devops"
+    },
+    {
       "api_version": "2026-10-06",
       "commit": "a0af72e72c4467678f58e404670c18a3f00ce2e1",
       "files": [
         "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
         "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json"
       ],
-      "newest_stable": "2026-10-06",
+      "newer_stable": [
+        "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-06-06/blob.json",
+        "specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-06-06/generated_blob.json"
+      ],
       "operations": [
         {
           "file": "specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json",
@@ -1112,7 +3912,7 @@
       "files": [
         "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json"
       ],
-      "newest_stable": "2026-04-01",
+      "newer_stable": [],
       "operations": [
         {
           "file": "specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json",
@@ -1270,7 +4070,7 @@
       "files": [
         "specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json"
       ],
-      "newest_stable": "2026-01-01",
+      "newer_stable": [],
       "operations": [
         {
           "file": "specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json",
@@ -1771,7 +4571,7 @@
       "files": [
         "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json"
       ],
-      "newest_stable": "2026-01-01",
+      "newer_stable": [],
       "operations": [
         {
           "file": "specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
@@ -2258,7 +5058,9 @@
       "files": [
         "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json"
       ],
-      "newest_stable": "2026-03-02",
+      "newer_stable": [
+        "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-02/DiskRP.json"
+      ],
       "operations": [
         {
           "file": "specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",

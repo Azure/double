@@ -6,6 +6,7 @@ use std::{
     env,
     ffi::OsString,
     fs::{self, File},
+    mem,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Output, Stdio},
@@ -16,6 +17,10 @@ use std::{
     thread,
     time::Duration,
 };
+
+#[expect(dead_code, reason = "these tests let the guard remove its folder")]
+#[path = "../../../../xtask/tests/support/scratch.rs"]
+mod scratch;
 
 /// Two agent steps, then a command step that reads the second agent's output.
 pub(crate) const FLOW: &str = r#"
@@ -179,12 +184,24 @@ impl Drop for Runner {
     }
 }
 
+/// Tests run at once in one process, so two that ask for the same name must not share a folder.
+pub(crate) fn scratch_folders_of_the_same_name_are_separate() {
+    let first = Scratch::new("same-name");
+    let second = Scratch::new("same-name");
+    assert_ne!(first.root, second.root);
+    assert!(first.root.is_dir() && second.root.is_dir());
+    drop(first);
+    assert!(second.root.is_dir());
+}
+
 /// A run's private directories under the system temporary directory, outside every repository.
 pub(crate) struct Scratch {
     pub(crate) root: PathBuf,
     pub(crate) state: PathBuf,
     pub(crate) work: PathBuf,
     pub(crate) script: PathBuf,
+    /// Removes `root` when dropped.
+    dir: Option<scratch::Scratch>,
     /// Set by a failing test's runner when a stand-in may still use the folder.
     kept: Arc<AtomicBool>,
     /// The time the next commands record, or `None` for the host's time.
@@ -202,22 +219,18 @@ pub(crate) struct Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if !self.kept.load(Ordering::Relaxed) {
-            let _ = fs::remove_dir_all(&self.root);
+        if self.kept.load(Ordering::Relaxed) {
+            mem::forget(self.dir.take());
         }
     }
 }
 
 impl Scratch {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
+    /// The shared helper makes the root, because tests in this binary run at once in one
+    /// process, and two that ask for the same name must get separate folders.
     pub(crate) fn new(test: &str) -> Self {
-        let root = env::temp_dir().join(format!("factory-dispatch-{test}-{}", std::process::id()));
-        if root.exists() {
-            fs::remove_dir_all(&root).unwrap();
-        }
+        let dir = scratch::Scratch::new("factory-dispatch", test);
+        let root = dir.0.clone();
         let (state, work) = (root.join("state"), root.join("work"));
         fs::create_dir_all(&state).unwrap();
         fs::create_dir_all(&work).unwrap();
@@ -232,6 +245,7 @@ impl Scratch {
             state,
             work,
             script,
+            dir: Some(dir),
             kept: Arc::default(),
             clock: Cell::new(None),
             minute: Cell::new(None),

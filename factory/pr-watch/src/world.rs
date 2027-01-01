@@ -1,11 +1,12 @@
-//! What the watcher reads from its surroundings: the time and random numbers.
+//! What a watcher reads from its surroundings: the time and random numbers. The pull request
+//! watcher and `human-review` both include this file.
 use azure_double_ambient::{Randomness, SystemClock};
 use std::{
     thread,
     time::{Duration, UNIX_EPOCH},
 };
 
-/// The time and the random numbers the watcher uses.
+/// The time and the random numbers a watcher uses.
 pub(crate) struct World {
     clock: Clock,
     randomness: Randomness,

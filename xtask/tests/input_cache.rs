@@ -330,7 +330,8 @@ fn restoring_names_the_crate_the_cache_lacks() {
     fs::create_dir_all(scratch.path("cache/sha256")).expect("the cache folder");
     let output = provision(&scratch, "restore_crates");
     let stderr = text(&output.stderr);
-    assert!(!output.status.success(), "{stderr}");
+    // The status by which the acceptance build image tells a cache gap from other failures.
+    assert_eq!(output.status.code(), Some(69), "{stderr}");
     assert!(
         stderr.contains("The input cache lacks crate tiny 1.0.0. Fill it with cargo xtask input-cache <directory> crates"),
         "{stderr}"
@@ -414,7 +415,7 @@ fn restoring_npm_packages_names_the_package_the_cache_lacks() {
     npm_lock(&scratch);
     let output = provision(&scratch, "restore_npm");
     let stderr = text(&output.stderr);
-    assert!(!output.status.success(), "{stderr}");
+    assert_eq!(output.status.code(), Some(69), "{stderr}");
     assert!(
         stderr.contains("The input cache lacks npm package absent@2.0.0. Fill it"),
         "{stderr}"

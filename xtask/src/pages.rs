@@ -29,6 +29,9 @@ pub(crate) struct Page {
 pub(crate) const PAGES: &[Page] = &[
     crate::client_endpoints::PAGE,
     crate::cli_guide::PAGE,
+    crate::clients::PAGE,
+    crate::clients::AZURE_CLI,
+    crate::clients::ARM,
     crate::crate_table::PAGE,
 ];
 

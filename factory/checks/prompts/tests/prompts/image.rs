@@ -5,26 +5,29 @@
 //! records each host cargo run and fails. A small workspace whose `xtask` prints given findings
 //! stands in for the task.
 use crate::engine::{
-    BREAK, CHECKED, FAIL_CREATED, MOVE, PROVISIONED, STAND_IN_IMAGE, committed_pins, options,
+    BREAK, CHECKED, CRATES_FAIL, FAIL_CREATED, MOVE, NO_CARGO, NOT_FOUND, PROVISIONED,
+    STAND_IN_IMAGE, committed_pins, options,
 };
 use crate::owned::{
-    check_claim, check_claim_under, check_claim_with, check_under, commit, git, pin_graph,
+    check_claim, check_claim_from, check_claim_integrated, check_claim_under, check_claim_with,
+    check_under, check_waiting, commit, git, pin_graph, unpin_graph,
 };
 use crate::support::{Checked, Tree, repo};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
-    fs,
+    env, fs,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 /// The task's check, as the container and the host's cargo receive it.
 const CHECK: [&str; 5] = ["--quiet", "--locked", "xtask", "coverage", "--check"];
 
 /// The task's refresh, which the check runs to carry out a finding's remedy.
-const REFRESH: [&str; 4] = ["--locked", "xtask", "coverage", "--refresh"];
+const REFRESH: [&str; 5] = ["--quiet", "--locked", "xtask", "coverage", "--refresh"];
 
 /// The task's table write, which the check runs to carry out a finding's remedy.
-const WRITE: [&str; 3] = ["--locked", "xtask", "coverage"];
+const WRITE: [&str; 4] = ["--quiet", "--locked", "xtask", "coverage"];
 
 /// The copy's root as the engine's host sees it.
 fn root(tree: &Tree) -> PathBuf {
@@ -244,6 +247,39 @@ pub(crate) fn build_the_fake_runs_coverage_in_the_build_image() {
     assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
 }
 
+/// The write modes fail while a waiting operation has no test. The check still tells the build to
+/// commit the refreshed snapshot, and reports neither the missing marker nor the failed write.
+pub(crate) fn a_refresh_is_carried_out_past_a_waiting_operation() {
+    let tree = Tree::new("image-refresh-waiting");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    fs::write(tree.work().join("uncovered"), "graph Users_Get").unwrap();
+    fs::write(
+        tree.work().join("findings"),
+        "docs/services/specs.json has no entry for the spec pin of graph. Run `cargo xtask coverage --refresh`.\n\
+         crates/graph/src/lib.rs:1 names the operation Users_Get, but no test has a `// covers: graph Users_Get` marker. Mark the HTTP test that sends it.\n",
+    )
+    .unwrap();
+    let result = check_waiting(&tree, &base, &own, "Users_Get");
+    let found: Vec<&str> = result
+        .stderr
+        .lines()
+        .filter(|line| line.starts_with("build-the-fake: operations-check: "))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "build-the-fake: operations-check: docs/services/specs.json has no entry for the spec pin of graph. The check ran `cargo xtask coverage --refresh` in the build image, which left its changes under `docs/services` and in `docs/services.md` in the worktree; commit them."
+        ],
+        "{}",
+        result.stderr
+    );
+    assert_eq!(
+        fs::read_to_string(tree.work().join("docs/services/specs.json")).unwrap(),
+        "[\"coverage\", \"--refresh\"]\n"
+    );
+}
+
 /// With the host's cargo the check carries out no remedy, so a finding keeps the task's own.
 pub(crate) fn host_coverage_names_the_remedy() {
     let tree = Tree::new("image-host-remedy");
@@ -392,8 +428,16 @@ pub(crate) fn docs_check_runs_the_content_lint_in_the_build_image() {
     tree.check_env(Some("14"), step, &docs, &[], &[])
         .passes(step);
     tree.commit_all();
-    tree.check_env(Some("14"), step, &docs, &[], &[])
-        .names("write-service-docs: content-lint: docs/services/graph/README.md:3: a broken link");
+    let failed = tree.check_env(Some("14"), step, &docs, &[], &[]);
+    failed.names("write-service-docs: content-lint: The tracked files break the content rules.");
+    assert!(
+        failed
+            .stderr
+            .lines()
+            .any(|line| line == "  docs/services/graph/README.md:3: a broken link"),
+        "{}",
+        failed.stderr
+    );
     assert_eq!(lint_containers(&tree).len(), 3);
     assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
 
@@ -421,6 +465,88 @@ pub(crate) fn docs_check_runs_the_content_lint_in_the_build_image() {
     assert_eq!(lint_containers(&tree).len(), 3);
 }
 
+/// The repair prompt of a docs step that failed the content lint keeps the line that names the
+/// file, line, and rule, however much the lint printed on standard error before it.
+pub(crate) fn docs_repair_prompt_keeps_the_content_lint_finding() {
+    let step = "write-service-docs";
+    let docs = crate::support::fixture(step);
+    let finding = "error: docs/services/graph/README.md:3: \"yet\" dates the statement.";
+    let tree = Tree::new("image-lint-repair");
+    tree.install_engine();
+    let work = tree.work();
+    fs::write(work.join("lint-findings"), format!("{finding}\n")).unwrap();
+    fs::write(
+        work.join("lint-log"),
+        "warning: a line the lint logs\n".repeat(300),
+    )
+    .unwrap();
+    let mut validation = tree.step_args(Some("14"), step, &docs, &[], &[]);
+    let at = validation.iter().position(|arg| arg == "--output").unwrap();
+    "{output}".clone_into(&mut validation[at + 1]);
+    validation.insert(0, "prompts".to_owned());
+    let flow = json!({
+        "name": "lint-flow",
+        "inputs": ["scope"],
+        "required_checks": ["docs"],
+        "start": step,
+        "steps": [{
+            "id": step,
+            "kind": "agent",
+            "agent": "Rowan",
+            "inputs": ["scope"],
+            "output_schema": "lint-flow.schema.json",
+            "validation": validation,
+            "checks": ["docs"],
+            "transitions": { "success": "complete", "failure": step },
+            "limits": { "attempts": 2, "minutes": 5, "spending": 5 },
+            "after_interruption": { "mode": "rerun" }
+        }]
+    });
+    fs::write(work.join("lint-flow.yaml"), flow.to_string()).unwrap();
+    fs::write(work.join("lint-flow.schema.json"), r#"{"type":"object"}"#).unwrap();
+    let prompts = work.join("factory/prompts/lint-flow");
+    fs::create_dir_all(&prompts).unwrap();
+    fs::write(
+        prompts.join(format!("{step}.md")),
+        "Write `{input:scope}`.\n",
+    )
+    .unwrap();
+    tree.commit_all();
+    let script = tree.write("answers", &json!({ step: [docs] }));
+    let scope = tree.write_text("scope", "graph\n");
+    let mut command = Command::new(crate::walk::build_runner());
+    tree.environment(&mut command);
+    command
+        .env("HOME", &tree.root)
+        .env("USERPROFILE", &tree.root)
+        .current_dir(&work)
+        .args(["run", "--run", "lint", "--state"])
+        .arg(tree.root.join("state"))
+        .args(["--workflow", "lint-flow.yaml", "--budget", "100"])
+        .arg("--workdir")
+        .arg(&work)
+        .args(["--input", &format!("scope={}", scope.display())])
+        .arg("--")
+        .arg(env::current_exe().unwrap())
+        .arg("dispatch")
+        .arg(&script);
+    let out = command.output().unwrap();
+    let orders = fs::read_to_string(script.with_extension("json.log")).unwrap_or_default();
+    let second: Value = serde_json::from_str(
+        orders
+            .lines()
+            .nth(1)
+            .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&out.stderr))),
+    )
+    .unwrap();
+    let prompt = fs::read_to_string(second["prompt"].as_str().unwrap()).unwrap();
+    assert!(prompt.contains(finding), "{prompt}");
+    assert!(
+        prompt.contains("earlier bytes of finding details omitted]"),
+        "{prompt}"
+    );
+}
+
 /// With `--draft` the docs check reports the defects a full run reports, except the ones that need
 /// the build image: it lists the content lint as skipped and runs no container and no host cargo.
 pub(crate) fn draft_check_skips_what_needs_the_build_image() {
@@ -442,7 +568,7 @@ pub(crate) fn draft_check_skips_what_needs_the_build_image() {
 
     let full = tree.check_env(Some("20"), step, &docs, &[], &[]);
     full.names("write-service-docs: services-unlinked: docs/services/resource-groups/README.md");
-    full.names("write-service-docs: content-lint: docs/services/graph/README.md:3: a broken link");
+    full.names("write-service-docs: content-lint: The tracked files break the content rules.");
     let image_backed = tree.engine_commands().len();
     assert!(image_backed > 0);
 
@@ -491,7 +617,7 @@ const STARTED: &str = "pub fn answer() -> u32 {\n    0\n}\n";
 
 /// Writes the lock file of the workspace at `work`.
 fn lock(work: &Path) {
-    let locked = std::process::Command::new(env!("CARGO"))
+    let locked = Command::new(env!("CARGO"))
         .args(["generate-lockfile", "--offline"])
         .current_dir(work)
         .output()
@@ -525,6 +651,7 @@ fn package_graph(tree: &Tree, source: &str) -> (String, String) {
         fs::write(file, contents).unwrap();
     }
     lock(&work);
+    unpin_graph(tree);
     let base = commit(&work, "Base");
     fs::write(work.join("crates/azure-double/src/graph.rs"), source).unwrap();
     (base, commit(&work, "Build Graph"))
@@ -560,7 +687,7 @@ pub(crate) fn driver_defect_excuses_a_failed_package_only_for_a_waiting_scenario
     tree.install_engine();
     let (base, own) = package_graph(&tree, BROKEN);
     let routed = |waits: bool| {
-        move |output: &mut serde_json::Value| {
+        move |output: &mut Value| {
             let entry = output["scenarios"]
                 .as_array_mut()
                 .unwrap()
@@ -640,7 +767,249 @@ pub(crate) fn a_claimed_pass_on_a_tree_whose_test_fails_fails() {
         "{}",
         result.stderr
     );
+    // The build changed the file that holds the test, so the check didn't run it again.
     assert_eq!(package_containers(&tree).len(), 1);
+    assert_eq!(result.stderr.matches("package-failed").count(), 1);
+}
+
+/// A source whose one test fails in the first run of a build and passes in each later one:
+/// it leaves a file in the workspace's `target` folder, which the runs of one check share.
+const FAILS_ONCE: &str = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn answers_late() {\n        let ran = std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"../../target/ran\");\n        let first = !ran.exists();\n        std::fs::write(&ran, \"\").unwrap();\n        assert!(!first, \"the first run fails\");\n    }\n}\n";
+
+/// Writes `source` as an integration test of the package's crate.
+fn write_test(tree: &Tree, source: &str) {
+    let tests = tree.work().join("crates/azure-double/tests");
+    fs::create_dir_all(&tests).unwrap();
+    fs::write(tests.join("late.rs"), source).unwrap();
+}
+
+/// Asserts that the check failed on a flaky test's first failure, without a second run, and says
+/// that the build added or changed the file `path`.
+fn fails_at_once(tree: &Tree, result: &Checked, path: &str) {
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(package_containers(tree).len(), 1);
+    let why = format!(
+        "wasn't run again because the build added or changed `{path}`, which names `tests::answers_late`:"
+    );
+    assert!(result.stderr.contains(&why), "{}", result.stderr);
+    assert!(!result.stderr.contains("report: "), "{}", result.stderr);
+}
+
+/// A build whose committed tree fails a test the target base holds in the check's first run and
+/// passes in its second passes, and the check reports the test and its file on one line that the
+/// runner keeps for the pull request.
+pub(crate) fn a_tree_whose_unchanged_test_fails_once_passes_and_reports_the_test() {
+    let tree = Tree::new("package-test-fails-once");
+    tree.install_engine();
+    write_test(&tree, FAILS_ONCE);
+    let (base, own) = package_graph(&tree, COMPILES);
+    let result = check_claim(&tree, &base, &own, "passed", &[]);
+    result.passes("build-the-fake");
+    let runs = package_containers(&tree);
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    // Both runs are the same command in the same image and build cache, in containers of
+    // their own.
+    let unnamed = |args: &[String]| {
+        let name = args.iter().position(|arg| arg == "--name").unwrap();
+        [&args[..=name], &args[name + 2..]].concat()
+    };
+    assert_eq!(unnamed(&runs[0]), unnamed(&runs[1]));
+    assert_ne!(options(&runs[0], "--name"), options(&runs[1], "--name"));
+    let reports: Vec<&str> = result
+        .stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("report: "))
+        .collect();
+    let [report] = reports.as_slice() else {
+        panic!("expected one report: {}", result.stderr);
+    };
+    assert!(
+        report.starts_with("`cargo test --workspace --locked` failed with ")
+            && report.ends_with(
+                " and passed when run again. Flaky tests: `tests::answers_late` in `crates/azure-double/tests/late.rs`."
+            ),
+        "{report}"
+    );
+    let log = fs::read_to_string(run_log(&tree, &result)).unwrap();
+    for kept in [report, "error: test failed, to rerun pass `--test late`"] {
+        assert!(
+            log.contains(kept),
+            "the provisioning log lacks the note:\n{log}"
+        );
+    }
+}
+
+/// A test the build added or changed isn't run again: its first failure fails the package, even
+/// when a second run would pass.
+pub(crate) fn a_changed_test_that_fails_once_fails_without_a_second_run() {
+    let tree = Tree::new("package-changed-test-fails-once");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, FAILS_ONCE);
+    let result = check_claim(&tree, &base, &own, "passed", &[]);
+    fails_at_once(&tree, &result, "crates/azure-double/src/graph.rs");
+}
+
+/// A test that an earlier step of the same run added, before the commit the build starts from,
+/// counts as one the build added.
+pub(crate) fn a_test_an_earlier_step_added_fails_without_a_second_run() {
+    let tree = Tree::new("package-earlier-test-fails-once");
+    tree.install_engine();
+    let (target, _) = package_graph(&tree, COMPILES);
+    write_test(&tree, FAILS_ONCE);
+    let base = commit(&tree.work(), "Build the protocol crates");
+    let graph = tree.work().join("crates/azure-double/src/graph.rs");
+    fs::write(graph, format!("{COMPILES}\n")).unwrap();
+    let own = commit(&tree.work(), "Build Graph");
+    let result = check_claim_from(&tree, &target, &base, &own);
+    fails_at_once(&tree, &result, "crates/azure-double/tests/late.rs");
+}
+
+/// Under `both`, the protocol crates start from the commit of the run's own integration step, and a
+/// test that step added or changed gets no second run. Neither does any test when the target base
+/// is missing, is a name and not a full commit ID, even one for the integration's own commit, or
+/// is a commit the run made later.
+pub(crate) fn a_test_the_integration_added_or_changed_fails_without_a_second_run() {
+    for (name, held) in [("added", false), ("changed", true)] {
+        let tree = Tree::new(&format!("package-integration-test-{name}"));
+        tree.install_engine();
+        if held {
+            write_test(&tree, COMPILES);
+        }
+        let (target, _) = package_graph(&tree, COMPILES);
+        write_test(&tree, FAILS_ONCE);
+        let integrated = commit(&tree.work(), "Integrate the emulator");
+        let graph = tree.work().join("crates/azure-double/src/graph.rs");
+        fs::write(graph, format!("{COMPILES}\n")).unwrap();
+        let own = commit(&tree.work(), "Build Graph");
+        let result = check_claim_integrated(&tree, &target, &integrated, &own);
+        fails_at_once(&tree, &result, "crates/azure-double/tests/late.rs");
+    }
+    for (name, target) in [
+        ("missing", ""),
+        ("unknown", "0000000000000000000000000000000000000000"),
+        ("branch", "integrated"),
+        ("later", "the build's own commit"),
+    ] {
+        let tree = Tree::new(&format!("package-target-base-{name}"));
+        tree.install_engine();
+        write_test(&tree, FAILS_ONCE);
+        let (base, own) = package_graph(&tree, COMPILES);
+        git(&tree.work(), &["branch", "integrated", &base]);
+        let target = if name == "later" {
+            own.as_str()
+        } else {
+            target
+        };
+        let result = check_claim_integrated(&tree, target, &base, &own);
+        assert_eq!(result.code, Some(1), "{name}: {}", result.stderr);
+        assert_eq!(package_containers(&tree).len(), 1, "{name}");
+        let why = "the check has no target base commit to compare its failing tests with";
+        assert!(result.stderr.contains(why), "{name}: {}", result.stderr);
+    }
+}
+
+/// A source with a test that fails only in the first run of a build and one that fails only in the
+/// second. Each leaves its own file in the workspace's `target` folder.
+const FAILS_DIFFERENTLY: &str = "#[cfg(test)]\nmod tests {\n    fn first(name: &str) -> bool {\n        let ran = std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"../../target\").join(name);\n        let first = !ran.exists();\n        std::fs::write(&ran, \"\").unwrap();\n        first\n    }\n    #[test]\n    fn answers_late() {\n        assert!(!first(\"late\"), \"the first run fails\");\n    }\n    #[test]\n    fn answers_next() {\n        assert!(first(\"next\"), \"the second run fails\");\n    }\n}\n";
+
+/// When the second run fails too, but on another test, the package fails with the second run's
+/// output, and a report names the test that failed only in the first run without calling it flaky.
+pub(crate) fn a_second_run_that_fails_another_test_reports_the_first_failure() {
+    let tree = Tree::new("package-tests-fail-differently");
+    tree.install_engine();
+    write_test(&tree, FAILS_DIFFERENTLY);
+    let (base, own) = package_graph(&tree, COMPILES);
+    let result = check_claim(&tree, &base, &own, "passed", &[]);
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(package_containers(&tree).len(), 2);
+    let (_, finding) = result
+        .stderr
+        .split_once("build-the-fake: package-failed: ")
+        .unwrap();
+    assert!(finding.contains("    tests::answers_next"), "{finding}");
+    let reports: Vec<&str> = result
+        .stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("report: "))
+        .collect();
+    let [report] = reports.as_slice() else {
+        panic!("expected one report: {}", result.stderr);
+    };
+    let named =
+        "The first run also failed `tests::answers_late` in `crates/azure-double/tests/late.rs`.";
+    assert!(
+        report.contains(named)
+            && !report.contains("answers_next")
+            && !report.contains("Flaky tests: "),
+        "{report}"
+    );
+    let log = fs::read_to_string(run_log(&tree, &result)).unwrap();
+    assert!(log.contains(report), "the log lacks the report:\n{log}");
+}
+
+/// A Graph source whose one test prints a whole list and result line that name another file's
+/// test, and ends its process. The name is in two parts, so this file doesn't hold it whole.
+const NAMES_ANOTHER_TEST: &str = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn answers() {\n        use std::io::Write;\n        let list = concat!(\"failures:\\n    tests::answers_\", \"late\\n\\ntest result: FAILED. 0 passed; 1 failed; 0 ignored\\n\");\n        std::io::stdout().write_all(list.as_bytes()).unwrap();\n        std::process::exit(1);\n    }\n}\n";
+
+/// A test the build changed can't get a second run by listing an unchanged test as the one that
+/// failed and ending its process before the test harness prints its own list.
+pub(crate) fn a_changed_test_that_lists_another_test_fails_without_a_second_run() {
+    let tree = Tree::new("package-test-names-another");
+    tree.install_engine();
+    write_test(&tree, FAILS_ONCE);
+    let (base, own) = package_graph(&tree, NAMES_ANOTHER_TEST);
+    let result = check_claim(&tree, &base, &own, "passed", &[]);
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(package_containers(&tree).len(), 1);
+    let why = "wasn't run again because a test program ended before it reported its results";
+    assert!(result.stderr.contains(why), "{}", result.stderr);
+    assert!(!result.stderr.contains("report: "), "{}", result.stderr);
+}
+
+/// When the engine can't start `cargo` in the package container, the check fails `package-failed`
+/// with what the engine printed and doesn't run the package again: a second run that passed would
+/// report a recovered test run, though no test ran in the first.
+pub(crate) fn a_package_the_engine_cannot_start_fails_without_a_second_run() {
+    let tree = Tree::new("package-not-started");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, FAILS_ONCE);
+    let gone = tree.root.display().to_string();
+    let result = check_claim_under(&tree, &base, &own, "passed", &[(NO_CARGO, &gone)]);
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(package_containers(&tree).len(), 1);
+    for printed in [
+        "build-the-fake: package-failed: the engine couldn't run `cargo test --workspace --locked` and ended with",
+        "127",
+        NOT_FOUND,
+    ] {
+        assert!(result.stderr.contains(printed), "{}", result.stderr);
+    }
+    assert!(!result.stderr.contains("passed when run again"));
+}
+
+/// When the engine can't start the second run, the check fails `package-failed` with what the
+/// engine printed, and still reports the test the first run failed.
+pub(crate) fn a_second_run_the_engine_cannot_start_reports_the_first_failure() {
+    let tree = Tree::new("package-second-not-started");
+    tree.install_engine();
+    write_test(&tree, FAILS_ONCE);
+    let (base, own) = package_graph(&tree, COMPILES);
+    let gone = tree.root.join("no-cargo").display().to_string();
+    let result = check_claim_under(&tree, &base, &own, "passed", &[(NO_CARGO, &gone)]);
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(package_containers(&tree).len(), 2);
+    for printed in [
+        "build-the-fake: package-failed: the engine couldn't run `cargo test --workspace --locked` and ended with",
+        NOT_FOUND,
+        "didn't pass when run again. The first run also failed `tests::answers_late` in",
+    ] {
+        assert!(result.stderr.contains(printed), "{}", result.stderr);
+    }
+    assert!(
+        !result.stderr.contains("Flaky tests: "),
+        "{}",
+        result.stderr
+    );
 }
 
 /// A Graph source whose one test writes more than 4,096 bytes to standard output, as many
@@ -726,6 +1095,42 @@ pub(crate) fn an_unlisted_build_whose_package_builds_is_asked_for_its_list() {
         result.stderr
     );
     assert_eq!(package_containers(&tree).len(), 1);
+}
+
+/// A build image that can't be provisioned because the input cache lacks a locked crate makes
+/// the check exit 6, naming the crate, so the runner parks the run instead of sending the build
+/// back. A provisioning step that fails on what the build committed, such as a stale lock file,
+/// stays an ordinary failure.
+pub(crate) fn a_missing_locked_input_is_not_the_builds_failure() {
+    let tree = Tree::new("package-unprovisioned");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, COMPILES);
+    for (said, code) in [
+        ("The input cache lacks crate diffy 0.5.2.", 6),
+        (
+            "error: the lock file /build/Cargo.lock needs to be updated but --locked was passed",
+            1,
+        ),
+        // What an error says doesn't decide what kind it is.
+        ("error: no crate in /tmp/The input cache/Cargo.toml", 1),
+        // Only Podman's own error means the engine can't be reached.
+        ("Error: Cannot connect to Podman", 6),
+        ("error: the test printed: Cannot connect to Podman", 1),
+    ] {
+        let result = check_claim_under(&tree, &base, &own, "passed", &[(CRATES_FAIL, said)]);
+        assert_eq!(result.code, Some(code), "{}", result.stderr);
+        assert!(result.stderr.contains(said), "{}", result.stderr);
+    }
+    // A defect the check did find still sends the build back.
+    fs::write(tree.work().join("unowned.txt"), "").unwrap();
+    let own = commit(&tree.work(), "Change a file the build doesn't own");
+    let lacking = "The input cache lacks crate diffy 0.5.2.";
+    let result = check_claim_under(&tree, &base, &own, "passed", &[(CRATES_FAIL, lacking)]);
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    for said in ["path-not-owned: unowned.txt", lacking] {
+        assert!(result.stderr.contains(said), "{}", result.stderr);
+    }
+    assert_eq!(package_containers(&tree), Vec::<Vec<String>>::new());
 }
 
 /// Package builds of two fixtures whose packages share a name, run with a shared target folder,
@@ -871,6 +1276,57 @@ pub(crate) fn the_run_from_an_empty_build_cache_decides() {
         }
         assert_eq!(package_containers(&tree).len(), ran, "{how}");
     }
+}
+
+/// Runs the check with a scope's build cache on a build whose one failing test, which the target
+/// base holds, fails in the runs of the package command `fails` lists, counted from zero.
+fn scoped(tree: &Tree, fails: &[usize]) -> Checked {
+    tree.install_engine();
+    let runs = tree.root.join("runs").display().to_string();
+    write_test(
+        tree,
+        &format!(
+            "#[cfg(test)]\nmod tests {{\n    #[test]\n    fn answers_late() {{\n        let runs = std::path::Path::new({runs:?});\n        let ran = std::fs::read_to_string(runs).unwrap_or_default();\n        std::fs::write(runs, format!(\"{{ran}}x\")).unwrap();\n        let fails: &[usize] = &{fails:?};\n        assert!(!fails.contains(&ran.len()), \"run {{}} fails\", ran.len());\n    }}\n}}\n"
+        ),
+    );
+    let (base, own) = package_graph(tree, COMPILES);
+    let scope = [("DOUBLE_BUILD_CACHE_SCOPE", "run-1")];
+    check_claim_under(tree, &base, &own, "passed", &scope)
+}
+
+/// How many lines of the check's output report a flaky test.
+fn reports(result: &Checked) -> usize {
+    let lines = result.stderr.lines();
+    lines.filter(|line| line.starts_with("report: ")).count()
+}
+
+/// One check runs a failed package build again only once, so with a scope's build cache it runs
+/// the command at most three times: a test that fails and then passes with the scope's volume
+/// is reported, and its failure from the empty volume then decides, though a fourth run would
+/// pass.
+pub(crate) fn a_failure_from_an_empty_build_cache_is_not_run_again_after_an_earlier_one() {
+    let tree = Tree::new("package-three-runs");
+    let result = scoped(&tree, &[0, 2]);
+    assert_eq!(package_containers(&tree).len(), 3, "{}", result.stderr);
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(reports(&result), 1, "{}", result.stderr);
+    for said in [
+        "wasn't run again because this check already ran a failed package build again:",
+        "run 2 fails",
+    ] {
+        assert!(result.stderr.contains(said), "{said}: {}", result.stderr);
+    }
+}
+
+/// The one repeat can also happen in the empty volume: a package build that passes with the
+/// scope's volume, then fails and passes from the empty one, passes after three runs, and the
+/// check reports the flaky test.
+pub(crate) fn a_first_failure_from_an_empty_build_cache_runs_again_once() {
+    let tree = Tree::new("package-empty-fails-once");
+    let result = scoped(&tree, &[1]);
+    assert_eq!(package_containers(&tree).len(), 3, "{}", result.stderr);
+    result.passes("build-the-fake");
+    assert_eq!(reports(&result), 1, "{}", result.stderr);
 }
 
 /// `prompts --xtask-coverage` exits with the status of the run from the empty build cache: the

@@ -88,7 +88,7 @@ impl Organization {
         let (modulus, exponent) = key.public_components();
         let added = self.json(
             "POST",
-            "_apis/distributedtask/pools/1/agents",
+            "_apis/distributedtask/pools/1/agents?api-version=7.1",
             PAT,
             &json!({
                 "name": name,
@@ -155,6 +155,9 @@ fn signed(claims: &Value, key: &CertificateKey) -> String {
     key.signed(&json!({"alg": "RS256", "typ": "JWT"}), claims)
 }
 
+// covers: azure-devops Agents_Add
+// covers: azure-devops Agents_List
+// covers: azure-devops Pools_Get Agent Pools
 #[test]
 fn an_agent_registers_in_the_default_pool() {
     let organization = Organization::start();
@@ -198,13 +201,13 @@ fn an_agent_registers_in_the_default_pool() {
     assert_eq!(refused.status, 401, "{}", refused.text());
     let pools = organization.json(
         "GET",
-        "_apis/distributedtask/pools?poolName=Default",
+        "_apis/distributedtask/pools?poolName=Default&api-version=7.1",
         PAT,
         &Value::Null,
     );
     assert_eq!(pools["value"][0]["id"], 1, "{pools}");
 
-    let agents = "_apis/distributedtask/pools/1/agents?agentName=agent-one";
+    let agents = "_apis/distributedtask/pools/1/agents?agentName=agent-one&api-version=7.1";
     assert_eq!(
         organization.json("GET", agents, PAT, &Value::Null)["count"],
         0

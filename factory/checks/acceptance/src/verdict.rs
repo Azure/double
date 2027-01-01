@@ -38,6 +38,9 @@ pub struct Case {
     /// The harness records this from the container it read, not the runner's file.
     #[serde(skip)]
     runner: Option<Runner>,
+    /// Why a passed scenario's exchanges weren't compared with Azure's.
+    #[serde(skip)]
+    not_compared: Option<String>,
 }
 
 /// The runner that supplied a result, its resolved image ID, and its verified releases.
@@ -95,7 +98,8 @@ pub fn recorded(directory: &Path, suite: &Suite) -> Result<Option<Recorded>, Str
 
 /// Fails each passed scenario whose exchanges differ from the ones Azure's recording holds for
 /// it, for every runner that the suite compares. It prints each difference, and the scenario's
-/// detail gives their number and the first.
+/// detail gives their number and the first. A scenario that the recording can't be compared
+/// with stays passed, and carries the reason.
 pub fn compare(recorded: &Recorded, suite: &Suite, cases: &mut [Case]) -> Result<(), String> {
     for client in suite.client.iter().filter(|client| client.exchanges) {
         compare_runner(&client.name, &recorded.rules, &recorded.recording, cases)?;
@@ -118,7 +122,14 @@ fn compare_runner(
             continue;
         }
         let own = rules.case(&case.exchanges, &case.run)?;
-        let differences = recording.differences(rules, &case.id, &own, &runner.versions);
+        let differences = match recording.differences(rules, &case.id, &own, &runner.versions) {
+            Ok(differences) => differences,
+            Err(reason) => {
+                let _ = writeln!(io::stderr(), "{}: not compared: {reason}", case.id);
+                case.not_compared = Some(reason);
+                continue;
+            }
+        };
         let Some(first) = differences.first() else {
             continue;
         };
@@ -143,9 +154,11 @@ fn with_runner(mut entry: Value, runner: Option<&Runner>) -> Value {
 }
 
 /// Counts outcomes for each required scenario and adds a reason for each one that didn't pass.
+/// `not_compared` counts the required scenarios whose exchanges weren't compared.
 pub fn score(suite: &Suite, cases: &[Case], reasons: &mut Vec<String>) -> Value {
     let mut counts = json!({"required": suite.required.len(), "passed": 0, "failed": 0,
-        "skipped": 0, "errors": 0, "missing": 0, "excluded": suite.excluded.len()});
+        "skipped": 0, "errors": 0, "missing": 0, "excluded": suite.excluded.len(),
+        "not_compared": 0});
     let mut scenarios = Vec::new();
     for id in &suite.required {
         let found: Vec<&Case> = cases.iter().filter(|c| &c.id == id).collect();
@@ -177,11 +190,20 @@ pub fn score(suite: &Suite, cases: &[Case], reasons: &mut Vec<String>) -> Value 
         if !tests.is_empty() {
             entry["tests"] = json!(tests);
         }
+        if let [case] = found[..]
+            && let Some(reason) = &case.not_compared
+        {
+            entry["not_compared"] = json!(reason);
+            counts["not_compared"] = json!(counts["not_compared"].as_u64().unwrap_or_default() + 1);
+        }
         scenarios.push(with_runner(entry, runner));
     }
     for case in cases {
         if let Some(reason) = suite.excluded.get(&case.id) {
-            let entry = json!({"id": case.id, "outcome": case.outcome, "excluded": reason});
+            let mut entry = json!({"id": case.id, "outcome": case.outcome, "excluded": reason});
+            if let Some(reason) = &case.not_compared {
+                entry["not_compared"] = json!(reason);
+            }
             scenarios.push(with_runner(entry, case.runner.as_ref()));
         } else if !suite.required.contains(&case.id) {
             reasons.push(format!("result for undeclared scenario {}", case.id));
@@ -349,6 +371,38 @@ results = "/tmp/results.json"
         let mut other = parse(&results, Some(&runner("other"))).unwrap();
         compare_runner("runner", &rules, &recording, &mut other).unwrap();
         assert_eq!(other[1].outcome, "passed");
+    }
+
+    /// A client release that the recording isn't of passes the suite, and the report says which
+    /// scenarios weren't compared and why.
+    #[test]
+    fn a_client_release_without_a_recording_passes_and_is_reported_as_not_compared() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/exchanges");
+        let suite = suite::parse(&format!("{SUITE}exchanges = true\n")).unwrap();
+        let read = recorded(&fixtures, &suite).unwrap().unwrap();
+        let runner = Runner {
+            name: "runner".to_owned(),
+            image: String::new(),
+            versions: [("Client".to_owned(), "1.2.4".to_owned())].into(),
+        };
+        let results = r#"{"cases": [{"id": "first", "outcome": "passed"},
+            {"id": "second", "outcome": "passed", "not_compared": "forged"}]}"#;
+        let mut cases = parse(results, Some(&runner)).unwrap();
+        compare(&read, &suite, &mut cases).unwrap();
+        let mut reasons = Vec::new();
+        let counts = score(&suite, &cases, &mut reasons);
+
+        assert_eq!(reasons, [""; 0]);
+        assert_eq!(counts["passed"], 2);
+        assert_eq!(counts["not_compared"], 2);
+        for scenario in [&counts["scenarios"][0], &counts["scenarios"][1]] {
+            assert_eq!(scenario["outcome"], "passed");
+            assert_eq!(
+                scenario["not_compared"],
+                "Azure's recording is of Client 1.2.3, and the client is 1.2.4. \
+                 Record it again with --azure to compare."
+            );
+        }
     }
 
     /// A suite that compares a runner's exchanges needs the recording and the rules beside its

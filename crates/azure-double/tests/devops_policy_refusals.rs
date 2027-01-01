@@ -108,6 +108,8 @@ fn status() -> Value {
     })
 }
 
+// covers: azure-devops Configurations_Create
+// covers: azure-devops Configurations_List
 #[test]
 fn a_configuration_is_an_object_with_settings() {
     let policies = Policies::start(reviewers());

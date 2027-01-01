@@ -30,6 +30,10 @@ pub(super) const ALLOWED: &[(&str, &str)] = &[
         "It runs the factory README's PowerShell installation steps, so the test drives the commands a person runs.",
     ),
     (
+        "tests/acceptance/arm/azure-cli-sign-in.sh",
+        "It is the Azure CLI page's sample, and a test runs it with the released Azure CLI inside its own image, which has no Rust.",
+    ),
+    (
         "tests/acceptance/client-endpoints/azure-cli/probes.sh",
         "It drives the released Azure CLI inside its own image, which has no Rust.",
     ),

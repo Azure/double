@@ -2,18 +2,193 @@
 //! the running services in `GET /api/status` and `GET /api/management/service`, the answers for a
 //! service that was not started, and the refusal of a plan before any listener binds.
 
+use crate::support::authority;
 use crate::support::child;
 use crate::support::instance;
+use crate::support::support_tickets;
 use crate::support::unseeded;
 use std::ffi::OsStr;
 use std::net::TcpListener;
 use std::process::Stdio;
 
+use azure_double_ambient::{ServiceClock, Space};
+use azure_double_provider::registry::{CLOCK, Handles, MANIFESTS, Registry, SPACE};
+use azure_double_provider::resources::{RESOURCES, Resources};
 use child::{Child, HANG_LIMIT};
 use instance::{Instance, send};
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
+
+/// The locations of `vaults` in the recorded Providers - Get answer that Key Vault's
+/// declaration cites, in its order.
+const VAULT_LOCATIONS: &str = "North Central US, East US, North Europe, West Europe, East Asia, \
+    Southeast Asia, East US 2, Central US, South Central US, West US, Japan East, Japan West, \
+    Australia East, Australia Southeast, Brazil South, Central India, South India, West India, \
+    Canada Central, Canada East, UK South, UK West, West Central US, West US 2, East US 2 EUAP, \
+    Central US EUAP, Korea Central, Korea South, France Central, France South, Australia Central, \
+    Australia Central 2, UAE Central, UAE North, South Africa North, South Africa West, \
+    Switzerland North, Switzerland West, Germany North, Germany West Central, Norway East, \
+    Norway West, Brazil Southeast, West US 3, Jio India Central, Jio India West, Sweden Central, \
+    Qatar Central, Poland Central, Malaysia South, Taiwan North, Italy North, Israel Central, \
+    Mexico Central, Spain Central, New Zealand North, Malaysia West, Indonesia Central, \
+    Chile Central, Israel Northwest, Austria East, Belgium Central, Denmark East, \
+    India South Central";
+
+/// Key Vault declares its Resource Manager manifest, and the platform exposes it through the
+/// handles, with the api-version its vault routes serve.
+#[test]
+fn key_vaults_manifest_starts_with_the_vault_type() {
+    let running = Registry::new(vec![
+        azure_double_directory::declaration(),
+        azure_double_arm::declaration(),
+        azure_double_keyvault::declaration(),
+    ])
+    .start(
+        &["key-vault"],
+        Handles::new()
+            .with(&CLOCK, ServiceClock::new())
+            .with(&RESOURCES, Resources::default())
+            .with(&SPACE, Space::default()),
+    )
+    .expect("Key Vault's manifest agrees with its routes");
+
+    let manifests = running
+        .handles()
+        .get(&MANIFESTS)
+        .expect("the platform supplies the manifests");
+    let listed = manifests.list();
+    let [manifest] = listed.as_slice() else {
+        panic!("one manifest: {listed:?}");
+    };
+    assert_eq!(manifest.namespace, "Microsoft.KeyVault");
+    assert_eq!(manifest.default_resource, None);
+    let [vaults] = manifest.resource_types else {
+        panic!("one resource type: {manifest:?}");
+    };
+    assert_eq!(vaults.name, "vaults");
+    assert_eq!(vaults.locations.join(", "), VAULT_LOCATIONS);
+    assert_eq!(vaults.capabilities, "SupportsTags, SupportsLocation");
+    assert_eq!(
+        manifests.api_versions("Microsoft.KeyVault", "vaults"),
+        ["2026-05-15"]
+    );
+}
+
+/// The test provider's manifest declares `Microsoft.Support`, which no product service does.
+#[test]
+fn the_support_test_providers_manifest_declares_microsoft_support() {
+    let running = Registry::new(vec![
+        azure_double_directory::declaration(),
+        azure_double_arm::declaration(),
+        support_tickets::declaration(),
+    ])
+    .start(
+        &["support"],
+        Handles::new()
+            .with(&CLOCK, ServiceClock::new())
+            .with(&RESOURCES, Resources::default())
+            .with(&SPACE, Space::default()),
+    )
+    .expect("the manifest agrees with the routes");
+
+    let manifests = running
+        .handles()
+        .get(&MANIFESTS)
+        .expect("the platform supplies the manifests");
+    let listed = manifests.list();
+    let [manifest] = listed.as_slice() else {
+        panic!("one manifest: {listed:?}");
+    };
+    assert_eq!(manifest.namespace, "Microsoft.Support");
+    let [tickets] = manifest.resource_types else {
+        panic!("one resource type: {manifest:?}");
+    };
+    assert_eq!(tickets.name, "supportTickets");
+    assert_eq!(
+        manifests.api_versions("Microsoft.Support", "supportTickets"),
+        ["2024-04-01"]
+    );
+}
+
+/// The test executable serves a `Microsoft.Support` write behind Resource Manager's checks, so a
+/// test can see what Resource Manager refuses before the provider answers.
+#[test]
+fn the_test_executable_guards_a_support_ticket_write_with_resource_managers_checks() {
+    const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+    const CLIENT: &str = "33333333-3333-4333-8333-333333333333";
+    const ARM_APP: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+    const SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+    let server = Instance::start(
+        env!("CARGO_BIN_EXE_azure-double-with-support-provider"),
+        &[],
+    );
+    server.run_json(&["time", "stop"]);
+    server.run_json(&["time", "set", "--instant", "2030-01-02T03:04:05Z"]);
+    let secret = authority::random();
+    let tenant = json!({
+        "organization": {"id": TENANT},
+        "applications": [{"id": CLIENT, "appId": CLIENT,
+            "passwordCredentials": [{"keyId": "66666666-6666-4666-8666-666666666666",
+                "secretText": secret, "startDateTime": "2020-01-01T00:00:00Z",
+                "endDateTime": "2099-01-01T00:00:00Z"}]}],
+        "servicePrincipals": [{"id": "77777777-7777-4777-8777-777777777777", "appId": CLIENT},
+            {"id": "88888888-8888-4888-8888-888888888888", "appId": ARM_APP,
+                "servicePrincipalNames": [ARM_APP, "https://management.azure.com/",
+                    "https://management.azure.com"]}],
+        "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "First",
+            "state": "Enabled"}]
+    });
+    let imported = authority::send(
+        server.endpoint("portal"),
+        "POST",
+        "/api/management/tenants",
+        &json!({"document": tenant}).to_string(),
+        &[],
+    );
+    assert_eq!(imported.status, 200, "{}", imported.body);
+    let issued = authority::send(
+        server.endpoint("authority"),
+        "POST",
+        &format!("/{TENANT}/oauth2/v2.0/token"),
+        &authority::form(&[
+            ("grant_type", "client_credentials"),
+            ("client_id", CLIENT),
+            ("client_secret", &secret),
+            ("scope", "https://management.azure.com/.default"),
+        ]),
+        &[],
+    );
+    assert_eq!(issued.status, 200, "{}", issued.body);
+    let bearer = format!(
+        "Bearer {}",
+        issued.json()["access_token"].as_str().expect("a token")
+    );
+    let id =
+        format!("/subscriptions/{SUBSCRIPTION}/providers/Microsoft.Support/supportTickets/ticket");
+    let put = |version: &str, headers: &[(&str, &str)]| {
+        authority::send(
+            server.endpoint("resourceManager"),
+            "PUT",
+            &format!("{id}?api-version={version}"),
+            "{}",
+            headers,
+        )
+    };
+    let signed_in = [("Authorization", bearer.as_str())];
+
+    let anonymous = put("2024-04-01", &[]);
+    assert_eq!(anonymous.status, 401, "{}", anonymous.body);
+    let unsupported = put("2020-04-01", &signed_in);
+    assert_eq!(unsupported.status, 400, "{}", unsupported.body);
+    assert_eq!(unsupported.json()["error"]["code"], "UnsupportedApiVersion");
+    let admitted = put("2024-04-01", &signed_in);
+    assert_eq!(admitted.status, 200, "{}", admitted.body);
+    assert_eq!(
+        admitted.json(),
+        json!({"id": id, "name": "ticket", "type": "Microsoft.Support/supportTickets"})
+    );
+}
 
 /// The names of the running services, in start order.
 fn running(server: &Instance) -> Vec<String> {

@@ -235,6 +235,9 @@ impl Contents {
                 "Azure Double emulates only string and Boolean entity properties.",
             );
         }
+        if let Some(refused) = over_limit(&fields) {
+            return refused;
+        }
         fields.insert("Timestamp".to_owned(), Value::String(timestamp));
         match table.value.entities.put(&key, fields, Precondition::Absent) {
             Ok(version) => {
@@ -314,6 +317,35 @@ fn valid_key(key: &str) -> bool {
             matches!(character,
             '/' | '\\' | '#' | '?' | '\u{0000}'..='\u{001f}' | '\u{007f}'..='\u{009f}')
         })
+}
+
+// https://learn.microsoft.com/en-us/rest/api/storageservices/understanding-the-table-service-data-model#property-limitations
+fn over_limit(fields: &Map<String, Value>) -> Option<Response> {
+    // A string holds up to 64 KiB of UTF-16.
+    if fields
+        .values()
+        .filter_map(Value::as_str)
+        .any(|value| value.encode_utf16().count() > 32 * 1024)
+    {
+        return Some(error(
+            StatusCode::BAD_REQUEST,
+            "PropertyValueTooLarge",
+            "The property value is larger than the maximum size permitted.",
+        ));
+    }
+    // 255 properties, less PartitionKey, RowKey and Timestamp.
+    let custom = fields
+        .keys()
+        .filter(|name| !matches!(name.as_str(), "PartitionKey" | "RowKey"))
+        .filter(|name| !name.ends_with("@odata.type"))
+        .count();
+    (custom > 252).then(|| {
+        error(
+            StatusCode::BAD_REQUEST,
+            "TooManyProperties",
+            "The entity contains more properties than allowed.",
+        )
+    })
 }
 
 fn point(segment: &str) -> Option<(String, String)> {

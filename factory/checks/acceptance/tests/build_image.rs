@@ -680,7 +680,7 @@ fn a_local_engine_without_a_socket_gets_a_service(stand_ins: &StandIns) {
 fn a_service_that_cannot_start_fails_the_check(stand_ins: &StandIns) {
     let absent = stand_ins.dir.path("absent.sock");
     let checked = stand_ins.check(&format!("local:{}", absent.display()), "broken");
-    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
+    assert_eq!(checked.code, Some(6), "{}", checked.stderr);
     assert!(
         checked
             .stderr
@@ -763,12 +763,12 @@ fn provisioning_reads_the_configured_package_source(stand_ins: &StandIns) {
         ("DOUBLE_CARGO_CONFIG", settings.as_os_str()),
     ];
     let checked = stand_ins.check_with("remote", "", &both);
-    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
+    assert_eq!(checked.code, Some(6), "{}", checked.stderr);
     assert!(checked.stderr.contains("not both"), "{}", checked.stderr);
     assert!(checked.commands.is_empty(), "{:?}", checked.commands);
 
     let checked = stand_ins.check_with("remote", "", &[image]);
-    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
+    assert_eq!(checked.code, Some(6), "{}", checked.stderr);
     assert!(
         checked.stderr.contains("DOUBLE_CARGO_CONFIG")
             && checked.stderr.contains("DOUBLE_INPUT_CACHE"),
@@ -782,13 +782,13 @@ fn provisioning_needs_a_local_toolchain_image(stand_ins: &StandIns) {
     let settings = stand_ins.settings();
     let config = ("DOUBLE_CARGO_CONFIG", settings.as_os_str());
     let checked = stand_ins.check_with("remote", "", &[config]);
-    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
+    assert_eq!(checked.code, Some(6), "{}", checked.stderr);
     assert!(checked.stderr.contains(TOOLCHAIN), "{}", checked.stderr);
     assert!(checked.commands.is_empty(), "{:?}", checked.commands);
 
     let absent = (TOOLCHAIN, OsStr::new(ABSENT));
     let checked = stand_ins.check_with("remote", "", &[absent, config]);
-    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
+    assert_eq!(checked.code, Some(6), "{}", checked.stderr);
     assert!(checked.stderr.contains(ABSENT), "{}", checked.stderr);
     assert!(
         checked.starting(&["pull"]).is_empty() && checked.starting(&["run"]).is_empty(),
@@ -957,7 +957,7 @@ fn the_engine_client_installs_from_the_input_cache(stand_ins: &StandIns) {
         checked.stderr
     );
     // The stand-in cache holds no crate, so the crates step, which runs last, fails on the first.
-    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
+    assert_eq!(checked.code, Some(6), "{}", checked.stderr);
     assert!(
         checked.stderr.contains("The input cache lacks crate"),
         "{}",
@@ -1118,7 +1118,7 @@ fn the_committed_pins_are_checked_not_the_worktree(stand_ins: &StandIns) {
     let (base, channel) = stand_ins.pins.split_once('\t').unwrap();
     let built = format!("{dirty}\t{channel}");
     let checked = stand_ins.check_in(&repo, &[(PINS, OsStr::new(&built))]);
-    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
+    assert_eq!(checked.code, Some(6), "{}", checked.stderr);
     assert!(checked.stderr.contains(base), "{}", checked.stderr);
     assert!(
         checked.starting(&["run"]).is_empty(),
@@ -1174,7 +1174,7 @@ fn unapproved_address_setup_provisions_nothing(stand_ins: &StandIns) {
 /// ran, after asserting it failed before provisioning and ran nothing but the `rustc` check.
 fn rejected(stand_ins: &StandIns, vars: &[(&str, &OsStr)]) -> Checked {
     let checked = stand_ins.check_in(&stand_ins.root, vars);
-    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
+    assert_eq!(checked.code, Some(6), "{}", checked.stderr);
     assert!(
         checked.stderr.contains(STAND_IN_IMAGE) || checked.stderr.contains("base image"),
         "{}",
@@ -2248,7 +2248,7 @@ fn settings_that_keep_crates_io_are_refused(stand_ins: &StandIns) {
         fs::write(&settings, text).unwrap();
         let checked =
             stand_ins.check_scripts(&dir, &[("DOUBLE_CARGO_CONFIG", settings.as_os_str())]);
-        assert_eq!(checked.code, Some(2), "{case}: {}", checked.stderr);
+        assert_eq!(checked.code, Some(6), "{case}: {}", checked.stderr);
         assert!(
             checked.stderr.contains("replace-with"),
             "{case}: {}",
@@ -2463,7 +2463,7 @@ fn both_settings_checks_agree(stand_ins: &StandIns) {
             checked.reached_the_harness();
             fs::read_to_string(dir.join("sources.config")).unwrap()
         } else {
-            assert_eq!(checked.code, Some(2), "{case}: {}", checked.stderr);
+            assert_eq!(checked.code, Some(6), "{case}: {}", checked.stderr);
             assert!(
                 checked.commands.is_empty(),
                 "{case}: the engine ran {:?}",

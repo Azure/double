@@ -43,6 +43,16 @@ podman run -d --name double --read-only -p 127.0.0.1:7400-7404:7400-7404 ghcr.io
 
 [Container registry](releases.md#container-registry) describes how a release publishes it. To check the file you run, use the release's files below instead.
 
+### Replace an Existing Container
+
+To replace the `double` container with the latest stable release, run these commands in Bash or PowerShell. Removing the container discards its test state. The logs show the addresses the replacement serves.
+
+```shell
+podman rm -f --ignore double
+podman run -d --name double --read-only --pull=newer -p 127.0.0.1:7400-7404:7400-7404 ghcr.io/azure/double:latest
+podman logs double
+```
+
 ## Run a release image
 
 Each GitHub Release of Azure Double holds the image for each Linux architecture: `azure-double-<version>-linux-amd64.tar.gz` for x86-64 and `azure-double-<version>-linux-arm64.tar.gz` for arm64. Each file is the image that the Containerfile above builds around the release's static executable for that architecture, saved with `podman save --format docker-archive` and compressed with gzip. Inside, the image is named `localhost/azure-double:<version>`. A [next pre-release](releases.md#next-pre-releases) pushes no image to a registry. A [next pre-release](releases.md#next-pre-releases) holds the same files with its build version, such as `0.1.0-next.3`.
@@ -169,7 +179,7 @@ $ cat /etc/ssl/certs/ca-certificates.crt azure-double-root.pem > azure-double-bu
 $ export REQUESTS_CA_BUNDLE="$PWD/azure-double-bundle.pem"
 ```
 
-On macOS, use `/etc/ssl/cert.pem` in place of `/etc/ssl/certs/ca-certificates.crt`. To sign in with the Azure CLI, follow [Sign in with the Azure CLI](services/arm/README.md#sign-in-with-the-azure-cli).
+On macOS, use `/etc/ssl/cert.pem` in place of `/etc/ssl/certs/ca-certificates.crt`. To sign in with the Azure CLI, follow [Sign in with the Azure CLI](clients/azure-cli.md#sign-in).
 
 ## Import a tenant
 

@@ -114,6 +114,41 @@ pub(crate) fn scope_accounts_for_the_use_case() {
     without_use_case(&scope(), "2").passes("select-scope");
 }
 
+/// A requirement or set-aside quote of a list item may keep the item's marker or drop it, as the
+/// select-scope prompt says, including a numbered item inside a block quote. A quote with other
+/// text still fails.
+pub(crate) fn quote_may_keep_a_list_marker() {
+    let tree = Tree::new("use-case-marker");
+    let use_case =
+        json!("# Design\n\nServe the directory.\n\n> 2. **Providers.** Serve the provider list.\n");
+    let check = |field: &str, quote: &str| {
+        let mut scope = scope();
+        scope["requirements"] = json!([{
+            "id": "directory",
+            "quote": "Serve the directory.",
+            "names": ["directory"],
+            "context": []
+        }]);
+        scope["set_aside"] = json!([]);
+        let entry = if field == "requirements" {
+            json!({ "id": "providers-step", "quote": quote, "names": ["Providers"], "context": [] })
+        } else {
+            json!({ "quote": quote, "reason": "It describes the design." })
+        };
+        scope[field].as_array_mut().unwrap().push(entry);
+        tree.check_with("select-scope", &scope, &[("use-case", &use_case)])
+    };
+
+    for field in ["requirements", "set_aside"] {
+        check(field, "**Providers.** Serve the provider list.").passes("select-scope");
+        check(field, "2. **Providers.** Serve the provider list.").passes("select-scope");
+    }
+
+    let reworded = check("requirements", "2. **Providers.** Serve a provider list.");
+    reworded.names("select-scope: quote-not-in-use-case: providers-step");
+    reworded.names("select-scope: use-case-unaccounted: **Providers.** Serve the provider list.");
+}
+
 /// The scope items the fixture scenarios cover, retargeted from the fixture use case's
 /// requirements to the excerpt's.
 fn retargeted() -> Value {

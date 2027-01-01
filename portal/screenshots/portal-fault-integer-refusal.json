@@ -1,0 +1,6 @@
+{
+  "file": "docs/images/portal-fault-integer-refusal.png",
+  "doc": "docs/portal.md",
+  "page": "faults.html",
+  "script": "portal/scripts/capture-faults-screenshots.mjs"
+}

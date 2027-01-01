@@ -31,6 +31,9 @@
 //!
 //! When the prompt names a file between backticks that lies in a directory given with `--add-dir`,
 //! the stand-in reads the file, as an agent would, and keeps what it read in `read.md`.
+//!
+//! `environment.json` there holds the name of each environment variable, with its value for a
+//! setting the call gets, and for any other whether it holds the known test value.
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -43,6 +46,20 @@ use std::{
 
 /// The variable that makes the test binary act as the stand-in.
 pub(crate) const VAR: &str = "STAND_IN_AGENT_PROGRAM";
+
+/// The value a test gives a variable to see whether it reaches the call unchanged.
+pub(crate) const KNOWN: &str = "a-test-value";
+
+/// The settings whose values `environment.json` holds. None of them can hold a credential.
+const SETTINGS: [&str; 7] = [
+    "BASH_DEFAULT_TIMEOUT_MS",
+    "BASH_MAX_TIMEOUT_MS",
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+    "COPILOT_HOME",
+    "COPILOT_PLUGIN_DIR_ONLY",
+    "DISABLE_ERROR_REPORTING",
+    "DISABLE_TELEMETRY",
+];
 
 #[expect(
     clippy::disallowed_methods,
@@ -57,6 +74,7 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
         .unwrap();
     writeln!(log, "{}", json!(args)).unwrap();
     drop(log);
+    keep_environment(dir);
     if let Some(text) = pointed(&args) {
         fs::write(dir.join("read.md"), text).unwrap();
     }
@@ -109,6 +127,28 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
     stdout.flush().unwrap();
     let code = answer["exit"].as_u64().unwrap_or(0);
     ExitCode::from(u8::try_from(code).unwrap())
+}
+
+/// Keeps the environment variables the stand-in started with in `environment.json` in `dir`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+pub(crate) fn keep_environment(dir: &Path) {
+    // A variable that isn't one of the settings is kept as whether it holds the known test
+    // value, so a secret in the environment stays out of the file.
+    let variables: serde_json::Map<String, Value> = env::vars_os()
+        .map(|(name, value)| {
+            let name = name.to_string_lossy().into_owned();
+            let value = if SETTINGS.contains(&name.as_str()) {
+                json!(value.to_string_lossy())
+            } else {
+                json!(value == KNOWN)
+            };
+            (name, value)
+        })
+        .collect();
+    fs::write(dir.join("environment.json"), json!(variables).to_string()).unwrap();
 }
 
 /// Waits until `file` exists, for at most a minute.

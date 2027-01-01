@@ -43,6 +43,7 @@ required = [
     "reserved-table-name-refused",
     "entity-insert-read-delete",
     "unsupported-entity-type-refused",
+    "entity-limits-enforced",
     "duplicate-entity-preserves-original",
     "stale-etag-preserves-entity",
     "table-and-entity-account-isolation",

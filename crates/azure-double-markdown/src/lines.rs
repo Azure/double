@@ -92,7 +92,8 @@ fn unfenced(text: &str) -> Vec<(usize, &str, &str, bool)> {
 /// Returns the line without its indentation and the list item markers that
 /// start it: `-`, `*`, or `+`, or a number with `.` or `)`, each followed by a
 /// space or a tab, as in `CommonMark`.
-fn without_list_markers(line: &str) -> &str {
+#[must_use]
+pub fn without_list_markers(line: &str) -> &str {
     let mut rest = line.trim_start();
     loop {
         let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();

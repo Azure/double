@@ -24,6 +24,7 @@
 //! [Manage Azure Double](https://github.com/Azure/double/blob/main/docs/management.md#tenants) describes the tenants and the `tenant`
 //! management commands.
 
+mod add_password;
 mod build;
 mod certificate;
 mod declaration;
@@ -188,9 +189,11 @@ const SUBSCRIPTION_REFERENCE: &str = "https://github.com/Azure/azure-rest-api-sp
 pub const DOCUMENT_REFERENCE: &str =
     "https://github.com/Azure/double/blob/main/docs/management.md#tenants";
 
-/// The Microsoft Graph v1.0 reference pages for the properties a problem names more precisely than
-/// its resource type, by property name.
-const PROPERTY_REFERENCES: [(&str, &str); 6] = [
+/// The pages that describe the properties a problem names more precisely than its resource type,
+/// by property name: a Microsoft Graph v1.0 reference page, or [`DOCUMENT_REFERENCE`] for
+/// `registeredProviders`, which Azure Double adds.
+const PROPERTY_REFERENCES: [(&str, &str); 7] = [
+    ("registeredProviders", DOCUMENT_REFERENCE),
     (
         "members@odata.bind",
         "https://learn.microsoft.com/en-us/graph/api/group-post-members",
@@ -232,6 +235,7 @@ pub struct Problem {
     /// a subscription. Otherwise it links to the reference for its resource type, Azure's
     /// Subscription specification for a subscription, or [`DOCUMENT_REFERENCE`] for the
     /// document's own keys.
+    /// `registeredProviders`, which Azure Double adds, links to the Tenants page.
     pub reference: &'static str,
 }
 
@@ -608,14 +612,24 @@ impl Directory {
         tenant: &str,
         edit: impl Fn(&Tenant) -> Result<Map<String, Value>, ManagementError>,
     ) -> Result<Arc<Tenant>, ManagementError> {
+        self.change_amended(tenant, edit, |_| {})
+    }
+
+    /// [`Directory::change`], where `amend` also gives the next tenant what no document holds.
+    fn change_amended(
+        &self,
+        tenant: &str,
+        edit: impl Fn(&Tenant) -> Result<Map<String, Value>, ManagementError>,
+        amend: impl Fn(&mut Tenant),
+    ) -> Result<Arc<Tenant>, ManagementError> {
         let id = tenant.to_ascii_lowercase();
         loop {
             let current = self.tenants.get(&id).ok_or_else(|| missing_tenant(&id))?;
             let document = edit(&current.value)?;
-            let next = Arc::new(
-                build::build(&document, Some(&**current.value), &self.versions)
-                    .map_err(|problem| ManagementError::invalid_input(problem.message))?,
-            );
+            let mut next = build::build(&document, Some(&**current.value), &self.versions)
+                .map_err(|problem| ManagementError::invalid_input(problem.message))?;
+            amend(&mut next);
+            let next = Arc::new(next);
             match self.tenants.put_checked(
                 &id,
                 Arc::clone(&next),

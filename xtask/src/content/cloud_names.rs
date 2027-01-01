@@ -21,14 +21,14 @@
 //! A module file is found from the file that declares it, so only the full check runs the rule.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use std::str::FromStr;
 
 use azure_double_cloud::{CloudProfile, MSAL_DISCOVERY_HOST};
 use proc_macro2::{Literal, TokenStream};
 
 use super::Finding;
-use crate::rust_modules::{Build, File, Item, Module, module_folder, walk};
+use crate::rust_modules::{Build, File, Item, Module, inline_folders, module_folder, walk};
 
 /// The cloud profile crate, which writes the public cloud's names down.
 const PROFILES: &str = "crates/azure-double-cloud/";
@@ -266,37 +266,11 @@ fn loads(from: &str, module: &Module, root: bool, path_loaded: bool) -> Option<L
         folders.dedup();
     }
     let (name, inline) = module.path.split_last()?;
-    // The folders of the inline modules around the declaration, as the compiler finds them. An
-    // inline module's own modules are in the folder named for it, or the folder its `path`
-    // attribute names: relative to the declaring file's folder for the outermost inline module,
-    // even in a file that isn't a root or `mod.rs`, and to the folder of the inline module around
-    // it for any other.
-    let mut dirs = folders;
-    let mut unsettled = false;
-    for (depth, (inline_name, named)) in inline.iter().zip(&module.inline).enumerate() {
-        let start = if depth == 0 {
-            vec![parent.clone()]
-        } else {
-            dirs.clone()
-        };
-        let by_name = dirs.iter().map(|dir| dir.join(inline_name));
-        let by_path = |paths: &[String]| -> Vec<PathBuf> {
-            start
-                .iter()
-                .flat_map(|dir| paths.iter().map(move |path| dir.join(path)))
-                .collect()
-        };
-        dirs = match named {
-            File::Named => by_name.collect(),
-            File::Path(path) => by_path(std::slice::from_ref(path)),
-            File::Unsettled(paths) => {
-                unsettled = true;
-                by_name.chain(by_path(paths.as_deref()?)).collect()
-            }
-        };
-        dirs.sort();
-        dirs.dedup();
-    }
+    let unsettled = module
+        .inline
+        .iter()
+        .any(|named| matches!(named, File::Unsettled(_)));
+    let dirs = inline_folders(file, folders, module, |dir, path| Some(dir.join(path)))?;
     let settled = dirs.len() == 1 && !unsettled;
     let named: Vec<String> = dirs
         .iter()

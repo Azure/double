@@ -5,9 +5,8 @@ discovery endpoint about it before it reads the authority's metadata. By default
 on login.microsoftonline.com. With instance_discovery set to the authority's own discovery
 address, MSAL asks Azure Double instead and keeps authority validation on.
 
-Run it in an Azure Linux container with only the loopback interface, with azure-double on PATH
-and the packages in requirements.txt installed. It starts Azure Double with an HTTPS authority,
-then checks four clients:
+The entra acceptance suite runs it in a container with only the loopback interface. It starts
+Azure Double with an HTTPS authority, then checks four clients:
 
 - instance_discovery names the authority's discovery address: MSAL validates the authority and
   gets a token;
@@ -20,19 +19,18 @@ then checks four clients:
   connection error instead of returning the refusal.
 """
 
-import json
 import logging
-import os
 from pathlib import Path
 import re
 import secrets
-import select
-import subprocess
-import tempfile
+import sys
 import uuid
 
 import msal
 import requests
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "arm"))
+from locations_product import Product  # noqa: E402
 
 TENANT = str(uuid.uuid4())
 CLIENT = str(uuid.uuid4())
@@ -77,21 +75,23 @@ def tenant(secret):
 
 
 class Log:
-    """Reads the requests Azure Double logged since the last read."""
+    """Reads the requests Azure Double logged at the authority since the last read."""
 
-    def __init__(self, path):
-        self.path, self.seen = path, 0
+    def __init__(self, product):
+        self.product, self.seen = product, 0
 
     def read(self):
-        lines = self.path.read_text().splitlines() if self.path.exists() else []
-        new, self.seen = lines[self.seen:], len(lines)
-        return [(e["method"], e["path"], e["status"]) for e in map(json.loads, new) if e["host"] == "authority"]
+        entries = self.product.manage("GET", "requests?host=authority")
+        new, self.seen = entries[self.seen:], len(entries)
+        return [(e["method"], e["path"], e["status"]) for e in new]
 
 
-def check(authority, root, secret, log, connections):
-    origin = authority.removesuffix("/")
+def check(product, secret, connections):
+    root = str(product.root)
+    origin = product.endpoints["authority"].removesuffix("/")
     port = origin.rsplit(":", 1)[1]
     discovery = f"{origin}/common/discovery/instance"
+    log = Log(product)
 
     def client(address=f"{origin}/{TENANT}", credential=secret, **options):
         connections.hosts.clear()
@@ -143,37 +143,19 @@ def check(authority, root, secret, log, connections):
     ]
 
 
-def main():
+def instance_discovery():
     if {device.name for device in Path("/sys/class/net").iterdir()} != {"lo"}:
         raise RuntimeError("Run this test in a container with networking disabled.")
     assert msal.__version__ == "1.40.0", msal.__version__
     connections = Connections()
     logging.getLogger("urllib3.connectionpool").addHandler(connections)
     logging.getLogger("urllib3.connectionpool").setLevel(logging.DEBUG)
-    with tempfile.TemporaryDirectory() as home:
-        env = {"PATH": os.environ["PATH"], "HOME": home, "XDG_STATE_HOME": home}
-        secret = secrets.token_urlsafe(24)
-        seed = Path(home, "tenant.json")
-        seed.write_text(json.dumps(tenant(secret)))
-        log = Path(home, "requests.jsonl")
-        command = [
-            "azure-double", "start", "--output", "json", "--seed", str(seed), "--request-log", str(log),
-            "--portal-port", "0", "--resource-manager-port", "0", "--graph-port", "0", "--key-vault-port", "0",
-            "--authority-origin", "https://localhost:0",
-        ]
-        with subprocess.Popen(command, env=env, stdout=subprocess.PIPE) as server:
-            try:
-                if not select.select([server.stdout], [], [], 10)[0]:
-                    raise TimeoutError("Azure Double did not report readiness")
-                authority = json.loads(server.stdout.readline())["endpoints"]["authority"]
-                root = Path(home, "root.pem")
-                root.write_bytes(subprocess.check_output(
-                    ["azure-double", "certificate", "export"], env=env, timeout=10))
-                check(authority, str(root), secret, Log(log), connections)
-            finally:
-                server.terminate()
+    secret = secrets.token_urlsafe(24)
+    with Product() as product:
+        product.manage("POST", "tenants", {"document": tenant(secret)})
+        check(product, secret, connections)
     print("MSAL for Python", msal.__version__, "validated the local authority through its own instance discovery.")
 
 
 if __name__ == "__main__":
-    main()
+    instance_discovery()

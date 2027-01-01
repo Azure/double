@@ -16,13 +16,13 @@ routes! {
     /// A request that creates, lists, or reads projects, or reads the operation that created one.
     #[derive(Clone, Copy, Debug)]
     pub(crate) enum ProjectRoute<'a> on DevOps {
-        #[route(POST, "/{organization}/_apis/projects")]
+        #[route(POST, "/{organization}/_apis/projects", operation = "Projects_Create")]
         Create { organization } = "devops.projects.create",
-        #[route(GET, "/{organization}/_apis/projects")]
+        #[route(GET, "/{organization}/_apis/projects", operation = "Projects_List")]
         List { organization } = "devops.projects.list",
-        #[route(GET, "/{organization}/_apis/projects/{projectId}")]
+        #[route(GET, "/{organization}/_apis/projects/{projectId}", operation = "Projects_Get")]
         Get { organization, projectId } = "devops.projects.get",
-        #[route(GET, "/{organization}/_apis/operations/{operationId}")]
+        #[route(GET, "/{organization}/_apis/operations/{operationId}", operation = "Operations_Get")]
         GetOperation { organization, operationId } = "devops.operations.get",
     }
 }

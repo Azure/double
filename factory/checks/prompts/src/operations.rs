@@ -16,13 +16,17 @@
 //! The check carries out a finding's remedy, a refresh of the snapshot or a write of the table,
 //! in the same image, and `prompts --xtask-coverage` runs the task the same way for a maintainer.
 
-use crate::{Defect, defect};
-use factory_build_image::{Access, Cargo};
+use crate::{Defect, defect, flaky};
+use factory_build_image::{Access, Cargo, Failure};
 use std::{
+    cell::Cell,
     io::{self, Write},
     path::Path,
     process::{Command, ExitCode, ExitStatus, Stdio},
 };
+
+/// The defect code for a build image that this machine can't provision, which judges nothing.
+pub(crate) const UNPROVISIONED: &str = "environment-unprovisioned";
 
 /// The comment that starts the operations table.
 pub(crate) const START: &str = "<!-- operations:start -->";
@@ -43,6 +47,10 @@ pub(crate) const PACKAGE: [&str; 4] = ["--quiet", "test", "--workspace", "--lock
 /// How many of the last lines of the package build's standard error are repeated after its
 /// standard output: enough for why a test process died, which cargo and the process print last.
 const CAUSE_LINES: usize = 10;
+
+/// What starts a line of the check's standard error that the factory runner keeps in the run's
+/// record and `runner summary` shows, whether the check passes or fails.
+pub(crate) const REPORT: &str = "report: ";
 
 /// The variable that, set to `1`, keeps `cargo xtask coverage` on the host's cargo.
 const HOST_CARGO: &str = "DOUBLE_PROMPTS_HOST_CARGO";
@@ -122,22 +130,38 @@ fn opted(variable: &str) -> bool {
 /// differs from its operation, an operation without a covering test, a stale table, and the rest.
 /// The build fixes them before the docs step runs. In the build image, the check carries out a
 /// finding's remedy that the task names, refreshing the snapshot or writing the tables, so the
-/// build's agent never starts the image itself. With `package`, a `package-failed` defect when
-/// [`PACKAGE`] fails on the committed tree.
-pub(crate) fn build(root: &Path, place: Place, coverage: bool, package: bool) -> Vec<Defect> {
-    let found = Task::new(root, place)
-        .and_then(|task| task.settle(|task| built(task, coverage, package), Vec::is_empty));
-    found.unwrap_or_else(|error| {
-        [("operations-check", coverage), ("package-failed", package)]
-            .into_iter()
-            .filter(|(_, runs)| *runs)
-            .map(|(code, _)| defect(code, error.clone()))
-            .collect()
+/// build's agent never starts the image itself. The `waiting` operations, each as a service's short
+/// name and an operation ID, need no covering test yet. With `package`, the target base's commit, a
+/// `package-failed` defect when [`PACKAGE`] fails on the committed tree.
+pub(crate) fn build(
+    root: &Path,
+    place: Place,
+    coverage: bool,
+    waiting: &[(String, String)],
+    package: Option<&str>,
+) -> Vec<Defect> {
+    let found = Task::new(root, place).and_then(|mut task| {
+        task.waiting = waiting;
+        task.settle(|task| built(task, coverage, package), Vec::is_empty)
+    });
+    found.unwrap_or_else(|failure| {
+        let error = match failure {
+            Failure::Environment(error) => return vec![defect(UNPROVISIONED, error)],
+            Failure::Other(error) => error,
+        };
+        [
+            ("operations-check", coverage),
+            ("package-failed", package.is_some()),
+        ]
+        .into_iter()
+        .filter(|(_, runs)| *runs)
+        .map(|(code, _)| defect(code, error.clone()))
+        .collect()
     })
 }
 
 /// The defects from one run of the tasks that [`build`] describes.
-fn built(task: &Task<'_>, coverage: bool, package: bool) -> Vec<Defect> {
+fn built(task: &Task<'_>, coverage: bool, package: Option<&str>) -> Vec<Defect> {
     let mut defects = Vec::new();
     if coverage {
         match task.findings(true).and_then(|found| task.carry_out(found)) {
@@ -149,8 +173,8 @@ fn built(task: &Task<'_>, coverage: bool, package: bool) -> Vec<Defect> {
             Err(error) => defects.push(defect("operations-check", error)),
         }
     }
-    if package {
-        defects.extend(task.package());
+    if let Some(base) = package {
+        defects.extend(task.package(base));
     }
     defects
 }
@@ -180,11 +204,11 @@ pub(crate) fn page(root: &Path, tables: bool, place: Place, lint: bool) -> Vec<D
         defects
     };
     let found = Task::new(root, place).and_then(|task| task.settle(run, Vec::is_empty));
-    found.unwrap_or_else(|error| {
-        let code = if tables {
-            "operations-check"
-        } else {
-            "content-lint"
+    found.unwrap_or_else(|failure| {
+        let (code, error) = match failure {
+            Failure::Environment(error) => (UNPROVISIONED, error),
+            Failure::Other(error) if tables => ("operations-check", error),
+            Failure::Other(error) => ("content-lint", error),
         };
         vec![defect(code, error)]
     })
@@ -227,11 +251,33 @@ fn about_a_page(finding: &str) -> bool {
     })
 }
 
+/// The statuses with which Podman ends a `run` whose command it didn't run to its end: 125 for an
+/// error of the engine's own, 126 for a command it can't invoke, and 127 for a command it can't
+/// find, as [`podman-run(1)`](https://docs.podman.io/en/latest/markdown/podman-run.1.html#exit-status)
+/// lists them. `cargo test` ends with 101 when the build fails or the standard test harness
+/// reports a failed test.
+const ENGINE_STATUSES: [i32; 3] = [125, 126, 127];
+
+/// The last [`CAUSE_LINES`] lines of `text`.
+fn last_lines(text: &str) -> &str {
+    match text.rmatch_indices('\n').nth(CAUSE_LINES - 1) {
+        Some((index, _)) => &text[index + 1..],
+        None => text,
+    }
+}
+
 /// The task's remedy that refreshes the snapshot.
 const REFRESH: &str = "`cargo xtask coverage --refresh`";
 
 /// The task's remedy that writes the operations tables.
 const WRITE: &str = "`cargo xtask coverage`";
+
+/// The task's finding for an operation without a test, after its file and line, as the task's
+/// source formats it.
+const MISSING_MARKER: &str = "names the operation {op}, but no test has a `{MARKER} {} {op}` marker. Mark the HTTP test that sends it.";
+
+/// What starts the comment by which a test names an operation it covers.
+const MARKER: &str = "// covers:";
 
 /// What a mode of the task may change: nothing for `--check`, and `docs/services` and
 /// `docs/services.md` for the write modes. Only `--refresh`, which reads the pinned
@@ -257,18 +303,36 @@ fn access(flag: Option<&str>) -> Access {
 struct Task<'a> {
     root: &'a Path,
     image: Option<(Cargo, factory_build_image::Build)>,
+    /// The operations that need no covering test yet.
+    waiting: &'a [(String, String)],
+    /// Whether [`Self::package`] ran a failed package build again, with the scope's build cache
+    /// or from an empty one. It does that once in a check.
+    repeated: Cell<bool>,
+}
+
+/// Says that `failure` stopped the build image's provisioning, and keeps its kind.
+fn cannot_provision(failure: Failure) -> Failure {
+    let said = |error| format!("cannot provision the build image: {error}");
+    match failure {
+        Failure::Environment(error) => Failure::Environment(said(error)),
+        Failure::Other(error) => Failure::Other(said(error)),
+    }
 }
 
 impl<'a> Task<'a> {
-    fn new(root: &'a Path, place: Place) -> Result<Self, String> {
+    fn new(root: &'a Path, place: Place) -> Result<Self, Failure> {
         let image = match place {
             Place::Host => None,
             Place::Image => Some(
-                factory_build_image::build_image(root, None, false)
-                    .map_err(|error| format!("cannot provision the build image: {error}"))?,
+                factory_build_image::build_image(root, None, false).map_err(cannot_provision)?,
             ),
         };
-        Ok(Self { root, image })
+        Ok(Self {
+            root,
+            image,
+            waiting: &[],
+            repeated: Cell::new(false),
+        })
     }
 
     /// What `run` gives, after it runs again when it `passed` with a reuse scope's build cache
@@ -277,7 +341,7 @@ impl<'a> Task<'a> {
         mut self,
         run: impl Fn(&Self) -> T,
         passed: impl Fn(&T) -> bool,
-    ) -> Result<T, String> {
+    ) -> Result<T, Failure> {
         loop {
             let result = run(&self);
             if !passed(&result) {
@@ -375,7 +439,14 @@ impl<'a> Task<'a> {
         if output.status.success() {
             return None;
         }
-        let text = printed(&output.stdout, &output.stderr);
+        // The task prints its findings to standard output and their count to standard error. A
+        // repair task keeps the end, so the findings follow standard error.
+        let text = [&output.stderr, &output.stdout]
+            .map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned())
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
         Some(defect(
             "content-lint",
             if text.is_empty() {
@@ -389,43 +460,87 @@ impl<'a> Task<'a> {
         ))
     }
 
-    /// A `package-failed` defect with what [`PACKAGE`] printed when it fails. In the build image
-    /// it runs in the image's clone of the committed `HEAD`, with no part of the worktree mounted
-    /// and no network, so it builds and tests what the build committed; with the host's cargo it
-    /// runs in the worktree.
-    fn package(&self) -> Option<Defect> {
-        let mut command = match self.cargo(&Access {
-            committed: true,
-            ..Access::default()
-        }) {
-            Ok(command) => command,
-            Err(error) => return Some(defect("package-failed", error)),
-        };
-        command.args(PACKAGE);
-        self.show("The package build", &command);
+    /// A `package-failed` defect with what [`PACKAGE`] printed when it fails. In the build image it
+    /// runs in the image's clone of the committed `HEAD`, with no part of the worktree mounted and
+    /// no network, so it builds and tests what the build committed; with the host's cargo it runs
+    /// in the worktree. When every failing test is one the run's commits left alone since `base`,
+    /// as [`flaky::unchanged`] finds, the command runs once more, in a new container of the same
+    /// image with the same build cache, so the second run reuses what the first run compiled. When
+    /// the second run passes, the package passes, and a [`REPORT`] line names the tests the first
+    /// run failed. When it fails, a [`REPORT`] line names those it doesn't list. One check runs a
+    /// failed package build again only once, so one that also starts over from an empty build
+    /// cache runs the command at most three times. Any other failure isn't run again, and neither is
+    /// a run the engine couldn't start, which ends with one of the engine's own statuses,
+    /// [`ENGINE_STATUSES`]. When the engine can't start the second run, the defect says so.
+    fn package(&self, base: &str) -> Option<Defect> {
         let shown = "`cargo test --workspace --locked`";
-        let output = match command.stdin(Stdio::null()).output() {
+        let run = || {
+            let mut command = self
+                .cargo(&Access {
+                    committed: true,
+                    ..Access::default()
+                })
+                .map_err(|error| defect("package-failed", error))?;
+            command.args(PACKAGE);
+            self.show("The package build", &command);
+            let output = command.stdin(Stdio::null()).output().map_err(|error| {
+                defect("package-failed", format!("cannot run {shown}: {error}"))
+            })?;
+            let code = output.status.code();
+            if self.image.is_some() && code.is_some_and(|code| ENGINE_STATUSES.contains(&code)) {
+                let text = printed(&output.stdout, &output.stderr);
+                let why = format!(
+                    "the engine couldn't run {shown} and ended with {}:\n{text}",
+                    output.status
+                );
+                return Err(defect("package-failed", why));
+            }
+            Ok(output)
+        };
+        let first = match run() {
+            Ok(output) if output.status.success() => return None,
             Ok(output) => output,
-            Err(error) => {
-                return Some(defect(
-                    "package-failed",
-                    format!("cannot run {shown}: {error}"),
-                ));
+            Err(defect) => return Some(defect),
+        };
+        let [stdout, stderr] = [&first.stdout, &first.stderr].map(|b| String::from_utf8_lossy(b));
+        let left_alone = if self.repeated.get() {
+            Err("this check already ran a failed package build again".to_owned())
+        } else {
+            flaky::unchanged(self.root, base, &stdout, &stderr)
+        };
+        let (output, once) = match left_alone {
+            Err(why) => (first, format!(" and wasn't run again because {why}")),
+            Ok(tests) => {
+                self.repeated.set(true);
+                let second = match run() {
+                    Ok(output) => output,
+                    Err(defect) => {
+                        self.unsettled(shown, &first, &tests);
+                        return Some(defect);
+                    }
+                };
+                if second.status.success() {
+                    self.flaked(shown, &first, &tests);
+                    return None;
+                }
+                let again = String::from_utf8_lossy(&second.stdout);
+                let left = flaky::unlisted(&tests, &again);
+                if !left.is_empty() {
+                    self.unsettled(shown, &first, &left);
+                }
+                (second, String::new())
             }
         };
-        if output.status.success() {
-            return None;
-        }
         // A test's failure goes to standard output. A compiler error, and why a test process
         // died, such as an abort, go to standard error. A repair task keeps the end, so standard
         // output follows cargo's compile log, and the last lines of standard error follow
         // standard output.
         let [stdout, stderr] = [&output.stdout, &output.stderr]
             .map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned());
-        let cause = match stderr.rmatch_indices('\n').nth(CAUSE_LINES - 1) {
-            _ if stdout.is_empty() => "",
-            Some((index, _)) => &stderr[index + 1..],
-            None => &stderr,
+        let cause = if stdout.is_empty() {
+            ""
+        } else {
+            last_lines(&stderr)
         };
         let text = [stderr.as_str(), &stdout, cause]
             .into_iter()
@@ -435,11 +550,50 @@ impl<'a> Task<'a> {
         Some(defect(
             "package-failed",
             if text.is_empty() {
-                format!("{shown} failed with {} and printed nothing", output.status)
+                format!(
+                    "{shown} failed with {}{once} and printed nothing",
+                    output.status
+                )
             } else {
-                format!("{shown} failed with {}:\n{text}", output.status)
+                format!("{shown} failed with {}{once}:\n{text}", output.status)
             },
         ))
+    }
+
+    /// Reports `tests`, which the `first` run of the package build failed before the second
+    /// passed. The `draft-flaky-test-issues` step reads them from this line.
+    fn flaked(&self, shown: &str, first: &std::process::Output, tests: &[String]) {
+        let line = format!(
+            "{shown} failed with {} and passed when run again. {}",
+            first.status,
+            flaky::listed(tests)
+        );
+        self.report_first(&line, first);
+    }
+
+    /// Reports `tests`, which the `first` run of the package build failed and the second, which
+    /// also failed, doesn't list. Cargo stops at the first test program that fails, so the second
+    /// run may not have reached them, and this doesn't call them flaky.
+    fn unsettled(&self, shown: &str, first: &std::process::Output, tests: &[String]) {
+        let line = format!(
+            "{shown} failed with {} and didn't pass when run again. The first run also failed {}. The second run may not have reached that, so the factory drafts no issue for it.",
+            first.status,
+            tests.join(", ")
+        );
+        self.report_first(&line, first);
+    }
+
+    /// Writes `line`, about the `first` run of the package build, on a [`REPORT`] line of standard
+    /// error and in the provisioning log, which also keeps the end of that run's standard error.
+    fn report_first(&self, line: &str, first: &std::process::Output) {
+        let _ = writeln!(io::stderr(), "{REPORT}{line}");
+        if let Some((_, build)) = &self.image {
+            let stderr = String::from_utf8_lossy(&first.stderr);
+            build.note(&format!(
+                "{line}\nThe end of the first run's standard error:\n{}",
+                last_lines(stderr.trim())
+            ));
+        }
     }
 
     /// The findings that `cargo xtask coverage --check` prints, one per line, or why it couldn't
@@ -466,12 +620,7 @@ impl<'a> Task<'a> {
                 output.status
             ));
         }
-        Ok(text
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_owned)
-            .collect())
+        Ok(due(lines(&text), self.waiting))
     }
 
     /// `found` after the check carries out, in the build image, each remedy the findings name:
@@ -492,21 +641,57 @@ impl<'a> Task<'a> {
         };
         for flag in modes {
             let shown = flag.map_or_else(|| WRITE.to_owned(), |_| REFRESH.to_owned());
+            // Quietly, so cargo's own progress lines don't read as findings.
             let output = self
-                .command(false, *flag)?
+                .command(true, *flag)?
                 .stdin(Stdio::null())
                 .output()
                 .map_err(|error| format!("cannot run {shown}: {error}"))?;
             if !output.status.success() {
-                return Err(format!(
-                    "the check ran {shown} in the build image to carry out a finding's remedy, and it failed with {}: {}",
-                    output.status,
-                    printed(&output.stdout, &output.stderr)
-                ));
+                let text = printed(&output.stdout, &output.stderr);
+                // The task writes no table while a waiting operation has no test.
+                let found = lines(&text);
+                if found.is_empty() || !due(found, self.waiting).is_empty() {
+                    return Err(format!(
+                        "the check ran {shown} in the build image to carry out a finding's remedy, and it failed with {}: {text}",
+                        output.status
+                    ));
+                }
             }
         }
         Ok(found.into_iter().map(|line| carried(&line)).collect())
     }
+}
+
+/// The lines of `text` that say something.
+fn lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `found` without what only the `waiting` operations cause: no covering test, and so a stale
+/// table, which the task won't write meanwhile. The build commit's task can be older than this
+/// check, so the check reads its findings rather than asking it to skip them.
+fn due(mut found: Vec<String>, waiting: &[(String, String)]) -> Vec<String> {
+    let count = found.len();
+    found.retain(|line| {
+        !waiting.iter().any(|(short, operation)| {
+            let missing = MISSING_MARKER
+                .replace("{op}", operation)
+                .replace("{MARKER}", MARKER)
+                .replace("{}", short);
+            line.ends_with(&missing)
+        })
+    });
+    if found.len() < count {
+        found.retain(|line| {
+            !(line.contains(" has a stale ") && line.ends_with("Run `cargo xtask coverage`."))
+        });
+    }
+    found
 }
 
 /// The text a task printed: its standard error, or its standard output when it printed no error.
@@ -549,17 +734,54 @@ fn carried(finding: &str) -> String {
 /// network. A task that passes with a reuse scope's build cache runs again from an empty one, so it
 /// prints its output twice. Returns the task's exit status.
 pub(crate) fn coverage(flag: Option<&str>) -> Result<ExitCode, String> {
-    let task = Task::new(Path::new("."), place(BUILD_IMAGE)?)?;
+    let task =
+        Task::new(Path::new("."), place(BUILD_IMAGE)?).map_err(|failure| failure.to_string())?;
     let run = |task: &Task<'_>| {
         task.command(false, flag)?
             .stdin(Stdio::null())
             .status()
             .map_err(|error| format!("cannot run `cargo xtask coverage`: {error}"))
     };
-    let status = task.settle(run, |status| status.as_ref().is_ok_and(ExitStatus::success))??;
+    let status = task
+        .settle(run, |status| status.as_ref().is_ok_and(ExitStatus::success))
+        .map_err(|failure| failure.to_string())??;
     Ok(match status.code() {
         Some(0) => ExitCode::SUCCESS,
         Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         None => ExitCode::from(2),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MARKER, MISSING_MARKER, due};
+
+    #[test]
+    fn only_what_a_waiting_operation_causes_is_dropped() {
+        let missing = |operation: &str| {
+            format!(
+                "crates/arm/src/lib.rs:1 names the operation {operation}, but no test has a `// covers: arm {operation}` marker. Mark the HTTP test that sends it."
+            )
+        };
+        let stale = "docs/services.md has a stale coverage table. Run `cargo xtask coverage`.";
+        let found = vec![
+            missing("Groups_Get"),
+            missing("Groups_List"),
+            stale.to_owned(),
+        ];
+        let waiting = [("arm".to_owned(), "Groups_Get".to_owned())];
+
+        assert_eq!(due(found, &waiting), [missing("Groups_List")]);
+        assert_eq!(due(vec![stale.to_owned()], &waiting), [stale]);
+    }
+
+    /// Rewording the task's finding would leave the check failing for a waiting operation.
+    #[test]
+    fn the_dropped_finding_is_worded_as_the_task_words_it() {
+        let check = include_str!("../../../../xtask/src/coverage/check.rs");
+        let sources = include_str!("../../../../xtask/src/coverage/sources.rs");
+
+        assert!(check.contains(&format!("\"{{}}:{{}} {MISSING_MARKER}\"")));
+        assert!(sources.contains(&format!("const MARKER: &str = \"{MARKER}\";")));
+    }
 }

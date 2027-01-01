@@ -1,14 +1,14 @@
 """Start Azure Double and set up tenants for the location tests.
 
-The client tests in `list_locations_sdk.py` and `list_locations_cli.py` share this setup. It uses
-only the standard library, so it runs in the image of either client.
+The client tests in `list_locations_sdk.py` and `list_locations_cli.py` share this setup, and so do
+the `compute` and `entra` suites. It uses only the standard library, so it runs in the image of any
+client.
 """
 
 import argparse
 import json
 import os
 from pathlib import Path
-import secrets
 import select
 import ssl
 import subprocess
@@ -36,15 +36,13 @@ class Tenant:
         self.id = tenant
         self.subscriptions = subscriptions
         self.client = str(uuid.uuid4())
-        self.secret = secrets.token_urlsafe(32)
+        self.secret = None  # Product sets it from add-password, which returns it once.
 
     def document(self):
         return {
             "organization": {"id": self.id, "displayName": "Contoso",
                              "verifiedDomains": [{"name": f"{self.id[:8]}.example"}]},
-            "applications": [{"id": self.client, "appId": self.client, "passwordCredentials": [{
-                "keyId": str(uuid.uuid4()), "secretText": self.secret,
-                "startDateTime": "2020-01-01T00:00:00Z", "endDateTime": "2099-01-01T00:00:00Z"}]}],
+            "applications": [{"id": self.client, "appId": self.client}],
             "servicePrincipals": [
                 {"id": str(uuid.uuid4()), "appId": self.client},
                 {"id": str(uuid.uuid4()), "appId": ARM_APP, "servicePrincipalNames": [
@@ -59,8 +57,9 @@ class Tenant:
 class Product:
     """One running Azure Double with its own empty state."""
 
-    def __init__(self, *tenants):
+    def __init__(self, *tenants, options=()):
         self.tenants = tenants
+        self.options = options
 
     def __enter__(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -71,6 +70,7 @@ class Product:
         command = [binary, "start", "--output", "json", "--portal-port", "0"]
         for service in ("resource-manager", "authority", "graph", "key-vault"):
             command.extend([f"--{service}-origin", "https://localhost:0"])
+        command.extend(self.options)
         self.process = subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, text=True)
         try:
             if not select.select([self.process.stdout], [], [], 30)[0]:
@@ -84,6 +84,9 @@ class Product:
                 context=ssl.create_default_context(cafile=str(self.root))))
             for tenant in self.tenants:
                 self.manage("POST", "tenants", {"document": tenant.document()})
+                tenant.secret = self.manage(
+                    "POST", f"tenants/{tenant.id}/applications/{tenant.client}/add-password",
+                    {})["secretText"]
         except BaseException:
             self.__exit__()
             raise

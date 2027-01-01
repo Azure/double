@@ -1,0 +1,24 @@
+name = "entra"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["localhost"]
+ready_seconds = 90
+required = [
+    "msal-instance-discovery",
+    "msal-authorize-error",
+    "msal-voluntary-claims",
+    "msal-own-cloud-sign-in",
+]
+
+[product]
+ready = 18445
+args = []
+
+[[client]]
+name = "msal-python"
+image = "localhost/entra-python-client"
+results = "/tmp/results.json"
+args = ["--results", "/tmp/results.json"]
+versions = { "msal" = "1.40.0" }
+version_command = ["/locked/bin/python", "-c", "from importlib.metadata import version; import sys; [print(version(name)) for name in sys.argv[1:]]"]

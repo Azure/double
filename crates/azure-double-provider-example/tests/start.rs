@@ -639,10 +639,13 @@ fn the_portal_lists_and_serves_the_example_header_action() {
     let listing: Value = serde_json::from_slice(&body).expect("the descriptor is JSON");
     assert_eq!(listing["refused"], serde_json::json!([]), "{listing}");
     let extensions = listing["extensions"].as_array().expect("a list");
-    assert_eq!(extensions.len(), 1, "{listing}");
-    assert_eq!(extensions[0]["provider"], "example", "{listing}");
+    assert_eq!(extensions.len(), 2, "{listing}");
+    let example = extensions
+        .iter()
+        .find(|extension| extension["provider"] == "example")
+        .expect("the example's additions are listed");
     assert_eq!(
-        extensions[0]["headerAction"],
+        example["headerAction"],
         serde_json::json!({
             "id": "about",
             "label": "Example provider",

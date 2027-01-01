@@ -158,6 +158,33 @@ pub(crate) fn agent_without_a_definition_gets_the_draft_check() {
     );
 }
 
+/// The agent of a `read_only` step runs no command, so its prompt leaves out the draft check
+/// section, and its work order says it only reads.
+pub(crate) fn a_read_only_step_gets_no_draft_check() {
+    let scratch = Scratch::new("read-only");
+    one_step(&scratch, SCOPE_CHECK);
+    let flow = scratch.work.join("flow.yaml");
+    let text = fs::read_to_string(&flow).unwrap();
+    let step = "    agent: Sage\n";
+    assert!(text.contains(step), "{text}");
+    fs::write(
+        &flow,
+        text.replace(step, &format!("{step}    read_only: true\n")),
+    )
+    .unwrap();
+    scratch.prompt("only", SECTIONED);
+    scratch.answers(&json!({ "only": [{ "output": "widgets\n", "spent": 1 }] }));
+    let out = scratch.start("read-only", "20");
+    assert!(
+        out.status.success(),
+        "{}",
+        crate::support::text(&out.stderr)
+    );
+    let order = &scratch.dispatches()[0];
+    assert_eq!(order["read_only"], true);
+    assert_eq!(read(&order["prompt"]), "Intro.\n\n## Output\nReturn it.\n");
+}
+
 /// A step whose agent's definition the agent reader rejects, one that lists its tools as a
 /// block or lists none, fails the run with the reader's error, which names the definition, and
 /// the agent never runs.

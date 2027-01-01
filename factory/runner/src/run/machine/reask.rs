@@ -7,7 +7,7 @@
 use super::Run;
 use super::evidence::resolve;
 use super::halt::INPUT_ONLY;
-use super::process::{Ended, checked, limit};
+use super::process::{Ended, checked, limit, reports};
 use crate::run::record::{Check, Pending};
 use crate::schema::workflow::Step;
 use std::{collections::BTreeMap, fs::File};
@@ -21,6 +21,10 @@ pub(super) const UNLISTED: i32 = 3;
 /// takes it; any other step takes its `failure` transition.
 pub(super) const OWN_OUTPUT: i32 = 4;
 
+/// The exit status with which a check, or a command step's command, says that it couldn't
+/// provision the environment it needs. It judges nothing, so no attempt is counted.
+pub(super) const UNPROVISIONED: i32 = 6;
+
 /// The status a program exited with, or `None` when it didn't exit.
 pub(super) fn exit_status(ended: &Result<Ended, String>) -> Option<i32> {
     match ended {
@@ -29,9 +33,18 @@ pub(super) fn exit_status(ended: &Result<Ended, String>) -> Option<i32> {
     }
 }
 
-/// A failed check paired with its detail, the status the check exited with, and the inputs it
-/// named as the only fix when it exited `INPUT_ONLY`.
-type Validated = (Option<(Vec<String>, String)>, Option<i32>, Vec<String>);
+/// What a step's validation decided about a settled result.
+#[derive(Default)]
+pub(super) struct Validated {
+    /// The program that failed and its detail, or `None` when the result passed.
+    pub(super) failure: Option<(Vec<String>, String)>,
+    /// The status the check exited with, or `None` when it didn't run or didn't exit.
+    pub(super) status: Option<i32>,
+    /// The inputs the check named as the only fix when it exited `INPUT_ONLY`.
+    pub(super) named: Vec<String>,
+    /// What the check reported for the pull request, whether it passed or failed.
+    pub(super) reports: Vec<String>,
+}
 
 /// What the repair task expects of the next attempt. When the step is asked again, it names the
 /// commit that holds the step's work.
@@ -60,11 +73,14 @@ impl Run {
         failure: Option<(Vec<String>, String)>,
     ) -> Result<Validated, String> {
         match (failure, retained) {
-            (Some(failure), _) => Ok((Some(failure), None, Vec::new())),
-            (None, None) => {
-                let missing = "no output was retained".to_owned();
-                Ok((Some((validation.to_vec(), missing)), None, Vec::new()))
-            }
+            (Some(failure), _) => Ok(Validated {
+                failure: Some(failure),
+                ..Validated::default()
+            }),
+            (None, None) => Ok(Validated {
+                failure: Some((validation.to_vec(), "no output was retained".to_owned())),
+                ..Validated::default()
+            }),
             (None, Some(bytes)) => self.validate(step, validation, bytes, held),
         }
     }
@@ -88,6 +104,7 @@ impl Run {
             None => self.spawn(validation, Some(bytes), limit(step)?),
         };
         let status = exit_status(&ended);
+        let reports = reports(&ended);
         let (stdout, failure) = checked(&step.id, validation, ended);
         let named = if status == Some(INPUT_ONLY) {
             String::from_utf8_lossy(&stdout)
@@ -99,8 +116,12 @@ impl Run {
         } else {
             Vec::new()
         };
-        let failure = failure.map(|detail| (validation.to_vec(), detail));
-        Ok((failure, status, named))
+        Ok(Validated {
+            failure: failure.map(|detail| (validation.to_vec(), detail)),
+            status,
+            named,
+            reports,
+        })
     }
 
     /// The commit `HEAD` names in the working directory, or `None` when it names none, such as

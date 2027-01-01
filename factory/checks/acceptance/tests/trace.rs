@@ -262,6 +262,21 @@ fn evaluation_option_reads_the_evaluation() {
     fs::remove_dir_all(&dir).expect("remove the suite's directory");
 }
 
+/// A suite path that reads like a provisioning error is still an invalid argument, not an
+/// environment the factory runner should wait for.
+#[test]
+fn a_missing_suite_is_invalid_whatever_its_path_says() {
+    let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
+        .args(["--image", IMAGE, "--suite", "The input cache/suite.toml"])
+        .args(["--report", "-"])
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .output()
+        .expect("start the acceptance check");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("The input cache"), "{stderr}");
+}
+
 /// The engine reads a timeout of zero as no limit, so the check takes only a positive number.
 #[test]
 fn a_timeout_that_is_not_a_positive_number_of_seconds_is_invalid() {

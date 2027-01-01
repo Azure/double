@@ -4,8 +4,8 @@
 //! This test binary also plays the programs around `prompts`. Linked onto `PATH` as
 //! `acceptance`, it answers the acceptance check from a script beside the suite instead of
 //! running containers; started as `<this binary> dispatch <script> <order>`, it is the runner's
-//! dispatch program and answers each agent step from a script. A plain test harness lets one
-//! binary play every part.
+//! dispatch program and answers each agent step from a script; linked onto `PATH` as `gh`, it
+//! records that it ran. A plain test harness lets one binary play every part.
 #![expect(
     clippy::unwrap_used,
     clippy::print_stdout,
@@ -29,6 +29,7 @@ mod engine;
 #[path = "../../../../../xtask/tests/support/executable.rs"]
 mod executable;
 mod external;
+mod flaky;
 mod forms;
 mod guides;
 #[path = "../../../../runner/tests/shared/harness.rs"]
@@ -60,6 +61,10 @@ const TESTS: &[harness::Test] = &[
     (
         "build_the_fake_runs_coverage_in_the_build_image",
         image::build_the_fake_runs_coverage_in_the_build_image,
+    ),
+    (
+        "a_refresh_is_carried_out_past_a_waiting_operation",
+        image::a_refresh_is_carried_out_past_a_waiting_operation,
     ),
     (
         "host_coverage_names_the_remedy",
@@ -130,6 +135,10 @@ const TESTS: &[harness::Test] = &[
         image::docs_check_runs_the_content_lint_in_the_build_image,
     ),
     (
+        "docs_repair_prompt_keeps_the_content_lint_finding",
+        image::docs_repair_prompt_keeps_the_content_lint_finding,
+    ),
+    (
         "draft_check_skips_what_needs_the_build_image",
         image::draft_check_skips_what_needs_the_build_image,
     ),
@@ -141,6 +150,55 @@ const TESTS: &[harness::Test] = &[
         "a_claimed_pass_on_a_tree_whose_test_fails_fails",
         image::a_claimed_pass_on_a_tree_whose_test_fails_fails,
     ),
+    (
+        "a_tree_whose_unchanged_test_fails_once_passes_and_reports_the_test",
+        image::a_tree_whose_unchanged_test_fails_once_passes_and_reports_the_test,
+    ),
+    (
+        "a_changed_test_that_fails_once_fails_without_a_second_run",
+        image::a_changed_test_that_fails_once_fails_without_a_second_run,
+    ),
+    (
+        "a_test_an_earlier_step_added_fails_without_a_second_run",
+        image::a_test_an_earlier_step_added_fails_without_a_second_run,
+    ),
+    (
+        "a_test_the_integration_added_or_changed_fails_without_a_second_run",
+        image::a_test_the_integration_added_or_changed_fails_without_a_second_run,
+    ),
+    (
+        "a_package_the_engine_cannot_start_fails_without_a_second_run",
+        image::a_package_the_engine_cannot_start_fails_without_a_second_run,
+    ),
+    (
+        "a_second_run_the_engine_cannot_start_reports_the_first_failure",
+        image::a_second_run_the_engine_cannot_start_reports_the_first_failure,
+    ),
+    (
+        "a_second_run_that_fails_another_test_reports_the_first_failure",
+        image::a_second_run_that_fails_another_test_reports_the_first_failure,
+    ),
+    (
+        "a_changed_test_that_lists_another_test_fails_without_a_second_run",
+        image::a_changed_test_that_lists_another_test_fails_without_a_second_run,
+    ),
+    (
+        "drafts_an_issue_for_each_flaky_test_and_files_none",
+        flaky::drafts_an_issue_for_each_flaky_test_and_files_none,
+    ),
+    (
+        "drafts_nothing_without_a_flaky_test",
+        flaky::drafts_nothing_without_a_flaky_test,
+    ),
+    (
+        "drafts_a_flaky_test_that_a_revalidation_reported",
+        flaky::drafts_a_flaky_test_that_a_revalidation_reported,
+    ),
+    (
+        "drafts_a_flaky_test_of_a_called_build",
+        flaky::drafts_a_flaky_test_of_a_called_build,
+    ),
+    ("needs_the_run_s_record", flaky::needs_the_run_s_record),
     (
         "a_tree_whose_test_process_aborts_keeps_the_cause_at_the_end",
         image::a_tree_whose_test_process_aborts_keeps_the_cause_at_the_end,
@@ -156,6 +214,10 @@ const TESTS: &[harness::Test] = &[
     (
         "an_unlisted_build_whose_package_builds_is_asked_for_its_list",
         image::an_unlisted_build_whose_package_builds_is_asked_for_its_list,
+    ),
+    (
+        "a_missing_locked_input_is_not_the_builds_failure",
+        image::a_missing_locked_input_is_not_the_builds_failure,
     ),
     (
         "package_builds_keep_out_of_a_shared_target_folder",
@@ -176,6 +238,14 @@ const TESTS: &[harness::Test] = &[
     (
         "the_run_from_an_empty_build_cache_decides",
         image::the_run_from_an_empty_build_cache_decides,
+    ),
+    (
+        "a_failure_from_an_empty_build_cache_is_not_run_again_after_an_earlier_one",
+        image::a_failure_from_an_empty_build_cache_is_not_run_again_after_an_earlier_one,
+    ),
+    (
+        "a_first_failure_from_an_empty_build_cache_runs_again_once",
+        image::a_first_failure_from_an_empty_build_cache_runs_again_once,
     ),
     (
         "xtask_coverage_exits_with_the_status_from_an_empty_build_cache",
@@ -405,6 +475,14 @@ const TESTS: &[harness::Test] = &[
     (
         "scenarios_question_routes_back_and_resumes",
         walk::scenarios_question_routes_back_and_resumes,
+    ),
+    (
+        "build_question_routes_back_past_uncovered_operations",
+        walk::build_question_routes_back_past_uncovered_operations,
+    ),
+    (
+        "partly_waiting_operation_still_needs_a_test",
+        walk::partly_waiting_operation_still_needs_a_test,
     ),
     (
         "no_request_client_routes_back_to_scope",
@@ -677,6 +755,10 @@ const TESTS: &[harness::Test] = &[
     (
         "unknown_runner_outcome_is_a_rejection",
         contract::unknown_runner_outcome_is_a_rejection,
+    ),
+    (
+        "scope_wording_the_matrix_copies_is_checked",
+        coverage::scope_wording_the_matrix_copies_is_checked,
     ),
     (
         "operations_join_on_method_and_path",
@@ -991,6 +1073,10 @@ const TESTS: &[harness::Test] = &[
         usecase::scope_accounts_for_the_use_case,
     ),
     (
+        "quote_may_keep_a_list_marker",
+        usecase::quote_may_keep_a_list_marker,
+    ),
+    (
         "scenarios_cover_every_use_case_item",
         usecase::scenarios_cover_every_use_case_item,
     ),
@@ -1184,6 +1270,14 @@ const TESTS: &[harness::Test] = &[
     (
         "build_may_change_only_its_own_spec_pin",
         owned::build_may_change_only_its_own_spec_pin,
+    ),
+    (
+        "build_changes_its_snapshot_entry_only_with_its_pin",
+        owned::build_changes_its_snapshot_entry_only_with_its_pin,
+    ),
+    (
+        "build_may_not_claim_every_api",
+        owned::build_may_not_claim_every_api,
     ),
     (
         "build_may_change_only_the_coverage_table",
@@ -1554,6 +1648,18 @@ const TESTS: &[harness::Test] = &[
         walk::later_base_ignores_inherited_git_settings,
     ),
     (
+        "blocked_run_takes_a_corrected_base",
+        walk::blocked_run_takes_a_corrected_base,
+    ),
+    (
+        "corrected_base_needs_a_block_on_target_base",
+        walk::corrected_base_needs_a_block_on_target_base,
+    ),
+    (
+        "corrected_base_needs_the_block_to_name_target_base",
+        walk::corrected_base_needs_the_block_to_name_target_base,
+    ),
+    (
         "target_base_update_takes_only_commit_ids",
         walk::target_base_update_takes_only_commit_ids,
     ),
@@ -1806,19 +1912,7 @@ const TESTS: &[harness::Test] = &[
         "prompt_reads_the_rules_from_the_trusted_checkout",
         review::prompt_reads_the_rules_from_the_trusted_checkout,
     ),
-    (
-        "prompt_fetches_both_heads_from_the_documented_bundle",
-        review::prompt_fetches_both_heads_from_the_documented_bundle,
-    ),
     ("malformed_input_fails", review::malformed_input_fails),
-    (
-        "re_review_ranges_exclude_commits_only_the_earlier_base_holds",
-        review::re_review_ranges_exclude_commits_only_the_earlier_base_holds,
-    ),
-    (
-        "re_review_fix_tree_holds_a_merge_fix_and_not_the_target_change",
-        review::re_review_fix_tree_holds_a_merge_fix_and_not_the_target_change,
-    ),
     (
         "runner_blocks_a_malformed_input_before_the_agent",
         review::runner_blocks_a_malformed_input_before_the_agent,
@@ -1927,6 +2021,9 @@ const TESTS: &[harness::Test] = &[
 fn main() -> ExitCode {
     if stand_in::started_as_git() {
         return stand_in::git();
+    }
+    if flaky::started_as_gh() {
+        return flaky::gh();
     }
     if stand_in::started_as_cargo() {
         return stand_in::cargo();

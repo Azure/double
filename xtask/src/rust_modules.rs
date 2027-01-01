@@ -126,6 +126,43 @@ pub(crate) fn module_folder(file: &Path, crate_root: bool) -> PathBuf {
     }
 }
 
+/// The folders that may hold the file of `module`, declared in `file`, as the inline modules
+/// around the declaration and their `path` attributes say. `folders` hold the files of the modules
+/// that `file` declares outside inline modules, and `join` resolves a `path` value against a
+/// folder. `None` when a `path` value can't be read or `join` can't follow it.
+pub(crate) fn inline_folders(
+    file: &Path,
+    mut folders: Vec<PathBuf>,
+    module: &Module,
+    join: impl Fn(&Path, &str) -> Option<PathBuf>,
+) -> Option<Vec<PathBuf>> {
+    let parent = file.parent().map(Path::to_path_buf).unwrap_or_default();
+    for (depth, (name, named)) in module.path.iter().zip(&module.inline).enumerate() {
+        // The outermost `path` starts at the declaring file's folder, even when the file isn't a
+        // crate root or `mod.rs`, and any other at the folder of the inline module around it.
+        let starts = if depth == 0 {
+            vec![parent.clone()]
+        } else {
+            folders.clone()
+        };
+        let by_name = folders.iter().map(|folder| folder.join(name));
+        let by_path = |paths: &[String]| -> Option<Vec<PathBuf>> {
+            starts
+                .iter()
+                .flat_map(|start| paths.iter().map(|path| join(start, path)))
+                .collect()
+        };
+        folders = match named {
+            File::Named => by_name.collect(),
+            File::Path(path) => by_path(std::slice::from_ref(path))?,
+            File::Unsettled(paths) => by_name.chain(by_path(paths.as_deref()?)?).collect(),
+        };
+        folders.sort();
+        folders.dedup();
+    }
+    Some(folders)
+}
+
 /// The `mod name;` declarations in `text`.
 pub(crate) fn modules(text: &str) -> Result<Vec<Module>, proc_macro2::LexError> {
     let tokens: TokenStream = text.parse()?;
@@ -189,7 +226,7 @@ fn items(
                 // that its `path` attribute names.
                 let mut path = inline.to_vec();
                 if let Some((name, _)) = module.take().filter(|_| brace) {
-                    path.push((name, file.clone()));
+                    path.push((name, file.clone().and(inner_file(group.stream()))));
                 }
                 after_mod = false;
                 items(group.stream(), &path, &outer.and(&item), visit);
@@ -224,6 +261,22 @@ fn items(
             }
         }
     }
+}
+
+/// What the inner attributes at the start of an inline module's `body` say about its folder, as
+/// in `mod name { #![path = "folder"] }`.
+fn inner_file(body: TokenStream) -> File {
+    let mut tokens = body.into_iter();
+    let mut file = File::Named;
+    while let (Some(hash), Some(bang), Some(TokenTree::Group(attribute))) =
+        (tokens.next(), tokens.next(), tokens.next())
+    {
+        if !is_punct(&hash, '#') || !is_punct(&bang, '!') {
+            break;
+        }
+        file = file.and(effect(&attribute.stream()).2);
+    }
+    file
 }
 
 /// Whether `token` is the punctuation `character`.

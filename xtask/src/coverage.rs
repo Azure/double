@@ -1,20 +1,28 @@
 //! Reports which operations of each pinned REST specification Azure Double implements, as
 //! `cargo xtask coverage`.
 //!
-//! The service registry pins each service's specification: a commit of Azure/azure-rest-api-specs,
+//! The service registry pins each service's specification: a commit of the repository that holds it,
 //! the API version Azure Double emulates, and the specification files. The operations snapshot
 //! holds each pinned file's operations, so the task runs offline; `--refresh` reads the snapshot
-//! again from the specs repository. A `Route` expression names its operation in its `operation`
+//! again from that repository. A `Route` expression names its operation in its `operation`
 //! field, and a `#[route]` in a `routes!` declaration in its `operation` argument. The task reads
 //! both from the Rust sources under each `src` folder in `crates`. A test marks each operation it
 //! sends over HTTP with a `// covers: <service> <OperationId>` comment, which the task reads from
 //! each `tests` folder in `crates`. The task writes each service page's operations table between
-//! its markers, and one table that counts the implemented operations of every pinned file in
-//! `docs/services.md`. `--check` fails instead when a table is stale, when a route, a marker, a
-//! page, or the snapshot disagrees, or when `docs/services.md` lists a registered service as not
+//! its markers, and one table that counts the implemented operations of every pinned service in
+//! `docs/services.md`. A service page's table must sit in the page's operation reference section.
+//! `--check` fails instead when a table is stale, when a route, a marker, a page, or the snapshot
+//! disagrees, or when `docs/services.md` lists a registered service as not
 //! emulated.
+//!
+//! A service without a pinned specification can list its operations by hand, in the
+//! `reference.yaml` beside its page. `--check` then compares that list with the routes that the
+//! service's `routes!` declarations declare, and with the endpoints saved in `discovery.json` from
+//! the service's live discovery document. `--refresh-discovery` reads that document again.
 
 mod check;
+mod discovery;
+mod listed;
 mod not_emulated;
 mod operations;
 mod page;
@@ -30,20 +38,25 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use self::check::{REGISTRY, SNAPSHOT};
-use self::page::{COVERAGE_END, COVERAGE_START, END, START};
+use self::page::{END, START};
 use self::pins::Pin;
 use self::snapshot::Spec;
-use self::sources::{Marker, NamedRoute};
+use self::sources::{DeclaredRoute, Marker, NamedRoute};
+use crate::operations::{README_SOURCE, page_file};
 use crate::rust_files::rust_files;
 use crate::workspace_root;
+use azure_double_service_registry::coverage::{END as COVERAGE_END, START as COVERAGE_START};
 
-const USAGE: &str = "Usage: cargo xtask coverage [--check | --refresh] [<root>]";
+const USAGE: &str =
+    "Usage: cargo xtask coverage [--check | --refresh | --refresh-discovery] [<root>]";
 /// The folder whose Rust sources hold the routes and the tests.
 const SOURCES: &str = "crates";
 /// The folder that holds a folder for each service's pages.
 const PAGES: &str = "docs/services";
-/// The services page, which counts the implemented operations of every pinned specification file.
-const COVERAGE: &str = "docs/services.md";
+/// The file beside a service's page that holds the saved endpoints of its discovery document.
+const DISCOVERY: &str = "discovery.json";
+/// The services page, which counts the implemented operations of every pinned service.
+pub(crate) const COVERAGE: &str = "docs/services.md";
 
 /// What the task does with the tables it renders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,8 +65,11 @@ enum Mode {
     Write,
     /// Fails on each stale table and writes nothing.
     Check,
-    /// Reads the snapshot again from the specs repository, then writes each stale table.
+    /// Reads the snapshot again from the pinned repositories, then writes each stale table.
     Refresh,
+    /// Reads each saved discovery document again from its source, then writes each stale table. The
+    /// live documents can change at any time, so `Refresh`, which reads pinned commits, leaves them.
+    RefreshDiscovery,
 }
 
 /// Runs the task with its command-line arguments.
@@ -68,6 +84,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
         match arg.to_str() {
             Some("--check") if mode == Mode::Write => mode = Mode::Check,
             Some("--refresh") if mode == Mode::Write => mode = Mode::Refresh,
+            Some("--refresh-discovery") if mode == Mode::Write => mode = Mode::RefreshDiscovery,
             Some(other) if !other.starts_with('-') && root.is_none() => {
                 root = Some(PathBuf::from(other));
             }
@@ -84,7 +101,12 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     } else {
         snapshot::from_text(&read(root, SNAPSHOT)?)?
     };
-    let (routes, markers, stray) = scan(root)?;
+    let Scan {
+        routes,
+        declared,
+        markers,
+        stray,
+    } = scan(root)?;
     let mut findings = check::findings(&pins, &specs, &routes, &markers);
     findings.extend(stray);
     findings.extend(orphans(root, &pins)?);
@@ -105,10 +127,35 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
             )?);
         }
     }
+    let mut out = io::stdout();
+    if matches!(mode, Mode::Check | Mode::RefreshDiscovery) {
+        for service in pins::unpinned(&registry)? {
+            let Some((file, text)) = page_file(root, &service.short, README_SOURCE)? else {
+                continue;
+            };
+            if mode == Mode::Check {
+                findings.extend(listed::findings(&service, &file, &text, &declared)?);
+            }
+            let Some((saved, endpoints)) = page_file(root, &service.short, DISCOVERY)? else {
+                continue;
+            };
+            let mut document = discovery::from_text(&saved, &endpoints)?;
+            if mode == Mode::RefreshDiscovery {
+                document = document.refresh(&snapshot::curl)?;
+                let live = document.to_text()?;
+                if live == endpoints {
+                    writeln!(out, "{saved} is current.")?;
+                } else {
+                    write(root, &saved, &live)?;
+                    writeln!(out, "Wrote {saved}.")?;
+                }
+            }
+            findings.extend(document.findings(&saved, &file, &text)?);
+        }
+    }
     if !findings.is_empty() {
         return Err(findings.join("\n").into());
     }
-    let mut out = io::stdout();
     if mode == Mode::Check || stale.is_empty() {
         match pins.len() {
             1 => writeln!(
@@ -142,7 +189,8 @@ fn table_in(file: &str) -> &'static str {
 type Tables = (Vec<(String, String)>, Vec<String>);
 
 /// Each pinned service page, and the services page, whose table differs from the rendered one, with
-/// its new text, and a finding for each page that doesn't exist or lacks the markers.
+/// its new text, and a finding for each page that doesn't exist, lacks the markers, or has
+/// them outside their section.
 fn tables(
     root: &Path,
     pins: &[Pin],
@@ -164,11 +212,12 @@ fn tables(
             .filter(|route| pin.contains(&route.file))
             .map(|route| route.operation.as_str())
             .collect();
-        rows.extend(page::coverage_rows(pin, spec, &named));
+        rows.push(page::coverage_row(pin, spec, &named));
         let file = format!("{PAGES}/{}/README.md", pin.short);
+        let section = page::section(pin);
         if !root.join(&file).is_file() {
             findings.push(format!(
-                "{file} doesn't exist. Create the service page with the `{START}` and `{END}` markers."
+                "{file} doesn't exist. Create the service page with the `{START}` and `{END}` markers under a `## {section}` heading."
             ));
             continue;
         }
@@ -178,15 +227,20 @@ fn tables(
             .filter(|marker| marker.service == pin.short)
             .cloned()
             .collect();
+        if !page::in_section(&current, &section) {
+            findings.push(format!(
+                "{file} has its operations table outside the `## {section}` section. Put the `{START}` and `{END}` markers under that heading."
+            ));
+        }
         match page::replace(&current, &page::render(pin, spec, &named, &own)) {
             None => findings.push(format!(
-                "{file} has no `{START}` and `{END}` markers. Add them where the operations table belongs."
+                "{file} has no `{START}` and `{END}` markers. Add them under a `## {section}` heading."
             )),
             Some(updated) if updated != current => stale.push((file, updated)),
             Some(_) => {}
         }
     }
-    // The check reports a pin without its snapshot entry, and the table would lack its rows.
+    // The check reports a pin without its snapshot entry, and the table would lack its row.
     if unmatched {
         return Ok((stale, findings));
     }
@@ -233,30 +287,36 @@ fn orphans(root: &Path, pins: &[Pin]) -> Result<Vec<String>, String> {
     Ok(findings)
 }
 
-/// The scanned Rust sources: the routes, the markers, and a finding for each marker outside a
-/// `tests` folder.
-type Scan = (Vec<NamedRoute>, Vec<Marker>, Vec<String>);
+/// What the Rust sources hold, in path order.
+#[derive(Default)]
+struct Scan {
+    /// The routes that name an operation in each source under a `src` folder.
+    routes: Vec<NamedRoute>,
+    /// The routes that each source under a `src` folder declares with `routes!`.
+    declared: Vec<DeclaredRoute>,
+    /// The markers in each source under a `tests` folder.
+    markers: Vec<Marker>,
+    /// A finding for each marker in any other source.
+    stray: Vec<String>,
+}
 
-/// The routes that name an operation in each Rust source under a `src` folder and the markers in
-/// each one under a `tests` folder, in path order, with a finding for each marker in any other Rust
-/// source.
 fn scan(root: &Path) -> Result<Scan, Box<dyn Error>> {
-    let mut routes = Vec::new();
-    let mut markers = Vec::new();
-    let mut stray = Vec::new();
+    let mut found = Scan::default();
     for file in rust_files(root, Path::new(SOURCES), &[])? {
         let folders: Vec<&str> = file.split('/').collect();
         let source = read(root, &file)?;
         if folders.contains(&"tests") {
-            markers.extend(sources::markers_in(&file, &source)?);
+            found.markers.extend(sources::markers_in(&file, &source)?);
             continue;
         }
-        stray.extend(sources::stray_markers(&file, &source));
+        found.stray.extend(sources::stray_markers(&file, &source));
         if folders.contains(&"src") {
-            routes.extend(sources::routes_in(&file, &source)?);
+            let routes = sources::routes_in(&file, &source)?;
+            found.routes.extend(routes.named);
+            found.declared.extend(routes.declared);
         }
     }
-    Ok((routes, markers, stray))
+    Ok(found)
 }
 
 fn read(root: &Path, file: &str) -> Result<String, String> {

@@ -1,25 +1,38 @@
-//! Reads a YAML file's status labels and table rows, and writes each table into its page between
+//! Reads a YAML file's status labels, notes and table rows, and writes each table into its page between
 //! the table's markers, leaving the rest of the page as written.
 
 use azure_double_markdown::lines;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-use super::Problem;
-use super::schema::{self, KINDS};
+use super::schema::{self, KINDS, Route};
 use super::yaml::{Node, Value};
+use super::{Listed, Problem};
 
-/// The name of the table that lists the status labels, which the file's `statuses` hold.
-const LEGEND: &str = "statuses";
+/// The keys that hold a legend, which are also the names of the tables that list them, with the
+/// heading of the column that shows each legend's labels.
+const STATUSES: (&str, &str) = ("statuses", "Status");
+const NOTES: (&str, &str) = ("notes", "Note");
 
 /// The tables that a YAML file holds.
 #[derive(Debug)]
 pub(super) struct Tables {
-    /// Each status label with its meaning, in the file's order.
-    statuses: Vec<(String, String)>,
-    /// The line of the `statuses` key.
-    statuses_line: usize,
+    /// The status labels, and the notes that narrow a status.
+    legends: [Legend; 2],
     named: Vec<Table>,
+}
+
+/// The labels that a column of the page's tables can show, and what each means.
+#[derive(Debug)]
+struct Legend {
+    /// The key that holds the legend, which its table's markers carry.
+    name: &'static str,
+    /// The heading of the column.
+    heading: &'static str,
+    /// The line of the legend's key.
+    line: usize,
+    /// Each label with its meaning, in the file's order.
+    labels: Vec<(String, String)>,
 }
 
 #[derive(Debug)]
@@ -41,8 +54,11 @@ struct Row {
     /// The line of the row's first key, which the row's link points at.
     line: usize,
     item: String,
+    /// The methods and paths of an operation.
+    routes: Vec<Route>,
     summary: String,
     status: Option<String>,
+    note: Option<String>,
     /// The row's scalar fields, for the contract table's columns.
     fields: Vec<(String, String)>,
 }
@@ -76,23 +92,12 @@ const IN_FULL: &str = "in_full";
 impl Tables {
     /// Reads the tables from the YAML file's document.
     pub(super) fn read(document: &Node) -> Result<Self, Problem> {
-        let keys: Vec<&str> = ["statuses"].iter().chain(KINDS).copied().collect();
+        let keys: Vec<&str> = [STATUSES.0, NOTES.0].iter().chain(KINDS).copied().collect();
         let entries = map(document, &keys)?;
-        let mut statuses: Vec<(String, String)> = Vec::new();
-        let mut statuses_line = 1;
-        if let Some(node) = optional(&entries, "statuses") {
-            statuses_line = node.line;
-            for status in list(node)? {
-                let fields = map(status, &["label", "meaning"])?;
-                let label = required(&fields, "label", status)?;
-                let text = line_text(label)?;
-                if statuses.iter().any(|(seen, _)| *seen == text) {
-                    return Err(at(label, &format!("the status `{text}` is defined twice")));
-                }
-                statuses.push((text, line_text(required(&fields, "meaning", status)?)?));
-            }
-        }
-        let labels: BTreeSet<&str> = statuses.iter().map(|(label, _)| label.as_str()).collect();
+        let legends = [
+            Legend::read(STATUSES, &entries)?,
+            Legend::read(NOTES, &entries)?,
+        ];
         let mut tables: Vec<Table> = Vec::new();
         for &kind in KINDS {
             let Some(sections) = optional(&entries, kind) else {
@@ -106,20 +111,33 @@ impl Tables {
             };
             for (key, node) in named {
                 let name = line_text(key)?;
-                if name == LEGEND {
-                    return Err(at(key, "`statuses` names the table of status labels"));
+                if legends.iter().any(|legend| legend.name == name) {
+                    return Err(at(key, &format!("`{name}` names a table of labels")));
                 }
                 if tables.iter().any(|seen| seen.name == name) {
                     return Err(at(key, &format!("the table `{name}` is defined twice")));
                 }
-                tables.push(table(kind, name, key.line, node, &labels)?);
+                tables.push(table(kind, name, key.line, node, &legends)?);
             }
         }
         Ok(Self {
-            statuses,
-            statuses_line,
+            legends,
             named: tables,
         })
+    }
+
+    /// Each method and path that the operations tables list, in the tables' order.
+    pub(super) fn listed(self) -> Vec<Listed> {
+        let rows = self.named.into_iter().flat_map(|table| table.rows);
+        rows.flat_map(|row| {
+            row.routes.into_iter().map(move |route| Listed {
+                line: row.line,
+                method: route.method,
+                path: route.path,
+                status: row.status.clone(),
+            })
+        })
+        .collect()
     }
 
     /// `page` with each table written between its markers. `source` is the YAML file's name,
@@ -173,9 +191,11 @@ impl Tables {
                 message: format!("the table `{table}` has no `end` marker"),
             }));
         }
-        let legend = (!self.statuses.is_empty()).then_some((LEGEND, self.statuses_line));
-        let unmarked = legend
-            .into_iter()
+        let unmarked = self
+            .legends
+            .iter()
+            .filter(|legend| !legend.labels.is_empty())
+            .map(|legend| (legend.name, legend.line))
             .chain(
                 self.named
                     .iter()
@@ -194,12 +214,12 @@ impl Tables {
     /// The Markdown of the table named `name`, or `None` when the file has no such table.
     fn table_text(&self, name: &str, source: &str) -> Option<String> {
         let mut out = String::new();
-        if name == LEGEND {
-            if self.statuses.is_empty() {
+        if let Some(legend) = self.legends.iter().find(|legend| legend.name == name) {
+            if legend.labels.is_empty() {
                 return None;
             }
-            out.push_str("| Status | Meaning |\n| --- | --- |\n");
-            for (label, meaning) in &self.statuses {
+            let _ = writeln!(out, "| {} | Meaning |\n| --- | --- |", legend.heading);
+            for (label, meaning) in &legend.labels {
                 let _ = writeln!(out, "| {} | {} |", cell(label), cell(meaning));
             }
         } else {
@@ -207,6 +227,48 @@ impl Tables {
             render_table(&mut out, table, source);
         }
         Some(out)
+    }
+}
+
+impl Legend {
+    /// Reads the legend that the file's `name` key holds, which is empty without the key.
+    fn read(
+        (name, heading): (&'static str, &'static str),
+        entries: &[(&str, &Node)],
+    ) -> Result<Self, Problem> {
+        let mut legend = Self {
+            name,
+            heading,
+            line: 1,
+            labels: Vec::new(),
+        };
+        let Some(node) = optional(entries, name) else {
+            return Ok(legend);
+        };
+        legend.line = node.line;
+        for entry in list(node)? {
+            let fields = map(entry, &["label", "meaning"])?;
+            let label = required(&fields, "label", entry)?;
+            let text = line_text(label)?;
+            if legend.has(&text) {
+                return Err(at(
+                    label,
+                    &format!("the {} `{text}` is defined twice", legend.field()),
+                ));
+            }
+            let meaning = line_text(required(&fields, "meaning", entry)?)?;
+            legend.labels.push((text, meaning));
+        }
+        Ok(legend)
+    }
+
+    /// The field of a row that holds one of the labels.
+    fn field(&self) -> String {
+        self.heading.to_lowercase()
+    }
+
+    fn has(&self, label: &str) -> bool {
+        self.labels.iter().any(|(seen, _)| seen == label)
     }
 }
 
@@ -240,28 +302,35 @@ fn render_table(out: &mut String, table: &Table, source: &str) {
     if let Some(prefix) = &table.prefix {
         let _ = writeln!(out, "Paths are relative to `{prefix}`.\n");
     }
+    // A column that no row fills is left out.
     let statuses = table.rows.iter().any(|row| row.status.is_some());
-    let (status_heading, status_rule) = if statuses {
-        (" Status |", " --- |")
-    } else {
-        ("", "")
+    let notes = table.rows.iter().any(|row| row.note.is_some());
+    let labels = |status: &str, note: &str| {
+        let mut cells = String::new();
+        for (shown, text) in [(statuses, status), (notes, note)] {
+            if shown {
+                let _ = write!(cells, " {} |", cell(text));
+            }
+        }
+        cells
     };
     let _ = writeln!(
         out,
-        "| {} | Summary |{status_heading} Details |\n| --- | --- |{status_rule} --- |",
-        cell(&table.item)
+        "| {} | Summary |{} Details |\n| --- | --- |{} --- |",
+        cell(&table.item),
+        labels(STATUSES.1, NOTES.1),
+        labels("---", "---")
     );
     for row in &table.rows {
-        let status = if statuses {
-            format!(" {} |", cell(row.status.as_deref().unwrap_or_default()))
-        } else {
-            String::new()
-        };
         let _ = writeln!(
             out,
-            "| {} | {} |{status} [Details]({source}#L{}) |",
+            "| {} | {} |{} [Details]({source}#L{}) |",
             cell(&row.item),
             cell(&row.summary),
+            labels(
+                row.status.as_deref().unwrap_or_default(),
+                row.note.as_deref().unwrap_or_default()
+            ),
             row.line
         );
     }
@@ -327,7 +396,7 @@ fn table(
     name: String,
     line: usize,
     node: &Node,
-    labels: &BTreeSet<&str>,
+    legends: &[Legend],
 ) -> Result<Table, Problem> {
     let entries = map(node, SECTION_KEYS)?;
     let rows = list(required(&entries, "items", node)?)?;
@@ -336,7 +405,7 @@ fn table(
     }
     let rows = rows
         .iter()
-        .map(|row| table_row(kind, row, labels))
+        .map(|row| table_row(kind, row, legends))
         .collect::<Result<Vec<_>, Problem>>()?;
     let contract = optional(&entries, "contract")
         .map(|contract| {
@@ -402,7 +471,7 @@ fn table(
     })
 }
 
-fn table_row(kind: &str, node: &Node, labels: &BTreeSet<&str>) -> Result<Row, Problem> {
+fn table_row(kind: &str, node: &Node, legends: &[Legend]) -> Result<Row, Problem> {
     let Value::Map(entries) = &node.value else {
         return Err(at(node, "a row maps its fields to their values"));
     };
@@ -415,7 +484,7 @@ fn table_row(kind: &str, node: &Node, labels: &BTreeSet<&str>) -> Result<Row, Pr
         }
         match &value.value {
             Value::Scalar(text) => fields.push((key_text, text.clone())),
-            Value::List(_) if key_text == "summary" || key_text == "status" => {
+            Value::List(_) if matches!(key_text.as_str(), "summary" | "status" | "note") => {
                 return Err(at(
                     value,
                     &format!("the row's `{key_text}` is text, not a list"),
@@ -438,20 +507,28 @@ fn table_row(kind: &str, node: &Node, labels: &BTreeSet<&str>) -> Result<Row, Pr
     if summary.contains('\n') || summary.trim().is_empty() {
         return Err(at(node, "the row's `summary` must be one line of text"));
     }
-    let status = field("status");
-    if let Some(status) = &status
-        && !labels.contains(status.as_str())
-    {
-        return Err(at(
-            node,
-            &format!("the status `{status}` isn't one of the page's `statuses`"),
-        ));
+    for legend in legends {
+        let name = legend.field();
+        if let Some(label) = field(&name)
+            && !legend.has(&label)
+        {
+            return Err(at(
+                node,
+                &format!(
+                    "the {name} `{label}` isn't one of the page's `{}`",
+                    legend.name
+                ),
+            ));
+        }
     }
+    let (item, routes) = schema::item(kind, node).map_err(|error| at(node, &error))?;
     Ok(Row {
         line: first.line,
-        item: schema::item(kind, node).map_err(|error| at(node, &error))?,
+        item,
+        routes,
         summary,
-        status,
+        status: field("status"),
+        note: field("note"),
         fields,
     })
 }
@@ -605,6 +682,38 @@ After.
     }
 
     #[test]
+    fn a_note_has_its_own_column_and_legend() {
+        let source = SOURCE
+            .replace(
+                "operations:\n",
+                "notes:\n  - label: local\n    meaning: The test runs | on one machine.\noperations:\n",
+            )
+            .replace(
+                "        status: tested\n",
+                "        status: tested\n        note: local\n",
+            );
+        let notes = "<!-- table:notes:start -->\n<!-- table:notes:end -->\n";
+        let page = filled(&source, &format!("{PAGE}{notes}")).unwrap();
+        for expected in [
+            "| Status | Meaning |\n| --- | --- |\n| tested | A released client \\| tests it. |\n",
+            "| Note | Meaning |\n| --- | --- |\n| local | The test runs \\| on one machine. |\n",
+            "| Method and path | Summary | Status | Note | Details |\n| --- | --- | --- | --- | --- |\n",
+            " says. | tested | local | [Details](widgets.yaml#L11) |\n",
+            "| Reads one widget. |  |  | [Details](widgets.yaml#L17) |\n",
+        ] {
+            assert!(page.contains(expected), "{expected}\n{page}");
+        }
+        assert_eq!(
+            filled(&source, PAGE),
+            Err(Unfilled::Source(Problem {
+                line: 5,
+                message: "docs/services/widgets/widgets.md has no markers for the table `notes`"
+                    .to_owned(),
+            }))
+        );
+    }
+
+    #[test]
     fn a_table_with_a_prefix_names_it_before_the_rows() {
         let source = "operations:\n  reads:\n    heading: Route\n    prefix: /api\n    items:\n      - method: GET\n        path: /widgets\n        summary: Lists the widgets.\n        behavior: Returns them.\n";
         assert_eq!(
@@ -682,7 +791,7 @@ After.
         for (source, message) in [
             (
                 "title: T\n",
-                "line 1: `title` isn't one of the keys statuses, operations, cases, behaviors, scenarios, clients, settings, dependencies, contributions",
+                "line 1: `title` isn't one of the keys statuses, notes, operations, cases, behaviors, scenarios, clients, settings, dependencies, contributions",
             ),
             (
                 "operations: []\n",
@@ -690,7 +799,19 @@ After.
             ),
             (
                 "operations:\n  statuses:\n    heading: A\n",
-                "line 2: `statuses` names the table of status labels",
+                "line 2: `statuses` names a table of labels",
+            ),
+            (
+                "operations:\n  notes:\n    heading: A\n",
+                "line 2: `notes` names a table of labels",
+            ),
+            (
+                "notes:\n  - label: local\n    meaning: A.\n  - label: local\n    meaning: B.\n",
+                "line 4: the note `local` is defined twice",
+            ),
+            (
+                &format!("{row}        summary: Root.\n        note: local\n"),
+                "line 5: the note `local` isn't one of the page's `notes`",
             ),
             (
                 "statuses:\n  - label: tested\n    meaning: A.\n  - label: tested\n    meaning: B.\n",
@@ -740,6 +861,7 @@ After.
     fn a_list_where_the_page_shows_text_is_refused() {
         for (old, new, field) in [
             ("status: tested", "status: [tested]", "status"),
+            ("status: tested", "note: [local]", "note"),
             (
                 "summary: Reads one widget.",
                 "summary: [Reads one widget.]",

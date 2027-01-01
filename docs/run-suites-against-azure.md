@@ -186,7 +186,7 @@ The recording is public, so the run fails and writes none when it can't show tha
 
 The task looks for the key and the names in any case, and through percent-encoding, JSON and XML escapes, Base64, and hexadecimal, also one inside another or split by spaces, line breaks, or hyphens. An identifier that the task doesn't know and that has none of these forms, such as a computer's name without a dot, doesn't stop the run, so look for one when you read the changes. When a value is the same in every run and is no secret, such as the MD5 of a body or the name of a blob that the suite sends, add it to `fixed` with what it is, and run the suite again.
 
-Read the recording's changes before you commit them, and remove nothing by hand: add a rule and run the suite again. Commit the recording with the change that needs it. A change to the suite's client calls or client versions needs a new recording, because the run against Azure Double fails until the recording matches.
+Read the recording's changes before you commit them, and remove nothing by hand: add a rule and run the suite again. Commit the recording with the change that needs it. A change to the suite's client calls needs a new recording, because the run against Azure Double fails until the recording matches. A change to its client versions doesn't: nobody has to run tests against Azure, so the run against Azure Double [reports that client's cases as not compared](../factory/checks/acceptance/README.md#exchanges) until someone records the suite again.
 
 ### Compared suites
 

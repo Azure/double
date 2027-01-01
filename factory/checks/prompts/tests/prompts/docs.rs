@@ -1465,7 +1465,7 @@ pub(crate) fn with_operations_table(tree: &Tree) {
         work.join(DOC),
         page.replace(
             "## Point a client at the emulator\n",
-            "## Specification operations\n\n<!-- operations:start -->\n<!-- operations:end -->\n\n## Point a client at the emulator\n",
+            "## Full Resource groups page Operation Reference\n\n<!-- operations:start -->\n<!-- operations:end -->\n\n## Point a client at the emulator\n",
         ),
     )
     .unwrap();

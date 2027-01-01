@@ -19,6 +19,7 @@ pub(crate) use interruption::Recovered;
 pub(crate) use progress::Progress;
 
 use process::{limit, outcome};
+use reask::{UNPROVISIONED, exit_status};
 
 use super::record::{Block, Cause, Change, Pending, Record, Route, Status, StepResult, Store};
 use crate::schema::workflow::{BLOCKED, Kind, Step, Workflow};
@@ -616,7 +617,15 @@ impl Run {
             &pending.inputs,
             None,
         );
-        let (stdout, failure) = outcome(&argv, self.spawn(&argv, None, limit(step)?));
+        let ended = self.spawn(&argv, None, limit(step)?);
+        let unprovisioned = exit_status(&ended) == Some(UNPROVISIONED);
+        let (stdout, failure) = outcome(&argv, ended);
+        if let Some(detail) = failure.as_ref().filter(|_| unprovisioned) {
+            // The command did no work: the reservation is released and no result recorded.
+            self.record.budget.settle(pending.reserved, 0);
+            self.record.pending = None;
+            return self.block_unprovisioned(&pending.step, detail);
+        }
         let output = self.retain_output(pending, &stdout)?;
         let failure = failure.map(|detail| (argv, detail));
         self.finish(pending, Some(output), pending.reserved, failure)

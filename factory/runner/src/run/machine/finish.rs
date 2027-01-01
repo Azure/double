@@ -2,7 +2,7 @@
 //! and the move to the next step, which reaches `complete` only when every required check passed.
 use super::calls::{beside, caller};
 use super::pins::Program;
-use super::reask::{OWN_OUTPUT, UNLISTED, expected};
+use super::reask::{OWN_OUTPUT, UNLISTED, UNPROVISIONED, expected};
 use super::{CANNOT_START, Run};
 use crate::run::record::{
     Block, Cause, Checking, Hold, Pending, Repair, Route, Status, StepResult, Transition,
@@ -35,12 +35,7 @@ impl Run {
         {
             match self.check_program(&pending.step)? {
                 Program::Changed(changed) => {
-                    let mut kept = pending.clone();
-                    kept.checking = Some(Checking {
-                        output: cited.clone(),
-                        spent,
-                    });
-                    self.record.pending = Some(kept);
+                    self.keep_unchecked(pending, cited, spent, Vec::new());
                     return self.block_changed(&pending.step, changed);
                 }
                 Program::Pinned(check, file) => held = Some((check, file)),
@@ -61,7 +56,13 @@ impl Run {
         };
         // When the step's own command failed, its validation doesn't run.
         let retained = output.is_some().then_some(bytes.as_slice());
-        let (failure, status, named) = self.outcome(step, &validation, retained, held, failure)?;
+        let validated = self.outcome(step, &validation, retained, held, failure)?;
+        let (failure, status, named) = (validated.failure, validated.status, validated.named);
+        if status == Some(UNPROVISIONED)
+            && let Some(cited) = output.as_deref()
+        {
+            return self.park_unprovisioned(pending, cited, spent, failure, validated.reports);
+        }
         let unlisted = status == Some(UNLISTED);
         let own_output = status == Some(OWN_OUTPUT);
         let asked = failure
@@ -108,6 +109,7 @@ impl Run {
             asked_again: asked.is_some(),
             head: pending.head.clone(),
             asked_about: asked,
+            reports: pending.reports_with(validated.reports),
             revalidated: None,
             route,
         });
@@ -344,6 +346,44 @@ impl Run {
             route: None,
         });
         self.block(id, Cause::Attempts, when, Some("Noor".into()))
+    }
+
+    /// Keeps a finished step's result, reported spending, and reports until its check can run.
+    fn keep_unchecked(
+        &mut self,
+        pending: &Pending,
+        output: &str,
+        spent: u64,
+        reports: Vec<String>,
+    ) {
+        let mut kept = pending.clone();
+        kept.checking = Some(Checking {
+            output: output.to_owned(),
+            spent,
+            reports: pending.reports_with(reports),
+        });
+        self.record.pending = Some(kept);
+    }
+
+    /// Keeps the result of a check that couldn't provision its environment, and blocks the run.
+    fn park_unprovisioned(
+        &mut self,
+        pending: &Pending,
+        output: &str,
+        spent: u64,
+        failure: Option<(Vec<String>, String)>,
+        reports: Vec<String>,
+    ) -> Result<(), String> {
+        self.keep_unchecked(pending, output, spent, reports);
+        let detail = failure.map(|(_, detail)| detail).unwrap_or_default();
+        self.block_unprovisioned(&pending.step, &detail)
+    }
+
+    /// Blocks the run at step `id` because its check or command couldn't provision the
+    /// environment it needs, as `detail` says. Resuming the run tries it again.
+    pub(super) fn block_unprovisioned(&mut self, id: &str, detail: &str) -> Result<(), String> {
+        let when = format!("an operator repairs the environment and resumes the run: {detail}");
+        self.block(id, Cause::Environment, when, None)
     }
 
     /// Moves to `next`. Reaching `complete` requires a passing result for every required check.

@@ -47,7 +47,8 @@ jobs:
   sample:
     name: sample (${{ matrix.entry.name }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # docs/continuous-integration.md says how to set this limit.
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:

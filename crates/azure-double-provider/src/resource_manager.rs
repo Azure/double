@@ -5,7 +5,7 @@
 //!
 //! A route that declares no access keeps its own checks, and the server answers it exactly as
 //! before. The design is
-//! [Provider dispatch through Resource Manager](https://github.com/Azure/double/blob/main/docs/design/arm-provider-dispatch.md).
+//! [Dispatch through Resource Manager](https://github.com/Azure/double/blob/main/docs/design/arm-control-plane.md#dispatch-through-resource-manager).
 
 use std::fmt;
 use std::sync::Arc;

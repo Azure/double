@@ -13,7 +13,8 @@ jobs:
   acceptance-suites:
     name: acceptance suite (${{ matrix.entry.suite }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # docs/continuous-integration.md says how to set this limit.
+    timeout-minutes: 17
     strategy:
       fail-fast: false
       matrix:
@@ -24,6 +25,7 @@ jobs:
           - { suite: graph }
           - { suite: graph/python }
           - { suite: compute }
+          - { suite: entra }
           - { suite: key-vault }
           - { suite: service-bus }
           - { suite: service-bus/python }

@@ -4,9 +4,10 @@
 
 - each runner command the record keeps, in the order it ran, as `runner summary` prints it: `start`, `run`, `supply`, `authorize`, `settle`, `revalidate`, and `pin`, each with what it did, when, and every argument, and under `revalidate`, each step it checked again and the steps it sent back to pending;
 - the state the run ended in;
+- each report a step's check made for the pull request, such as a test that failed once and passed when run again, with its step and attempt;
 - each action taken after the run ended, in the order it was taken, with any commits it replaced and the commit it produced, or `Actions after the run ended: none.` when the record keeps none.
 
-The check calls each of these a piece: one command with its lines, the `Terminal state:` line, or one action with its commit.
+The check calls each of these a piece: one command with its lines, the `Terminal state:` line, one report, or one action with its commit.
 
 Each action's commit must be one the pull request adds: the head contains it and the base doesn't. Four other cases pass:
 
@@ -65,6 +66,7 @@ Each problem has a `kind`, a `subject`, and a `message` that quotes the lines th
 | `command` | `commands` | keeps no runner commands, so it can't show how the run started. |
 | `terminal` | `terminal state` | doesn't show the run's `Terminal state:` line. The message also quotes any other `Terminal state:` line the section shows. |
 | `terminal` | `status` | says the run is still running. |
+| `report` | `report <n>` | doesn't show the record's report `<n>`, as the summary prints it, where a reader sees it. |
 | `action` | `action <n>` | doesn't show the record's action `<n>`, with its commit, or shows it only before an action taken ahead of it. |
 | `action` | `actions` | keeps no actions after the run ended, and the description doesn't show the `Actions after the run ended: none.` line. |
 | `commit` | `action <n>` | names a commit for action `<n>` that isn't in this repository, that the head doesn't contain, or that the base already contains, and that neither the stack, the other pull request, nor a later action makes pass. |
@@ -73,9 +75,11 @@ The check exits 0 when it finds no problems and 1 when it finds any. It also exi
 
 ## How it matches
 
-Each piece matches only as whole lines, byte for byte, after Windows line endings are read as `\n`. Commands match in the order they ran and actions in the order they were taken: each must come after the one ahead of it.
+Each piece matches only as whole lines, byte for byte, after Windows line endings are read as `\n`. Commands match in the order they ran and actions in the order they were taken: each must come after the one ahead of it. Reports match in any order. A link to a flaky test's issue goes on its own line below the report, because a report with text added to its line no longer matches.
 
-The run's section starts at its heading and ends at the next heading of level 1, 2, or 3. The check finds headings with a CommonMark parser, with GitHub's tables and footnotes turned on. So a heading in a list item or a quote ends the section, and a `#` line in a code block or an HTML block doesn't. A line that would be a `Workflow run` heading of level 1 to 3 also ends the section, even inside a code block, so another run's evidence never counts. GitHub's renderer can read unusual Markdown differently from the parser. The check reads the description's source text, so evidence inside an HTML comment counts even though GitHub doesn't show it. Evidence in a footnote also counts where it's written, though GitHub shows it at the end of the page, or not at all when nothing refers to the footnote. That includes a line straight after a footnote's `[^name]:` line with no blank line between them.
+A report must also be visible: an item of a list that isn't inside anything else. A report in an HTML comment, a code block, or a footnote doesn't count, and neither does one inside a `<details>` element, even an open one. The only HTML that may come before a report is finished comments, `<br>`, `<code>`, `<summary>`, and `<details>`, without attributes. A `<summary>` or `<details>` tag may only be in an HTML block outside lists, quotes, tables, and footnotes, and no line of a paragraph or a table may start with a tag and end with `>`. After any other HTML no report counts. The same holds after text that GitHub is known to read differently from the parser: code with a URL ahead of it and no space between them, and a table that the parser reads as a paragraph, as it can when no blank line comes before the table. The message names the line to change or to move below the reports. GitHub and the parser aren't the same program, so the check can't prove that no other text hides a report from a reader. The check can't read a description with a carriage return that doesn't end a Windows line, a vertical tab, or a form feed, because GitHub and the parser split lines differently there. A report under another heading of level 1, 2, or 3 is outside the run's section.
+
+The run's section starts at its heading and ends at the next heading of level 1, 2, or 3. The check finds headings with a CommonMark parser, with GitHub's tables and footnotes turned on. So a heading in a list item or a quote ends the section, and a `#` line in a code block or an HTML block doesn't. A line that would be a `Workflow run` heading of level 1 to 3 also ends the section, even inside a code block, so another run's evidence never counts. GitHub's renderer can read unusual Markdown differently from the parser. The check looks for commands, actions, and the terminal state in the description's source text, so those count inside an HTML comment even though GitHub doesn't show them. In a footnote they also count where they're written, though GitHub shows them at the end of the page, or not at all when nothing refers to the footnote. That includes a line straight after a footnote's `[^name]:` line with no blank line between them.
 
 The check gets each piece from the runner's library, [`evidence.rs`](../../runner/src/evidence.rs), which `runner summary` also prints from, so a piece is always byte for byte what the summary shows: the program by its name, the run's state directory as `STATE`, its working directory as `WORKDIR`, any other absolute path as `<path>`, and an argument with whitespace in quotes. Both folders come from the record, so the pieces don't depend on who runs the check or where. A description never needs a real path, and one that shows a real path where the summary prints `STATE`, `WORKDIR`, or `<path>` fails. A summary edited by hand no longer matches its record.
 

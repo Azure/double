@@ -6,6 +6,7 @@ name: Coverage
 
 on:
   pull_request:
+  merge_group:
   push:
     branches:
       - main
@@ -21,6 +22,8 @@ jobs:
   coverage:
     name: Measure Test Coverage
     runs-on: ubuntu-24.04
+    # docs/continuous-integration.md says how to set this limit.
+    timeout-minutes: 12
     steps:
       - name: Check Out the Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,7 +67,6 @@ jobs:
       # and curl, which the runner image has. The first client run sets up curl, .NET, a browser
       # profile, the Azure CLI, and Azure PowerShell to use Azure Double.
       - name: Measure the Client and Trust Store Tests
-        timeout-minutes: 30
         run: |
           set -o pipefail
           measure() {
@@ -99,8 +101,11 @@ jobs:
         run: >-
           awk -F: '/^LF:/{f+=$2} /^LH:/{h+=$2} END {printf "Line coverage is %.1f%%, %d of %d lines.\n", 100*h/f, h, f}' target/lcov.info >> "$GITHUB_STEP_SUMMARY"
 
-      # The reporter receives the job token, so this pins its bytes and not only its version.
+      # The reporter receives the job token, so this pins its bytes and not only its version. A merge
+      # queue run sends no report: its branch is temporary, and the push to `main` that follows sends
+      # the report for the same tree.
       - name: Install the Coveralls Reporter
+        if: github.event_name != 'merge_group'
         run: |
           curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
             --output "$RUNNER_TEMP/coveralls" \
@@ -109,6 +114,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/coveralls"
 
       - name: Send the Report to Coveralls
+        if: github.event_name != 'merge_group'
         env:
           COVERALLS_REPO_TOKEN: ${{ github.token }}
           # Tells Coveralls that the token is a GitHub one, as its action does.

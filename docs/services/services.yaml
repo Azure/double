@@ -12,12 +12,29 @@
 # REST specification of a service that has one: its `name` in the operations table, the full
 # `commit` of Azure/azure-rest-api-specs, the `api_version` Azure Double emulates, quoted, which
 # is the newest one when it emulates several, and the specification `files` at that commit.
+# `repository` gives the GitHub repository, as `owner/name`, of a specification that isn't in
+# Azure/azure-rest-api-specs, and `commit` and `files` are then that repository's.
+# `only_paths` gives, for a file in `files` that also specifies another service, the paths whose
+# operations belong to this one. The pages say which paths are counted. Each counted operation
+# is ✅ by the same rule as in any other pin, but the service's row in the coverage table can't
+# show ✅. Before adding it, check that the operations it leaves out belong to another service.
+# `areas` lists selected operations of a specification too large to list whole: each area's name,
+# then the exact paths whose operations its table lists. The pages name the areas, and the
+# service's row can't show ✅. A pin has `areas` or `only_paths`, not both.
 # `optional_version` lists the operations whose final version segment a route may leave out.
 # `endpoint_paths` gives, for each operation group, the path a request sends before the
-# operation's path, when the specification's host template holds it. `cargo xtask coverage`
-# reads each pin (../xtask.md). The service-build workflow's register-service step appends the
-# entry of a service the registry doesn't serve, without a `source`, which a maintainer may
-# add; the service's build may not.
+# operation's path, when the specification's host template holds it. The group `"*"` is every group
+# that the mapping doesn't list. `unpinned` names the APIs of the service in Azure that `files`
+# leave out, so the pages say that the counts aren't the whole service. Only a maintainer writes
+# `unpinned: []`, after checking that Azure has no other API of the service and that every pinned
+# file is the newest stable version of its API: a service can show ✅ only with that empty list. A
+# build that changes the `commit`, `api_version`, or `files` removes the empty list or names the
+# APIs that `files` now leave out. `complete_as_of` names, quoted, the last API version at which the
+# service showed ✅. Whoever changes the pin so that the service loses its ✅ writes it, and the pages
+# then show 🚧 with that version until the service is ✅ again. `cargo xtask coverage` reads each pin
+# (../xtask.md). The service-build workflow's register-service step appends the entry of a service
+# the registry doesn't serve, without a `source`, which a maintainer may add; the service's build
+# may not.
 #
 # `shared` lists the files that every service build may change, in the same path form: the files
 # that belong to no one service. The service-build workflow's build-the-fake check reads it from
@@ -32,6 +49,7 @@ shared:
   - Cargo.lock
   - crates/azure-double/Cargo.toml
   - crates/azure-double/src/main.rs
+  - crates/azure-double/tests/add_password.rs
   - crates/azure-double/tests/addressing.rs
   - crates/azure-double/tests/authority_metadata.rs
   - crates/azure-double/tests/bind.rs
@@ -98,6 +116,65 @@ services:
       - crates/azure-double/tests/graph_service_principals.rs
       - docs/services/graph/**
       - tests/acceptance/graph/**
+    spec:
+      name: Microsoft Graph
+      repository: microsoftgraph/msgraph-metadata
+      commit: 30f6fb54ea37691aef76a9d09cab413f14c82004
+      api_version: "v1.0"
+      files:
+        - openapi/v1.0/openapi.yaml
+      areas:
+        Directory Objects:
+          - "/directoryObjects"
+          - "/directoryObjects/$count"
+          - "/directoryObjects/{directoryObject-id}"
+          - "/directoryObjects/{directoryObject-id}/checkMemberGroups"
+          - "/directoryObjects/{directoryObject-id}/checkMemberObjects"
+          - "/directoryObjects/{directoryObject-id}/getMemberGroups"
+          - "/directoryObjects/{directoryObject-id}/getMemberObjects"
+        Groups:
+          - "/groups"
+          - "/groups/$count"
+          - "/groups(uniqueName='{uniqueName}')"
+          - "/groups/{group-id}"
+          - "/groups/{group-id}/memberOf"
+          - "/groups/{group-id}/checkMemberGroups"
+          - "/groups/{group-id}/checkMemberObjects"
+          - "/groups/{group-id}/getMemberGroups"
+          - "/groups/{group-id}/getMemberObjects"
+          - "/groups/{group-id}/transitiveMemberOf"
+        Service Principals:
+          - "/servicePrincipals"
+          - "/servicePrincipals/$count"
+          - "/servicePrincipals(appId='{appId}')"
+          - "/servicePrincipals/{servicePrincipal-id}"
+          - "/servicePrincipals/{servicePrincipal-id}/memberOf"
+          - "/servicePrincipals/{servicePrincipal-id}/checkMemberGroups"
+          - "/servicePrincipals/{servicePrincipal-id}/checkMemberObjects"
+          - "/servicePrincipals/{servicePrincipal-id}/getMemberGroups"
+          - "/servicePrincipals/{servicePrincipal-id}/getMemberObjects"
+          - "/servicePrincipals/{servicePrincipal-id}/transitiveMemberOf"
+        Signed-in User:
+          - "/me"
+          - "/me/memberOf"
+          - "/me/checkMemberGroups"
+          - "/me/checkMemberObjects"
+          - "/me/getMemberGroups"
+          - "/me/getMemberObjects"
+          - "/me/transitiveMemberOf"
+        Users:
+          - "/users"
+          - "/users/$count"
+          - "/users(userPrincipalName='{userPrincipalName}')"
+          - "/users/{user-id}"
+          - "/users/{user-id}/memberOf"
+          - "/users/{user-id}/checkMemberGroups"
+          - "/users/{user-id}/checkMemberObjects"
+          - "/users/{user-id}/getMemberGroups"
+          - "/users/{user-id}/getMemberObjects"
+          - "/users/{user-id}/transitiveMemberOf"
+      endpoint_paths:
+        "*": /v1.0
   - short: arm
     name: Azure Resource Manager
     source: https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview
@@ -118,6 +195,16 @@ services:
       api_version: "2022-12-01"
       files:
         - specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json
+      unpinned:
+        - Resources
+        - Deployments
+        - Deployment Stacks
+        - Deployment Scripts
+        - Template Specs
+        - Authorization
+        - Features
+        - Managed Applications
+        - other Microsoft.Resources APIs
   - short: key-vault
     name: Azure Key Vault
     source: https://learn.microsoft.com/en-us/azure/key-vault/general/overview
@@ -147,6 +234,7 @@ services:
       # it empty with a trailing slash, as the comment on the routes in
       # crates/azure-double-keyvault/src/routing.rs explains.
       optional_version: [GetSecret, UpdateSecret]
+      unpinned: [Keys, Certificates, Managed Storage Accounts, Administration, Security Domain]
   - short: managed-identity
     name: Managed identities for Azure resources
     source: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview
@@ -159,6 +247,20 @@ services:
       - crates/azure-double/tests/managed_identity.rs
       - docs/services/managed-identity/**
       - tests/acceptance/managed-identity/**
+    spec:
+      name: Managed identities
+      commit: d3bcbfaa6d922b52f8e7a49268b234e3930c628b
+      # The API version of IMDS token requests that Azure.Identity and azure-identity send.
+      api_version: "2018-02-01"
+      files:
+        - specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json
+        - specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json
+      # The file also specifies the instance metadata at /instance.
+      only_paths:
+        specification/imds/data-plane/InstanceMetadataService/stable/2018-02-01/imds.json: [/identity]
+      endpoint_paths:
+        Identity: /metadata
+      unpinned: [App Service token endpoint, Azure Machine Learning token endpoint, Service Fabric token endpoint, Cloud Shell token endpoint, Azure Arc token endpoint]
   - short: azure-devops
     name: Azure DevOps
     source: https://learn.microsoft.com/en-us/azure/devops/user-guide/what-is-azure-devops
@@ -180,6 +282,21 @@ services:
       - portal/protocols/xdm.js
       - portal/dist/devops.js
       - tests/acceptance/azure-devops/**
+    spec:
+      name: Azure DevOps
+      repository: MicrosoftDocs/vsts-rest-api-specs
+      commit: bbb87f6967ffbf35b1621aa7360c85c30b8ec728
+      api_version: "7.1"
+      files:
+        - specification/build/7.1/build.json
+        - specification/core/7.1/core.json
+        - specification/distributedTask/7.1/task.json
+        - specification/distributedTask/7.1/taskAgent.json
+        - specification/git/7.1/git.json
+        - specification/operations/7.1/operations.json
+        - specification/pipelines/7.1/pipelines.json
+        - specification/policy/7.1/policy.json
+      unpinned: [Elastic Pools, other Azure DevOps APIs]
   # Azure Double serves Blob, Queue, and Table Storage. Azure Files has no listener.
   - short: storage
     name: Azure Storage
@@ -204,6 +321,7 @@ services:
         Container: /{account}
         Blob: /{account}
         BlockBlob: /{account}
+      unpinned: [Table Storage, File Storage, Data Lake Storage, Storage resource provider]
   - short: app-configuration
     name: Azure App Configuration
     source: https://learn.microsoft.com/en-us/azure/azure-app-configuration/overview
@@ -224,6 +342,7 @@ services:
       api_version: "2026-04-01"
       files:
         - specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json
+      unpinned: [App Configuration resource provider]
       endpoint_paths:
         GetKeyValues: /{store}
         GetKeyValue: /{store}
@@ -247,6 +366,7 @@ services:
       api_version: "2026-01-01"
       files:
         - specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json
+      unpinned: [Service Bus data plane]
   - short: event-hubs
     name: Azure Event Hubs
     aliases: []
@@ -262,6 +382,7 @@ services:
       api_version: "2026-01-01"
       files:
         - specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json
+      unpinned: [Event Hubs data plane, Schema Registry]
   - short: compute
     name: Azure Compute
     aliases: []
@@ -277,3 +398,13 @@ services:
       api_version: "2026-03-01"
       files:
         - specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json
+      unpinned:
+        - Disks
+        - Galleries
+        - Cloud Services
+        - Resource SKUs
+        - Bulk Actions
+        - Diagnostics
+        - Recommender
+        - Compute Schedule
+        - Compute Limit

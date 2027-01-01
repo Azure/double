@@ -517,6 +517,7 @@ pub(crate) fn contract_21_build_starts_from_the_registration() {
     assert!(workflow >= 21, "the workflow passes contract {workflow}");
     let under = UNBUILT;
     let from = |registration| Based {
+        target: &base,
         crates: &base,
         registration,
     };

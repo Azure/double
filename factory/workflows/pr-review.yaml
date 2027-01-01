@@ -1,20 +1,20 @@
 # Reviews one pull request: docs/factory/workflows/pr-review.md.
-# The runner resolves programs on PATH from the run's working directory, a repository of a
-# branch the operator trusts. `prompts` is the factory/checks/prompts binary. The review step's
+# The runner resolves programs on PATH from the run's working directory, a repository of
+# `main`, the trusted branch. `prompts` is the factory/checks/prompts binary. The review step's
 # prompt is factory/prompts/pr-review/review.md.
 #
 # Inputs: `pull-request` is the pull request to review (schemas/pull-request.schema.json): its
 # number, title, description, head, the merge base it is reviewed against, and, for a
-# re-review, the earlier review. `commits` is a Git bundle of the commits from where the head
-# leaves the trusted branch to the head, and for a re-review to the earlier head too, which the
-# agent fetches into the run's repository. `check-input` holds the `pull-request` input to its schema
-# before any agent runs, so a malformed input blocks the run without spending an attempt. The
-# run submits no review and posts no comment: a person or a program posts the report after the
-# run completes. It doesn't confine the agent; the page's isolation section says how to. The
-# check passes `--contract 44`, the contract from which a report's result agrees with its
-# maintainer line.
+# re-review, the earlier review. `diff`, `files`, `commits`, and `fix` are text files that a
+# program made with Git: the diff from the base to the head, the changed files as the head has
+# them, the commits, and what changed since the earlier review. `check-input` holds the
+# `pull-request` input to its schema before any agent runs, so a malformed input blocks the run
+# without spending an attempt. The review step is `read_only`: its agent reads and searches files
+# and returns its report in its reply. The run submits no review and posts no comment: a person
+# or a program posts the report after the run completes. The check passes `--contract 44`, the
+# contract from which a report's result agrees with its maintainer line.
 name: pr-review
-inputs: [pull-request, commits]
+inputs: [pull-request, diff, files, commits, fix]
 required_checks: [review]
 start: check-input
 budget: 20
@@ -32,7 +32,8 @@ steps:
   - id: review
     kind: agent
     agent: River
-    inputs: [pull-request, commits]
+    read_only: true
+    inputs: [pull-request, diff, files, commits, fix]
     output_schema: schemas/review.schema.json
     validation: [prompts, --workflow, factory/workflows/pr-review.yaml, --step, review, --output, "{output}", --contract, "44", --input, pull-request, "{input:pull-request}"]
     checks: [review]

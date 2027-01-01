@@ -66,15 +66,15 @@ routes! {
     /// A request that creates, lists, reads, replaces, or deletes policy configurations.
     #[derive(Clone, Copy, Debug)]
     pub(crate) enum PolicyRoute<'a> on DevOps {
-        #[route(POST, "/{organization}/{projectId}/_apis/policy/configurations")]
+        #[route(POST, "/{organization}/{projectId}/_apis/policy/configurations", operation = "Configurations_Create")]
         Create { organization, projectId } = "devops.policyConfigurations.create",
-        #[route(GET, "/{organization}/{projectId}/_apis/policy/configurations")]
+        #[route(GET, "/{organization}/{projectId}/_apis/policy/configurations", operation = "Configurations_List")]
         List { organization, projectId } = "devops.policyConfigurations.list",
-        #[route(GET, "/{organization}/{projectId}/_apis/policy/configurations/{configurationId}")]
+        #[route(GET, "/{organization}/{projectId}/_apis/policy/configurations/{configurationId}", operation = "Configurations_Get")]
         Get { organization, projectId, configurationId } = "devops.policyConfiguration.get",
-        #[route(PUT, "/{organization}/{projectId}/_apis/policy/configurations/{configurationId}")]
+        #[route(PUT, "/{organization}/{projectId}/_apis/policy/configurations/{configurationId}", operation = "Configurations_Update")]
         Update { organization, projectId, configurationId } = "devops.policyConfiguration.update",
-        #[route(DELETE, "/{organization}/{projectId}/_apis/policy/configurations/{configurationId}")]
+        #[route(DELETE, "/{organization}/{projectId}/_apis/policy/configurations/{configurationId}", operation = "Configurations_Delete")]
         Delete { organization, projectId, configurationId } = "devops.policyConfiguration.delete",
     }
 }

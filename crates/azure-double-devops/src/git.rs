@@ -22,25 +22,25 @@ routes! {
     /// A request for a project's repositories, or for the refs, pushes, commits, or items of one.
     #[derive(Clone, Copy, Debug)]
     pub(crate) enum GitRoute<'a> on DevOps {
-        #[route(POST, "/{organization}/{projectId}/_apis/git/repositories")]
+        #[route(POST, "/{organization}/{projectId}/_apis/git/repositories", operation = "Repositories_Create")]
         CreateRepository { organization, projectId } = "devops.repositories.create",
-        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories")]
+        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories", operation = "Repositories_List")]
         ListRepositories { organization, projectId } = "devops.repositories.list",
-        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}")]
+        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}", operation = "Repositories_Get Repository")]
         GetRepository { organization, projectId, repositoryId } = "devops.repositories.get",
-        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs")]
+        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs", operation = "Refs_List")]
         ListRefs { organization, projectId, repositoryId } = "devops.refs.list",
-        #[route(POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs")]
+        #[route(POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs", operation = "Refs_Update Refs")]
         UpdateRefs { organization, projectId, repositoryId } = "devops.refs.update",
-        #[route(POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes")]
+        #[route(POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes", operation = "Pushes_Create")]
         CreatePush { organization, projectId, repositoryId } = "devops.pushes.create",
-        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes")]
+        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes", operation = "Pushes_List")]
         ListPushes { organization, projectId, repositoryId } = "devops.pushes.list",
-        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes/{pushId}")]
+        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes/{pushId}", operation = "Pushes_Get")]
         GetPush { organization, projectId, repositoryId, pushId } = "devops.pushes.get",
-        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/commits/{commitId}")]
+        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/commits/{commitId}", operation = "Commits_Get")]
         GetCommit { organization, projectId, repositoryId, commitId } = "devops.commits.get",
-        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/items")]
+        #[route(GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/items", operation = "Items_Get")]
         GetItem { organization, projectId, repositoryId } = "devops.items.get",
     }
 }

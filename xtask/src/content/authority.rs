@@ -103,11 +103,6 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "Signs the Azure CLI in at the local authority in the job that tests the GitHub Action.",
     ),
     allow(
-        "README.md",
-        1,
-        "The quick start signs the Azure CLI in, which reaches the local authority only with instance discovery off.",
-    ),
-    allow(
         "crates/azure-double/src/cli/client.rs",
         1,
         "Builds the environment for the Azure CLI, which signs in at the local authority only with discovery off.",
@@ -139,8 +134,13 @@ pub(super) const ALLOWED: &[Allowed] = &[
     ),
     allow(
         "docs/getting-started.md",
+        3,
+        "Gives the steps that sign the Azure CLI in at the local authority in a container or from Bash or PowerShell.",
+    ),
+    allow(
+        "docs/clients/azure-cli.md",
         2,
-        "Gives the Bash and PowerShell steps that sign the Azure CLI in at the local authority.",
+        "Gives the Azure CLI sign-in steps, beside the authority check that the setting turns off, and a copy of the sample that a test runs, with its warning.",
     ),
     allow(
         "docs/github-actions.md",
@@ -154,8 +154,8 @@ pub(super) const ALLOWED: &[Allowed] = &[
     ),
     allow(
         "docs/services/arm/README.md",
-        4,
-        "Gives the Azure CLI sign-in steps, records the setting as a client gap, and describes the tests that use it.",
+        2,
+        "Describes the Azure CLI tests that use the setting.",
     ),
     allow(
         "docs/services/arm/reference.yaml",
@@ -188,9 +188,14 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "Records the credential options that the token check runs Azure Identity for .NET with.",
     ),
     test_only(
+        "tests/acceptance/arm/azure-cli-sign-in.sh",
+        1,
+        "Signs the released Azure CLI in at the local authority, as the Azure CLI page's sample. The variable is the Azure CLI's only switch around instance discovery.",
+    ),
+    test_only(
         "tests/acceptance/arm/list_locations_cli.py",
         1,
-        "Signs the released Azure CLI in at the local authority to list locations. The variable is the Azure CLI's only switch around instance discovery.",
+        "Keeps the released Azure CLI signed in at the local authority to list locations. The variable is the Azure CLI's only switch around instance discovery.",
     ),
     test_only(
         "tests/acceptance/client-endpoints/azure-cli/probes.sh",
@@ -1108,10 +1113,10 @@ mod tests {
         let mut paths: Vec<String> = ALLOWED.iter().map(|entry| entry.path.to_owned()).collect();
         paths.push(LIST.to_owned());
         assert_eq!(stale(&paths), []);
-        paths.retain(|path| path != "README.md");
+        paths.retain(|path| path != "docs/getting-started.md");
         let findings = stale(&paths);
         assert_eq!(findings.len(), 1);
-        assert!(findings[0].to_string().contains("README.md"));
+        assert!(findings[0].to_string().contains("docs/getting-started.md"));
     }
 
     #[test]

@@ -65,7 +65,7 @@ pub(super) fn check(paths: &[String], pages: &BTreeMap<String, String>) -> Vec<F
 /// Returns the line without the text of each HTML comment. `open` says
 /// whether a comment that an earlier line opened still runs, and the function
 /// updates it.
-fn without_comments(line: &str, open: &mut bool) -> String {
+pub(super) fn without_comments(line: &str, open: &mut bool) -> String {
     let mut kept = String::new();
     let mut rest = line;
     loop {
@@ -153,7 +153,7 @@ fn line_reference(fragment: &str) -> bool {
 /// or of each inline link or image, `[text](target)`. A target in `<` and `>`
 /// comes without them, and a title after the target is left out. A bracket
 /// after a backslash is text, so it starts and ends no link.
-fn targets(line: &str) -> Vec<String> {
+pub(super) fn targets(line: &str) -> Vec<String> {
     let line = line.replace("\\[", "  ").replace("\\]", "  ");
     if let Some(target) = definition(&line) {
         return vec![target];
@@ -207,7 +207,7 @@ fn destination(text: &str) -> Option<String> {
 
 /// Whether the target names something outside the repository: it starts with
 /// a scheme, such as `https:` or `mailto:`, or with `//` and a host.
-fn external(target: &str) -> bool {
+pub(super) fn external(target: &str) -> bool {
     let scheme = target.split_once(':').is_some_and(|(scheme, _)| {
         scheme.starts_with(|c: char| c.is_ascii_alphabetic())
             && scheme

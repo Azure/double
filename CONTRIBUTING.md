@@ -1,6 +1,11 @@
 # Contributing
 
-Thank you for your interest in Azure Double. The [README](README.md#documentation) links the pages for people who use Azure Double, [Documentation for contributors](#documentation-for-contributors) links the pages for people who change it, and the [agent instructions](AGENTS.md) hold the rules for people and coding agents who change the repository.
+This page is for people and coding agents who change Azure Double. The [README](README.md#documentation) links the pages for people who use it. Thank you for your interest!
+
+## Start Here
+
+- **Add missing service behavior with a coding agent.** Read [Before You Start](#before-you-start), then find an issue that describes one scenario that should work, or open one if none does. A service that's [not emulated](docs/services.md#not-emulated) is a good place to look for ideas. [Use the one-shot guide](docs/factory/one-shot.md) to check what you need and send a single request. The agent uses the Azure Double factory to build and test that scenario.
+- **Make a change by hand.** Read [Before You Start](#before-you-start), the [repository instructions](AGENTS.md), and the [pages for contributors](#documentation-for-contributors) that cover the part you change. For code changes, [build Azure Double from source](docs/building.md) and [run the workspace checks](#build-and-check-the-rust-workspace). Then [submit a pull request](#submitting-a-pull-request).
 
 ## Before you start
 
@@ -22,14 +27,15 @@ These pages are for people who change Azure Double.
 |---|---|
 | [Providers](docs/providers.md) | The contract a provider implements to emulate an Azure service: its hosts, routes, calls, command group, and management operations, and how to add one |
 | [Service registry](docs/registry.md) | How a provider declares its hosts, dependencies, and services, and how the runtime selects providers |
-| [Resource provider control plane](docs/design/arm-control-plane.md) | How Resource Manager handles resource operations and how a test starts with defaults or restores a local environment directly |
-| [Provider dispatch design](docs/design/arm-provider-dispatch.md) | How Resource Manager learns which provider owns a resource type, calls it in-process as the caller, checks access once, and what the deployments service builds on |
+| [Resource Manager control plane](docs/design/arm-control-plane.md) | How providers plug into Resource Manager through routes and a manifest, how it dispatches to a provider in-process and checks access once, how role-based access and Azure Policy work, what deployments build on, and how a test starts with defaults or restores a local environment |
 | [Emulator architecture](docs/architecture.md) | The Rust workspace, its crates and how they relate, the building blocks catalog that names one home for each recurring job, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
 | [Portal extensions design](docs/design/portal-extensions.md) | The tabs, pages, header actions, and search providers an installed provider can add |
 | [Portal extension host design](docs/design/portal-extension-host.md) | How the browser loads provider pages and what happens when it refuses an extension |
 | [Portal service catalog design](docs/design/portal-service-catalog.md) | The evidence and version records the portal catalog displays, and the records it refuses |
+| [Portal observability design](docs/design/portal-observability.md) | How the Observability page draws services, requests and resources |
 | [State store design](docs/design/state-store.md) | Why each environment's state lives in memory, how the state engine checks writes, and [how to run `cargo xtask verus`](docs/local-checks.md#state-store-proof) |
 | [Verus verification proposal](docs/design/verus-verification.md) | Which Rust decisions benefit from a proof, what each proof covers, and how one check can report several results |
+| [Azure Monitor design](docs/design/azure-monitor.md) | How the Activity Log, diagnostic settings, metrics and Log Analytics queries serve released monitor clients, and the layers that build them |
 | [Simulation depth](docs/design/simulation-depth.md) | How the proposed design distinguishes simulated resource state from local execution in test results |
 | [Services with an official emulator](docs/design/official-emulators.md) | The three outcomes the factory offers for a service with an official Microsoft emulator, how the catalog reports each implementation, and how `azure-double start` selects one |
 | [Certificates design](docs/design/certificates.md) | How the `azure-double-tls` crate creates and stores the installation root, issues the `localhost` certificate, checks operator-supplied host certificates, and selects one for each TLS handshake |
@@ -47,6 +53,7 @@ The factory reads published Azure specifications, service documentation, and the
 | [Build a missing feature in one run](docs/factory/one-shot.md) | How to have the factory build something Azure Double lacks from one request, with an example |
 | [Find pull requests ready for review](docs/factory/checks/pr-dispatch.md) | How to list review candidates without posting to GitHub |
 | [Review pull requests as they become ready](docs/factory/pr-watch.md) | How to run a watcher that reviews each ready pull request with Copilot or Claude and posts the review, alongside other people's watchers |
+| [Decide pull requests that need a person](docs/factory/human-review.md) | How a maintainer has an agent wait for pull requests that need them, explain each one, and post the decision |
 | [Factory workflows](docs/factory/workflows/README.md) | How the factory chooses a workflow, and one page for each workflow |
 | [Link-local addresses](docs/factory/checks/link-local-addresses.md) | How an acceptance suite lists the fixed link-local addresses that released clients call by default, how the check adds them with no route off the host, and what the report records about the container that adds them |
 | [Source-similarity check](docs/factory/checks/source-similarity.md) | How to run the check that reports code spans matching reference sources, what counts as a match, and how to read its report |
@@ -123,7 +130,7 @@ For a documentation-only contribution, follow the [pull request instructions](.g
 
 ### Format-only Markdown
 
-A pull request can skip step 5 if its entire diff against the base changes only the presentation of ordinary Markdown. Reflowing text or turning the same entries into a list qualifies if the reader gets the same information. Changes to meaning, link destinations, link anchors, examples, or runnable blocks do not qualify. A file on the contribution-review check's [list of rule files](docs/factory/checks/contribution-review.md#read-the-report), a file under `factory/prompts/`, and any other file that defines rules or guides automation never qualify, even for formatting edits. When in doubt, or when a reviewer disputes that the change is format-only, run the contribution review. Once a pull request has a contribution review, it can't skip step 5 again: each new head, including a rebased one, needs a fresh review.
+A pull request can skip step 5 if its entire diff against the base changes only the presentation of ordinary Markdown. Reflowing text or turning the same entries into a list qualifies if the reader gets the same information. Changes to meaning, link destinations, link anchors, examples, or runnable blocks do not qualify. A file on the contribution-review check's [list of rule files](docs/factory/checks/contribution-review.md#read-the-report), a file under `factory/prompts/`, and any other file that defines rules or guides automation never qualify, even for formatting edits. When in doubt, or when a reviewer disputes that the change is format-only, run the contribution review. Once a pull request has a contribution review, it can't skip step 5 again: each new head, including a rebased one, needs a fresh review unless [an unchanged patch keeps its approval](.github/skills/contribution-review/SKILL.md#post-the-report).
 
 Check spelling and rendered Markdown, and compare link destinations and anchors with the base instead of requesting unchanged URLs again. Record the checks, their results, and the head and base they cover in the pull request. Before merging, the person who merges must confirm that the change qualifies. If they don't, it needs the contribution review. Other review and merge requirements still apply.
 
@@ -133,11 +140,18 @@ Except for a [format-only Markdown change](#format-only-markdown), the contribut
 
 - For a format-only Markdown change that has no contribution review, the recorded checks pass on the current head and base, and the person who merges confirms that the change qualifies. For any other change, the latest contribution review names the current head and base. Either it reports `no problems found`, or every undisputed [required finding](.github/skills/contribution-review/SKILL.md#return-the-report) is fixed, and a maintainer other than the author records a decision on each disputed required finding and answers each open question on the current head, then approves that head. [Post the report](.github/skills/contribution-review/SKILL.md#post-the-report) says which review event each result gets and who can approve.
 - If a maintainer asked to review, that maintainer approved the current head.
+- If it changes [workflows or agent rules](.github/skills/contribution-review/SKILL.md#review-the-contribution), a maintainer other than the author read the change and approved the current head. An agent doesn't approve it on its own. An agent or auto-merge can merge it only after that approval.
 - The CLA check and the CI checks pass, and the branch is up to date with its base.
 
-After the first review, each later review is a *re-review* that checks only the fixes. The [re-review rules](.github/skills/contribution-review/SKILL.md#review-the-contribution) say what it covers, which problems become linked follow-up issues instead of blocking the merge, and which findings block in any round.
+The repository's [fork approval setting](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks) holds CI on a first-time contributor's pull request from a fork until a maintainer approves its workflow runs. While the runs wait, a maintainer runs the local contribution review of the pull request in isolation, not with the command for [your own change](#review-your-change-with-the-contribution-review-agent). An agent acting for a maintainer can then approve the runs only under the conditions in [Approve waiting workflow runs](.github/skills/contribution-review/SKILL.md#approve-waiting-workflow-runs). A person decides about the rest.
 
-When a pull request is ready for review, [CODEOWNERS](.github/CODEOWNERS) on its target branch has GitHub request a review from the `@Azure/double` team. That request doesn't block the merge. Only people with write access merge, and they check the conditions above. A contributor without write access asks a maintainer to merge.
+When the head moves without changing the patch, the earlier review and approval are reissued on the new head without a new review, as [an unchanged patch keeps its approval](.github/skills/contribution-review/SKILL.md#post-the-report) describes. The reissued approval names both heads and the new base, and it counts as the latest review and as an approval of the current head for each condition above. The patch is unchanged only when `git range-diff` pairs every commit with `=` and the tree that Git computes by replaying the approved change onto the new base equals the new head's tree. A merge commit in either range, a conflict, a different tree, or any changed line needs a re-review.
+
+After the first review, each later review is a *re-review* that checks only the fixes, and repeats the scan of a fork's change on the whole pull request. The [re-review rules](.github/skills/contribution-review/SKILL.md#review-the-contribution) say what it covers, which problems become linked follow-up issues instead of blocking the merge, and which findings block in any round.
+
+A pull request merges by squash: its commits land on the target branch as one commit. In a [stack](docs/factory/README.md#delivering-services-in-a-pull-request-stack), each layer becomes its own commit, and the layers above it then need a rebase, as that section describes.
+
+When a pull request is ready for review, [CODEOWNERS](.github/CODEOWNERS) on its target branch has GitHub request a review from the `@Azure/double` team. That request doesn't block the merge. Merging needs write access. Whoever merges a pull request or turns on auto-merge for it, a person or an agent, checks the conditions above. A contributor without write access asks a maintainer to merge.
 
 [Branch rules](docs/continuous-integration.md#branch-rules) lists the rules for `main` and says how a repository admin applies them.
 

@@ -12,6 +12,53 @@
   "rules": [
     { "type": "deletion" },
     { "type": "non_fast_forward" },
-    { "type": "required_linear_history" }
+    { "type": "required_linear_history" },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 1,
+        "dismiss_stale_reviews_on_push": true,
+        "required_reviewers": [],
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false,
+        "require_extra_approval_for_unattributed_changes": true,
+        "dismissal_restriction": { "enabled": false, "allowed_actors": [] },
+        "allowed_merge_methods": ["squash"]
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          { "context": "xtask / cargo xtask ci", "integration_id": 15368 },
+          { "context": "xtask / cargo xtask ci --groups factory", "integration_id": 15368 },
+          { "context": "xtask / cargo xtask lint", "integration_id": 15368 },
+          { "context": "xtask / cargo xtask verus", "integration_id": 15368 },
+          { "context": "portal / Check the built portal pages", "integration_id": 15368 },
+          { "context": "trust-store / Run the trust store tests as root", "integration_id": 15368 },
+          { "context": "release-artifacts / runtime (release artifacts)", "integration_id": 15368 },
+          { "context": "release-artifacts / runtime (release artifacts, arm64)", "integration_id": 15368 },
+          { "context": "runtime / runtime (acceptance build image)", "integration_id": 15368 },
+          { "context": "runtime / runtime (acceptance run)", "integration_id": 15368 },
+          { "context": "runtime / runtime (cleanup scope)", "integration_id": 15368 },
+          { "context": "runtime / runtime (concurrent worktrees)", "integration_id": 15368 },
+          { "context": "runtime / runtime (dev container CLI)", "integration_id": 15368 },
+          { "context": "runtime / runtime (failed check)", "integration_id": 15368 },
+          { "context": "runtime / runtime (failed cleanup)", "integration_id": 15368 },
+          { "context": "runtime / runtime (input cache)", "integration_id": 15368 },
+          { "context": "acceptance / acceptance suite (arm)", "integration_id": 15368 },
+          { "context": "acceptance / acceptance suite (graph)", "integration_id": 15368 },
+          { "context": "acceptance / acceptance suite (graph/python)", "integration_id": 15368 },
+          { "context": "acceptance / acceptance suite (key-vault)", "integration_id": 15368 },
+          { "context": "acceptance / acceptance suite (storage)", "integration_id": 15368 },
+          { "context": "acceptance / acceptance suite (storage/blob)", "integration_id": 15368 },
+          { "context": "acceptance / acceptance suite (storage/javascript)", "integration_id": 15368 },
+          { "context": "Measure Test Coverage", "integration_id": 15368 }
+        ]
+      }
+    }
   ]
 }

@@ -10,8 +10,8 @@ use crate::{
     rerun::prior,
     stand_in::{self, retain_evidence},
     support::{
-        CONTRACT, Checked, Tree, WORKFLOW, authorized, both_scope, checked, fixture,
-        official_scope, repo, scenario,
+        CONTRACT, Checked, NEXT_BUILD_COVERS, Tree, WORKFLOW, authorized, both_scope, checked,
+        fixture, official_scope, repo, scenario,
     },
 };
 use serde_json::{Map, Value, json};
@@ -1058,6 +1058,119 @@ pub(crate) fn later_base_ignores_inherited_git_settings() {
     let clones = stand_in::git_clones(&stopped.walk.tree);
     let expected = "clone --quiet --bare --filter=tree:0 --single-branch --branch main https://github.com/Azure/double main";
     assert_eq!(clones, [expected; 10]);
+}
+
+/// A run on the `double` outcome in which the agent of `step` reported the block `reason`, with
+/// the block the run stopped on and the target base it recorded.
+fn blocked_at(name: &str, run: &str, step: &str, reason: &str) -> (Walk, Value, String) {
+    let answers = [(step, vec![json!(format!("Blocked: {reason}"))])];
+    let walk = Walk::new(name, &fixture("references"), &answers);
+    let base = git(&walk.tree.work(), &["rev-parse", "HEAD"]);
+    let recorded = walk.tree.root.join("files/target-base.txt");
+    fs::write(recorded, format!("{base}\n")).unwrap();
+    let out = checked(&walk.run_copilot(run));
+    assert_eq!(out.code, Some(3), "{}{}", out.stdout, out.stderr);
+    let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(blocked["blocked"]["step"], step, "{blocked}");
+    (walk, blocked["blocked"].clone(), base)
+}
+
+/// Runs the update check with `--blocked-on-target-base` for `run` and the update `to`.
+fn corrected_base(walk: &Walk, run: &str, to: &str) -> Checked {
+    let file = walk.tree.root.join("files/corrected.txt");
+    fs::write(&file, format!("{to}\n")).unwrap();
+    let (state, file) = (walk.state(), file.display().to_string());
+    let mut args = vec!["--target-base-update", "--blocked-on-target-base"];
+    args.extend(["--state", &state, "--run", run, "--to", &file]);
+    walk.tree.prompts(&args)
+}
+
+/// A run blocked because its build needs a corrected target base takes a later commit that
+/// changes product code, which the check lists. The run then keeps the steps that don't read
+/// `target-base` and runs the others again from the corrected base. An update that isn't a full
+/// commit ID, doesn't descend from the recorded base, or is that base is refused, as is any
+/// update once the run is no longer blocked.
+pub(crate) fn blocked_run_takes_a_corrected_base() {
+    let run = "rg-corrected";
+    let reason = "the product code outside the service's paths needs a new target-base";
+    let (walk, blocked, base) = blocked_at("walk-corrected", run, "build-the-fake", reason);
+    assert_eq!(blocked["cause"], "missing-input", "{blocked}");
+    let work = walk.tree.work();
+    let branch = git(&work, &["branch", "--show-current"]);
+    git(&work, &["checkout", "--quiet", "--detach", &base]);
+    fs::write(work.join("src/lib.rs"), "//! Corrected.\n").unwrap();
+    fs::write(work.join("src/added.rs"), "//! Added.\n").unwrap();
+    let corrected = commit_all(&work, "Correct the product code");
+    let tree = format!("{base}^{{tree}}");
+    let unrelated = git(&work, &["commit-tree", "-m", "Unrelated", &tree]);
+    git(&work, &["checkout", "--quiet", &branch]);
+
+    let check = |to: &str| corrected_base(&walk, run, to);
+    check(&unrelated).names("target-base-update: update-not-descendant");
+    check(&base).names("target-base-update: update-not-later");
+    check(&corrected[..12]).names("target-base-update: target-base-not-commit: --to: ");
+    let passed = check(&corrected);
+    assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+    let listed: Vec<&str> = passed.stdout.lines().skip(1).map(str::trim).collect();
+    assert_eq!(listed, ["src/added.rs", "src/lib.rs"], "{}", passed.stdout);
+
+    git(&work, &["switch", "--quiet", "-C", &branch, &corrected]);
+    let supplied = format!(
+        "target-base={}",
+        walk.tree.root.join("files/corrected.txt").display()
+    );
+    walk.runner(run, "supply", &["--input", &supplied]);
+    check(&corrected).names("target-base-update: run-not-blocked-on-target-base: ");
+    for step in &AGENT_STEPS[..3] {
+        walk.runner(run, "revalidate", &["--step", step]);
+    }
+    walk.start_builds_at(&corrected);
+    let ran = walk.steps().len();
+    let out = walk
+        .runner_command()
+        .args(["run", "--state", &walk.state(), "--run", run])
+        .args(["--stop-before", "build-the-fake", "--"])
+        .arg(env::current_exe().unwrap())
+        .arg("dispatch")
+        .arg(&walk.script)
+        .output()
+        .unwrap();
+    let out = checked(&out);
+    assert_eq!(out.code, Some(4), "{}{}", out.stdout, out.stderr);
+    assert_eq!(walk.steps()[ran..], ["build-protocol-crates"]);
+    assert_eq!(kept(&walk, run, "register-service")["base"], corrected);
+}
+
+/// A run blocked for another cause can't take a corrected target base this way, even when the
+/// update itself descends from the recorded base.
+pub(crate) fn corrected_base_needs_a_block_on_target_base() {
+    let run = "rg-other-block";
+    let reason = "the scenarios are wrong";
+    let (walk, blocked, _) = blocked_at("walk-other-block", run, "build-the-fake", reason);
+    assert_eq!(blocked["cause"], "attempts", "{blocked}");
+    refuses_a_later_commit(&walk, run);
+}
+
+/// A run blocked with `missing-input` on another input can't take a corrected target base, even
+/// when the agent's reason, which the block quotes, mentions `target-base`.
+pub(crate) fn corrected_base_needs_the_block_to_name_target_base() {
+    let run = "rg-other-input";
+    let reason = "the use-case names no operation, though the target-base is fine";
+    let (walk, blocked, _) = blocked_at("walk-other-input", run, "select-scope", reason);
+    assert_eq!(blocked["cause"], "missing-input", "{blocked}");
+    let when = blocked["resume_when"].as_str().unwrap();
+    assert!(when.starts_with("a corrected `use-case`: "), "{blocked}");
+    refuses_a_later_commit(&walk, run);
+}
+
+/// Commits a change above the target base and asserts that the update check refuses it for `run`
+/// because of the run's block.
+fn refuses_a_later_commit(walk: &Walk, run: &str) {
+    let work = walk.tree.work();
+    fs::write(work.join("src/lib.rs"), "//! Changed.\n").unwrap();
+    let later = commit_all(&work, "Change the product code");
+    let refused = corrected_base(walk, run, &later);
+    refused.names("target-base-update: run-not-blocked-on-target-base: ");
 }
 
 /// The update check takes only full commit IDs. A branch name resolves to wherever the branch
@@ -2582,6 +2695,110 @@ pub(crate) fn scenarios_question_routes_back_and_resumes() {
             .is_none(),
         "the question was read as earlier scenarios: {}",
         orders[4]
+    );
+}
+
+/// The fixture's build with each of `waiting` left not implemented while discovery is asked
+/// [`LIST_QUESTION`].
+fn build_waiting_on_discovery(waiting: &[&str]) -> Value {
+    let mut build = fixture("build-the-fake");
+    let source = build["scenarios"][1]["sources"][0].clone();
+    for id in waiting {
+        let entry = scenario(&mut build, id);
+        let tests = entry["tests"].take();
+        entry["tests"] = json!([]);
+        entry["status"] = json!("not-implemented");
+        entry["reason"] = json!(LIST_QUESTION);
+        entry["sources"] = json!([source]);
+        build["tests"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|test| !tests.as_array().unwrap().contains(test));
+    }
+    build["needs_evidence"] = json!({
+        "discover-behavior": [{ "question": LIST_QUESTION, "scenarios": waiting }]
+    });
+    build
+}
+
+/// A walk whose first build asks discovery about `waiting` while the coverage task finds no test
+/// for each of `uncovered`.
+fn walk_uncovered(test: &str, waiting: &[&str], uncovered: &[&str]) -> Walk {
+    let answers = [
+        (
+            "discover-behavior",
+            vec![
+                fixture("discover-behavior"),
+                discovery_answering_the_list_question(),
+            ],
+        ),
+        (
+            "build-the-fake",
+            vec![
+                build_waiting_on_discovery(waiting),
+                fixture("build-the-fake"),
+            ],
+        ),
+    ];
+    let walk = Walk::new(test, &fixture("references"), &answers);
+    // The stand-in's file isn't part of the build, so Git ignores it.
+    fs::write(walk.tree.work().join(".git/info/exclude"), "uncovered\n").unwrap();
+    fs::write(walk.tree.work().join("uncovered"), uncovered.join("\n")).unwrap();
+    walk
+}
+
+/// A build whose question leaves every scenario of an operation waiting passes coverage for that
+/// operation, so the run routes the question to discovery and builds again with the answer. An
+/// open scenario that isn't locked can't be implemented, so it doesn't hold the operation back.
+pub(crate) fn build_question_routes_back_past_uncovered_operations() {
+    let walk = walk_uncovered(
+        "walk-uncovered-waiting",
+        &[
+            "rg-create-or-update",
+            "rg-check-existence-absent",
+            "rg-check-existence-present",
+        ],
+        &[
+            NEXT_BUILD_COVERS,
+            "arm ResourceGroups_CreateOrUpdate",
+            "arm ResourceGroups_CheckExistence",
+        ],
+    );
+    let out = checked(&walk.run_copilot("rg-uncovered-waiting"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    let mut expected = vec![
+        "select-scope",
+        "discover-behavior",
+        "write-and-validate-scenarios",
+        "build-protocol-crates",
+        "build-the-fake",
+        "discover-behavior",
+        "build-the-fake",
+    ];
+    expected.extend(AFTER_BUILD);
+    assert_eq!(walk.steps(), expected);
+}
+
+/// An operation with a scenario that doesn't wait still needs its covering test.
+pub(crate) fn partly_waiting_operation_still_needs_a_test() {
+    let walk = walk_uncovered(
+        "walk-uncovered-partly",
+        &["rg-check-existence-absent"],
+        &["arm ResourceGroups_CheckExistence"],
+    );
+    let out = checked(&walk.run_copilot("rg-uncovered-partly"));
+    assert_eq!(out.code, Some(3), "{}{}", out.stdout, out.stderr);
+    let status = walk.runner("rg-uncovered-partly", "status", &[]);
+    assert!(
+        status.contains("`// covers: arm ResourceGroups_CheckExistence`"),
+        "{status}"
+    );
+    assert_eq!(
+        walk.steps()
+            .iter()
+            .filter(|step| *step == "discover-behavior")
+            .count(),
+        1
     );
 }
 

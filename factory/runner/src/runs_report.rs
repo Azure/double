@@ -3,13 +3,17 @@
 //! a record, and prints no path.
 //!
 //! A run is a folder `runs/<id>` with a `record` folder in it, the one `runner status` opens.
-//! Its dispatches are the numbered folders `runs/<id>/dispatch/<step>/<attempt>`. Nothing else
-//! in the run's folder counts, so a copy of the run's state kept beside the real tree, such as
-//! `state-before-restore-<time>/dispatch`, is never counted twice.
-use crate::run::{
-    clock,
-    machine::{Progress, Run, check_id},
-    record::{Change, Status},
+//! Its dispatches are the numbered folders `runs/<id>/dispatch/<step>/<attempt>`, where a step
+//! of a called workflow is `<call>/<step>`. Nothing else in the run's folder counts, so a copy of
+//! the run's state kept beside the real tree, such as `state-before-restore-<time>/dispatch`, is
+//! never counted twice.
+use crate::{
+    run::{
+        clock,
+        machine::{Progress, Run, check_id},
+        record::{Change, Status},
+    },
+    validate::identifier,
 };
 use serde_json::{Value, json};
 use std::{
@@ -173,30 +177,43 @@ fn service(run: &str) -> String {
 }
 
 /// The attempts under `<run>/dispatch/<step>/<attempt>`, the credits their `usage.json` files
-/// report, and when each started. A `usage.json` that is missing, unreadable, or a link gives no
-/// credits and no start.
+/// report, and when each started. A step of a called workflow is at `<call>/<step>`, with one
+/// more folder for each further call. A `usage.json` that is missing, unreadable, or a link gives
+/// no credits and no start.
 fn dispatches(run: &Path) -> Dispatches {
     let mut found = Dispatches::default();
-    for step in folders(&run.join("dispatch")) {
-        for (name, attempt) in folders_named(&step) {
-            if name.is_empty() || !name.bytes().all(|b| b.is_ascii_digit()) {
-                continue;
-            }
-            found.attempts += 1;
-            let usage = regular_file(&attempt.join("usage.json"))
-                .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-            if let Some(usage) = usage {
-                found.nano += nano(usage.get("totalNanoAiu"));
-                found.times.extend(
-                    usage
-                        .get("sessionStartTime")
-                        .and_then(Value::as_str)
-                        .and_then(clock::instant),
-                );
-            }
+    for (name, step) in folders_named(&run.join("dispatch")) {
+        if identifier(&name) {
+            add_attempts(&step, &mut found);
         }
     }
     found
+}
+
+/// Adds the attempts of the step at `step`, and of the steps it calls, to `found`.
+fn add_attempts(step: &Path, found: &mut Dispatches) {
+    for (name, folder) in folders_named(step) {
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_digit()) {
+            // A step ID is lowercase ASCII letters, digits, and hyphens, starting with a
+            // letter, so it is never mistaken for an attempt.
+            if identifier(&name) {
+                add_attempts(&folder, found);
+            }
+            continue;
+        }
+        found.attempts += 1;
+        let usage = regular_file(&folder.join("usage.json"))
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        if let Some(usage) = usage {
+            found.nano += nano(usage.get("totalNanoAiu"));
+            found.times.extend(
+                usage
+                    .get("sessionStartTime")
+                    .and_then(Value::as_str)
+                    .and_then(clock::instant),
+            );
+        }
+    }
 }
 
 /// A usage number in billionths of a credit; anything that isn't a non-negative number is 0.
@@ -235,15 +252,8 @@ fn ledger(run: &Path) -> Vec<u64> {
         .collect()
 }
 
-/// The folders directly inside `dir`, in name order. A link counts as no folder, whether it is
-/// `dir` itself or an entry in it.
-fn folders(dir: &Path) -> Vec<PathBuf> {
-    folders_named(dir)
-        .into_iter()
-        .map(|(_, path)| path)
-        .collect()
-}
-
+/// The name and path of each folder directly inside `dir`, in name order. A link counts as no
+/// folder, whether it is `dir` itself or an entry in it.
 fn folders_named(dir: &Path) -> Vec<(String, PathBuf)> {
     if !fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) {
         return Vec::new();

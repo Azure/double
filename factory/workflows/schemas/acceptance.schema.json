@@ -35,6 +35,7 @@
     "errors": { "$ref": "common.schema.json#/$defs/count" },
     "missing": { "$ref": "common.schema.json#/$defs/count" },
     "excluded": { "$ref": "common.schema.json#/$defs/count" },
+    "not_compared": { "$ref": "common.schema.json#/$defs/count" },
     "scenarios": {
       "type": "array",
       "items": {
@@ -48,6 +49,10 @@
           },
           "detail": { "type": "string" },
           "excluded": { "$ref": "common.schema.json#/$defs/text" },
+          "not_compared": {
+            "description": "Why a passed scenario's exchanges weren't compared with Azure's recorded ones.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
           "tests": {
             "description": "The behavior tests the suite case ran for this scenario, as the build names them.",
             "$ref": "common.schema.json#/$defs/texts"

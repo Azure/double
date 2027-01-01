@@ -19,6 +19,7 @@ mod environment;
 mod faults;
 mod flags;
 mod management;
+mod observability;
 mod requests;
 mod router;
 mod server;

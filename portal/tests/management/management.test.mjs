@@ -3,9 +3,10 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { accessibleNodes } from "../../extensions/tests/harness.mjs";
 import {
   PREFIX, audit, browserRequest, cli, commandArgs, documentFiles, getJson, launch, listing,
-  openManagement, portalRun, recordingProxy, requestShape, runShown, startInstance,
+  openManagement, portalRun, recordingProxy, requestShape, runShown, startInstance, WAIT,
 } from "./harness.mjs";
 
 const SET = "azure-double example item set";
@@ -202,15 +203,31 @@ test("every_portal_action_has_a_command", async (t) => {
   const context = await launch(t);
   const home = await context.newPage();
   await home.goto(instance.portal);
+  await home.evaluate(() => window.portalExtensions.ready);
   const pages = [...new Set(await home.getByRole("navigation", { name: "Portal" }).locator("[href]")
     .evaluateAll((links) => links.map((link) => new URL(link.getAttribute("href"), location.href).href)))];
   await home.close();
   assert.ok(pages.some((url) => url.endsWith("/management.html")), pages.join(", "));
+  const view = pages.find((url) => new URL(url).hash === "#page?provider=observability&id=view");
+  assert.ok(view, pages.join(", "));
+
+  // Put a real non-portal request in the initial graph snapshot, before the first poll.
+  const path = "/example/v1.0/origins";
+  assert.equal((await getJson(instance.endpoints.resourceManager, path)).status, 200);
+  const logged = await getJson(instance.portal, `${PREFIX}/requests?host=resourceManager&after=0`);
+  const entry = logged.body.find((item) => item.path === path);
+  assert.ok(entry, path);
+  const ready = (page) => page.getByRole("button", { name: `Open trace for request ${entry.sequence}`, exact: true }).waitFor();
 
   const findings = [];
   let changes = 0;
   for (const url of pages) {
-    const result = await audit(context, url, operations);
+    const result = await audit(context, url, operations, url === view ? { ready } : {});
+    if (url === view) {
+      const trace = result.requests.find(({ command, query }) =>
+        command === REQUESTS && query.get("after") === String(entry.sequence - 1) && query.get("limit") === "1");
+      assert.ok(trace, "opening a trace reads the selected request, not the background poll's page");
+    }
     findings.push(...result.findings);
     changes += result.changes;
   }
@@ -228,6 +245,38 @@ test("every_portal_action_has_a_command", async (t) => {
   assert.deepEqual(caught.findings, [
     "audit-self-check.html: the control \"Reset everything\" sent DELETE /api/management/everything, which no operation declares, so no command makes the same change",
   ]);
+});
+
+test("observability_retries_discovery_and_shows_live_requests_with_only_the_example_selected", async (t) => {
+  const instance = await startInstance(t, ["--service", "example"]);
+  const context = await launch(t);
+  const page = await context.newPage();
+  page.setDefaultTimeout(WAIT);
+  const paths = [];
+  page.on("request", (request) => paths.push(new URL(request.url()).pathname));
+  // About has no service list of its own. Interrupt only the graph's first discovery request.
+  await page.goto(new URL("about.html", instance.portal).href);
+  await page.evaluate(() => window.portalExtensions.ready);
+  await page.route((url) => url.pathname === PREFIX, (route) => route.abort("connectionreset"), { times: 1 });
+  const action = page.locator("header [data-extension-slot='observability/observe'] fluent-button");
+  assert.equal((await action.textContent()).trim(), "Observe services");
+  assert.ok((await accessibleNodes(page, context)).includes("button: Observe services"));
+  await action.click();
+  await page.locator(".og-node[data-node='monitor'][data-state='off']").waitFor();
+
+  const path = "/example/v1.0/origins";
+  assert.equal((await getJson(instance.endpoints.resourceManager, path)).status, 200);
+  const row = page.locator(".obs-list tr[data-row]").filter({ hasText: `GET ${path}` });
+  await row.getByRole("button", { name: /Open trace/ }).click();
+  const pane = page.locator("[data-surface='trace'] pre");
+  await pane.waitFor({ state: "visible" });
+  const trace = JSON.parse(await pane.innerText());
+  assert.equal(trace.sequence, Number(await row.getAttribute("data-row")));
+  assert.equal(trace.path, path);
+  assert.equal(trace.status, 200);
+  assert.equal(paths.filter((value) => value === PREFIX).length, 2, "retry discovery once, not on every poll");
+  assert.ok(!paths.includes(`${PREFIX}/monitor/activity-log`));
+  assert.ok(!paths.includes(`${PREFIX}/tenants`));
 });
 
 test("actionable_errors", async (t) => {

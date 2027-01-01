@@ -1,13 +1,16 @@
 //! Checks the routes and the test markers against the pins and the operations snapshot.
 
 use super::pins::Pin;
-use super::snapshot::{Operation, Spec};
+use super::snapshot::{Operation, Spec, in_area};
 use super::sources::{MARKER, Marker, NamedRoute};
 
 /// The service registry, relative to the workspace root.
 pub(crate) const REGISTRY: &str = "docs/services/services.yaml";
 /// The operations snapshot, relative to the workspace root.
 pub(crate) const SNAPSHOT: &str = "docs/services/specs.json";
+
+/// The group in `endpoint_paths` that stands for every group without its own path.
+const EVERY_OTHER: &str = "*";
 
 /// The findings about the snapshot, the routes, and the markers.
 pub(crate) fn findings(
@@ -34,11 +37,16 @@ pub(crate) fn findings(
         }
         for (name, _) in &pin.endpoint_paths {
             let used = spec.is_none_or(|spec| {
-                spec.operations
-                    .iter()
-                    .any(|operation| group(&operation.id) == name)
+                spec.operations.iter().any(|operation| {
+                    endpoint_path(pin, operation).is_some_and(|(given, _)| given == name)
+                })
             });
-            if !used {
+            if !used && name == EVERY_OTHER {
+                findings.push(format!(
+                    "The spec pin of {} has the group `{EVERY_OTHER}` in `endpoint_paths`, but every operation in the pinned files has a group with its own path.",
+                    pin.short
+                ));
+            } else if !used {
                 findings.push(format!(
                     "The spec pin of {} gives {name} an endpoint path in `endpoint_paths`, but no operation in the pinned files has an ID that starts with `{name}_`.",
                     pin.short
@@ -101,7 +109,7 @@ pub(crate) fn findings(
             .any(|route| route.operation == marker.operation && pin.contains(&route.file));
         if !named {
             findings.push(format!(
-                "{at} has a `{MARKER} {} {}` marker, but no route of {} names that operation.",
+                "{at} has a `{MARKER} {} {}` marker, but no route of {} names that operation. Write one marker per operation, with the ID that its route names.",
                 marker.service, marker.operation, marker.service
             ));
         }
@@ -110,7 +118,8 @@ pub(crate) fn findings(
 }
 
 /// The findings about the snapshot: each pin needs exactly one entry, read at the pin's commit,
-/// version, and files, whose operations come from those files; and each entry needs a pin.
+/// version, files, and paths, whose operations come from those files; each path that the pin selects
+/// needs an operation; and each entry needs a pin.
 fn snapshot_findings(pins: &[Pin], specs: &[Spec]) -> Vec<String> {
     let refresh = "Run `cargo xtask coverage --refresh`.";
     let mut findings = Vec::new();
@@ -129,11 +138,38 @@ fn snapshot_findings(pins: &[Pin], specs: &[Spec]) -> Vec<String> {
                 pin.short
             )),
             [spec] => {
+                for file in &pin.files {
+                    if in_area(file) && !spec.info_versions.contains_key(file) {
+                        findings.push(format!(
+                            "{SNAPSHOT} has no `info_versions` entry for {file} of {}, which sits in an area's version folder. {refresh}",
+                            pin.short
+                        ));
+                    }
+                }
                 for operation in &spec.operations {
                     if !pin.files.contains(&operation.file) {
                         findings.push(format!(
                             "{SNAPSHOT} gives the operation {} of {} from {}, which the spec pin of {} doesn't list. {refresh}",
                             operation.id, pin.short, operation.file, pin.short
+                        ));
+                    } else if !pin.counts(&operation.file, &operation.path) {
+                        findings.push(format!(
+                            "{SNAPSHOT} gives the operation {} of {} at `{}`, a path that the spec pin of {} doesn't count. {refresh}",
+                            operation.id, pin.short, operation.path, pin.short
+                        ));
+                    }
+                }
+                for (area, path) in pin.empty_areas(&spec.operations) {
+                    findings.push(format!(
+                        "{SNAPSHOT} has no operation of {} at `{path}`, which the spec pin lists in `areas` under {area}. {refresh}",
+                        pin.short
+                    ));
+                }
+                for file in &pin.files {
+                    for only in pin.empty_only_paths(file, &spec.operations) {
+                        findings.push(format!(
+                            "{SNAPSHOT} has no operation of {} under `{only}` from {file}, which the spec pin lists in `only_paths`. {refresh}",
+                            pin.short
                         ));
                     }
                 }
@@ -165,8 +201,15 @@ fn against_spec(pin: &Pin, spec: &Spec, route: &NamedRoute) -> Option<String> {
         .iter()
         .find(|operation| operation.id == route.operation)
     else {
+        let left_out = if !pin.areas.is_empty() {
+            " The pin's `areas` may leave it out."
+        } else if !pin.only_paths.is_empty() {
+            " The pin's `only_paths` may leave it out."
+        } else {
+            ""
+        };
         return Some(format!(
-            "{at} names the operation {}, which {} {} at {} doesn't define. Use an operationId from the pinned files.",
+            "{at} names the operation {}, which {} {} at {} doesn't define. Use an operationId from the pinned files.{left_out}",
             route.operation,
             pin.name,
             pin.api_version,
@@ -205,7 +248,7 @@ fn against_spec(pin: &Pin, spec: &Spec, route: &NamedRoute) -> Option<String> {
         path: sent_path(pin, operation),
         ..operation.clone()
     };
-    (!answers(method, path, route.resource_manager, optional, &sent)).then(|| {
+    (!answers(method, path, route.any_case, optional, &sent)).then(|| {
         let sends = if sent.path == operation.path {
             String::new()
         } else {
@@ -223,16 +266,19 @@ fn against_spec(pin: &Pin, spec: &Spec, route: &NamedRoute) -> Option<String> {
 /// sends the endpoint path alone.
 fn sent_path(pin: &Pin, operation: &Operation) -> String {
     let rest = without_query(&operation.path);
-    let endpoint = pin
-        .endpoint_paths
-        .iter()
-        .find(|(name, _)| name == group(&operation.id))
-        .map_or("", |(_, path)| path.as_str());
+    let endpoint = endpoint_path(pin, operation).map_or("", |(_, path)| path.as_str());
     match rest {
         "" | "/" if endpoint.is_empty() => "/".to_owned(),
         "" | "/" => endpoint.to_owned(),
         _ => format!("{endpoint}{rest}"),
     }
+}
+
+/// The item of the pin's `endpoint_paths` that applies to `operation`: its group's own, or else the
+/// one for every other group.
+fn endpoint_path<'p>(pin: &'p Pin, operation: &Operation) -> Option<&'p (String, String)> {
+    let given = |name: &str| pin.endpoint_paths.iter().find(|(group, _)| group == name);
+    given(group(&operation.id)).or_else(|| given(EVERY_OTHER))
 }
 
 /// `path` without its query.
@@ -247,8 +293,10 @@ fn group(id: &str) -> &str {
 
 /// Whether a route with `method` and `path` answers `operation`. Each segment's literal text must
 /// match, and `fold` compares it without regard to ASCII case; a `{capture}` matches a capture at
-/// the same place whatever its name. When `optional` is set, a route may also leave out the final
-/// capture of the specification path, or leave it empty with a trailing `/`.
+/// the same place whatever its name. A specification can write quotes around a capture, as in
+/// `(appId='{appId}')`. The route can write them too, or leave them for its capture to hold. When
+/// `optional` is set, a route may also leave out the final capture of the specification path, or
+/// leave it empty with a trailing `/`.
 pub(crate) fn answers(
     method: &str,
     path: &str,
@@ -260,17 +308,20 @@ pub(crate) fn answers(
         return false;
     }
     let route = segments(path, fold);
-    let spec = segments(&operation.path, fold);
-    if route == spec {
-        return true;
-    }
-    let latest = &spec[..spec.len() - 1];
-    optional
-        && final_capture(&operation.path)
-        && (route == latest
-            || (route.len() == spec.len()
-                && route[..latest.len()] == *latest
-                && route.last().is_some_and(String::is_empty)))
+    let unquoted = operation.path.replace("'{", "{").replace("}'", "}");
+    [operation.path.as_str(), &unquoted].iter().any(|path| {
+        let spec = segments(path, fold);
+        if route == spec {
+            return true;
+        }
+        let latest = &spec[..spec.len() - 1];
+        optional
+            && final_capture(&operation.path)
+            && (route == latest
+                || (route.len() == spec.len()
+                    && route[..latest.len()] == *latest
+                    && route.last().is_some_and(String::is_empty)))
+    })
 }
 
 /// Whether the last segment of `path` is one whole capture, such as `{secret-version}`.
@@ -282,7 +333,7 @@ fn final_capture(path: &str) -> bool {
 
 /// The segments of `path`, with each `{capture}` written as `{}` and, when `fold` is set, the
 /// literal text in lowercase.
-fn segments(path: &str, fold: bool) -> Vec<String> {
+pub(super) fn segments(path: &str, fold: bool) -> Vec<String> {
     path.split('/')
         .map(|segment| {
             let mut normal = String::new();
@@ -306,6 +357,8 @@ fn segments(path: &str, fold: bool) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     const FILE: &str = "specification/stable/2022-12-01/subscriptions.json";
@@ -315,11 +368,16 @@ mod tests {
             short: short.to_owned(),
             service: short.to_owned(),
             name: format!("{short} spec"),
+            repository: azure_double_service_registry::SPECS.to_owned(),
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "2022-12-01".to_owned(),
             files: vec![FILE.to_owned()],
+            only_paths: BTreeMap::new(),
+            areas: BTreeMap::new(),
             optional_version: Vec::new(),
             endpoint_paths: Vec::new(),
+            unpinned: Some(Vec::new()),
+            complete_as_of: None,
             owns: vec![format!("crates/{short}/**")],
         }
     }
@@ -347,7 +405,7 @@ mod tests {
             operation: operation.to_owned(),
             method: Some(method.to_owned()),
             path: Some(path.to_owned()),
-            resource_manager: true,
+            any_case: true,
             file: file.to_owned(),
             line: 3,
         }
@@ -407,10 +465,14 @@ mod tests {
     fn spec(short: &str) -> Spec {
         Spec {
             short: short.to_owned(),
+            repository: azure_double_service_registry::SPECS.to_owned(),
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "2022-12-01".to_owned(),
             files: vec![FILE.to_owned()],
-            newest_stable: "2022-12-01".to_owned(),
+            only_paths: BTreeMap::new(),
+            areas: BTreeMap::new(),
+            newer_stable: Vec::new(),
+            info_versions: BTreeMap::new(),
             operations: vec![operation("Subscriptions_List", FILE)],
         }
     }
@@ -463,6 +525,25 @@ mod tests {
                 "docs/services/specs.json holds graph, which has no spec pin in docs/services/services.yaml. Run `cargo xtask coverage --refresh`."
             ]
         );
+    }
+
+    #[test]
+    fn an_area_file_without_its_info_version_fails() {
+        let area = "specification/git/7.2/git.json";
+        let mut git = pin("git");
+        git.files = vec![area.to_owned()];
+        let mut stale = spec("git");
+        stale.files = vec![area.to_owned()];
+        stale.operations = vec![operation("Repositories_List", area)];
+
+        assert_eq!(
+            findings(std::slice::from_ref(&git), &[stale.clone()], &[], &[]),
+            [
+                "docs/services/specs.json has no `info_versions` entry for specification/git/7.2/git.json of git, which sits in an area's version folder. Run `cargo xtask coverage --refresh`."
+            ]
+        );
+        stale.info_versions = BTreeMap::from([(area.to_owned(), "7.2-preview".to_owned())]);
+        assert_eq!(findings(&[git], &[stale], &[], &[]), Vec::<String>::new());
     }
 
     #[test]
@@ -608,7 +689,9 @@ mod tests {
                 }
             }
         "#;
-        let routes = super::super::sources::routes_in("crates/arm/src/lib.rs", source).unwrap();
+        let routes = super::super::sources::routes_in("crates/arm/src/lib.rs", source)
+            .unwrap()
+            .named;
 
         assert_eq!(
             findings(
@@ -771,6 +854,55 @@ services:
     }
 
     #[test]
+    fn the_group_for_every_other_operation_gives_way_to_an_operations_own() {
+        let (mut pin, spec) = queues();
+        let given = |group: &str, path: &str| (group.to_owned(), path.to_owned());
+        pin.endpoint_paths = vec![given("*", "/v1.0"), given("Queue", "/{account}/{queue}")];
+        let sent = |id: &str| {
+            let operation = spec.operations.iter().find(|one| one.id == id).unwrap();
+            sent_path(&pin, operation)
+        };
+
+        assert_eq!(sent("Service_GetQueues"), "/v1.0");
+        assert_eq!(sent("Queue_Create"), "/{account}/{queue}");
+        assert_eq!(
+            findings(&[pin.clone()], std::slice::from_ref(&spec), &[], &[]),
+            Vec::<String>::new()
+        );
+
+        pin.endpoint_paths.push(given("Service", "/{account}"));
+        assert_eq!(
+            findings(&[pin], &[spec], &[], &[]),
+            [
+                "The spec pin of storage has the group `*` in `endpoint_paths`, but every operation in the pinned files has a group with its own path."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_route_can_write_the_specifications_quotes_or_leave_them_to_its_capture() {
+        let operation = defined("Get", "GET", "/principals(appId='{appId}')");
+
+        for path in ["/principals(appId='{id}')", "/principals(appId={id})"] {
+            assert!(answers("GET", path, false, false, &operation), "{path}");
+        }
+        assert!(!answers(
+            "GET",
+            "/principals(name={id})",
+            false,
+            false,
+            &operation
+        ));
+        assert!(!answers(
+            "GET",
+            "/principals/{id}",
+            false,
+            false,
+            &operation
+        ));
+    }
+
+    #[test]
     fn a_pin_without_endpoint_paths_compares_the_path_without_its_query() {
         let spec = Spec {
             operations: vec![defined(
@@ -864,6 +996,73 @@ services:
             [
                 "crates/arm/src/lib.rs:3 names the operation Tenants_Get, which arm spec 2022-12-01 at 0123456 doesn't define. Use an operationId from the pinned files.",
                 "crates/graph/src/lib.rs:3 names the operation Groups_List, but no service with a spec pin in docs/services/services.yaml contains the file. Pin the service's specification, set `operation: None` in a `Route`, or leave `operation` out of a `#[route]`.",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_operation_outside_the_pins_paths_cant_be_marked() {
+        let only = BTreeMap::from([(FILE.to_owned(), vec!["/subscriptions".to_owned()])]);
+        let mut pin = pin("arm");
+        pin.only_paths = only.clone();
+        let mut spec = subscriptions();
+        spec.only_paths = only;
+        let inside = route(
+            "Subscriptions_List",
+            "GET",
+            "/subscriptions",
+            "crates/arm/src/lib.rs",
+        );
+        let outside = route("Tenants_List", "GET", "/tenants", "crates/arm/src/lib.rs");
+        let markers = [
+            marker("arm", "Subscriptions_List"),
+            marker("arm", "Tenants_List"),
+        ];
+        let checked = |routes: &[NamedRoute], markers: &[Marker]| {
+            findings(
+                std::slice::from_ref(&pin),
+                std::slice::from_ref(&spec),
+                routes,
+                markers,
+            )
+        };
+
+        assert_eq!(
+            checked(std::slice::from_ref(&inside), &markers[..1]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            checked(&[inside.clone(), outside], &markers),
+            [
+                "crates/arm/src/lib.rs:3 names the operation Tenants_List, which arm spec 2022-12-01 at 0123456 doesn't define. Use an operationId from the pinned files. The pin's `only_paths` may leave it out."
+            ]
+        );
+        let unnamed = checked(&[inside], &markers);
+        assert_eq!(unnamed.len(), 1);
+        assert!(
+            unnamed[0].contains(
+                "`// covers: arm Tenants_List` marker, but no route of arm names that operation."
+            ),
+            "{unnamed:?}"
+        );
+    }
+
+    #[test]
+    fn a_selected_path_needs_an_operation_from_its_own_file() {
+        let blobs = "specification/stable/2022-12-01/blob.json";
+        let paths = vec!["/subscriptions".to_owned()];
+        let mut pin = pin("arm");
+        pin.files.push(blobs.to_owned());
+        pin.only_paths =
+            BTreeMap::from([(FILE.to_owned(), paths.clone()), (blobs.to_owned(), paths)]);
+        let mut spec = spec("arm");
+        spec.files.clone_from(&pin.files);
+        spec.only_paths.clone_from(&pin.only_paths);
+
+        assert_eq!(
+            findings(&[pin], &[spec], &[], &[]),
+            [
+                "docs/services/specs.json has no operation of arm under `/subscriptions` from specification/stable/2022-12-01/blob.json, which the spec pin lists in `only_paths`. Run `cargo xtask coverage --refresh`."
             ]
         );
     }
@@ -977,7 +1176,7 @@ services:
         assert_eq!(
             findings(&[pin("arm")], &[subscriptions()], &routes, &markers),
             [
-                "crates/server/tests/t.rs:9 has a `// covers: arm Subscriptions_Get` marker, but no route of arm names that operation."
+                "crates/server/tests/t.rs:9 has a `// covers: arm Subscriptions_Get` marker, but no route of arm names that operation. Write one marker per operation, with the ID that its route names."
             ]
         );
     }

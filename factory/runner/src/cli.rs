@@ -391,8 +391,8 @@ fn next(flags: &Flags<'_>) -> Result<String, String> {
 }
 
 /// Records and checks a dispatched step's result. When the step's check program is no longer the
-/// file the run pinned, the result is kept unchecked, and the line names the block and the
-/// status is `BLOCKED`.
+/// file the run pinned, or the check can't provision its environment, the result is kept
+/// unchecked, and the line names the block and the status is `BLOCKED`.
 fn submit(flags: &Flags<'_>) -> Exit {
     let step = flags.one(STEP);
     let output = Path::new(flags.one(OUTPUT));
@@ -400,7 +400,8 @@ fn submit(flags: &Flags<'_>) -> Exit {
     let mut run = open(flags)?;
     let passed = run.submit(step, output, spent, flags.line.to_vec())?;
     let changed = run.record.blocked.as_ref();
-    if let Some(block) = changed.filter(|block| block.cause == Cause::CheckBinaryChanged) {
+    let unchecked = [Cause::CheckBinaryChanged, Cause::Environment];
+    if let Some(block) = changed.filter(|block| unchecked.contains(&block.cause)) {
         return Ok((blocked(block)?, BLOCKED));
     }
     let verdict = if passed {

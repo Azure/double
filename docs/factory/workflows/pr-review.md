@@ -1,15 +1,15 @@
 # Review a pull request
 
-**Start:** a maintainer, or a program they run, picks an open pull request whose checks passed and runs [`pr-review.yaml`](../../../factory/workflows/pr-review.yaml) on it. The workflow checks its input, then its one agent step, `review`, runs [River](../../../factory/com.github.copilot/agents/river.agent.md), the contribution review agent, on the pull request with the [contribution review skill](../../../.github/skills/contribution-review/SKILL.md) and returns the report. The workflow posts no comment and submits no review, so whoever started it reads the report and decides what to post. It doesn't confine the agent: [Run untrusted pull requests in isolation](#run-untrusted-pull-requests-in-isolation) says how to.
+**Start:** a maintainer, or a program they run, picks an open pull request whose checks passed and runs [`pr-review.yaml`](../../../factory/workflows/pr-review.yaml) on it. The workflow checks its input, then its one agent step, `review`, runs [River](../../../factory/com.github.copilot/agents/river.agent.md), the contribution review agent, on the pull request with the [contribution review skill](../../../.github/skills/contribution-review/SKILL.md) and returns the report. The workflow posts no comment and submits no review, so whoever started it reads the report and decides what to post. The agent [only reads and searches files](#limit-the-agents-tools). The [pull request watcher](../pr-watch.md) prepares the inputs and starts the run.
 
 | Step | Check and next action |
 |---|---|
 | Check the input | A command step copies the `pull-request` input, and the [`prompts` check](../../../factory/checks/prompts/src/main.rs) holds it to [pull-request.schema.json](../../../factory/workflows/schemas/pull-request.schema.json). A malformed input blocks the run before an agent runs, so it spends nothing. |
-| Review the pull request | The agent fetches the pull request's commits from the `commits` bundle into the run's repository, reads the rules from the trusted branch's files, reviews the diff from the input's merge base to its head, and returns the report in the skill's format. It reads the repository with `git` and doesn't build or run the pull request's code. The [`prompts` check](../../../factory/checks/prompts/src/review.rs) holds the output to [review.schema.json](../../../factory/workflows/schemas/review.schema.json) and checks that the report names the input's head and base, that the report's heading gives its result, that a report whose result is `ready for maintainer review` has the maintainer line and one whose result is `no problems found` doesn't, that a re-review's report names the earlier head, and that a first review's report has no sentence directly after its revision line that names an earlier head. A failed check runs the step once more with the repair task; a second failure blocks the run. |
+| Review the pull request | The agent reads the rules from the trusted branch's files, reviews the diff and the changed files in the inputs, and returns the report in the skill's format in its reply. It runs no command, so it doesn't build or run the pull request's code. It reports a file or a part that the inputs leave out as not checked. The [`prompts` check](../../../factory/checks/prompts/src/review.rs) holds the output to [review.schema.json](../../../factory/workflows/schemas/review.schema.json) and checks that the report names the input's head and base, that the report's heading gives its result, that a report whose result is `ready for maintainer review` has the maintainer line and one whose result is `no problems found` doesn't, that a re-review's report names the earlier head, and that a first review's report has no sentence directly after its revision line that names an earlier head. A failed check runs the step once more with the repair task; a second failure blocks the run. |
 
 ## Inputs
 
-The run takes two inputs. `pull-request` is a JSON file that [pull-request.schema.json](../../../factory/workflows/schemas/pull-request.schema.json) describes:
+The run takes five inputs. `pull-request` is a JSON file that [pull-request.schema.json](../../../factory/workflows/schemas/pull-request.schema.json) describes:
 
 | Field | Value |
 |---|---|
@@ -20,34 +20,35 @@ The run takes two inputs. `pull-request` is a JSON file that [pull-request.schem
 | `checks` | `passed` when every check of the head passed as GitHub reports them, and `failed` otherwise. The report cites it, because the agent runs none of the pull request's code. |
 | `earlier` | `null` for a first review. For a re-review, the earlier review's `head`, the `base` it read, which its report's revision line names, and its `report`, and in `fix` the [contribution-review check](../checks/contribution-review.md#review-a-fix)'s report with `--since` that head, which lists the files the fix changed and whether tests and documentation came with them. |
 
-`commits` is a [Git bundle](https://git-scm.com/docs/git-bundle) of the commits from where the head leaves the trusted branch to `head`, which are the pull request's commits and, for a pull request stacked on another branch, that branch's commits the trusted branch lacks, and for a re-review to the earlier head too, so the agent compares the commits the earlier head added on its base with those the head adds on `base`. A force push can remove the earlier head from GitHub; when it can't be fetched, run a first review instead.
+The other four are text files that the watcher makes with Git, so the agent needs no Git command:
 
-The run's working directory is a repository of a branch you trust that holds this workflow, normally `main`, so the workflow, the step's prompt, the agent's definition, and the checks come from that branch, never from the pull request or the branch it merges into. Those branches reach the agent only as data, through the bundle. The agent reads the rules, `AGENTS.md`, the contribution review skill, and the instruction files they link, from the working directory too, never at `base`, because a pull request stacked on a branch nobody reviewed could change that branch's rules to pass itself. Don't run the workflow from the target branch of a pull request stacked on a branch you haven't reviewed: that branch's workflow and checks run on your machine.
+| Input | What it holds |
+|---|---|
+| `diff` | The diff from `base` to `head`. |
+| `files` | The changed files as `head` has them, with numbered lines, after an index that gives each file's change and where its content starts. The index says why a file's content isn't there, for example because the file is binary or too large. For a pull request stacked on another branch, it also holds the files that only the branches below changed. |
+| `commits` | The commits from `base` to `head`, oldest first. |
+| `fix` | For a re-review, the diff from the earlier change, applied to the current base, to `head`, the paths where the two conflict, and how the commits changed. For a first review, a line that says so. |
+
+Each file says whether each part is complete. A diff that leaves out part of a change, because the file is binary or its text isn't UTF-8, isn't complete and names the file. How the commits changed leaves out merge commits, and names each binary file that a commit changed, even when a later commit changed it back. A line that starts with `~` continues the line above it, and `\u{...}` stands for a character that a screen doesn't show, or is that text itself when the file holds it, as some source code does. A force push can remove the earlier head from GitHub; when it can't be fetched, the watcher runs a first review instead.
+
+The run's working directory is a repository of `main`, the trusted branch, so the workflow, the step's prompt, the agent's definition, and the checks come from that branch, never from the pull request or the branch it merges into. Those branches reach the agent only as data, through the inputs. The agent reads the rules, `AGENTS.md`, the contribution review skill, and the instruction files they link, from the working directory too, never at `base`, because a pull request stacked on a branch nobody reviewed could change that branch's rules to pass itself. Don't run the workflow from any other branch: its rules can differ from `main`, and its workflow and checks run on your machine. Nothing in the workflow checks this: the watcher does, and the run's output doesn't record the commit.
 
 ## Run it
 
-`TARGET_BRANCH` is the branch the pull request merges into: `main`, or the branch below it in a stack. `TRUSTED_BRANCH` is the branch the run's repository comes from, normally `main`.
+Run the workflow with the watcher, which makes the run's repository from `main`, prepares the inputs, and starts the run. To read a review without posting it, give `--dry-run`:
 
-1. In a clone that holds the trusted branch, the target branch, and the pull request's head, such as one that ran `git fetch origin TRUSTED_BRANCH TARGET_BRANCH +pull/NUMBER/head:review-NUMBER`, whose `+` moves `review-NUMBER` after a force push, find the merge base, the input's `base`, with `git merge-base review-NUMBER origin/TARGET_BRANCH`.
-2. Write the bundle with `git bundle create commits.bundle review-NUMBER ^TRUSTED_BASE`, with `TRUSTED_BASE` the output of `git merge-base review-NUMBER origin/TRUSTED_BRANCH`. For a re-review, fetch the earlier head too, with `git fetch origin +EARLIER:earlier-NUMBER`, with `EARLIER` the full SHA of the head the earlier review read, and add `earlier-NUMBER` before `^TRUSTED_BASE`.
-3. Make the run's repository from the trusted branch with `runner isolate --source CLONE --base TRUSTED --branch review --dir WORKDIR`, as [Give a run its own repository](../../../factory/runner/README.md#give-a-run-its-own-repository) describes, with `TRUSTED` the full SHA of `origin/TRUSTED_BRANCH`.
-4. Write the `pull-request` file with the fields above.
-5. Run the workflow with an agent program, as [Dispatch agent steps to an agent program](../agent-dispatch.md) describes, with the agent's tools limited as [Limit the agent's tools](#limit-the-agents-tools) says:
+```text
+pr-watch review NUMBER --state DIR --dry-run -- copilot
+```
 
-   ```text
-   runner run --state STATE --run RUN --workflow WORKDIR/factory/workflows/pr-review.yaml --workdir WORKDIR --input pull-request=FILE --input commits=commits.bundle -- agent-dispatch copilot '--allow-tool=shell(git:*)' --allow-tool=write '--deny-tool=shell(git push)' '--deny-tool=shell(git credential)' '--deny-tool=shell(git config)'
-   ```
-
-   Give `agent-dispatch claude` and arguments that limit its tools the same way to run the review with Claude Code instead. The run prints ``run `RUN` is complete`` when the review passed its check, and `runner status` gives the path of the review's output.
+Give `claude` instead of `copilot` to run the review with Claude Code. [Review pull requests as they become ready](../pr-watch.md#run-it) describes the programs it needs and its options.
 
 ## Limit the agent's tools
 
-The agent reads text and files that the pull request's author wrote, and an instruction hidden in them can ask it to do something else. The prompt tells it to treat them as data, but only the agent program's permissions stop it. Don't give the agent program `--allow-all` for this workflow. Allow it Git commands and writing its result, and deny `git push`, `git credential`, and `git config`, as the command above does.
-
-These limits narrow what the agent asks for; they aren't a boundary. Other Git commands, such as `git fetch` with a URL, can still reach the network, and a Git command can still run a program the agent names, with the files and credentials of the account that runs it. The run's repository is a folder, not a sandbox.
+The `review` step is `read_only`, so [`agent-dispatch` gives its agent](../agent-dispatch.md#steps-that-only-read) only the tools that read and search files, in the run's repository and the folder of its inputs. The agent runs no command, writes no file, opens no URL, and starts no other agent, whatever the settings of the person who starts the run. Its report comes back in its reply, and the program that started the run checks it and decides what to post. No argument gives the agent more: the step accepts only a model and an effort for the agent program.
 
 ## Run untrusted pull requests in isolation
 
-Run a review of a pull request from someone you don't trust where the agent can reach nothing else: a container or virtual machine that holds only the run's working directory, its two inputs, the runner's state, and the agent program's own sign-in, with no other host files and no other credentials. Limit its network to what the agent program needs to reach its model. Whatever posts the review runs outside it, with a GitHub token that can comment and label but can't push or merge, as [the watcher's page](../pr-watch.md#run-it) describes. The workflow itself doesn't provide that isolation.
+Run a review of a pull request from someone you don't trust where the agent can reach nothing else: a container or virtual machine that holds only the run's working directory, its five inputs, the runner's state, and the agent program's own sign-in, with no other host files and no other credentials. Limit its network to what the agent program needs to reach its model. Whatever posts the review runs outside it, with a GitHub token that can comment and label but can't push or merge, as [the watcher's page](../pr-watch.md#run-it) describes. Neither the workflow nor the watcher provides that isolation.
 
 The workflow's `budget` gives a run 20 units, enough for both attempts of the review's 10 units; checking the input spends none.

@@ -4,7 +4,7 @@ When Azure Double doesn't do something you need, you can ask a coding agent to h
 
 ## Write the request
 
-The example's request, tidied from the wording the example run used. The lines about publishing a stack and fixing findings by hand were added after that run:
+The example's request, tidied from the wording the example run used. The lines about flaky tests, publishing a stack, and fixing findings by hand were added after that run:
 
 ```text
 Build the first slice of Azure/double#394 (Azure Pipelines) with the latest factory.
@@ -22,6 +22,8 @@ unless a factory defect makes it unavoidable.
 
 When the run ends:
 - File an issue for each factory defect, with evidence from the run.
+- Show me the drafts of issues for flaky tests and ask which to file, following "Ask before you
+  file an issue for a flaky test" in docs/factory/one-shot.md. File only those.
 - Publish any usable code as a stack of pull requests, following "Publish the result as a stack" in
   docs/factory/one-shot.md. You may fix review findings by hand for this.
 - Comment once on #394 with the runner summary, whether the build ran unattended, and links to the stack.
@@ -141,7 +143,7 @@ The agent runs these commands for you. Run them yourself only when you want to d
 
    For a run that integrates an official implementation, add `--input package-decisions=../inputs/package-decisions.json --input test-decisions=../inputs/test-decisions.json` before `--`.
 
-`--budget` caps the run's spending in units. The example allows 1000, more than the workflow's default, for the reason [the service build's budget](agent-dispatch/copilot.md#the-service-builds-budget) gives. That measurement is of Copilot runs. Claude Code charges each step [its cost at list prices](agent-dispatch/claude.md#spending-it-reports), and no service build has run with it, so its budget is unmeasured.
+`--budget` is the run's budget in units. The runner starts no paid step that would reserve more than the budget has left, but a call can cost more than its reservation, so a run can spend past its budget by what its calls went over, as [Reference models and generated tests](README.md#reference-models-and-generated-tests) explains. The example allows 1000, more than the workflow's default, for the reason [the service build's budget](agent-dispatch/copilot.md#the-service-builds-budget) gives. That measurement is of Copilot runs. Claude Code charges each step [its cost at list prices](agent-dispatch/claude.md#spending-it-reports), and no service build has run with it, so its budget is unmeasured.
 
 The run stops when it completes, blocks, or fails. `runner status --state ../factory-state --run my-feature-1` shows where it is, and [blocked runs and the run record](../../factory/runner/README.md#blocked-runs-and-the-run-record) says what each block needs. A run you changed by hand is no longer unattended. Say so in the pull request description, and record each commit you made with `runner act --state ../factory-state --run my-feature-1 --by WHO --action WHAT --reason WHY --commit COMMIT`. When the commit replaces one you recorded before, add `--supersedes` with the earlier commit.
 
@@ -149,18 +151,31 @@ Start the run where nothing stops `runner run` before the run ends, such as a te
 
 ## Read the result
 
-`runner summary --state ../factory-state --run my-feature-1` prints the commands, how the run ended, and the actions recorded afterwards. It replaces most host paths with placeholders, so check it for other paths before you paste it. A completed run leaves its commits on the working directory's branch. Fetch them into your checkout with `git fetch ../factory-work factory/my-feature:factory/my-feature`, review them, and publish them.
+`runner summary --state ../factory-state --run my-feature-1` prints the commands, how the run ended, and the actions recorded afterwards. It replaces most host paths with placeholders, so check it for other paths before you paste it. When it lists a flaky test under `Reported by the run's checks:`, keep that line in the pull request description, and [ask before you file an issue for it](#ask-before-you-file-an-issue-for-a-flaky-test). A completed run leaves its commits on the working directory's branch. Fetch them into your checkout with `git fetch ../factory-work factory/my-feature:factory/my-feature`, review them, and publish them.
+
+## Ask before you file an issue for a flaky test
+
+A flaky test here is one that failed and then passed in the build's check, and that the run hadn't added or changed when it failed. The run drafts an issue for each one and files none, so nobody finds an issue under their name that they didn't agree to. These steps are for the agent that runs the factory, whichever agent that is, and for a person who runs it without one:
+
+1. When the run ends, look in the folder of its steps in the state folder, `../factory-state/runs/RUN/steps`, where `RUN` is the run's ID. When another workflow called the service build, look in the calling step's folder there instead, such as `resolve-difference` for a [version check](workflows/version-update.md). When the folder has no `draft-flaky-test-issues` folder, the run drafted nothing, so stop here. Otherwise make the drafts again from the run's current record, because `runner revalidate` can report a flaky test after the run made its own. From the run's working directory, run `prompts --draft-flaky-test-issues --input build-the-fake FILE`, where `FILE` is the highest-numbered file in the `build-the-fake` folder beside it. It files nothing, and prints an `issues` list with a `title` and a `body` for each flaky test. When the list is empty, stop here. After a later `runner revalidate`, start again from this step.
+2. Look for an open issue with the same title. When one exists, leave that draft out and give the person the link.
+3. Show the person each remaining draft. Say that the run hadn't changed the test when it failed, so the failure isn't their fault, and that an issue is filed under their own `gh` sign-in. Ask which drafts to file, if any.
+4. File only the drafts the person chooses, with the draft's title and body as they are. A shell runs text between backticks, so put the title in single quotes, and write the body to a file outside the repository: `gh issue create --repo Azure/double --title 'TITLE' --body-file FILE`. Link each issue on its own line below the test's report in the pull request description.
+
+When the person says no or doesn't answer, file nothing. An unattended session has nobody to answer, so it files nothing either. Permission given before the run, such as a request to file an issue for each factory defect, isn't an answer to this question. The pull request description still reports the flaky test, and a maintainer can file the issue.
+
+Don't fix the flaky test in the same change, because a contribution stays about one thing. A failing test that the build added or changed is the build's to fix, and the build's check fails until it passes.
 
 ## Publish the result as a stack
 
-A run builds its whole slice as one change. Split it into a [stack](README.md#delivering-services-in-a-pull-request-stack) before you fix or open anything, because a split made during review repeats the review of every layer. Give each service layer a set of operations a client can use and test together, and put code that layers share at the bottom. The example split into three service layers and a layer of released-agent tests:
+A run builds its whole slice as one change. Split it into a [stack](README.md#delivering-services-in-a-pull-request-stack) before you fix or open anything, because a split made during review repeats the review of every layer. Give each service layer a set of operations a client can use and test together, and put code that layers share at the bottom. The example split into three service layers and a layer of released-agent tests, numbered here from the bottom:
 
 | Layer | What it holds |
 |---|---|
-| [#586](https://github.com/Azure/double/pull/586) | Agent registration and the listener token |
-| [#587](https://github.com/Azure/double/pull/587) | Sessions, job messages, task download, and the commands that queue a job |
-| [#588](https://github.com/Azure/double/pull/588) | The worker's timeline, feed, log, and completion reports |
-| [#568](https://github.com/Azure/double/pull/568) | The released-agent tests and the walkthrough |
+| 1 | Agent registration and the listener token |
+| 2 | Sessions, job messages, task download, and the commands that queue a job |
+| 3 | The worker's timeline, feed, log, and completion reports |
+| 4 | The released-agent tests and the walkthrough |
 
 The example's lower three layers weren't run with the released agent on their own, and a maintainer accepted that. The [evidence instructions](../../.github/instructions/evidence.md) require a released-client test for new emulator behavior, so run the client on each layer where you can, and ask a maintainer where you can't.
 
@@ -174,13 +189,13 @@ Each layer must pass on its own. A layer that adds service behavior has:
 
 The layer with the released-client tests keeps TLS certificate validation on, has locked scenarios that match what ran, and takes its walkthrough output from one real run. Before you push any layer, review it against the layer below, as the [pull request instructions](../../.github/instructions/pull-requests.instructions.md) say.
 
-With push access, open each pull request against the branch below it, then register the stack with `gh stack link --base main`, listing the pull requests from bottom to top. From a fork, don't run `gh stack link`; follow the [contribution guide](../../CONTRIBUTING.md#submitting-a-pull-request) instead. Fix a finding in the lowest layer that has the code and rebase the layers above it. Collect the fixes from one round of review and push them together, because each push to a lower layer sends the layers above back to review.
+With push access, open each pull request against the branch below it, then register the stack with `gh stack link --base main`, listing the pull requests from bottom to top. From a fork, don't run `gh stack link`; follow the [contribution guide](../../CONTRIBUTING.md#submitting-a-pull-request) instead. Fix a finding in the lowest layer that has the code and rebase the layers above it. Each layer merges by squash, so after a lower layer merges, rebase the layers above onto the new target as [Delivering services in a pull request stack](README.md#delivering-services-in-a-pull-request-stack) describes. Collect the fixes from one round of review and push them together, because each push to a lower layer sends the layers above back to review.
 
 Record each commit made by hand with `runner act`. When a split, a fix, or a rebase replaces a recorded commit, record the new commit and name the old one with `--supersedes`. Run the [evidence check](../../factory/checks/evidence/README.md) for each pull request against its base and head, with `--stack-head` naming the top layer's head and `--trunk` naming the branch the bottom layer targets, and put its report in the description. It accepts a recorded commit that another layer adds, or that a later action replaced with one that passes. When a split moves part of the run into a pull request outside the stack, give that pull request's head as `--other-head`, and run that pull request's check with this one's head in turn, as the [evidence check](../../factory/checks/evidence/README.md#usage) describes. When that pull request lands first, check this one again on the new trunk with `--other-base`, the commit that pull request's base pointed to when it merged, as the [evidence check](../../factory/checks/evidence/README.md#usage) says. If the check still fails for a pull request, name the action and commit, and ask a maintainer to accept it. Each pull request also lists the decisions it needs. Explain a decision that the whole stack shares once, and link to it from the others. The [pull request instructions](../../.github/instructions/pull-requests.instructions.md) say what else a factory-built change needs in its description, and how to say what a draft waits on. Leave a pull request as a draft only while it waits on something.
 
 ## The example run
 
-The example run failed at `build-the-fake` after the step used its attempt limit, so it didn't build the change unattended. It ran on `main` with a local merge of [#544](https://github.com/Azure/double/pull/544), [#549](https://github.com/Azure/double/pull/549), [#546](https://github.com/Azure/double/pull/546), and [#526](https://github.com/Azure/double/pull/526), and spent 204 units.
+The example run failed at `build-the-fake` after the step used its attempt limit, so it didn't build the change unattended. It ran on `main` with local merges of four changes that main lacked: one that leaves reported shared-resource waits out of a step's time limit, one that reads a step's output from a file the agent writes, one that stops retrying a step that another attempt can't fix, and one that gives each service's HTTP test files an owner in the service registry. It spent 204 units.
 
 The code it built registers the released agent and runs the script step. It merged as the four pull requests in [Publish the result as a stack](#publish-the-result-as-a-stack), after review findings were fixed by hand. Before those fixes, the run's five released-agent tests passed on one arm64 Mac, with the commits replayed onto `main`. The merged tests passed on arm64 Linux and fail on macOS. CI skips them, and the factory's acceptance step never ran. The step failed because the service's registered paths had no acceptance folder ([#565](https://github.com/Azure/double/issues/565)). The run also found two other factory defects: a check that matches a generated value inside unrelated text ([#566](https://github.com/Azure/double/issues/566)), and failures on an arm64 Mac ([#567](https://github.com/Azure/double/issues/567)).
 

@@ -73,6 +73,10 @@ impl Scratch {
         for source in [
             "tests/acceptance/client-endpoints/cases.json",
             "crates/azure-double/src/cli/cloud/options.json",
+            "docs/clients/clients.yaml",
+            "docs/services/services.yaml",
+            "tests/acceptance/arm/suite.toml",
+            "tests/acceptance/arm/azure-cli-sign-in.sh",
         ] {
             let text = fs::read_to_string(
                 Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -82,6 +86,15 @@ impl Scratch {
             .expect("the source is readable");
             self.write(source, &text);
         }
+        // The sample and the client table each need a page with its markers.
+        self.write(
+            "docs/clients/azure-cli.md",
+            "# Azure CLI\n\n<!-- sample:start -->\n<!-- sample:end -->\n",
+        );
+        self.write(
+            "docs/services/arm/README.md",
+            "# Azure Resource Manager\n\n<!-- clients:start -->\n<!-- clients:end -->\n",
+        );
         // The crate table needs a workspace and a page with its markers.
         self.write("Cargo.toml", "[workspace]\nmembers = []\n");
         self.write(
@@ -315,6 +328,127 @@ fn the_full_check_reports_a_committed_file_that_the_staged_check_skips() {
     let output = text(&fixed);
     assert_eq!(fixed.status.code(), Some(0), "{output}");
     assert!(!output.contains("notes.md"), "{output}");
+}
+
+#[test]
+fn a_page_that_links_to_a_pull_request_fails_and_a_generated_block_or_an_issue_link_passes() {
+    let scratch = Scratch::new("pull-links");
+    scratch.with_page_sources();
+    let link = "Fixed in [#12](https://github.com/Azure/double/pull/12).\n";
+    scratch.stage(
+        "docs/guide.md",
+        &format!(
+            "# Guide\n\n<!-- coverage-matrix:start -->\n{link}<!-- coverage-matrix:end -->\n\nTracked in [#13](https://github.com/Azure/double/issues/13).\n"
+        ),
+    );
+
+    let clean = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(clean.status.code(), Some(0), "{}", text(&clean));
+
+    scratch.stage("docs/CHANGELOG.md", &format!("# Changelog\n\n{link}"));
+    scratch.stage(
+        "docs/release-notes.md",
+        &format!("# Release notes\n\n{link}"),
+    );
+
+    let exempt = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(exempt.status.code(), Some(0), "{}", text(&exempt));
+
+    scratch.stage("docs/notes.md", &format!("# Notes\n\n{link}"));
+
+    let found = scratch.xtask(&["lint-content"]);
+
+    let output = text(&found);
+    assert_eq!(found.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("docs/notes.md:3: This line links to a pull request of this repository."),
+        "{output}"
+    );
+    assert!(!output.contains("CHANGELOG.md"), "{output}");
+    assert!(!output.contains("release-notes.md"), "{output}");
+    assert!(!output.contains("docs/guide.md"), "{output}");
+}
+
+#[test]
+fn an_opening_marker_without_its_end_fails_and_a_pull_request_link_after_it_still_fails() {
+    let scratch = Scratch::new("pull-links-unmatched");
+    scratch.with_page_sources();
+    scratch.stage(
+        "docs/guide.md",
+        "# Guide\n\n<!-- coverage-matrix:start -->\n| Case |\n<!-- coverage-matrix:edn -->\n\nFixed in [#12](https://github.com/Azure/double/pull/12).\n",
+    );
+
+    let found = scratch.xtask(&["lint-content"]);
+
+    let output = text(&found);
+    assert_eq!(found.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(
+            "docs/guide.md:3: This generated block has no `<!-- coverage-matrix:end -->` line"
+        ),
+        "{output}"
+    );
+    assert!(
+        output.contains("docs/guide.md:7: This line links to a pull request of this repository."),
+        "{output}"
+    );
+}
+
+#[test]
+fn an_opening_marker_without_its_end_does_not_take_the_next_block_s_end() {
+    let scratch = Scratch::new("pull-links-borrowed-end");
+    scratch.with_page_sources();
+    scratch.stage(
+        "docs/guide.md",
+        "# Guide\n\n<!-- coverage-matrix:start -->\n| Case |\n\nFixed in [#12](https://github.com/Azure/double/pull/12).\n\n<!-- coverage-matrix:start -->\n| Case |\n<!-- coverage-matrix:end -->\n",
+    );
+
+    let found = scratch.xtask(&["lint-content"]);
+
+    let output = text(&found);
+    assert_eq!(found.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(
+            "docs/guide.md:3: This generated block has no `<!-- coverage-matrix:end -->` line"
+        ),
+        "{output}"
+    );
+    assert!(
+        output.contains("docs/guide.md:6: This line links to a pull request of this repository."),
+        "{output}"
+    );
+}
+
+#[test]
+fn a_relative_pull_request_link_fails_and_code_or_another_host_passes() {
+    let scratch = Scratch::new("pull-links-markdown");
+    scratch.with_page_sources();
+    scratch.stage(
+        "docs/guide.md",
+        "# Guide\n\nRun `gh pr view /pull/123`.\n\nRead [the data](https://example.com/pull/123.json).\n\nSee [PR](pull/123).\n\nSee <https://GITHUB.COM/Azure/double/pull/123>.\n\nSeen\u{a0}https://GITHUB.COM/Azure/double/pull/124 earlier.\n\n.NET 11 does ([dotnet/runtime#123076](https://github.com/dotnet/runtime/pull/123076)).\n",
+    );
+
+    let found = scratch.xtask(&["lint-content"]);
+
+    let output = text(&found);
+    assert_eq!(found.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("docs/guide.md:7: This line links to a pull request of this repository."),
+        "{output}"
+    );
+    assert!(
+        output.contains("docs/guide.md:9: This line links to a pull request of this repository."),
+        "{output}"
+    );
+    assert!(
+        output.contains("docs/guide.md:11: This line links to a pull request of this repository."),
+        "{output}"
+    );
+    assert!(!output.contains("docs/guide.md:3:"), "{output}");
+    assert!(!output.contains("docs/guide.md:5:"), "{output}");
+    assert!(!output.contains("docs/guide.md:13:"), "{output}");
 }
 
 #[test]
@@ -945,6 +1079,42 @@ fn a_test_file_needs_one_owner_in_the_registry() {
     assert_eq!(owned.status.code(), Some(0), "{}", text(&owned));
 }
 
+/// The staged check leaves the icon alone, because a service build commits the coverage table
+/// before a later step writes the row.
+#[test]
+fn a_service_marked_implemented_needs_a_complete_row_in_the_coverage_table() {
+    let scratch = Scratch::new("service-icons");
+    fs::create_dir_all(scratch.dir.join("docs")).unwrap();
+    let page = |icon: &str| {
+        format!(
+            "# Services\n\n|  | Service |\n|---|---|\n| ✅ | Vault, [secrets](services/vault/README.md) |\n\n<!-- coverage:start -->\n|  | Service |\n|---|---|\n| {icon} | [Vault](services/vault/README.md) |\n<!-- coverage:end -->\n"
+        )
+    };
+    scratch.stage("docs/services/vault/README.md", "# Vault\n");
+    scratch.stage("docs/services.md", &page("🟡"));
+
+    let refused = scratch.xtask(&["lint-content"]);
+    let staged = scratch.xtask(&["lint-content", "--staged"]);
+
+    let output = text(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("error: docs/services.md:5: The row has a ✅, but the service has no ✅ in the generated table under API Coverage. Use 🟡 when part of the service is implemented, or ❌ when nothing is."),
+        "{output}"
+    );
+    assert!(
+        output.contains("break the content rules in 1 place"),
+        "{output}"
+    );
+    assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
+
+    scratch.stage("docs/services.md", &page("✅"));
+
+    let allowed = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(allowed.status.code(), Some(0), "{}", text(&allowed));
+}
+
 #[test]
 fn a_test_file_that_two_owners_match_is_reported_with_both() {
     let scratch = Scratch::new("owners-two");
@@ -1534,25 +1704,37 @@ fn the_cloud_name_rule_reads_each_file_an_unsettled_path_may_name() {
 
 /// An inline module's `path` attribute names the folder of the modules declared inside it, so the
 /// production `product` module loads `wrapper/shared.rs`, the file the test-only `wrapper` module
-/// loads too, and the rule reads it.
+/// loads too, and the rule reads it. The attribute may be written before the module or inside it.
 #[test]
 fn the_cloud_name_rule_reads_a_file_an_inline_module_path_loads() {
-    let scratch = Scratch::new("cloud-inline-path");
-    scratch.stage(
-        "crates/a/src/lib.rs",
-        "#[cfg(test)]\nmod wrapper {\n    mod shared;\n}\n\
-         #[cfg(not(test))]\n#[path = \"wrapper\"]\nmod product {\n    mod shared;\n}\n",
-    );
-    scratch.stage("crates/a/src/wrapper/shared.rs", PUBLIC_HOST);
+    for (name, product) in [
+        (
+            "cloud-inline-path",
+            "#[path = \"wrapper\"]\nmod product {\n    mod shared;\n}\n",
+        ),
+        (
+            "cloud-inline-inner-path",
+            "mod product {\n    #![path = \"wrapper\"]\n    mod shared;\n}\n",
+        ),
+    ] {
+        let scratch = Scratch::new(name);
+        scratch.stage(
+            "crates/a/src/lib.rs",
+            &format!(
+                "#[cfg(test)]\nmod wrapper {{\n    mod shared;\n}}\n#[cfg(not(test))]\n{product}"
+            ),
+        );
+        scratch.stage("crates/a/src/wrapper/shared.rs", PUBLIC_HOST);
 
-    let tree = scratch.xtask(&["lint-content"]);
+        let tree = scratch.xtask(&["lint-content"]);
 
-    let output = text(&tree);
-    assert_eq!(tree.status.code(), Some(1), "{output}");
-    assert!(
-        output.contains(&cloud_finding("crates/a/src/wrapper/shared.rs")),
-        "{output}"
-    );
+        let output = text(&tree);
+        assert_eq!(tree.status.code(), Some(1), "{name}: {output}");
+        assert!(
+            output.contains(&cloud_finding("crates/a/src/wrapper/shared.rs")),
+            "{name}: {output}"
+        );
+    }
 }
 
 /// In a module file that isn't a crate root or `mod.rs`, an inline module's `path` attribute is
@@ -1941,25 +2123,25 @@ fn a_setting_that_turns_off_authority_validation_fails() {
 #[test]
 fn a_listed_file_with_another_number_of_settings_fails() {
     let scratch = Scratch::new("authority-count");
-    // The list allows one setting in the README.
+    // The list allows one setting in the CLI guide.
     scratch.stage(AUTHORITY_LIST, "//! The list.\n");
     scratch.stage(
-        "README.md",
+        "docs/cli.md",
         "```shell\nAZURE_CORE_INSTANCE_DISCOVERY=false\nAZURE_CORE_INSTANCE_DISCOVERY=false\n```\n",
     );
     let more = scratch.xtask(&["lint", "--staged"]);
     assert_eq!(more.status.code(), Some(1), "{}", text(&more));
     assert!(
-        text(&more).contains("allows 1 setting in README.md, which has 2, at lines 2 and 3."),
+        text(&more).contains("allows 1 setting in docs/cli.md, which has 2, at lines 2 and 3."),
         "{}",
         text(&more)
     );
 
-    scratch.stage("README.md", "# Double\n");
+    scratch.stage("docs/cli.md", "# CLI\n");
     let none = scratch.xtask(&["lint", "--staged"]);
     assert_eq!(none.status.code(), Some(1), "{}", text(&none));
     assert!(
-        text(&none).contains("allows 1 setting in README.md, which has none. Remove the entry."),
+        text(&none).contains("allows 1 setting in docs/cli.md, which has none. Remove the entry."),
         "{}",
         text(&none)
     );

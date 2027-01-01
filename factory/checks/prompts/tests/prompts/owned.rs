@@ -59,6 +59,7 @@ fn scenarios_for(build: &Value) -> Value {
         .map(|entry| {
             json!({
                 "case": { "id": entry["id"], "expected_result": entry["expected_result"] },
+                "covers": entry["covers"],
                 "locked": entry["status"] == "implemented",
                 "required": true
             })
@@ -104,11 +105,13 @@ pub(crate) fn commit(dir: &Path, message: &str) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
 
-/// Makes the tree's copy a Git repository whose base commit holds every changed path, then
-/// commits a change to each of `paths`. Returns the base and the change.
+/// Makes the tree's copy a Git repository whose base commit holds every changed path and a
+/// registry without Graph's `spec` pin, then commits a change to each of `paths`. Returns the base
+/// and the change.
 fn history(tree: &Tree, paths: &[&str]) -> (String, String) {
     let work = tree.work();
     git(&work, &["init", "--quiet"]);
+    unpin_graph(tree);
     for path in CHANGED {
         let file = work.join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -121,6 +124,21 @@ fn history(tree: &Tree, paths: &[&str]) -> (String, String) {
         fs::write(file, content(path, "after")).unwrap();
     }
     (base, commit(&work, "Build"))
+}
+
+/// Takes the `spec` pin out of Graph's entry in the copy's registry, so that a test can add its own.
+/// The pin is the last field of the entry.
+pub(crate) fn unpin_graph(tree: &Tree) {
+    let registry = fs::read_to_string(tree.work().join(REGISTRY)).unwrap();
+    let entry = registry.find("  - short: graph\n").unwrap();
+    let pin = entry + registry[entry..].find("    spec:\n").unwrap();
+    let next = pin + registry[pin..].find("\n  - short: ").unwrap() + 1;
+    assert!(
+        !registry[entry + 1..pin].contains("  - short: "),
+        "the registry pins Graph"
+    );
+    let unpinned = format!("{}{}", &registry[..pin], &registry[next..]);
+    write(tree, REGISTRY, &unpinned);
 }
 
 /// What `history` writes in the file `path`: `word`, which on the services page is the row of the
@@ -201,17 +219,21 @@ fn validate_shared(
 ) -> Checked {
     let registration =
         json!({ "service": service, "base": build["base"], "commit": build["base"] });
+    let base = build["base"].as_str().unwrap_or_default();
     let based = Based {
-        crates: build["base"].as_str().unwrap_or_default(),
+        target: base,
+        crates: base,
         registration: Some(&registration),
     };
     let passed = Passed { vars, shared };
     validate_based(tree, build, listed, contract, service, &passed, &based)
 }
 
-/// The commits a build-the-fake check reads the build's start from: the protocol crates'
-/// commit, and the registration's output, or `none` for no registration.
+/// The commits a build-the-fake check reads the build's start from: the target base, or an empty
+/// string to leave that input out, the protocol crates' commit, and the registration's output, or
+/// `none` for no registration.
 pub(crate) struct Based<'a> {
+    pub(crate) target: &'a str,
     pub(crate) crates: &'a str,
     pub(crate) registration: Option<&'a Value>,
 }
@@ -285,6 +307,13 @@ fn arguments(
         "input-build-protocol-crates",
         &json!({ "base": based.crates, "commit": based.crates, "crates": [] }),
     );
+    let target = if based.target.is_empty() {
+        "none".to_owned()
+    } else {
+        let text = format!("{}\n", based.target);
+        let file = tree.write_text("input-target-base", &text);
+        file.display().to_string()
+    };
     let registration = based.registration.map_or_else(
         || "none".to_owned(),
         |registration| {
@@ -302,6 +331,7 @@ fn arguments(
             "{input:select-scope}" => scope.display().to_string(),
             "{input:build-protocol-crates}" => crates.display().to_string(),
             "{input:register-service}" => registration.clone(),
+            "{input:target-base}" => target.clone(),
             _ => arg,
         })
         .collect();
@@ -1042,6 +1072,7 @@ fn draft(tree: &Tree, build: &Value, contract: &str) -> Checked {
     let registration =
         json!({ "service": "graph", "base": build["base"], "commit": build["base"] });
     let based = Based {
+        target: build["base"].as_str().unwrap(),
         crates: build["base"].as_str().unwrap(),
         registration: Some(&registration),
     };
@@ -1229,6 +1260,152 @@ pub(crate) fn build_may_change_only_its_own_spec_pin() {
         defects(&result),
         "build-the-fake: pin-not-owned: docs/services/services.yaml: the build changes more than the `spec` pin of graph"
     );
+}
+
+/// A build changes its service's snapshot entry only together with what its `spec` pin reads.
+pub(crate) fn build_changes_its_snapshot_entry_only_with_its_pin() {
+    let tree = Tree::new("owned-snapshot-entry");
+    tree.install_engine();
+    let (_, _, pinned) = pin_graph(&tree);
+    let name = "      name: Microsoft Graph\n";
+    let registry = |commit: &str| {
+        let spec = format!(
+            "{name}      commit: {commit}\n      api_version: \"1.0\"\n      files:\n        - stable/1.0/graph.json\n"
+        );
+        pinned.replacen(name, &spec, 1)
+    };
+    let (old, new) = ("a".repeat(40), "b".repeat(40));
+    let entry = |commit: &str| {
+        json!({
+            "short": "graph",
+            "commit": commit,
+            "api_version": "1.0",
+            "files": ["stable/1.0/graph.json"],
+            "newer_stable": ["stable/2.0/graph.json"],
+            "operations": [{"id": "Users_Get"}, {"id": "Users_List"}],
+        })
+    };
+    let snapshot = |entries: &[Value]| format!("{}\n", json!({ "services": entries }));
+    write(&tree, REGISTRY, &registry(&old));
+    write(&tree, SNAPSHOT, &snapshot(&[entry(&old)]));
+    let base = commit(&tree.work(), "Pin Graph's files");
+
+    let mut current = entry(&old);
+    current["newer_stable"] = json!([]);
+    let lost_note = snapshot(&[current]);
+    let mut current = entry(&old);
+    current["operations"].as_array_mut().unwrap().pop();
+    let lost_operation = snapshot(&[current]);
+    for (case, text) in [
+        ("newer_stable", lost_note),
+        ("operation", lost_operation),
+        ("entry", snapshot(&[])),
+    ] {
+        write(&tree, SNAPSHOT, &text);
+        let head = commit(&tree.work(), "Damage Graph's snapshot entry");
+        let result = check(&tree, &base, &head, "graph");
+        assert_eq!(result.code, Some(1), "{case}: {}", result.stderr);
+        assert_eq!(
+            defects(&result),
+            "build-the-fake: pin-not-owned: docs/services/specs.json: the build changes the entry of graph but not the `repository`, `commit`, `api_version`, `files`, or `only_paths` of its `spec` pin; restore the entry the base has",
+            "{case}"
+        );
+    }
+
+    let reformatted = serde_json::to_string_pretty(&json!({ "services": [entry(&old)] })).unwrap();
+    write(&tree, SNAPSHOT, &reformatted);
+    let unchanged = commit(&tree.work(), "Reformat the snapshot");
+    check(&tree, &base, &unchanged, "graph").passes("build-the-fake");
+
+    let mut refreshed = entry(&new);
+    refreshed["newer_stable"] = json!([]);
+    write(&tree, REGISTRY, &registry(&new));
+    write(&tree, SNAPSHOT, &snapshot(&[refreshed]));
+    let moved = commit(&tree.work(), "Move Graph's pin and refresh");
+    check(&tree, &base, &moved, "graph").passes("build-the-fake");
+
+    let mut counted = entry(&old);
+    counted["operations"].as_array_mut().unwrap().pop();
+    let only_paths = "      only_paths:\n        stable/1.0/graph.json: [/users]\n";
+    write(
+        &tree,
+        REGISTRY,
+        &registry(&old).replacen(name, &format!("{name}{only_paths}"), 1),
+    );
+    write(&tree, SNAPSHOT, &snapshot(&[counted]));
+    let narrowed = commit(&tree.work(), "Count part of Graph's file");
+    check(&tree, &base, &narrowed, "graph").passes("build-the-fake");
+}
+
+/// A build may not add `unpinned: []` to its service's pin, or keep it with another `commit`,
+/// `api_version`, or `files`. A build that changes one of them and names the APIs left out passes,
+/// when it also records the version at which the base shows the service as complete.
+pub(crate) fn build_may_not_claim_every_api() {
+    let tree = Tree::new("owned-every-api");
+    tree.install_engine();
+    let (_, unclaimed, pinned) = pin_graph(&tree);
+    let name = "      name: Microsoft Graph\n";
+    let pin = |commit: &str, version: &str, file: &str, unpinned: &str| {
+        let spec = format!(
+            "{name}      commit: {commit}\n      api_version: \"{version}\"\n      files:\n        - {file}\n      unpinned: {unpinned}\n"
+        );
+        let registry = pinned.replacen(name, &spec, 1);
+        assert_ne!(registry, pinned, "the registry pins Graph");
+        registry
+    };
+    let (old, new) = ("a".repeat(40), "b".repeat(40));
+    let refused = |base: &str, head: &str, case: &str| {
+        let result = check(&tree, base, head, "graph");
+        assert_eq!(result.code, Some(1), "{case}: {}", result.stderr);
+        let found = defects(&result);
+        assert!(
+            found.starts_with(
+                "build-the-fake: pin-not-owned: docs/services/services.yaml: the `spec` pin of graph has `unpinned: []`, which only a maintainer adds"
+            ) && found.lines().count() == 1,
+            "{case}: {found}"
+        );
+    };
+
+    write(&tree, REGISTRY, &pin(&old, "1.0", "graph.json", "[]"));
+    let claimed = commit(&tree.work(), "Claim every API of Graph");
+    refused(&unclaimed, &claimed, "added");
+
+    for (case, registry) in [
+        ("commit", pin(&new, "1.0", "graph.json", "[]")),
+        ("api_version", pin(&old, "2.0", "graph.json", "[]")),
+        ("files", pin(&old, "1.0", "users.json", "[]")),
+    ] {
+        write(&tree, REGISTRY, &registry);
+        let head = commit(&tree.work(), "Change Graph's pin and keep the claim");
+        refused(&claimed, &head, case);
+    }
+
+    write(&tree, REGISTRY, &pin(&new, "1.0", "graph.json", "[Groups]"));
+    let named = commit(&tree.work(), "Name the API that Graph's pin leaves out");
+    check(&tree, &claimed, &named, "graph").passes("build-the-fake");
+
+    let table = format!(
+        "{COUNTS_START}\n| ✅ | [Microsoft Graph](services/graph/README.md) |\n{COUNTS_END}\n"
+    );
+    write(&tree, REGISTRY, &pin(&old, "1.0", "graph.json", "[]"));
+    write(&tree, SERVICES, &table);
+    let complete = commit(&tree.work(), "Show Graph as complete");
+    let moved = pin(&new, "2.0", "graph.json", "[Groups]");
+    write(&tree, REGISTRY, &moved);
+    let unrecorded = commit(&tree.work(), "Move Graph's pin");
+    let result = check(&tree, &complete, &unrecorded, "graph");
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(
+        defects(&result),
+        "build-the-fake: pin-not-owned: docs/services/services.yaml: the `spec` pin of graph needs `complete_as_of: \"1.0\"`, the version at which the base shows the service as complete, because the build takes away its empty `unpinned` list"
+    );
+    let recorded = moved.replacen(name, &format!("{name}      complete_as_of: \"1.0\"\n"), 1);
+    write(&tree, REGISTRY, &recorded);
+    let head = commit(
+        &tree.work(),
+        "Record the version at which Graph was complete",
+    );
+    check(&tree, &complete, &head, "graph").passes("build-the-fake");
 }
 
 /// A build may change the services page only between the coverage table's markers, from the
@@ -1545,6 +1722,23 @@ pub(crate) fn check_claim(
     check_claim_with(tree, (base, head), claim, flags, |_| {})
 }
 
+/// Runs the check as [`check_under`] does under contract 14, on a build that leaves its first
+/// scenario, which covers `operation`, waiting on a question for discovery.
+pub(crate) fn check_waiting(tree: &Tree, base: &str, head: &str, operation: &str) -> Checked {
+    let mut build = recorded();
+    build["base"] = json!(base);
+    build["commit"] = json!(head);
+    let waiting = &mut build["scenarios"][0];
+    waiting["status"] = json!("not-implemented");
+    waiting["reason"] = json!("It waits on a question for discovery.");
+    let id = waiting["id"].clone();
+    build["needs_evidence"] =
+        json!({ "discover-behavior": [{ "question": "What happens?", "scenarios": [id] }] });
+    let mut listed = build.clone();
+    listed["scenarios"][0]["covers"] = json!([operation]);
+    validate_against(tree, &build, &listed, "14", "graph", &[])
+}
+
 /// Runs the check as [`check_claim`] does, with `vars` in its environment.
 pub(crate) fn check_claim_under(
     tree: &Tree,
@@ -1553,7 +1747,8 @@ pub(crate) fn check_claim_under(
     claim: &str,
     vars: &[(&str, &str)],
 ) -> Checked {
-    claimed(tree, (base, head), claim, (&[], vars), |_| {})
+    let based = (base, base, base);
+    claimed(tree, based, head, (claim, &[]), |_| {}, vars)
 }
 
 /// Runs the check as [`check_claim`] does, after `change` edits the build's output. The
@@ -1565,15 +1760,39 @@ pub(crate) fn check_claim_with(
     flags: &[&str],
     change: impl Fn(&mut Value),
 ) -> Checked {
-    claimed(tree, (base, head), claim, (flags, &[]), change)
+    let based = (base, base, base);
+    claimed(tree, based, head, (claim, flags), change, &[])
 }
 
+/// Runs the check as [`check_claim`] does on a run whose earlier steps committed `base` on top of
+/// the target base `target`.
+pub(crate) fn check_claim_from(tree: &Tree, target: &str, base: &str, head: &str) -> Checked {
+    let based = (target, target, base);
+    claimed(tree, based, head, ("passed", &[]), |_| {}, &[])
+}
+
+/// Runs the check as [`check_claim`] does on a run whose integration step committed `integrated`,
+/// where the protocol crates and the build start, and whose `target-base` input is `target`.
+pub(crate) fn check_claim_integrated(
+    tree: &Tree,
+    target: &str,
+    integrated: &str,
+    head: &str,
+) -> Checked {
+    let based = (target, integrated, integrated);
+    claimed(tree, based, head, ("passed", &[]), |_| {}, &[])
+}
+
+/// Runs the check as [`check_claim_with`] does on a run with the target base `target`, whose
+/// protocol crates start from `crates` and whose build starts from `base`, with `vars` in its
+/// environment.
 fn claimed(
     tree: &Tree,
-    (base, head): (&str, &str),
-    claim: &str,
-    (flags, vars): (&[&str], &[(&str, &str)]),
+    (target, crates, base): (&str, &str, &str),
+    head: &str,
+    (claim, flags): (&str, &[&str]),
     change: impl Fn(&mut Value),
+    vars: &[(&str, &str)],
 ) -> Checked {
     let mut build = recorded();
     build["base"] = json!(base);
@@ -1583,7 +1802,8 @@ fn claimed(
     change(&mut output);
     let registration = json!({ "service": "graph", "base": base, "commit": base });
     let based = Based {
-        crates: base,
+        target,
+        crates,
         registration: Some(&registration),
     };
     let mut args = arguments(tree, &output, &build, &current(tree), "graph", &based);

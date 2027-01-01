@@ -33,12 +33,14 @@ pub(crate) fn named_project(organization: &Organization, name: &str) -> String {
         .as_str()
         .expect("an operation ID")
         .to_owned();
-    organization.json(
+    let finished = organization.json(
         "GET",
         &format!("_apis/operations/{operation}?api-version=7.1"),
         PAT,
         &Value::Null,
     );
+    assert_eq!(finished["id"], operation);
+    assert_eq!(finished["status"], "succeeded");
     let projects = organization.json("GET", "_apis/projects?api-version=7.1", PAT, &Value::Null);
     projects["value"]
         .as_array()
@@ -81,6 +83,10 @@ pub(crate) fn create(organization: &Organization, project: &str) {
     );
 }
 
+// covers: azure-devops Operations_Get
+// covers: azure-devops Pipelines_Get
+// covers: azure-devops Projects_Create
+// covers: azure-devops Projects_List
 #[test]
 fn a_registered_pipeline_is_readable_and_its_name_unique() {
     let organization = Organization::start();
@@ -122,6 +128,8 @@ fn a_pipeline_without_the_devops_listener_says_how_to_start_it() {
     );
 }
 
+// covers: azure-devops Runs_Get
+// covers: azure-devops Runs_Run Pipeline
 #[test]
 fn pipeline_runs_complete_with_the_result_a_test_chooses() {
     let organization = Organization::start();
