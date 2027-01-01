@@ -7,6 +7,7 @@
 //! [this recording of Azure CLI](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/identity/tests/latest/recordings/test_identity_management.yaml#L127-L149)
 //! shows them.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
@@ -20,6 +21,10 @@ use azure_double_provider::response::{error, json as answer};
 use azure_double_provider::serde_json::{self, Value, json};
 use azure_double_provider::{Access, Call, Host, Response, api_versions, routes};
 use azure_double_state::{Precondition, Store, Version};
+
+pub(crate) mod credentials;
+
+use credentials::Credential;
 
 /// The pinned stable version, and the one that `az identity` sends.
 const API_VERSIONS: [&str; 2] = ["2024-11-30", PREVIEW];
@@ -89,6 +94,8 @@ struct Identity {
     /// The order of creation, which lists follow.
     sequence: u64,
     admission: Admission,
+    /// The federated identity credentials, by lowercase name.
+    credentials: BTreeMap<String, Credential>,
 }
 
 impl Identity {
@@ -341,6 +348,7 @@ impl Identities {
                     client: guid(2 * sequence + 1),
                     sequence,
                     admission: stored,
+                    credentials: BTreeMap::new(),
                 }
             }
             None => {
@@ -384,9 +392,7 @@ impl Identities {
                 break;
             }
         }
-        let mut response = Response::default();
-        *response.status_mut() = status;
-        response
+        empty(status)
     }
 
     /// The identities under `scope`, in the order they were created, [`PAGE`] at a time. The
@@ -430,6 +436,13 @@ impl Identities {
         }
         answer(StatusCode::OK, &body)
     }
+}
+
+/// A response without a body.
+fn empty(status: StatusCode) -> Response {
+    let mut response = Response::default();
+    *response.status_mut() = status;
+    response
 }
 
 /// Whether `name` follows the

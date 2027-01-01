@@ -125,6 +125,112 @@
           "version": "7.1.0"
         }
       }
+    },
+    {
+      "case": {
+        "id": "credential-create-read-and-replace",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L535-L600",
+          "version": "d3bcbfaa6d922b52f8e7a49268b234e3930c628b",
+          "license": "MIT"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive, and the identity builder in workers.",
+        "action": "create_or_update a federated identity credential of the identity, get it, create_or_update it with another subject, and get it again.",
+        "expected_result": "201 with the ID under the identity, the issuer, the subject and the one audience; get returns 200 with the same credential; the second PUT returns 200 with the new subject, which get returns.",
+        "comparison_rules": "Compare status codes, names, types and properties. Ignore the case of IDs and types and the order of a list.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "credential-list",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L418-L482",
+          "version": "d3bcbfaa6d922b52f8e7a49268b234e3930c628b",
+          "license": "MIT"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive, and the identity builder in workers.",
+        "action": "create three federated identity credentials and list them.",
+        "expected_result": "One GET returns 200 with the three credentials.",
+        "comparison_rules": "Compare status codes, names, types and properties. Ignore the case of IDs and types and the order of a list.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "credential-list-pages",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L418-L482",
+          "version": "d3bcbfaa6d922b52f8e7a49268b234e3930c628b",
+          "license": "MIT"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive, and the identity builder in workers.",
+        "action": "create three federated identity credentials and list them with top 2, page by page.",
+        "expected_result": "The first GET returns 200 with two credentials and a nextLink; the client's second GET is that nextLink and returns 200 with the third credential and no nextLink. Each credential appears once.",
+        "comparison_rules": "Compare status codes, names, types and properties. Ignore the case of IDs and types and the order of a list.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "credential-delete-and-confirm",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L602-L655",
+          "version": "d3bcbfaa6d922b52f8e7a49268b234e3930c628b",
+          "license": "MIT"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive, and the identity builder in workers.",
+        "action": "delete a federated identity credential, get it, and delete it again.",
+        "expected_result": "DELETE returns 200; get raises ResourceNotFoundError; the second DELETE returns 204.",
+        "comparison_rules": "Compare status codes, names, types and properties. Ignore the case of IDs and types and the order of a list.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "credential-duplicate-refused",
+        "kind": "negative",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-considerations#errors",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2027-01-01",
+          "content": "Creating a credential whose issuer and subject another credential of the identity has answers 400 with the message: Issuer and subject combination already exists for this Managed Identity."
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive, and the identity builder in workers.",
+        "action": "create_or_update a second federated identity credential with the issuer and subject of the first, then list the credentials.",
+        "expected_result": "400 with the documented message; the list has only the first credential.",
+        "comparison_rules": "Compare status codes, names, types and properties. Ignore the case of IDs and types and the order of a list.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
     }
   ]
 }

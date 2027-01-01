@@ -2,7 +2,8 @@
 //! token endpoints that code running in Azure calls to get a token for its identity.
 //!
 //! Resource Manager creates, reads, updates, lists and deletes
-//! `Microsoft.ManagedIdentity/userAssignedIdentities`.
+//! `Microsoft.ManagedIdentity/userAssignedIdentities`, and the federated identity credentials of
+//! each identity.
 //!
 //! Released clients reach the Azure Instance Metadata Service token endpoint at
 //! `http://169.254.169.254/metadata/identity/oauth2/token`, and the App Service token endpoint at
@@ -19,6 +20,7 @@ use azure_double_provider::{ADMISSION, Access, Call, Host, Provider, Response, R
 
 mod identities;
 
+use identities::credentials::{self, CredentialRoute};
 use identities::{Identities, IdentityRoute};
 
 /// The public regions, by display name, where an identity can be created, as `Providers - List`
@@ -114,16 +116,23 @@ struct ManagedIdentity {
 
 impl Provider for ManagedIdentity {
     fn routes(&self) -> Vec<Route> {
-        IdentityRoute::routes()
+        let mut routes = IdentityRoute::routes();
+        routes.extend(CredentialRoute::routes());
+        routes
     }
 
     fn access(&self, call: &Call<'_>) -> Option<Access> {
-        IdentityRoute::of(call).map(identities::access)
+        IdentityRoute::of(call)
+            .map(identities::access)
+            .or_else(|| CredentialRoute::of(call).map(credentials::access))
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        match IdentityRoute::of(call) {
-            Some(route) => self.identities.handle(call, route),
+        if let Some(route) = IdentityRoute::of(call) {
+            return self.identities.handle(call, route);
+        }
+        match CredentialRoute::of(call) {
+            Some(route) => self.identities.handle_credential(call, route),
             None => azure_double_provider::namespaces::not_implemented(
                 "Unknown Managed identities route.",
             ),

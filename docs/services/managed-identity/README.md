@@ -1,6 +1,6 @@
 # Managed Identities for Azure Resources
 
-A [managed identity](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview) lets code on an Azure resource get tokens without a secret of its own. Azure Double manages [user-assigned identities](#manage-user-assigned-identities) through Resource Manager. It also has a listener for the Azure Instance Metadata Service (IMDS) and App Service token endpoints, but it issues no tokens.
+A [managed identity](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview) lets code on an Azure resource get tokens without a secret of its own. Azure Double manages [user-assigned identities](#manage-user-assigned-identities) and their [federated identity credentials](#manage-federated-identity-credentials) through Resource Manager. It also has a listener for the Azure Instance Metadata Service (IMDS) and App Service token endpoints, but it issues no tokens.
 
 The listener's host is `managedIdentity`, the name that [fault rules](../../management.md#fault-rules) and the [request log](../../management.md#request-log) use. A [provider](../../providers.md) issues tokens through routes on `Host::ManagedIdentity`.
 
@@ -23,6 +23,21 @@ az identity delete --resource-group identities --name builder
 
 A `PUT` needs a `location`, the name or display name of a public Azure region where Azure offers user-assigned identities ([recorded Providers - Get list](https://github.com/Azure/PSRule.Rules.Azure/blob/3a32b8c3ed39aa631d35211dd0943d899e5f14a5/data/providers/microsoft.managedidentity/types.json#L188-L263)), and replaces the identity's tags. A `PATCH` without `tags` keeps them. A `PUT` or `PATCH` that names an unavailable region gets `400` `LocationNotAvailableForResourceType`, and an otherwise valid one that names a different supported region from the identity's gets `501` `NotImplemented`; neither changes anything. Each answer has `tags`, empty when none were sent, and `isolationScope` `None`; at `2025-05-31-preview` it also has `assignmentRestrictions` with no providers. A list returns up to 100 identities in the order they were created, and its `nextLink` returns the rest. A resource group that holds an identity can't be deleted until the identity is.
 
+### Manage federated identity credentials
+
+A [federated identity credential](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation) names the issuer, subject and audience of an outside token that Azure accepts for an identity, such as the token of a GitHub Actions workflow. Azure Double stores, returns, lists and deletes these credentials, as the [REST reference](https://learn.microsoft.com/en-us/rest/api/managedidentity/federated-identity-credentials) describes them, at `api-version` `2024-11-30`, `2025-05-31-preview` and `2025-01-31-preview`, which `az identity federated-credential` sends. It exchanges no token for one.
+
+Create the `builder` identity as above, then manage a credential of it before you delete it:
+
+```sh
+az identity federated-credential create --resource-group identities --identity-name builder --name main --issuer https://token.actions.githubusercontent.com --subject repo:contoso/app:ref:refs/heads/main --audiences api://AzureADTokenExchange
+az identity federated-credential show --resource-group identities --identity-name builder --name main
+az identity federated-credential list --resource-group identities --identity-name builder --output table
+az identity federated-credential delete --resource-group identities --identity-name builder --name main --yes
+```
+
+A `PUT` needs an issuer, a subject and exactly one audience, and replaces the credential of that name. A name has 3 to 120 letters, digits, hyphens and underscores, and starts with a letter or digit. Two credentials of one identity can't have the same issuer and subject. A `PUT` that breaks one of these rules gets `400` with the message in Azure's [list of errors](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-considerations#errors). When two requests change the credentials of one identity at the same time, one can get `409` `ConcurrentFederatedIdentityCredentialsWritesForSingleManagedIdentity`, as in Azure, so create them one after another. A list returns every credential in name order, or pages of `$top`. Writing the identity keeps its credentials, and deleting it deletes them.
+
 ### Receive token requests
 
 The listener checks the headers of requests to `/metadata/identity/oauth2/token` and `/MSI/token`. A token request that passes returns `501 Not Implemented` with a JSON error body, because the installed `azure-double` executable includes no provider for either path.
@@ -42,7 +57,7 @@ The listener checks every request to `/MSI/token` before any provider sees it. A
 ## Full Managed identities for Azure resources Operation Reference
 
 <!-- operations:start -->
-Azure Double implements 6 of 14 operations of Managed identities, from [azure-rest-api-specs at d3bcbfa](https://github.com/Azure/azure-rest-api-specs/tree/d3bcbfaa6d922b52f8e7a49268b234e3930c628b): 0 of 2 operations of `imds.json` at 2018-02-01 on the data plane and 6 of 12 operations of `ManagedIdentity.json` at 2024-11-30 through the Resource Manager. `imds.json` at the newer stable version 2023-07-01 isn't pinned. Only the operations of `imds.json` under `/identity` are counted. More APIs have no pinned specification and aren't counted: App Service token endpoint, Azure Machine Learning token endpoint, Service Fabric token endpoint, Cloud Shell token endpoint, Azure Arc token endpoint.
+Azure Double implements 10 of 14 operations of Managed identities, from [azure-rest-api-specs at d3bcbfa](https://github.com/Azure/azure-rest-api-specs/tree/d3bcbfaa6d922b52f8e7a49268b234e3930c628b): 0 of 2 operations of `imds.json` at 2018-02-01 on the data plane and 10 of 12 operations of `ManagedIdentity.json` at 2024-11-30 through the Resource Manager. `imds.json` at the newer stable version 2023-07-01 isn't pinned. Only the operations of `imds.json` under `/identity` are counted. More APIs have no pinned specification and aren't counted: App Service token endpoint, Azure Machine Learning token endpoint, Service Fabric token endpoint, Cloud Shell token endpoint, Azure Arc token endpoint.
 
 ✅ Implemented; the icon links to a test. ❌ Not implemented.
 
@@ -57,7 +72,7 @@ Azure Double implements 6 of 14 operations of Managed identities, from [azure-re
 
 ### In a Resource Group
 
-5 of 9 implemented. In these routes, `...` stands for:
+9 of 9 implemented. In these routes, `...` stands for:
 
 ```text
 /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ManagedIdentity
@@ -70,10 +85,10 @@ Azure Double implements 6 of 14 operations of Managed identities, from [azure-re
 | [✅](../../../crates/azure-double/tests/managed_identity_identities.rs "an_identity_keeps_its_ids_across_writes_and_reads") | [UserAssignedIdentities_CreateOrUpdate](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L260)<br>`PUT .../userAssignedIdentities/{resourceName}` |
 | [✅](../../../crates/azure-double/tests/managed_identity_identities.rs "a_patch_replaces_the_tags_and_keeps_the_rest") | [UserAssignedIdentities_Update](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L319)<br>`PATCH .../userAssignedIdentities/{resourceName}` |
 | [✅](../../../crates/azure-double/tests/managed_identity_identities.rs "a_deleted_identity_is_gone") | [UserAssignedIdentities_Delete](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L372)<br>`DELETE .../userAssignedIdentities/{resourceName}` |
-| ❌ | [FederatedIdentityCredentials_List](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L418)<br>`GET .../userAssignedIdentities/{resourceName}/federatedIdentityCredentials` |
-| ❌ | [FederatedIdentityCredentials_Get](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L483)<br>`GET .../userAssignedIdentities/{resourceName}/federatedIdentityCredentials`<br>`/{federatedIdentityCredentialResourceName}` |
-| ❌ | [FederatedIdentityCredentials_CreateOrUpdate](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L535)<br>`PUT .../userAssignedIdentities/{resourceName}/federatedIdentityCredentials`<br>`/{federatedIdentityCredentialResourceName}` |
-| ❌ | [FederatedIdentityCredentials_Delete](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L602)<br>`DELETE .../userAssignedIdentities/{resourceName}/federatedIdentityCredentials`<br>`/{federatedIdentityCredentialResourceName}` |
+| [✅](../../../crates/azure-double/tests/managed_identity_identities.rs "federated_credentials_are_listed_by_name_and_paged") | [FederatedIdentityCredentials_List](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L418)<br>`GET .../userAssignedIdentities/{resourceName}/federatedIdentityCredentials` |
+| [✅](../../../crates/azure-double/tests/managed_identity_identities.rs "a_federated_credential_is_created_read_and_replaced") | [FederatedIdentityCredentials_Get](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L483)<br>`GET .../userAssignedIdentities/{resourceName}/federatedIdentityCredentials`<br>`/{federatedIdentityCredentialResourceName}` |
+| [✅](../../../crates/azure-double/tests/managed_identity_identities.rs "a_federated_credential_is_created_read_and_replaced") | [FederatedIdentityCredentials_CreateOrUpdate](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L535)<br>`PUT .../userAssignedIdentities/{resourceName}/federatedIdentityCredentials`<br>`/{federatedIdentityCredentialResourceName}` |
+| [✅](../../../crates/azure-double/tests/managed_identity_identities.rs "a_deleted_federated_credential_is_gone") | [FederatedIdentityCredentials_Delete](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L602)<br>`DELETE .../userAssignedIdentities/{resourceName}/federatedIdentityCredentials`<br>`/{federatedIdentityCredentialResourceName}` |
 
 ### Other Resource Manager Operations
 
@@ -98,7 +113,7 @@ The [client endpoint probes](../../client-endpoints.md) got tokens from a stand-
 
 ## Coverage
 
-The [full operation reference](#full-managed-identities-for-azure-resources-operation-reference) marks the six user-assigned identity operations. Their [Resource Manager tests](../../../crates/azure-double/tests/managed_identity_identities.rs) send direct HTTP requests to the `azure-double` executable. Their [acceptance suite](../../../tests/acceptance/managed-identity/arm/run.py) runs the released `azure-mgmt-msi` 7.1.0 client against the executable at `api-version` `2024-11-30`; it hasn't run against Azure. The listener only checks headers, so no token operation is implemented.
+The [full operation reference](#full-managed-identities-for-azure-resources-operation-reference) marks the operations on user-assigned identities and federated identity credentials. Their [Resource Manager tests](../../../crates/azure-double/tests/managed_identity_identities.rs) send direct HTTP requests to the `azure-double` executable. Their [acceptance suite](../../../tests/acceptance/managed-identity/arm/run.py) runs the released `azure-mgmt-msi` 7.1.0 client against the executable at `api-version` `2024-11-30`; it hasn't run against Azure. The listener only checks headers, so no token operation is implemented.
 
 The suite signs in with `ClientSecretCredential(disable_instance_discovery=True)`, which turns off authority validation, so the client doesn't check that its sign-in server is a genuine Microsoft one. A pass shows that the management calls work with that test-only credential. It doesn't show that an application signs in unchanged: Azure Identity for Python can't validate Azure Double's authority, a [gap in Microsoft Entra ID support](../entra/README.md#differences-from-azure) that [#986](https://github.com/Azure/double/issues/986) tracks. The Azure CLI's `AZURE_CORE_INSTANCE_DISCOVERY=false` also turns off authority validation, but it's set in the test environment, outside the application's code ([Instance discovery](../entra/README.md#instance-discovery)). The suite's setting is in the client's code, so don't copy it into an application.
 
@@ -116,7 +131,7 @@ The [acceptance suite](../../../tests/acceptance/managed-identity/README.md) des
 
 ## Seed and inspect data
 
-The service has no identities or tokens to seed. Create the identities a test needs through Resource Manager, as in [Manage user-assigned identities](#manage-user-assigned-identities). A test can choose the listener's next error with a [fault rule](../../management.md#fault-rules) and read its requests from the [request log](../../management.md#request-log). Start a fresh instance with the command in [Point a client at the emulator](#point-a-client-at-the-emulator), then run these commands in one Bash session:
+The service has no identities or tokens to seed. Create the identities a test needs through Resource Manager, as in [Manage user-assigned identities](#manage-user-assigned-identities), and their [federated identity credentials](#manage-federated-identity-credentials). A test can choose the listener's next error with a [fault rule](../../management.md#fault-rules) and read its requests from the [request log](../../management.md#request-log). Start a fresh instance with the command in [Point a client at the emulator](#point-a-client-at-the-emulator), then run these commands in one Bash session:
 
 ```text
 export MI=http://127.0.0.1:7498
@@ -167,12 +182,15 @@ In the portal, open [Management](../../portal.md#management). Find `azure-double
 
 - Azure Double issues no managed identity tokens, at `/metadata/identity/oauth2/token` or `/MSI/token`.
 - Azure creates a service principal in Microsoft Entra ID for each identity. Azure Double creates none, so Microsoft Graph doesn't list an identity's `principalId` or `clientId`, and no client can sign in as the identity.
-- The user-assigned identity operations serve only `api-version` `2024-11-30` and `2025-05-31-preview`.
+- The user-assigned identity operations serve only `api-version` `2024-11-30` and `2025-05-31-preview`. The federated identity credential operations also serve `2025-01-31-preview`.
 - A location must be a public region where Azure offers user-assigned identities, as this [recorded Providers - Get list](https://github.com/Azure/PSRule.Rules.Azure/blob/3a32b8c3ed39aa631d35211dd0943d899e5f14a5/data/providers/microsoft.managedidentity/types.json#L188-L263) has them.
 - `isolationScope` accepts only `None`, and the preview's `assignmentRestrictions` only an empty list of providers. Azure accepts other values of both.
 - A valid `PUT` or `PATCH` that names a different supported region from the identity's gets `501` `NotImplemented`; one that names an unavailable region gets `400` `LocationNotAvailableForResourceType`. The [pinned specification](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json) lets a client set `location` only when it creates the identity, and no published source gives Azure's answer.
 - Two answers are Azure Double's own choices, because no published source gives Azure's: a list page holds 100 identities, and a name that breaks the [naming rules](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftmanagedidentity) gets `400` `InvalidResourceName`.
-- Federated identity credentials, system-assigned identities and the provider's operations list aren't implemented.
+- A federated identity credential has no effect, because Azure Double exchanges no token for it. Azure Double doesn't contact the issuer.
+- A `PUT` of a federated identity credential gets `501` `NotImplemented` when it has `claimsMatchingExpression`, which only the previews have, or another property Azure Double doesn't know. So does one that breaks a limit whose error Azure doesn't publish: [20 credentials for an identity](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-considerations#general-federated-identity-credential-considerations), 600 characters for a property, and no `*` wildcard. Azure Double also refuses an issuer that isn't an absolute `https` URL with a host, such as `https://` alone, with `501`, which is its own restriction.
+- The `400` `BadRequest` code of a refused federated identity credential, `404` `ParentResourceNotFound` for the credentials of a missing identity, and the name order of a list are Azure Double's own choices. Microsoft publishes the messages without the codes. It publishes the `409` for concurrent writes without a code too; `ConcurrentFederatedIdentityCredentialsWritesForSingleManagedIdentity` comes from [a report of a failed deployment](https://github.com/willvelida/mcp-afl-server/blob/aa4a4714c9a06d21b040abdfe2b79e156a6778db/docs/DEPLOYMENT.md).
+- System-assigned identities and the provider's operations list aren't implemented.
 - Identities aren't kept when Azure Double stops, and a resource group that holds one can't be deleted until the identity is.
 - The listener serves IMDS at `169.254.169.254` only when a local interface [already has that address](../../start-azure-double.md#serve-the-imds-address). Otherwise a client must read `AZURE_POD_IDENTITY_AUTHORITY_HOST`, which Microsoft Learn doesn't document.
 - Azure Machine Learning, Service Fabric, Cloud Shell and Azure Arc managed identity endpoints aren't emulated.
