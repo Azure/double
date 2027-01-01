@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use azure_double_service_registry::SPECS;
 
-use super::pins::{Pin, under};
+use super::pins::Pin;
 
 /// GitHub's raw file host, which serves a file under its repository and commit.
 const RAW: &str = "https://raw.githubusercontent.com";
@@ -243,7 +243,7 @@ pub(crate) fn refresh(
                     }
                 }
             }
-            if let Some((area, path)) = without_operation(pin, &operations) {
+            if let Some((area, path)) = pin.empty_areas(&operations).next() {
                 return Err(format!(
                     "The spec pin of {} gives the area {area} the path `{path}` in `areas`, but the pinned files have no operation there.",
                     pin.short
@@ -275,14 +275,7 @@ fn raw(pin: &Pin, file: &str) -> String {
 /// operations out unseen.
 fn counted_in(pin: &Pin, file: &str, text: &str) -> Result<Vec<Operation>, String> {
     let mut operations = operations_in(file, text)?;
-    let empty = pin.only_paths.get(file).and_then(|paths| {
-        paths.iter().find(|only| {
-            !operations
-                .iter()
-                .any(|operation| under(only, &operation.path))
-        })
-    });
-    if let Some(only) = empty {
+    if let Some(only) = pin.empty_only_paths(file, &operations).next() {
         return Err(format!(
             "The spec pin of {} gives {file} the path `{only}` in `only_paths`, but the file has no operation there.",
             pin.short
@@ -290,14 +283,6 @@ fn counted_in(pin: &Pin, file: &str, text: &str) -> Result<Vec<Operation>, Strin
     }
     operations.retain(|operation| pin.counts(file, &operation.path));
     Ok(operations)
-}
-
-/// The first path in the pin's `areas` that none of `operations` has, with its area.
-fn without_operation<'p>(pin: &'p Pin, operations: &[Operation]) -> Option<(&'p str, &'p str)> {
-    pin.areas
-        .iter()
-        .flat_map(|(area, paths)| paths.iter().map(move |path| (area.as_str(), path.as_str())))
-        .find(|(_, path)| !operations.iter().any(|operation| operation.path == *path))
 }
 
 /// The files that `pin` leaves out of the newest stable version that is newer than `folder`'s own

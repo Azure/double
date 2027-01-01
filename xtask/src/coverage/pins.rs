@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use super::page::joined;
+use super::snapshot::Operation;
 
 /// One service's pinned REST specification, from its `spec` entry in the registry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +95,36 @@ impl Pin {
             .is_none_or(|paths| paths.iter().any(|only| under(only, path)))
     }
 
+    /// The paths in `areas` that none of `operations` has, each with its area.
+    pub(super) fn empty_areas<'a>(
+        &'a self,
+        operations: &'a [Operation],
+    ) -> impl Iterator<Item = (&'a str, &'a str)> {
+        self.areas
+            .iter()
+            .flat_map(|(area, paths)| paths.iter().map(move |path| (area.as_str(), path.as_str())))
+            .filter(|(_, path)| !operations.iter().any(|operation| operation.path == *path))
+    }
+
+    /// The paths that `only_paths` gives `file` where none of `operations` is an operation of that
+    /// file, at the path or below it.
+    pub(super) fn empty_only_paths<'a>(
+        &'a self,
+        file: &'a str,
+        operations: &'a [Operation],
+    ) -> impl Iterator<Item = &'a str> {
+        self.only_paths
+            .get(file)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .filter(move |only| {
+                !operations
+                    .iter()
+                    .any(|operation| operation.file == file && under(only, &operation.path))
+            })
+    }
+
     /// Whether the service's own code contains `file`, a path relative to the workspace.
     pub(crate) fn contains(&self, file: &str) -> bool {
         self.owns
@@ -103,7 +134,7 @@ impl Pin {
 }
 
 /// Whether `path` is `only` or a path below it, with or without a query.
-pub(super) fn under(only: &str, path: &str) -> bool {
+fn under(only: &str, path: &str) -> bool {
     path.strip_prefix(only)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?']))
 }

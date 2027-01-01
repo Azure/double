@@ -118,7 +118,8 @@ pub(crate) fn findings(
 }
 
 /// The findings about the snapshot: each pin needs exactly one entry, read at the pin's commit,
-/// version, files, and paths, whose operations come from those files; and each entry needs a pin.
+/// version, files, and paths, whose operations come from those files; each path that the pin selects
+/// needs an operation; and each entry needs a pin.
 fn snapshot_findings(pins: &[Pin], specs: &[Spec]) -> Vec<String> {
     let refresh = "Run `cargo xtask coverage --refresh`.";
     let mut findings = Vec::new();
@@ -155,6 +156,20 @@ fn snapshot_findings(pins: &[Pin], specs: &[Spec]) -> Vec<String> {
                         findings.push(format!(
                             "{SNAPSHOT} gives the operation {} of {} at `{}`, a path that the spec pin of {} doesn't count. {refresh}",
                             operation.id, pin.short, operation.path, pin.short
+                        ));
+                    }
+                }
+                for (area, path) in pin.empty_areas(&spec.operations) {
+                    findings.push(format!(
+                        "{SNAPSHOT} has no operation of {} at `{path}`, which the spec pin lists in `areas` under {area}. {refresh}",
+                        pin.short
+                    ));
+                }
+                for file in &pin.files {
+                    for only in pin.empty_only_paths(file, &spec.operations) {
+                        findings.push(format!(
+                            "{SNAPSHOT} has no operation of {} under `{only}` from {file}, which the spec pin lists in `only_paths`. {refresh}",
+                            pin.short
                         ));
                     }
                 }
@@ -1027,6 +1042,26 @@ services:
                 "`// covers: arm Tenants_List` marker, but no route of arm names that operation."
             ),
             "{unnamed:?}"
+        );
+    }
+
+    #[test]
+    fn a_selected_path_needs_an_operation_from_its_own_file() {
+        let blobs = "specification/stable/2022-12-01/blob.json";
+        let paths = vec!["/subscriptions".to_owned()];
+        let mut pin = pin("arm");
+        pin.files.push(blobs.to_owned());
+        pin.only_paths =
+            BTreeMap::from([(FILE.to_owned(), paths.clone()), (blobs.to_owned(), paths)]);
+        let mut spec = spec("arm");
+        spec.files.clone_from(&pin.files);
+        spec.only_paths.clone_from(&pin.only_paths);
+
+        assert_eq!(
+            findings(&[pin], &[spec], &[], &[]),
+            [
+                "docs/services/specs.json has no operation of arm under `/subscriptions` from specification/stable/2022-12-01/blob.json, which the spec pin lists in `only_paths`. Run `cargo xtask coverage --refresh`."
+            ]
         );
     }
 
