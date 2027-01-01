@@ -134,7 +134,10 @@ fn package(evaluation: &Path) -> Result<(Option<String>, String), String> {
 const CLIENT_VIEW: &str = "client-view";
 
 /// The name of the report the client tests keep in [`CLIENT_VIEW`].
-const CLIENT_REPORT: &str = "client-tests.json";
+const CLIENT_REPORT_NAME: &str = "client-tests.json";
+
+/// Where, inside the run's folder, the client tests keep the report of their run.
+pub(crate) const CLIENT_REPORT: &str = "client-view/client-tests.json";
 
 /// Runs the released clients of the suite the controls name against the emulator image the
 /// package selection pinned by digest, through `acceptance` with the control run, offline. Keeps
@@ -221,7 +224,9 @@ fn run_clients(
         None => return Err("`acceptance` was stopped".to_owned()),
     }
     let written = written.map_err(|error| format!("`acceptance` wrote no report: {error}"))?;
-    reached(&written)?;
+    let report: Value = serde_json::from_slice(&written)
+        .map_err(|error| format!("`acceptance` wrote a report that isn't JSON: {error}"))?;
+    reached(&report)?;
     let view = run.join(CLIENT_VIEW);
     fs::create_dir_all(&view)
         .map_err(|error| format!("cannot create {}: {error}", view.display()))?;
@@ -254,7 +259,7 @@ fn kept_report(run: &Path) -> Result<PathBuf, String> {
             }
         }
     }
-    Ok(view.join(CLIENT_REPORT))
+    Ok(view.join(CLIENT_REPORT_NAME))
 }
 
 /// Refuses `folder` when it is a link, a junction included, or isn't a folder.
@@ -323,9 +328,7 @@ fn repository_path(suite: &str) -> bool {
 /// runner reported. `acceptance` exits 1 both when scenarios fail and when no client ran (a
 /// required scenario doesn't trace, a client version differs, or a boundary probe fails); only
 /// the first is a run.
-fn reached(report: &[u8]) -> Result<(), String> {
-    let report: Value = serde_json::from_slice(report)
-        .map_err(|error| format!("`acceptance` wrote a report that isn't JSON: {error}"))?;
+pub(crate) fn reached(report: &Value) -> Result<(), String> {
     let run = report["run"].as_str().is_some_and(|run| !run.is_empty());
     let ran = report["scenarios"]
         .as_array()
@@ -350,7 +353,7 @@ fn reached(report: &[u8]) -> Result<(), String> {
 /// The image the package selection pinned, as `NAME@DIGEST`: its `package.location` without a
 /// tag or digest, and its `package.digest`, the pin select-package records. A tag can move to
 /// another image; a digest can't.
-fn pinned(selection: &Value) -> Result<String, String> {
+pub(crate) fn pinned(selection: &Value) -> Result<String, String> {
     if !crate::official::image(selection) {
         return Err("the package selection pins no container image".to_owned());
     }

@@ -56,6 +56,10 @@ pub(crate) const REGISTERED: &str = "53";
 /// The last step contract before [`REGISTERED`], whose runs list protocol crates.
 pub(crate) const BEFORE_REGISTERED: &str = "52";
 
+/// The contract from which the official integration runs its client tests in the runner-owned
+/// `run-client-tests` step, and its client test classifies the report that step kept.
+pub(crate) const CLIENT_RUN: &str = "57";
+
 /// The step contract from which discovery asks scope about a dependency library in scope that
 /// sends no requests, and scope may drop it.
 pub(crate) const CLIENT_ROUTE: &str = "28";

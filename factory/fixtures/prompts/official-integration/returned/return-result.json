@@ -1,6 +1,6 @@
 {
   "service": "App Configuration",
-  "commit": "98e7c0f53fbe25884add77fc193b4fe892395b54",
+  "commit": "0ba86b2e2a2853bf7c06ccccaac99b584db73212",
   "base": "e5ff6f6a8d2204f4f53fb3e22cf428e502e0fa23",
   "versions": {
     "api": [
@@ -119,7 +119,7 @@
         },
         "implementation": {
           "result": "passed",
-          "artifact": "runs/app-configuration/client-view/appconfig-set-get.json"
+          "artifact": "runs/app-configuration/client-view/client-tests.json"
         },
         "reference": null,
         "comparison": null,
@@ -154,7 +154,7 @@
         },
         "implementation": {
           "result": "passed",
-          "artifact": "runs/app-configuration/client-view/appconfig-list.json"
+          "artifact": "runs/app-configuration/client-view/client-tests.json"
         },
         "reference": null,
         "comparison": null,
@@ -189,7 +189,7 @@
         },
         "implementation": {
           "result": "passed",
-          "artifact": "runs/app-configuration/client-view/appconfig-delete.json"
+          "artifact": "runs/app-configuration/client-view/client-tests.json"
         },
         "reference": null,
         "comparison": null,

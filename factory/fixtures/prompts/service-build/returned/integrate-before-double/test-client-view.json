@@ -37,7 +37,7 @@
         "ResourceGroups_List"
       ],
       "outcome": "passed",
-      "artifact": "runs/resource-groups/client-view/rg-create-or-update.json"
+      "artifact": "runs/resource-groups/client-view/client-tests.json"
     },
     {
       "case": {
@@ -64,7 +64,7 @@
         "ResourceGroups_Delete"
       ],
       "outcome": "failed",
-      "artifact": "runs/resource-groups/client-view/rg-delete.json"
+      "artifact": "runs/resource-groups/client-view/client-tests.json"
     }
   ],
   "limitations": [
