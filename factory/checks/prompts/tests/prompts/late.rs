@@ -258,9 +258,9 @@ pub(crate) fn earlier_contract_judges_an_unfinished_evaluation() {
     );
 }
 
-/// The JSON reading of `package.record` starts at contract 63, so a run pinned before it keeps
+/// The JSON reading of `package.record` starts at contract 64, so a run pinned before it keeps
 /// its verdict: an evaluation whose record is its package command's log passes under 38 with no
-/// `evaluation-unfinished`, and under 63 the same record shows no finished run.
+/// `evaluation-unfinished`, and under 64 the same record shows no finished run.
 pub(crate) fn a_run_pinned_to_38_keeps_its_evaluation_verdict() {
     let tree = Tree::new("unfinished-pinned-38");
     let log = "running 2 tests\ntest result: ok. 2 passed; 0 failed\n";

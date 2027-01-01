@@ -22,7 +22,7 @@
 //!   error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 63` to every step, the official-integration
+//!   The service-build workflow passes `--contract 64` to every step, the official-integration
 //!   workflow `--contract 52`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
@@ -96,7 +96,7 @@
 //!   counting a failed attempt. A run that started under an earlier contract exits 1 for that
 //!   output.
 //!
-//!   From contract 63, the check-and-repair output's `package.record` is the JSON record its
+//!   From contract 64, the check-and-repair output's `package.record` is the JSON record its
 //!   own package run wrote when it exited, `{"exit": STATUS, "image": DIGEST}`. An evaluation
 //!   whose record is missing, older than the attempt, not that JSON, without an integer `exit`,
 //!   or with exit 0 and an image other than `package.image` didn't finish: the check reports
@@ -576,7 +576,7 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// build remove its own service from the services that aren't emulated, contract 56,
 /// [`docs::MATRIX_WORDING`], holds the scope text the coverage matrix copies to the content wording
 /// rules, contract 58, [`clients::CLIENT_TESTS`], has the build-the-fake check compile the
-/// client test programs, and contract 63, [`late::UNFINISHED_FROM`], reports an evaluation whose
+/// client test programs, and contract 64, [`late::UNFINISHED_FROM`], reports an evaluation whose
 /// package run didn't finish as unfinished rather than as failures.
 const CURRENT: u8 = late::UNFINISHED_FROM;
 
