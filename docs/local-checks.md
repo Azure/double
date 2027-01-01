@@ -4,7 +4,7 @@
 
 ## Verify the Verus proofs
 
-[Verus](https://github.com/verus-lang/verus) proves each function that the [tool pins](../xtask/ci/verus.toml) list in the Rust code Azure Double runs: the [state store's precondition decision](#state-store-proof), the [Microsoft Graph page range](#graph-page-range-proof) and the [GUID parser](#guid-parsing-proof). Each proof has its own manifest and lockfile outside the main workspace. The Verus standard library, `vstd`, needs `synstructure` 0.13 through its macros. The main workspace needs 0.14. Separate Cargo workspaces let both pass the same [dependency policy](dependency-policy.md) without allowing a duplicate version. The product build neither downloads nor links `vstd`.
+[Verus](https://github.com/verus-lang/verus) proves each function that the [tool pins](../xtask/ci/verus.toml) list in the Rust code Azure Double runs: the [state store's precondition decision](#state-store-proof), the [Microsoft Graph page range](#graph-page-range-proof) and the [GUID parser and formatter](#guid-parsing-proof). Each proof has its own manifest and lockfile outside the main workspace. The Verus standard library, `vstd`, needs `synstructure` 0.13 through its macros. The main workspace needs 0.14. Separate Cargo workspaces let both pass the same [dependency policy](dependency-policy.md) without allowing a duplicate version. The product build neither downloads nor links `vstd`.
 
 ### Run the proofs
 
@@ -68,9 +68,9 @@ The proof covers `range::page` and the paging walk in the same file. Repeat it, 
 
 ### GUID parsing proof
 
-The [GUID proof manifest](../crates/azure-double-guid/verus/Cargo.toml) builds the same production source as the `azure-double-guid` crate and has its own [lockfile](../crates/azure-double-guid/verus/Cargo.lock). The proof checks `azure_double_guid::parse_guid_bytes`, which `Guid::from_str` calls. The [GUID parsing contract](design/verus-verification.md#guid-parsing) defines the byte length, hyphen positions, ASCII hexadecimal alphabet, value order and rejection boundary.
+The [GUID proof manifest](../crates/azure-double-guid/verus/Cargo.toml) builds the same production source as the `azure-double-guid` crate and has its own [lockfile](../crates/azure-double-guid/verus/Cargo.lock). The proof checks `azure_double_guid::parse_guid_bytes`, which `Guid::from_str` calls, and `azure_double_guid::format_guid_bytes`, which `Guid::fmt` uses. The [GUID parsing and formatting contracts](design/verus-verification.md#guid-parsing) define the accepted spelling, canonical output, value-preserving round trips and proof boundary.
 
-The fault control flips the lowest bit of the parser's result (`value ^ 1`) and requires the verifier to reject it. The proof covers parsing only; formatting and caller-specific error mapping stay under their own guarantees and tests. The proof's container duration and verifier-reported time belong in the pull request description and the run report.
+The parser's fault control flips the lowest bit of the parser's result (`value ^ 1`). The formatter's fault control changes the shift for the first digit, so the formatter writes the second hexadecimal digit of the value in the first position as well. The verifier must reject each fault. The proof covers the text conversions, not identifier generation, writing to a stream or caller-specific error mapping. The proof's container duration and verifier-reported time belong in the pull request description and the run report.
 
 ### Update the verifier
 

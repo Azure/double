@@ -950,7 +950,7 @@ A changed tracked file adds `.dirty`, such as `<version>-dev+3f2c9a1b4d5e.dirty`
 
 ## cargo xtask verus
 
-This task checks each listed executable function against its current `ensures` clause. The task cannot tell whether a clause is correct or strong enough to specify the intended behavior. Compare the state store's clause with the [precondition proof](design/state-store.md#precondition-proof), the Graph page range's clause with the [Graph page contract](services/graph/routes.md#routes-and-queries), and the GUID parser's clause with the [GUID parsing contract](design/verus-verification.md#guid-parsing).
+This task checks each listed executable function against its current `ensures` clause. The task cannot tell whether a clause is correct or strong enough to specify the intended behavior. Compare the state store's clause with the [precondition proof](design/state-store.md#precondition-proof), the Graph page range's clause with the [Graph page contract](services/graph/routes.md#routes-and-queries), and the GUID parser and formatter clauses with the [GUID parsing and formatting contracts](design/verus-verification.md#guid-parsing).
 
 The [CI workflow](continuous-integration.md#verus-proofs) runs it separately from `cargo xtask ci`. Ordinary builds and tests need no Verus installation. [Prepare the pinned tools and run the proofs offline](local-checks.md#verify-the-verus-proofs).
 

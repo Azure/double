@@ -128,18 +128,196 @@ fn parse_guid_bytes(bytes: &[u8]) -> Option<u128> {
     parse_guid_bytes_from(bytes, 0, 0)
 }
 
+/// Formats the numeric GUID as its canonical 36-byte text.
+#[cfg_attr(
+    feature = "verus",
+    vstd::prelude::verus_spec(
+        result =>
+            ensures
+                forall|index: int| 0 <= index < 36 ==>
+                    result@[index] as int == guid_format_byte(value, index),
+                valid_guid_text(result@),
+                guid_text_value(result@) == value,
+    )
+)]
+fn format_guid_bytes(value: u128) -> [u8; 36] {
+    format_guid_bytes_from(value, 0, 0, [0; 36])
+}
+
+#[cfg_attr(
+    feature = "verus",
+    vstd::prelude::verus_spec(
+        result =>
+            requires
+                index <= 36,
+                prefix == guid_text_value_prefix(bytes@, index as int),
+                prefix == guid_format_prefix_value(value, index as int),
+                forall|position: int| 0 <= position < index as int ==>
+                    bytes@[position] as int == guid_format_byte(value, position),
+                forall|position: int| 0 <= position < index as int ==>
+                    if is_separator(position) {
+                        bytes@[position] == b'-'
+                    } else {
+                        is_hex_digit(bytes@[position])
+                    },
+            ensures
+                forall|position: int| 0 <= position < 36 ==>
+                    result@[position] as int == guid_format_byte(value, position),
+                valid_guid_text(result@),
+                guid_text_value(result@) == value,
+            decreases 36 - index,
+    )
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The recursive formatter proof keeps each invariant next to its byte write."
+)]
+#[expect(
+    clippy::only_used_in_recursion,
+    reason = "The prefix parameter carries the proof invariant through recursive writes."
+)]
+fn format_guid_bytes_from(
+    value: u128,
+    index: usize,
+    prefix: u128,
+    mut bytes: [u8; 36],
+) -> [u8; 36] {
+    if index == bytes.len() {
+        #[cfg(feature = "verus")]
+        vstd::prelude::proof! {
+            reveal(guid_format_prefix_value);
+            reveal(guid_digits_before);
+            assert(guid_digits_before(36) == 32);
+            assert(guid_format_prefix_value(value, 36) == value);
+            assert(prefix == value);
+            reveal(guid_text_value);
+            assert(guid_text_value(bytes@) == value);
+            assert(valid_guid_text(bytes@));
+        }
+        return bytes;
+    }
+
+    if matches!(index, 8 | 13 | 18 | 23) {
+        #[cfg(feature = "verus")]
+        let previous_bytes = bytes;
+        bytes[index] = b'-';
+        #[cfg(feature = "verus")]
+        vstd::prelude::proof! {
+            assert(bytes@ == previous_bytes@.update(index as int, b'-'));
+            guid_text_value_prefix_unchanged_after_write(
+                previous_bytes@,
+                index as int,
+                index as int,
+                b'-',
+            );
+            reveal(guid_text_value_prefix);
+            assert(prefix == guid_text_value_prefix(bytes@, (index + 1) as int));
+        }
+        format_guid_bytes_from(value, index + 1, prefix, bytes)
+    } else {
+        let digit_index = if index < 8 {
+            index
+        } else if index < 13 {
+            index - 1
+        } else if index < 18 {
+            index - 2
+        } else if index < 23 {
+            index - 3
+        } else {
+            index - 4
+        };
+        let shift = 4 * (31 - digit_index);
+        let digit = (value >> shift) % 16;
+        let formatted_digit = format_hex_digit(digit);
+        #[cfg(feature = "verus")]
+        let previous_bytes = bytes;
+        bytes[index] = formatted_digit;
+        #[cfg(feature = "verus")]
+        vstd::prelude::proof! {
+            assert(bytes@ == previous_bytes@.update(index as int, formatted_digit));
+            guid_text_value_prefix_unchanged_after_write(
+                previous_bytes@,
+                index as int,
+                index as int,
+                formatted_digit,
+            );
+            reveal(guid_text_value_prefix);
+            reveal(guid_format_prefix_value);
+            reveal(guid_digits_before);
+            reveal(guid_digit_index);
+            reveal(guid_format_byte);
+            assert(digit <= 15);
+            assert(bytes@[index as int] == formatted_digit);
+            assert(hex_digit_value(formatted_digit) == digit as int);
+            assert(guid_text_value_prefix(bytes@, index as int) == prefix);
+            assert(
+                (prefix << 4) | digit
+                    == guid_text_value_prefix(bytes@, (index + 1) as int)
+            );
+            assert(guid_digits_before(index as int + 1) == guid_digits_before(index as int) + 1);
+            assert(guid_digits_before(index as int) == guid_digit_index(index as int));
+            assert(guid_digit_index(index as int) == digit_index as int);
+            assert(shift as int == (31 - guid_digit_index(index as int)) * 4);
+            assert(digit_index <= 31);
+            assert(shift <= 124);
+            if index == 0 {
+                assert(digit_index == 0);
+                assert(shift == 124);
+                assert(guid_format_prefix_value(value, index as int) == 0);
+                assert(shift as u32 + 4 == 128u32);
+                assert(value >> 128u32 == 0) by (bit_vector);
+            } else {
+                assert(
+                    guid_format_prefix_value(value, index as int)
+                        == value >> (shift as u32 + 4)
+                );
+            }
+            if digit_index == 31 {
+                assert(guid_format_prefix_value(value, (index + 1) as int) == value);
+                assert(shift as u32 == 0u32);
+                assert(value >> 0u32 == value) by (bit_vector);
+            } else {
+                assert(
+                    guid_format_prefix_value(value, (index + 1) as int)
+                        == value >> shift as u32
+                );
+            }
+            guid_format_prefix_step(value, shift as u32);
+            assert(
+                (prefix << 4) | digit
+                    == guid_format_prefix_value(value, (index + 1) as int)
+            );
+        }
+        format_guid_bytes_from(value, index + 1, (prefix << 4) | digit, bytes)
+    }
+}
+
+#[cfg_attr(
+    feature = "verus",
+    vstd::prelude::verus_spec(
+        result =>
+            ensures result as int == guid_hex_character(digit)
+                && is_hex_digit(result)
+                && hex_digit_value(result) == if digit <= 15 { digit as int } else { 0 },
+    )
+)]
+fn format_hex_digit(digit: u128) -> u8 {
+    if digit <= 9 {
+        b'0' + u8::try_from(digit).expect("digit is at most 9")
+    } else if digit <= 15 {
+        b'a' + u8::try_from(digit - 10).expect("digit is at most 15")
+    } else {
+        b'0'
+    }
+}
+
 impl fmt::Display for Guid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let value = self.0;
-        write!(
-            f,
-            "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
-            value >> 96,
-            (value >> 80) & 0xffff,
-            (value >> 64) & 0xffff,
-            (value >> 48) & 0xffff,
-            value & 0xffff_ffff_ffff
-        )
+        let bytes = format_guid_bytes(self.0);
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            return Err(fmt::Error);
+        };
+        f.write_str(text)
     }
 }
 
@@ -229,6 +407,103 @@ pub open spec fn guid_text_value(bytes: Seq<u8>) -> u128 {
     guid_text_value_prefix(bytes, 36)
 }
 
+/// The digit number for a non-separator position in the GUID text.
+pub open spec fn guid_digit_index(index: int) -> int {
+    if index < 8 {
+        index
+    } else if index < 13 {
+        index - 1
+    } else if index < 18 {
+        index - 2
+    } else if index < 23 {
+        index - 3
+    } else {
+        index - 4
+    }
+}
+
+/// The number of hexadecimal digits before a text position.
+pub open spec fn guid_digits_before(index: int) -> int {
+    if index <= 8 {
+        index
+    } else if index <= 13 {
+        index - 1
+    } else if index <= 18 {
+        index - 2
+    } else if index <= 23 {
+        index - 3
+    } else {
+        index - 4
+    }
+}
+
+/// The value of the hexadecimal digits before a text position.
+pub open spec fn guid_format_prefix_value(value: u128, index: int) -> u128 {
+    let digits = guid_digits_before(index);
+    if digits >= 32 {
+        value
+    } else if digits <= 0 {
+        0
+    } else {
+        value >> (((32 - digits) * 4) as u32)
+    }
+}
+
+pub proof fn guid_format_prefix_step(value: u128, shift: u32)
+    requires shift <= 124,
+    ensures
+        ((value >> (shift + 4)) << 4) | ((value >> shift) % 16)
+            == value >> shift,
+{
+    assert(
+        ((value >> (shift + 4)) << 4) | ((value >> shift) % 16)
+            == value >> shift
+    ) by (bit_vector);
+}
+
+/// The lowercase ASCII character for a hexadecimal digit.
+pub open spec fn guid_hex_character(digit: u128) -> int {
+    if digit <= 9 {
+        b'0' + digit as int
+    } else if digit <= 15 {
+        b'a' + (digit - 10) as int
+    } else {
+        b'0' as int
+    }
+}
+
+/// The byte emitted at a position in the canonical GUID text.
+pub open spec fn guid_format_byte(value: u128, index: int) -> int {
+    if is_separator(index) {
+        b'-' as int
+    } else {
+        let digit_index = guid_digit_index(index);
+        let shift = ((31 - digit_index) * 4) as u32;
+        let digit = (value >> shift) % 16;
+        guid_hex_character(digit)
+    }
+}
+
+pub proof fn guid_text_value_prefix_unchanged_after_write(
+    bytes: Seq<u8>,
+    length: int,
+    position: int,
+    byte: u8,
+)
+    requires
+        0 <= length <= position,
+        position < bytes.len(),
+    ensures
+        guid_text_value_prefix(bytes.update(position, byte), length)
+            == guid_text_value_prefix(bytes, length),
+    decreases length,
+{
+    if length > 0 {
+        reveal(guid_text_value_prefix);
+        guid_text_value_prefix_unchanged_after_write(bytes, length - 1, position, byte);
+    }
+}
+
 } // verus!
 
 #[cfg(test)]
@@ -292,6 +567,10 @@ mod tests {
             Guid::from_u128(0x0000_00ab_0001_0002_0003_0000_0000_0004).to_string(),
             "000000ab-0001-0002-0003-000000000004"
         );
+        assert_eq!(
+            Guid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef).to_string(),
+            "01234567-89ab-cdef-0123-456789abcdef"
+        );
     }
 
     #[test]
@@ -308,5 +587,14 @@ mod tests {
             assert_eq!(guid.to_string().parse(), Ok(guid));
             assert_eq!(u128::from(guid), value);
         }
+    }
+
+    #[test]
+    fn formatting_a_parsed_guid_only_lowercases_hexadecimal_letters() {
+        let text = "AbCdEf01-2345-6789-ABcd-Ef0123456789";
+        assert_eq!(
+            text.parse::<Guid>().unwrap().to_string(),
+            "abcdef01-2345-6789-abcd-ef0123456789"
+        );
     }
 }

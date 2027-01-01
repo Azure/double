@@ -67,6 +67,8 @@ The [GUID parser](../../crates/azure-double-guid/src/lib.rs) accepts exactly 32 
 
 The [repository filter](../../crates/azure-double-devops/src/scenarios.rs#L1646-L1672) uses that result when a client lists pull requests by project in Azure DevOps. The [client test](../../tests/clients/azure-devops/reads.test.js#L86-L121) checks how the service distinguishes unsupported spellings from invalid text. That distinction belongs to the caller.
 
+The [formatter](../../crates/azure-double-guid/src/lib.rs) emits the same groups in lowercase and preserves all leading zeros. Its proof checks `azure_double_guid::format_guid_bytes`, the production text conversion used by `Guid::fmt`, against the parsing contract: parsing formatted output recovers every 128-bit input, and formatting any accepted spelling changes only uppercase hexadecimal letters to lowercase. It covers the text conversion, not identifier generation or writing to the output stream. The retained Key Vault request-ID and header checks exercise the surrounding client-visible behavior.
+
 ### GUID formatting
 
 For every 128-bit value, the text that [`Guid` displays](../../crates/azure-double-guid/src/lib.rs) uses the same groups, lowercase digits and all leading zeros. Parsing that text recovers the value. Formatting any accepted input after parsing changes only uppercase letters to lowercase.
