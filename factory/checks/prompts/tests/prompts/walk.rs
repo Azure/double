@@ -3414,10 +3414,14 @@ pub(crate) fn finished_evaluation_with_a_defect_returns_to_the_build() {
 /// an evaluation whose package run left no record goes back to build-the-fake, and its prompt
 /// has none of the newer contract's instructions about waiting for the package run.
 pub(crate) fn pinned_run_returns_an_unfinished_evaluation_to_the_build() {
-    let answers = [(
-        "check-and-repair",
-        vec![unrun_evaluation(Value::Null), fixture("check-and-repair")],
-    )];
+    let crates = crates_before_registry();
+    let answers = [
+        ("build-protocol-crates", vec![crates]),
+        (
+            "check-and-repair",
+            vec![unrun_evaluation(Value::Null), fixture("check-and-repair")],
+        ),
+    ];
     let walk = Walk::new("walk-unfinished-pinned", &fixture("references"), &answers);
     let workflow = walk.tree.work().join(WORKFLOW);
     let current = fs::read_to_string(&workflow).unwrap();

@@ -167,6 +167,10 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     if let Some(check) = answer.get("check") {
         run_check(script_path(&log), &order, check);
     }
+    if let Some(file) = answer["write"]["path"].as_str() {
+        fs::create_dir_all(Path::new(file).parent().unwrap()).unwrap();
+        fs::write(file, answer["write"]["text"].as_str().unwrap()).unwrap();
+    }
     if let Some(output) = answer["output"].as_str() {
         let output = match answer["commit"].as_str().or(answer["at"].as_str()) {
             Some(dir) => output.replace("{head}", &crate::support::head(Path::new(dir))),
