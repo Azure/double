@@ -180,7 +180,7 @@ pub(crate) fn official_integration_workflow_is_valid() {
 /// placeholder, so a missing template or an unresolved input fails here.
 pub(crate) fn runner_dispatches_each_step_with_its_prompt() {
     let tree = tree("official-run");
-    let order = returned_order(&tree);
+    let order = returned_order(&tree, false);
     assert_eq!(order["agent"], "Rowan");
     let text = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
     assert!(text.contains("\nYou are Rowan. "), "{text}");
@@ -207,7 +207,7 @@ pub(crate) fn contract_22_asks_the_return_step_for_no_commit() {
         "  - id: return-result\n    kind: agent\n    agent: Rowan\n",
         "  - id: return-result\n    kind: agent\n    agent: Sage\n",
     );
-    let order = returned_order(&tree);
+    let order = returned_order(&tree, true);
     assert_eq!(order["agent"], "Sage");
     let text = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
     assert!(text.contains("\nYou are Sage. "), "{text}");
@@ -222,8 +222,9 @@ pub(crate) fn contract_22_asks_the_return_step_for_no_commit() {
 }
 
 /// Runs the workflow of `tree` to completion, checks each work order's rendered prompt, and
-/// returns return-result's work order.
-fn returned_order(tree: &Tree) -> Value {
+/// returns return-result's work order. With `agent_files`, each client scenario cites a file of
+/// its own, which an older contract has test-client-view write.
+fn returned_order(tree: &Tree, agent_files: bool) -> Value {
     const STEPS: [&str; 4] = [
         "select-package",
         "expose-controls",
@@ -247,14 +248,25 @@ fn returned_order(tree: &Tree) -> Value {
     }
     // The stand-in commits the integration on the target base, as return-result's agent does.
     let base = commit_all(&tree.work(), "Base");
+    // The stand-in records its run beside the suite, which the real command doesn't.
+    fs::write(
+        tree.work().join(".git/info/exclude"),
+        "*.toml.args\n*.toml.report-path\n",
+    )
+    .unwrap();
     let mut result = fixture("return-result");
     integrate(&tree.work(), &result);
     result["base"] = json!(base);
     result["commit"] = json!(commit_all(&tree.work(), "Integrate the emulator"));
+    let mut client = fixture("test-client-view");
+    if agent_files {
+        cite_own_files(&mut client, &mut result);
+    }
     let answers: Map<String, Value> = STEPS
         .iter()
         .map(|step| match *step {
             "return-result" => ((*step).to_owned(), json!([result])),
+            "test-client-view" => ((*step).to_owned(), json!([client])),
             _ => ((*step).to_owned(), json!([fixture(step)])),
         })
         .collect();
@@ -306,7 +318,28 @@ fn returned_order(tree: &Tree) -> Value {
         .collect();
     let steps: Vec<&str> = orders.iter().map(|o| o["step"].as_str().unwrap()).collect();
     assert_eq!(steps, STEPS);
-    for order in &orders {
+    check_rendered(&orders, agent_files);
+    orders.into_iter().next_back().unwrap()
+}
+
+/// Has each client scenario, and each matrix row's implementation evidence, cite a file of its own.
+fn cite_own_files(client: &mut Value, result: &mut Value) {
+    let file = |case: &Value| {
+        let id = case["id"].as_str().unwrap();
+        json!(format!("runs/app-configuration/client-view/{id}.json"))
+    };
+    for scenario in client["scenarios"].as_array_mut().unwrap() {
+        scenario["artifact"] = file(&scenario["case"]);
+    }
+    for row in result["matrix"].as_array_mut().unwrap() {
+        let evidence = &mut row["evidence"];
+        evidence["implementation"]["artifact"] = file(&evidence["case"]);
+    }
+}
+
+/// Checks that each work order's rendered prompt names its inputs.
+fn check_rendered(orders: &[Value], agent_files: bool) {
+    for order in orders {
         let Some(prompt) = order["prompt"].as_str() else {
             panic!("no rendered prompt in {order}");
         };
@@ -315,6 +348,10 @@ fn returned_order(tree: &Tree) -> Value {
         let inputs = order["inputs"].as_object().unwrap();
         assert!(!inputs.is_empty(), "{order}");
         for (name, path) in inputs {
+            // Before contract 57, the prompt doesn't name the run-client-tests report.
+            if agent_files && name == "run-client-tests" {
+                continue;
+            }
             let path = path.as_str().unwrap();
             assert!(
                 text.contains(path),
@@ -322,7 +359,6 @@ fn returned_order(tree: &Tree) -> Value {
             );
         }
     }
-    orders.into_iter().next_back().unwrap()
 }
 
 /// The service build's call step checks what the workflow returns: the result that passes
