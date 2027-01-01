@@ -267,8 +267,8 @@ Each subscription reads back with the same `resource` and `document`, except tha
 
 A *fault rule* makes Azure Double answer chosen requests with an error, or hold them for a set time, before the request reaches a provider route, so a test can check how a client copes. `azure-double` registers `Faults` alongside `Management`; an executable that doesn't register `Faults` doesn't get fault rules. A rule names:
 
-- the [listener](#listener-names) whose requests it answers, with `--host`. Without `--host`, the rule answers Microsoft Graph.
-- the requests it answers, with `--path`, and optionally `--method` and `--principal`;
+- the [listener](#listener-names) whose requests it matches, with `--host`. Without `--host`, the rule matches Microsoft Graph's.
+- the requests it matches, with `--path`, and optionally `--method` and `--principal`;
 - the answer, with `--status`, `--body`, `--header`, and `--retry-after`, or instead the time to hold each request before the routes answer it, with `--latency-ms`;
 - how many matching requests it answers or holds, with `--count`.
 
@@ -370,9 +370,9 @@ $ azure-double fault set --name slow-busy --host resourceManager --path '/subscr
 InvalidInput: A rule either holds requests for a latency or answers them with an error, so it can't name --latency-ms with --status. Leave out --status to hold the requests and let the routes answer, or leave out --latency-ms to answer with an error.
 ```
 
-When a delay rule and an error rule both match a request, each spends one of its count: the request waits and then gets the error.
+When a delay rule and an error rule both match a request, the delay rule spends one of its count and holds the request. The server evaluates error rules after the delay, and applies one only if it then still matches the request and has a count left: the request gets that error, and the rule spends one of its count.
 
-A held request appears in the [request log](#request-log) like any other request: under the route that answered it, without the rule's name, and with a `durationMs` that includes the delay. A client that gives up during the hold leaves no entry, but the request still spends one of the rule's count.
+A held request that arrived on a listener appears in the [request log](#request-log) like any other request: under what answered it, such as its route, never under the delay rule's name, and with a `durationMs` that includes the delay. A client that gives up during the hold still spends one of the rule's count, and the request log might not show its request.
 
 ### Choose the requests
 

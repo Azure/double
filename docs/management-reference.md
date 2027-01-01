@@ -768,12 +768,12 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | Field | Type | Description |
 | --- | --- | --- |
 | `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `host` | string | The listener whose requests the rule answers, using its endpoint name from azure-double start. Without it, graph. |
-| `method` | string | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
-| `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
-| `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
-| `status` | integer | The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests. |
-| `body` | object | The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
+| `host` | string | The listener whose requests the rule matches, using its endpoint name from azure-double start. Without it, graph. |
+| `method` | string | The HTTP method the rule matches: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule matches every method. |
+| `path` | string | The request path the rule matches, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
+| `principal` | string | The object ID of the only caller the rule matches, compared with the oid claim of the request's bearer token. Without it, the rule matches every caller. |
+| `status` | integer | The HTTP status code an error rule answers with, from 400 to 599. An error rule without it answers 429 Too Many Requests. |
+| `body` | object | The JSON object an error rule answers with. An error rule without it answers with the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
 | `header` | object | Headers the answer carries, each a name with a text value, such as x-ms-ratelimit-remaining-subscription-reads with 0. Every answer has Content-Type application/json unless a header here replaces it. Retry-After has its own field, retryAfter (--retry-after). |
 | `latencyMs` | integer | How long, from 1 to 60000 milliseconds, the rule holds each matching request before it reaches the routes, which answer as usual. A rule with a latency never answers, so it names no status, body, header, or retryAfter. |
 | `count` | integer | How many matching requests the rule answers or holds. |
@@ -796,12 +796,12 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | Field | Type | Description |
 | --- | --- | --- |
 | `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `host` | string | The listener whose requests the rule answers, using its endpoint name from azure-double start. Without it, graph. |
-| `method` | string | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
-| `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
-| `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
-| `status` | integer | The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests. |
-| `body` | object | The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
+| `host` | string | The listener whose requests the rule matches, using its endpoint name from azure-double start. Without it, graph. |
+| `method` | string | The HTTP method the rule matches: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule matches every method. |
+| `path` | string | The request path the rule matches, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
+| `principal` | string | The object ID of the only caller the rule matches, compared with the oid claim of the request's bearer token. Without it, the rule matches every caller. |
+| `status` | integer | The HTTP status code an error rule answers with, from 400 to 599. An error rule without it answers 429 Too Many Requests. |
+| `body` | object | The JSON object an error rule answers with. An error rule without it answers with the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
 | `header` | object | Headers the answer carries, each a name with a text value, such as x-ms-ratelimit-remaining-subscription-reads with 0. Every answer has Content-Type application/json unless a header here replaces it. Retry-After has its own field, retryAfter (--retry-after). |
 | `latencyMs` | integer | How long, from 1 to 60000 milliseconds, the rule holds each matching request before it reaches the routes, which answer as usual. A rule with a latency never answers, so it names no status, body, header, or retryAfter. |
 | `count` | integer | How many matching requests the rule answers or holds. |
@@ -818,12 +818,12 @@ Answer the next requests on a path with an error, or hold them for a latency, or
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
 | `--name <text>` | `name` | path | string | yes | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `--host <text>` | `host` | body | string | no | The listener whose requests the rule answers, using its endpoint name from azure-double start. Without it, graph. |
-| `--method <text>` | `method` | body | string | no | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
-| `--path <text>` | `path` | body | string | yes | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
-| `--principal <text>` | `principal` | body | string | no | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
-| `--status <integer>` | `status` | body | integer | no | The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests. |
-| `--body <file>` | `body` | body | object | no | The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
+| `--host <text>` | `host` | body | string | no | The listener whose requests the rule matches, using its endpoint name from azure-double start. Without it, graph. |
+| `--method <text>` | `method` | body | string | no | The HTTP method the rule matches: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule matches every method. |
+| `--path <text>` | `path` | body | string | yes | The request path the rule matches, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
+| `--principal <text>` | `principal` | body | string | no | The object ID of the only caller the rule matches, compared with the oid claim of the request's bearer token. Without it, the rule matches every caller. |
+| `--status <integer>` | `status` | body | integer | no | The HTTP status code an error rule answers with, from 400 to 599. An error rule without it answers 429 Too Many Requests. |
+| `--body <file>` | `body` | body | object | no | The JSON object an error rule answers with. An error rule without it answers with the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
 | `--header <name=value>` | `header` | body | object | no | Headers the answer carries, each a name with a text value, such as x-ms-ratelimit-remaining-subscription-reads with 0. Every answer has Content-Type application/json unless a header here replaces it. Retry-After has its own field, retryAfter (--retry-after). |
 | `--latency-ms <integer>` | `latencyMs` | body | integer | no | How long, from 1 to 60000 milliseconds, the rule holds each matching request before it reaches the routes, which answer as usual. A rule with a latency never answers, so it names no status, body, header, or retryAfter. |
 | `--count <integer>` | `count` | body | integer | yes | How many matching requests the rule answers or holds. |
@@ -834,12 +834,12 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | Field | Type | Description |
 | --- | --- | --- |
 | `name` | string | The rule's name: 1 to 63 letters, digits, and hyphens. |
-| `host` | string | The listener whose requests the rule answers, using its endpoint name from azure-double start. Without it, graph. |
-| `method` | string | The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method. |
-| `path` | string | The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
-| `principal` | string | The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller. |
-| `status` | integer | The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests. |
-| `body` | object | The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
+| `host` | string | The listener whose requests the rule matches, using its endpoint name from azure-double start. Without it, graph. |
+| `method` | string | The HTTP method the rule matches: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule matches every method. |
+| `path` | string | The request path the rule matches, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored. |
+| `principal` | string | The object ID of the only caller the rule matches, compared with the oid claim of the request's bearer token. Without it, the rule matches every caller. |
+| `status` | integer | The HTTP status code an error rule answers with, from 400 to 599. An error rule without it answers 429 Too Many Requests. |
+| `body` | object | The JSON object an error rule answers with. An error rule without it answers with the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429. |
 | `header` | object | Headers the answer carries, each a name with a text value, such as x-ms-ratelimit-remaining-subscription-reads with 0. Every answer has Content-Type application/json unless a header here replaces it. Retry-After has its own field, retryAfter (--retry-after). |
 | `latencyMs` | integer | How long, from 1 to 60000 milliseconds, the rule holds each matching request before it reaches the routes, which answer as usual. A rule with a latency never answers, so it names no status, body, header, or retryAfter. |
 | `count` | integer | How many matching requests the rule answers or holds. |

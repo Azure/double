@@ -22,7 +22,8 @@
 //! stops the service clock still sees requests slow down. Requests it holds at the same time wait
 //! side by side: the server waits without blocking its listeners, and a write that a provider
 //! dispatches through Resource Manager waits on the thread that dispatched it. When a latency rule
-//! and an error rule both match a request, the request waits and then gets the error.
+//! and an error rule both match a request, the request waits, and then gets the error if the
+//! error rule still matches it and has a count left.
 //!
 //! A rule matches the host of the listener a request arrives on, not how it arrives, so it answers
 //! on a plain HTTP listener and an HTTPS listener alike. A rule for `resourceManager` also matches
@@ -104,42 +105,42 @@ const HOST: Field = Field {
     name: "host",
     kind: Kind::Text,
     required: false,
-    summary: "The listener whose requests the rule answers, using its endpoint name from azure-double start. Without it, graph.",
+    summary: "The listener whose requests the rule matches, using its endpoint name from azure-double start. Without it, graph.",
 };
 
 const METHOD: Field = Field {
     name: "method",
     kind: Kind::Text,
     required: false,
-    summary: "The HTTP method the rule answers: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule answers every method.",
+    summary: "The HTTP method the rule matches: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Without it, the rule matches every method.",
 };
 
 const PATH: Field = Field {
     name: "path",
     kind: Kind::Text,
     required: true,
-    summary: "The request path the rule answers, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored.",
+    summary: "The request path the rule matches, such as /v1.0/users/*/memberOf. A * segment matches any one segment, letter case doesn't matter, and the query string is ignored.",
 };
 
 const PRINCIPAL: Field = Field {
     name: "principal",
     kind: Kind::Text,
     required: false,
-    summary: "The object ID of the only caller the rule answers, matched against the oid claim of the request's bearer token. Without it, the rule answers every caller.",
+    summary: "The object ID of the only caller the rule matches, compared with the oid claim of the request's bearer token. Without it, the rule matches every caller.",
 };
 
 const STATUS: Field = Field {
     name: "status",
     kind: Kind::Integer,
     required: false,
-    summary: "The HTTP status code the rule answers with, from 400 to 599. Without it, 429 Too Many Requests.",
+    summary: "The HTTP status code an error rule answers with, from 400 to 599. An error rule without it answers 429 Too Many Requests.",
 };
 
 const BODY: Field = Field {
     name: "body",
     kind: Kind::Document,
     required: false,
-    summary: "The JSON object the rule answers with. Without it, the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429.",
+    summary: "The JSON object an error rule answers with. An error rule without it answers with the error body Microsoft documents for the status on the host, which exists only for Microsoft Graph's 429.",
 };
 
 const HEADER: Field = Field {
@@ -588,7 +589,7 @@ fn rule(name: &str, call: &Manage<'_>, listeners: &Listeners) -> Result<Rule, Ma
     let principal = call.text(PRINCIPAL.name).map(str::to_owned);
     if principal.as_deref().is_some_and(str::is_empty) {
         return Err(ManagementError::invalid_input(
-            "The principal is empty. Send the object ID of the caller the rule answers, or leave out --principal to answer every caller.",
+            "The principal is empty. Send the object ID of the caller the rule matches, or leave out --principal to match every caller.",
         ));
     }
     let count = call

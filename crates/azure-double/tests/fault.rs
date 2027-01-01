@@ -9,6 +9,8 @@ use crate::support::instance;
 use crate::support::tls_client::StateHome;
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Write as _;
+use std::net::TcpStream;
 use std::thread;
 use std::time::Duration;
 
@@ -1326,4 +1328,123 @@ fn a_request_both_kinds_of_rule_match_waits_and_then_gets_the_error() {
     );
     assert_eq!(held.status, 200, "{}", held.text());
     assert_eq!(remaining("slow-discovery"), 0);
+}
+
+/// Sets a rule on the authority's discovery path with the fields of `rule`.
+fn set_discovery_rule(server: &Instance, name: &str, mut rule: Value) {
+    rule["host"] = json!("authority");
+    rule["path"] = json!("/*/v2.0/.well-known/openid-configuration");
+    let answer = server.call(
+        "PUT",
+        &format!("/api/management/faults/{name}"),
+        None,
+        Some(&rule.to_string()),
+    );
+    assert_eq!(answer.status, 200, "{name}: {}", answer.text());
+}
+
+/// Waits until the server is holding a request for the rule `name`, whose count was 1.
+fn wait_until_spent(server: &Instance, name: &str) {
+    let clock = azure_double_ambient::SystemClock::new();
+    let started = clock.now().monotonic;
+    loop {
+        let shown = server.call("GET", &format!("/api/management/faults/{name}"), None, None);
+        if shown.json()["remaining"] == 0 {
+            return;
+        }
+        assert!(
+            clock.now().monotonic.saturating_sub(started) < Duration::from_secs(30),
+            "{name} was never spent: {}",
+            shown.text()
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The request log's entries for the authority listener.
+fn authority_log(server: &Instance) -> Vec<Value> {
+    let listed = server.call("GET", "/api/management/requests?host=authority", None, None);
+    listed.json().as_array().expect("a list").clone()
+}
+
+/// The log names what answered a held request, never its latency rule, and times it from arrival,
+/// so its duration includes the delay.
+#[test]
+fn a_held_request_is_logged_under_its_route_with_the_delay_in_its_duration() {
+    let server = Instance::start(BIN, &[]);
+    let authority = server.port("authority");
+    send(authority, "GET", DISCOVERY, &[], b"");
+    set_discovery_rule(
+        &server,
+        "slow-discovery",
+        json!({ "latencyMs": 1_500, "count": 1 }),
+    );
+    send(authority, "GET", DISCOVERY, &[], b"");
+
+    let entries = authority_log(&server);
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    let (unheld, held) = (&entries[0], &entries[1]);
+    assert_eq!(held["answeredBy"], unheld["answeredBy"], "{held}");
+    assert!(
+        held["answeredBy"]
+            .as_str()
+            .is_some_and(|by| by.starts_with("route:")),
+        "{held}"
+    );
+    assert!(held["durationMs"].as_u64() >= Some(1_500), "{held}");
+}
+
+/// A client that sends a whole request and closes its connection during the hold leaves no entry
+/// in the request log, and its request has already spent one of the rule's count.
+#[test]
+fn a_held_request_its_client_abandons_is_not_logged_and_spends_the_count() {
+    let server = Instance::start(BIN, &[]);
+    let authority = server.port("authority");
+    set_discovery_rule(
+        &server,
+        "slow-discovery",
+        json!({ "latencyMs": 1_500, "count": 1 }),
+    );
+    let mut client = TcpStream::connect(("127.0.0.1", authority)).expect("the listener accepts");
+    write!(
+        client,
+        "GET {DISCOVERY} HTTP/1.1\r\nHost: 127.0.0.1:{authority}\r\n\r\n"
+    )
+    .expect("the request is sent");
+    wait_until_spent(&server, "slow-discovery");
+    drop(client);
+
+    // Past the end of the hold, when an entry for the abandoned request would be recorded.
+    thread::sleep(LATENCY * 2);
+    let entries = authority_log(&server);
+    assert!(entries.is_empty(), "{entries:?}");
+    let shown = server.call("GET", "/api/management/faults/slow-discovery", None, None);
+    assert_eq!(shown.json()["remaining"], 0, "{}", shown.text());
+}
+
+/// The server looks for an error rule after the delay, so a held request gets no error when
+/// another request spends the error rule's last count during the hold.
+#[test]
+fn a_held_request_gets_no_error_once_another_request_spends_the_last_count() {
+    let server = Instance::start(BIN, &[]);
+    let authority = server.port("authority");
+    set_discovery_rule(
+        &server,
+        "slow-discovery",
+        json!({ "latencyMs": 5_000, "count": 1 }),
+    );
+    set_discovery_rule(
+        &server,
+        "discovery-unavailable",
+        json!({ "status": 503, "body": { "error": "temporarily_unavailable" }, "count": 1 }),
+    );
+
+    thread::scope(|scope| {
+        let held = scope.spawn(|| send(authority, "GET", DISCOVERY, &[], b""));
+        wait_until_spent(&server, "slow-discovery");
+        let second = send(authority, "GET", DISCOVERY, &[], b"");
+        assert_eq!(second.status, 503, "{}", second.text());
+        let held = held.join().expect("no panic");
+        assert_eq!(held.status, 200, "{}", held.text());
+    });
 }
