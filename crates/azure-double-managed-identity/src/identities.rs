@@ -358,20 +358,24 @@ impl Identities {
         (Ok((identity, version, entry.is_some())), stored)
     }
 
-    /// `UserAssignedIdentities_Delete`: `200` when the identity existed, and `204` when not.
+    /// `UserAssignedIdentities_Delete`: `200` when the identity existed, and `204` when not. A
+    /// delete that loses to another write of the identity tries again.
     fn delete(&self, id: &str) -> Response {
-        let deleted = self.find(id).is_some_and(|(_, version)| {
-            self.table
+        let mut status = StatusCode::NO_CONTENT;
+        while let Some((_, version)) = self.find(id) {
+            let key = id.to_ascii_lowercase();
+            if self
+                .table
                 .0
-                .delete(&id.to_ascii_lowercase(), Precondition::Matches(version))
+                .delete(&key, Precondition::Matches(version))
                 .is_ok()
-        });
+            {
+                status = StatusCode::OK;
+                break;
+            }
+        }
         let mut response = Response::default();
-        *response.status_mut() = if deleted {
-            StatusCode::OK
-        } else {
-            StatusCode::NO_CONTENT
-        };
+        *response.status_mut() = status;
         response
     }
 
