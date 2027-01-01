@@ -429,7 +429,15 @@ fn integrate(work: &Path, result: &Value) {
             let path = work.join(file.as_str().unwrap());
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             let mut text = fs::read_to_string(&path).unwrap_or_default();
-            text.push_str("\nThe emulator's integration.\n");
+            // A suite has to stay valid TOML.
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "toml")
+            {
+                text.push_str("\n# The emulator's integration.\n");
+            } else {
+                text.push_str("\nThe emulator's integration.\n");
+            }
             fs::write(path, text).unwrap();
         }
     }

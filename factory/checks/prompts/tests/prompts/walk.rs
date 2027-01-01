@@ -409,6 +409,12 @@ fn integrated(work: &Path, base: &str, answers: &[(&str, Vec<Value>)]) -> Option
         if file.extension().is_some_and(|extension| extension == "md") {
             let at = text.find('\n').map_or(text.len(), |end| end + 1);
             text.insert_str(at, "\n<!-- The official emulator's integration. -->\n");
+        } else if file
+            .extension()
+            .is_some_and(|extension| extension == "toml")
+        {
+            // A suite has to stay valid TOML.
+            text.push_str("\n# The official emulator's integration.\n");
         } else {
             text.push_str("\n// The official emulator's integration.\n");
         }
