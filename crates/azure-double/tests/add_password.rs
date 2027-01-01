@@ -3,6 +3,8 @@
 //! [application: addPassword](https://learn.microsoft.com/en-us/graph/api/application-addpassword?view=graph-rest-1.0),
 //! and signs in with them at the authority.
 
+use std::ffi::OsStr;
+
 use crate::support::authority;
 use crate::support::instance;
 use authority::{Answer, form, send};
@@ -17,7 +19,11 @@ const MISSING: &str = "99999999-9999-4999-8999-999999999999";
 
 /// An instance whose one application has no credential.
 fn start() -> Instance {
-    let server = Instance::start(BIN, &[]);
+    import_application(Instance::start(BIN, &[]))
+}
+
+/// Imports the tenant with the application into `server`.
+fn import_application(server: Instance) -> Instance {
     let document = json!({
         "organization": {"id": TENANT, "displayName": "Contoso"},
         "applications": [{"id": OBJECT, "appId": APP, "displayName": "daemon"}],
@@ -113,6 +119,32 @@ fn replace(server: &Instance, document: &Value, etag: &str) {
         Some(&json!({"document": document}).to_string()),
     );
     assert_eq!(replaced.status, 200, "{}", replaced.text());
+}
+
+/// A document from an earlier run with the same seed already holds the first `keyId` that seed
+/// generates.
+#[test]
+fn an_added_secret_skips_a_key_id_the_application_already_has() {
+    let seeded = || {
+        let variables = [("AZURE_DOUBLE_RANDOM_SEED", OsStr::new("42"))];
+        Instance::start_with(BIN, &[], &variables)
+    };
+    let earlier = import_application(seeded());
+    let first = added(&earlier, &json!({}));
+    let (document, _) = show(&earlier);
+    drop(earlier);
+
+    let server = seeded();
+    let imported = post(
+        &server,
+        "/api/management/tenants",
+        &json!({"document": document}),
+    );
+    assert_eq!(imported.status, 200, "{}", imported.body);
+    let second = added(&server, &json!({}));
+
+    assert_ne!(text(&second, "keyId"), text(&first, "keyId"));
+    assert_eq!(sign_in(&server, text(&second, "secretText")), 200);
 }
 
 #[test]

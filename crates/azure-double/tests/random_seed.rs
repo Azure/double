@@ -19,6 +19,9 @@ const APPLICATION: &str = "33333333-3333-4333-8333-333333333333";
 /// The application's client ID.
 const CLIENT: &str = "44444444-4444-4444-8444-444444444444";
 const ARM_APP: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+const VAULT_APP: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
+/// The object ID of the application's service principal.
+const PRINCIPAL: &str = "77777777-7777-4777-8777-777777777777";
 const SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const ACCOUNT: &str = "fixtureaccount";
 /// The time the service clock starts from, which signed requests name.
@@ -75,7 +78,9 @@ fn run(seed: Option<&str>) -> (String, Vec<(&'static str, String)>) {
     ids.push(("Resource Manager delete", arm.delete_operation()));
     ids.push(("Service Bus", arm.namespace_operation()));
     ids.push(("Storage queue message", arm.queue_message()));
-    ids.push(("Key Vault child vault", arm.vault_request()));
+    let (request, version) = arm.vault(&secret);
+    ids.push(("Key Vault child vault", request));
+    ids.push(("Key Vault secret version", version));
 
     (text(&server.ready["seed"]), ids)
 }
@@ -145,9 +150,11 @@ fn import_tenant(server: &Instance, secret: &str) {
                 "endDateTime": "2099-01-01T00:00:00Z"}],
         }],
         "servicePrincipals": [
-            {"id": "77777777-7777-4777-8777-777777777777", "appId": CLIENT},
+            {"id": PRINCIPAL, "appId": CLIENT},
             {"id": "88888888-8888-4888-8888-888888888888", "appId": ARM_APP,
                 "servicePrincipalNames": [ARM_APP, "https://management.azure.com"]},
+            {"id": "99999999-9999-4999-8999-999999999999", "appId": VAULT_APP,
+                "servicePrincipalNames": [VAULT_APP, "https://vault.azure.net"]},
         ],
         "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "First"}],
     });
@@ -217,20 +224,7 @@ struct Arm<'a> {
 
 impl<'a> Arm<'a> {
     fn new(server: &'a Instance, secret: &str) -> Self {
-        let issued = authority::send(
-            server.endpoint("authority"),
-            "POST",
-            &format!("/{TENANT}/oauth2/v2.0/token"),
-            &form(&[
-                ("grant_type", "client_credentials"),
-                ("client_id", CLIENT),
-                ("client_secret", secret),
-                ("scope", "https://management.azure.com/.default"),
-            ]),
-            &[],
-        );
-        assert_eq!(issued.status, 200, "{}", issued.body);
-        let bearer = format!("Bearer {}", text(&issued.json()["access_token"]));
+        let bearer = token(server, secret, "https://management.azure.com/.default");
         let arm = Self { server, bearer };
         arm.create_group("kept");
         arm
@@ -342,9 +336,9 @@ impl<'a> Arm<'a> {
             .to_owned()
     }
 
-    /// The request ID of an answer from a vault created through Resource Manager, which refuses
-    /// the request for its missing token.
-    fn vault_request(&self) -> String {
+    /// The request ID of an answer from a vault created through Resource Manager, and the
+    /// version of a secret set in that vault.
+    fn vault(&self, secret: &str) -> (String, String) {
         let vault = self
             .send(
                 "PUT",
@@ -352,7 +346,9 @@ impl<'a> Arm<'a> {
                 &json!({"location": "eastus", "properties": {
                     "tenantId": TENANT,
                     "sku": {"family": "A", "name": "standard"},
-                    "accessPolicies": [],
+                    "enableRbacAuthorization": false,
+                    "accessPolicies": [{"tenantId": TENANT, "objectId": PRINCIPAL,
+                        "permissions": {"secrets": ["set"]}}],
                 }}),
             )
             .json();
@@ -363,18 +359,49 @@ impl<'a> Arm<'a> {
             .1
             .trim_end_matches('/');
         assert!(host.starts_with("seeded-vault."), "{uri}");
-        let refused = instance::send_to(
-            "127.0.0.1",
-            host,
-            self.server.port("keyVault"),
-            "GET",
-            "/secrets/name?api-version=7.5",
-            &[],
-            b"",
-        );
+        let bearer = token(self.server, secret, "https://vault.azure.net/.default");
+        let set = |headers: &[(&str, &str)]| {
+            instance::send_to(
+                "127.0.0.1",
+                host,
+                self.server.port("keyVault"),
+                "PUT",
+                "/secrets/name?api-version=7.5",
+                headers,
+                br#"{"value":"kept"}"#,
+            )
+        };
+        let refused = set(&[]);
         assert_eq!(refused.status, 401, "{}", refused.text());
-        header(&refused, "x-ms-request-id")
+        let written = set(&[
+            ("Authorization", &bearer),
+            ("Content-Type", "application/json"),
+        ]);
+        assert_eq!(written.status, 200, "{}", written.text());
+        let id = text(&written.json()["id"]);
+        let (_, version) = id
+            .split_once("/secrets/name/")
+            .unwrap_or_else(|| panic!("a secret version: {id}"));
+        (header(&refused, "x-ms-request-id"), version.to_owned())
     }
+}
+
+/// A `Bearer` credential for `scope`, issued to the client by the instance's authority.
+fn token(server: &Instance, secret: &str, scope: &str) -> String {
+    let issued = authority::send(
+        server.endpoint("authority"),
+        "POST",
+        &format!("/{TENANT}/oauth2/v2.0/token"),
+        &form(&[
+            ("grant_type", "client_credentials"),
+            ("client_id", CLIENT),
+            ("client_secret", secret),
+            ("scope", scope),
+        ]),
+        &[],
+    );
+    assert_eq!(issued.status, 200, "{}", issued.body);
+    format!("Bearer {}", text(&issued.json()["access_token"]))
 }
 
 /// The operation ID that follows `marker` in the `Location` header of `answer`.

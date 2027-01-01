@@ -466,7 +466,7 @@ The variable changes no listener and no connection. Key Vault leaves the header 
 
 ## Reproduce generated identifiers
 
-Services draw generated identifiers, such as request IDs and Azure DevOps project IDs, from one seed for the environment. Each start draws a new seed, and [`--output json`](#read-startup-output) reports it as `seed`, a whole number written as text. Set `AZURE_DOUBLE_RANDOM_SEED` to a recorded seed to reproduce a run:
+Services draw generated identifiers, such as request IDs and Azure DevOps project IDs, from one seed for the environment. When `AZURE_DOUBLE_RANDOM_SEED` is unset, `start` draws a new seed. [`--output json`](#read-startup-output) reports the seed in use as `seed`, a whole number written as text. Set `AZURE_DOUBLE_RANDOM_SEED` to a recorded seed to reproduce a run:
 
 ```console
 $ AZURE_DOUBLE_RANDOM_SEED=42 azure-double start --output json
