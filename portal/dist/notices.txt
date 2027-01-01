@@ -12101,7 +12101,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-rustix 1.1.6
+rustix 1.1.7
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 Repository: https://github.com/bytecodealliance/rustix
 
@@ -16818,7 +16818,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-zip 9.9.0
+zip 9.10.1
 License: MIT
 Repository: https://github.com/zip-rs/zip2
 
