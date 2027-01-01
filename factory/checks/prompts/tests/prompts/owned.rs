@@ -1800,6 +1800,54 @@ pub(crate) fn a_rebuild_may_not_change_the_docs_step_files_further() {
     );
 }
 
+/// A rebuild that keeps the guide the docs step committed and also changes a file outside its
+/// lane is refused for that file alone, whether it's a platform file or a guide the docs step
+/// didn't edit.
+pub(crate) fn a_rebuild_keeps_the_docs_step_guide_beside_a_refused_file() {
+    let tree = Tree::new("owned-after-docs-beside");
+    let (base, replayed) = documented(&tree);
+    retain(&tree, &replayed);
+    let platform = "crates/azure-double/src/server/routes.rs";
+    let guide = "docs/other.md";
+
+    let result = rebuild(&tree, &base, platform, "routed\n");
+    assert_eq!(
+        defects(&result),
+        format!("build-the-fake: path-not-owned: {platform}")
+    );
+    let result = rebuild(&tree, &base, guide, "# Other\n\nGraph is here too.\n");
+    assert_eq!(
+        defects(&result),
+        format!(
+            "build-the-fake: path-not-owned: {platform}\nbuild-the-fake: path-not-owned: {guide}"
+        )
+    );
+}
+
+/// A rebuild may change its own service's row of the services list, but a change beside it to
+/// the list's header row or to a line of the list that isn't a row is refused.
+pub(crate) fn a_rebuild_may_change_its_own_row_but_not_the_list_around_it() {
+    let tree = Tree::new("owned-after-docs-row-beside");
+    let (base, replayed) = documented(&tree);
+    retain(&tree, &replayed);
+    let page = fs::read_to_string(tree.work().join(SERVICES)).unwrap();
+    let own = page.replace("[Microsoft Graph]", "[Microsoft Graph (all of it)]");
+    let refused = "build-the-fake: table-not-owned: docs/services.md: the build changes more \
+                   than the coverage table";
+
+    let list = "## Emulated Services\n\n| Service |\n| --- |\n";
+    let header = own.replacen(
+        list,
+        &list.replace("| Service |", "| Emulated service |"),
+        1,
+    );
+    assert_eq!(defects(&rebuild(&tree, &base, SERVICES, &header)), refused);
+    let note = own.replacen(list, &format!("{list}Graph is listed first.\n"), 1);
+    assert!(header != own && note != own);
+    assert_eq!(defects(&rebuild(&tree, &base, SERVICES, &note)), refused);
+    rebuild(&tree, &base, SERVICES, &own).passes("build-the-fake");
+}
+
 /// The check's defect lines, without the lines that report the build image it provisioned.
 fn defects(result: &Checked) -> String {
     result

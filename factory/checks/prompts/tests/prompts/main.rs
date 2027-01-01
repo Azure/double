@@ -1390,6 +1390,14 @@ const TESTS: &[harness::Test] = &[
         owned::a_rebuild_may_not_change_the_docs_step_files_further,
     ),
     (
+        "a_rebuild_keeps_the_docs_step_guide_beside_a_refused_file",
+        owned::a_rebuild_keeps_the_docs_step_guide_beside_a_refused_file,
+    ),
+    (
+        "a_rebuild_may_change_its_own_row_but_not_the_list_around_it",
+        owned::a_rebuild_may_change_its_own_row_but_not_the_list_around_it,
+    ),
+    (
         "build_may_change_only_the_coverage_table",
         owned::build_may_change_only_the_coverage_table,
     ),
