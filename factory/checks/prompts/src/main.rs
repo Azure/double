@@ -298,6 +298,8 @@
 //!   of sending the build back. Any other defect, `package-failed`, `scenario-failed`,
 //!   `scenario-unevaluated`, `unknown-scenario`, `evaluation-file-stale`,
 //!   `package-record-stale`, or, from contract 51, `repair-open`, keeps exit status 1 and the build.
+//!   From contract 64, findings that include `evaluation-unfinished` exit 4 whatever else they
+//!   hold.
 //!
 //!   From contract 42, write-service-docs reconciles the page with the guides, the Markdown files
 //!   directly under `docs/` other than `docs/services.md`. A claim names the service when it holds
@@ -545,7 +547,8 @@ const OWN_OUTPUT: u8 = 4;
 /// other finding keeps the existing route to the build. `scenario-failed` and `package-failed`
 /// name defects in the build; the rest, such as a scenario the evaluation left out and a file
 /// from an earlier attempt, are outside the codes issue 1042 names and stay on that route until
-/// a run shows they need a retry.
+/// a run shows they need a retry. From contract 64, findings that include
+/// `evaluation-unfinished` exit 4 whatever else they hold.
 const OWN_OUTPUT_CODES: [&str; 6] = [
     "output-not-json",
     "evidence-missing",

@@ -265,13 +265,15 @@ pub(crate) fn a_run_pinned_to_38_keeps_its_evaluation_verdict() {
     let tree = Tree::new("unfinished-pinned-38");
     let log = "running 2 tests\ntest result: ok. 2 passed; 0 failed\n";
     let evaluation = evaluated_with(&tree, DURING, Some(log));
-    let pinned = check_in_run_under("38", &tree, &evaluation, &pending());
-    assert!(
-        !pinned.stderr.contains("evaluation-unfinished"),
-        "{}",
-        pinned.stderr
-    );
-    pinned.passes("check-and-repair");
+    for contract in ["38", "63"] {
+        let pinned = check_in_run_under(contract, &tree, &evaluation, &pending());
+        assert!(
+            !pinned.stderr.contains("evaluation-unfinished"),
+            "{}",
+            pinned.stderr
+        );
+        pinned.passes("check-and-repair");
+    }
     check_in_run_under(CONTRACT, &tree, &evaluation, &pending())
         .unfinished("check-and-repair: evaluation-unfinished: ");
 }

@@ -63,7 +63,7 @@ pub(crate) const CLIENT_ROUTE: &str = "28";
 /// The last step contract before [`CLIENT_ROUTE`], whose runs keep the verdicts they had.
 pub(crate) const BEFORE_CLIENT_ROUTE: &str = "27";
 
-/// The contract before the one that tells an evaluation that didn't run from a failing build.
+/// A contract from before the one that tells an evaluation that didn't run from a failing build.
 pub(crate) const PREVIOUS: &str = "28";
 
 /// The workflow file, relative to the copy's root, as the production workflow names it.

@@ -3376,6 +3376,20 @@ pub(crate) fn unfinished_evaluation_asks_the_evaluation_again() {
     ] {
         assert!(prompt.contains(told), "`{told}` isn't in:\n{prompt}");
     }
+    // The retry is told not to take the unfinished attempt's file as the first full review.
+    let orders = walk.orders();
+    let retry = orders
+        .iter()
+        .rev()
+        .find(|order| order["step"] == "check-and-repair")
+        .unwrap();
+    let retry = fs::read_to_string(retry["prompt"].as_str().unwrap()).unwrap();
+    for told in [
+        "check-and-repair: evaluation-unfinished: ",
+        "rejected it as `evaluation-unfinished`",
+    ] {
+        assert!(retry.contains(told), "`{told}` isn't in:\n{retry}");
+    }
 }
 
 /// The App Configuration run's build passed its check, and its evaluation ended while the
