@@ -173,6 +173,11 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "Holds the Microsoft Entra ID table row for the test-environment setting that the Azure CLI needs to sign in.",
     ),
     allow(
+        "docs/services/managed-identity/README.md",
+        2,
+        "States that the user-assigned identity acceptance suite signs in with validation off, and how that differs from the Azure CLI's test-environment setting.",
+    ),
+    allow(
         "docs/start-azure-double.md",
         1,
         "Tells the reader which variable the Azure CLI needs to sign in at the local authority.",
