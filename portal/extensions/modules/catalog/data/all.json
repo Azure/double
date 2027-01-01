@@ -2865,7 +2865,7 @@
           "apiVersion": "2018-02-01",
           "surface": "data-plane",
           "state": "emulated",
-          "source": null,
+          "source": "https://github.com/Azure/double/issues/1321",
           "acceptance": {
             "result": "scenario-only",
             "clients": []
@@ -2878,7 +2878,7 @@
           "apiVersion": "2018-02-01",
           "surface": "data-plane",
           "state": "emulated",
-          "source": null,
+          "source": "https://github.com/Azure/double/issues/1321",
           "acceptance": {
             "result": "scenario-only",
             "clients": []
@@ -2956,7 +2956,7 @@
           "apiVersion": "2018-02-01",
           "surface": "data-plane",
           "state": "emulated",
-          "source": null,
+          "source": "https://github.com/Azure/double/issues/1321",
           "acceptance": {
             "result": "scenario-only",
             "clients": []
@@ -2969,7 +2969,7 @@
           "apiVersion": "2018-02-01",
           "surface": "data-plane",
           "state": "emulated",
-          "source": null,
+          "source": "https://github.com/Azure/double/issues/1321",
           "acceptance": {
             "result": "scenario-only",
             "clients": []

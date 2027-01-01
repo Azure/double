@@ -48,7 +48,7 @@
         "kind": "negative",
         "initial_state": "Import distinct synthetic system-assigned and user-assigned ManagedIdentity principals and the resource principal. Assign both identities to the host and fix service time.",
         "action": "Run case id imds-unmatched-client-id with Azure.Identity 1.21.0 ManagedIdentityCredential configured with a random client ID that names no principal. Request https://vault.azure.net/.default at the default IMDS address.",
-        "expected_result": "IMDS answers 400 with error invalid_request and error_description Identity not found. The credential raises an authentication exception and returns no token.",
+        "expected_result": "IMDS answers 400 and the credential raises an authentication exception and returns no token. The response body isn't asserted or verified against Azure.",
         "source": {
           "location": "https://github.com/Azure/azure-sdk-for-net/issues/46308",
           "license": "Cited for the observed response only",
@@ -69,7 +69,7 @@
         "kind": "negative",
         "initial_state": "Import the synthetic principals and the resource principal. Assign no identity to the host and fix service time.",
         "action": "Run case id imds-without-assignment with Azure.Identity 1.21.0 ManagedIdentityCredential for the system-assigned identity. Request https://vault.azure.net/.default at the default IMDS address.",
-        "expected_result": "IMDS answers 400 with error invalid_request and error_description Identity not found. The credential raises an authentication exception and returns no token.",
+        "expected_result": "IMDS answers 400 and the credential raises an authentication exception and returns no token. The response body isn't asserted or verified against Azure.",
         "source": {
           "location": "https://github.com/Azure/azure-sdk-for-net/issues/46308",
           "license": "Cited for the observed response only",
@@ -195,7 +195,7 @@
         "kind": "negative",
         "initial_state": "Import distinct synthetic system and user ManagedIdentity principals and the resource principal. Assign both identities and fix service time.",
         "action": "Run case id python-imds-unmatched-client-id, the azure-identity 1.27.1 counterpart of imds-unmatched-client-id.",
-        "expected_result": "IMDS answers 400 with error invalid_request and error_description Identity not found. The credential raises CredentialUnavailableError and returns no token.",
+        "expected_result": "IMDS answers 400 and the credential raises CredentialUnavailableError and returns no token. The response body isn't asserted or verified against Azure.",
         "source": {
           "location": "https://github.com/Azure/azure-sdk-for-net/issues/46308",
           "license": "Cited for the observed response only",
@@ -216,7 +216,7 @@
         "kind": "negative",
         "initial_state": "Import the synthetic principals and the resource principal. Assign no identity to the host and fix service time.",
         "action": "Run case id python-imds-without-assignment, the azure-identity 1.27.1 counterpart of imds-without-assignment.",
-        "expected_result": "IMDS answers 400 with error invalid_request and error_description Identity not found. The credential raises CredentialUnavailableError and returns no token.",
+        "expected_result": "IMDS answers 400 and the credential raises CredentialUnavailableError and returns no token. The response body isn't asserted or verified against Azure.",
         "source": {
           "location": "https://github.com/Azure/azure-sdk-for-net/issues/46308",
           "license": "Cited for the observed response only",

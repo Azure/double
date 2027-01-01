@@ -22,7 +22,7 @@ use azure_double_provider::{
     http::{Method, StatusCode},
     response,
 };
-use azure_double_state::{Precondition, Store};
+use azure_double_state::{Precondition, Store, Version};
 use percent_encoding::percent_decode_str;
 use serde_json::{Map, Value, json};
 
@@ -93,6 +93,15 @@ const APP_SERVICE: Endpoint = Endpoint {
     imds: false,
 };
 
+/// Every identity selector either token endpoint documents.
+const SELECTORS: [&str; 5] = [
+    "client_id",
+    "object_id",
+    "principal_id",
+    "msi_res_id",
+    "mi_res_id",
+];
+
 /// The resource and, if it selects a user-assigned identity, the client ID a valid token request
 /// names.
 struct TokenRequest<'a> {
@@ -127,6 +136,13 @@ impl Endpoint {
                 ));
             }
         }
+        // A selector without a value is a malformed selection, never the absence of one.
+        if let Some(name) = SELECTORS
+            .into_iter()
+            .find(|name| values(parameters, name).contains(&""))
+        {
+            return Err(format!("The {name} query parameter needs a value."));
+        }
         if let Some(name) = self
             .refused
             .iter()
@@ -150,6 +166,7 @@ impl Endpoint {
         let resource = values(parameters, "resource")
             .first()
             .copied()
+            .filter(|resource| !resource.is_empty())
             .ok_or_else(|| "The resource query parameter is required.".to_owned())?;
         Ok(TokenRequest {
             resource,
@@ -157,10 +174,12 @@ impl Endpoint {
         })
     }
 
-    /// Azure's answer when the host has no identity that a request asks for. Neither body is
-    /// documented; each is the one released clients log, such as in
+    /// The answer when the host has no identity that a request asks for. Microsoft documents
+    /// neither body, and neither is verified against Azure: each comes from a public client report
+    /// of an identity Azure didn't find,
     /// <https://github.com/Azure/azure-sdk-for-net/issues/46308> for IMDS and
     /// <https://github.com/Azure/logicapps/issues/1497> for App Service.
+    /// <https://github.com/Azure/double/issues/1321> tracks the check.
     fn unmatched(&self) -> Response {
         let body = if self.imds {
             json!({"error":"invalid_request","error_description":"Identity not found"})
@@ -227,7 +246,8 @@ impl ManagedIdentity {
             .query()
             .unwrap_or_default()
             .split('&')
-            .filter_map(|pair| pair.split_once('='))
+            .filter(|pair| !pair.is_empty())
+            .map(|pair| pair.split_once('=').unwrap_or((pair, "")))
             .map(|(key, value)| {
                 (
                     percent_decode_str(key).decode_utf8_lossy().into_owned(),
@@ -300,6 +320,9 @@ impl ManagedIdentity {
         });
         let token = match token {
             Ok(token) => token,
+            Err(IssueError::UnknownResource) if endpoint.imds => {
+                return unknown_resource(request.resource, &configuration.tenant);
+            }
             Err(error) => return issue_error(error),
         };
         let mut fields = Map::new();
@@ -461,36 +484,100 @@ impl Provider for ManagedIdentity {
             let configuration = self
                 .valid_configuration(document)
                 .map_err(ManagementError::invalid_input)?;
-            let precondition = call.if_match.map_or(Precondition::Absent, |version| {
-                Precondition::Matches(azure_double_state::Version::new(version))
-            });
-            self.configuration
-                .put("host", configuration, precondition)
-                .map_err(|failed| {
-                    ManagementError::stale(
-                        "managed identity configuration",
-                        call.if_match,
-                        failed.current.map(azure_double_state::Version::get),
-                    )
-                })?;
+            return self.replace(&configuration, call.if_match, || {});
         }
         let entry = self.configuration.get("host").ok_or_else(|| {
             ManagementError::not_found(
                 "The managed identity host is not configured. Run azure-double managed identity configure.",
             )
         })?;
-        let document = json!({
-            "tenant": entry.value.tenant.clone(),
-            "systemAssigned": entry.value.system_assigned.clone(),
-            "userAssigned": entry.value.user_assigned.clone(),
-        });
-        Ok(Reply::Item(Record {
-            fields: Map::from_iter([("document".to_owned(), document)]),
-            version: Some(entry.version.get()),
-        }))
+        Ok(configuration_reply(&entry.value, entry.version))
     }
+}
+
+impl ManagedIdentity {
+    /// Writes the host configuration. `committed` runs once the write is visible to other callers
+    /// and before the reply is built, so a test can make another write at that point.
+    fn replace(
+        &self,
+        configuration: &Configuration,
+        if_match: Option<u64>,
+        committed: impl FnOnce(),
+    ) -> Result<Reply, ManagementError> {
+        let precondition = if_match.map_or(Precondition::Absent, |version| {
+            Precondition::Matches(Version::new(version))
+        });
+        let version = self
+            .configuration
+            .put("host", configuration.clone(), precondition)
+            .map_err(|failed| {
+                ManagementError::stale(
+                    "managed identity configuration",
+                    if_match,
+                    failed.current.map(Version::get),
+                )
+            })?;
+        committed();
+        Ok(configuration_reply(configuration, version))
+    }
+}
+
+fn configuration_reply(configuration: &Configuration, version: Version) -> Reply {
+    let document = json!({
+        "tenant": configuration.tenant,
+        "systemAssigned": configuration.system_assigned,
+        "userAssigned": configuration.user_assigned,
+    });
+    Reply::Item(Record {
+        fields: Map::from_iter([("document".to_owned(), document)]),
+        version: Some(version.get()),
+    })
+}
+
+/// The error the IMDS
+/// [HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference)
+/// documents for a resource the tenant doesn't have.
+fn unknown_resource(resource: &str, tenant: &str) -> Response {
+    let description = format!(
+        "AADSTS50001: The application named {resource} wasn't found in the tenant named {tenant}. \
+         This message shows if the tenant administrator hasn't installed the application or no \
+         tenant user consented to it. You might have sent your authentication request to the \
+         wrong tenant."
+    );
+    response::json(
+        StatusCode::BAD_REQUEST,
+        &json!({"error":"invalid_resource","error_description":description}),
+    )
 }
 
 fn issue_error(error: IssueError) -> Response {
     ManagedIdentity::error(StatusCode::BAD_REQUEST, error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn configuration(system_assigned: &str) -> Configuration {
+        Configuration {
+            tenant: "11111111-1111-4111-8111-111111111111".to_owned(),
+            system_assigned: Some(system_assigned.to_owned()),
+            user_assigned: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_write_replies_with_what_it_wrote_when_another_write_follows_it() {
+        let identity = ManagedIdentity::new(Arc::new(Directory::new()), ServiceClock::new(), None);
+        let reply = identity.replace(&configuration("first"), None, || {
+            identity
+                .replace(&configuration("second"), Some(1), || {})
+                .expect("the replacement is accepted");
+        });
+        let Ok(Reply::Item(record)) = reply else {
+            panic!("the first write is accepted");
+        };
+        assert_eq!(record.fields["document"]["systemAssigned"], "first");
+        assert_eq!(record.version, Some(1));
+    }
 }

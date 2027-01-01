@@ -90,7 +90,7 @@ Two checks need neither Azure nor Azure Double. `ManagedIdentityAcceptance.dll t
 
 The Key Vault case keeps the client's default challenge resource verification: the vault host ends with `.vault.azure-double.localhost`, the host of the resource `https://vault.azure-double.localhost:<port>` that Key Vault's challenge names for every vault under the wildcard origin, with the port the product picked. Its transport trusts only the product's installation root and connects `.localhost` names to the loopback address, as the Key Vault acceptance tests do.
 
-The cases where no identity matches have not run against Azure. Their expected answer, `400` with `invalid_request` and `Identity not found`, is the one an [Azure SDK issue](https://github.com/Azure/azure-sdk-for-net/issues/46308) records from IMDS. A run against Azure reports the cases for a host with no assigned identity as skipped, because the run's virtual machine has assigned identities.
+The cases where no identity matches have not run against Azure. They check for `400` and the client's error, not the body. Azure Double answers `invalid_request` with `Identity not found`, which an [Azure SDK issue](https://github.com/Azure/azure-sdk-for-net/issues/46308) records from IMDS for an identity it didn't find. Neither that report nor Microsoft's documentation establishes what a host with no identity assigned answers; [an open issue](https://github.com/Azure/double/issues/1321) tracks the check. A run against Azure reports the cases for a host with no assigned identity as skipped, because the run's virtual machine has assigned identities.
 
 `suite.toml` lists the cases this suite leaves out and why, such as selecting a user-assigned identity by object ID or resource ID.
 

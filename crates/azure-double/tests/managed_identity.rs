@@ -687,9 +687,10 @@ fn a_client_id_that_names_no_assigned_identity_gets_no_token() {
 
 /// A host with no assigned identity gets no token, whether it was never configured or its
 /// configuration assigns it none. Each endpoint answers as it does for an identity that isn't
-/// there, with the bodies released clients log
+/// there. The bodies come from public client reports
 /// (<https://github.com/Azure/azure-sdk-for-net/issues/46308>,
-/// <https://github.com/Azure/logicapps/issues/1497>).
+/// <https://github.com/Azure/logicapps/issues/1497>) and aren't verified against Azure
+/// (<https://github.com/Azure/double/issues/1321>).
 #[test]
 fn a_host_with_no_assigned_identity_gets_no_token() {
     let instance = Instance::start(BIN, &["--managed-identity-origin", "http://127.0.0.1:0"]);
@@ -809,6 +810,67 @@ fn a_token_request_with_a_selector_its_endpoint_does_not_take_gets_no_token() {
             named,
         );
     }
+}
+
+/// A selector sent without a value, such as `?client_id`, is refused by name on both endpoints. It
+/// never counts as no selection, which would give the system-assigned identity's token.
+#[test]
+fn a_selector_without_a_value_gets_no_token() {
+    let host = AssignedHost::start();
+    for path in [IMDS_TOKEN, APP_SERVICE_TOKEN] {
+        for name in [
+            "client_id",
+            "object_id",
+            "principal_id",
+            "msi_res_id",
+            "mi_res_id",
+        ] {
+            for selector in [name.to_owned(), format!("{name}=")] {
+                refused(
+                    &host.token(path, &selector),
+                    &format!("{path}&{selector}"),
+                    &[name, "needs a value"],
+                );
+            }
+        }
+        refused(&host.token(path, "client%5Fid"), path, &["client_id"]);
+    }
+}
+
+/// IMDS answers a `resource` that names no service principal in the tenant with the
+/// `invalid_resource` error its
+/// [HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference)
+/// documents. The App Service reference documents no error for it.
+#[test]
+fn an_unknown_resource_gets_invalid_resource_from_imds() {
+    let host = AssignedHost::start();
+    let query = "resource=https%3A%2F%2Funknown.fictional.example";
+
+    let answer = host.send(&format!(
+        "/metadata/identity/oauth2/token?api-version=2018-02-01&{query}"
+    ));
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    assert_eq!(
+        answer.json(),
+        json!({
+            "error": "invalid_resource",
+            "error_description": format!(
+                "AADSTS50001: The application named https://unknown.fictional.example wasn't \
+                 found in the tenant named {TENANT}. This message shows if the tenant \
+                 administrator hasn't installed the application or no tenant user consented to \
+                 it. You might have sent your authentication request to the wrong tenant."
+            ),
+        })
+    );
+
+    let answer = host.send(&format!("/MSI/token?api-version=2019-08-01&{query}"));
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    assert_eq!(answer.json()["error"], "invalid_request");
+    assert!(
+        answer.json().get("access_token").is_none(),
+        "{}",
+        answer.text()
+    );
 }
 
 /// A token request without `resource` gets `400 invalid_request` and no token, on both endpoints.
