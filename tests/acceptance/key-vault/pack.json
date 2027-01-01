@@ -622,6 +622,27 @@
     },
     {
       "case": {
+        "id": "python-wrong-typed-secret-property",
+        "kind": "negative",
+        "initial_state": "An empty synthetic vault and a set- and get-authorized principal with a valid token.",
+        "action": "Set sample-secret with contentType text/plain and tag purpose=test. Then, for each of content_type=7, enabled=\"false\" and tags={\"count\": 1}, call set_secret on refused-secret and update_secret_properties on the stored version with that keyword. Read both secrets.",
+        "expected_result": "Each of the six calls raises HttpResponseError with status_code 400, error.code BadParameter and an error.message that starts \"Property <name> has invalid value.\", where <name> is contentType, attributes.enabled or tags. The client sends each value as given. refused-secret raises ResourceNotFoundError, and sample-secret keeps its version, contentType, enabled, tags and update time.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare the status, error code, message start and stored properties exactly. The pinned Secrets specification gives the types of these properties and no error for breaking them, so the status, code and message are Azure Double's own. Azure's answer, and whether Azure converts a value such as \"false\", are unverified: do not compare them with Azure.",
+        "api_version": "2026-04-01",
+        "conditions": "Use the released ClientSecretCredential and a test issuer, not a wrapped credential or patched SDK, and pass the values only through the documented content_type, enabled and tags keywords. No reference run is authorized.",
+        "client": {
+          "name": "azure-keyvault-secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
         "id": "authority-key-selection-and-audience-alias",
         "kind": "positive",
         "initial_state": "A local issuer serves versioned metadata and JWKS; a synthetic caller has get permission.",

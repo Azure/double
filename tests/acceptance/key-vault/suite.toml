@@ -29,6 +29,7 @@ required = [
     "python-unsupported-api-version-error",
     "python-unconfigured-vault-name",
     "python-wildcard-vault-name",
+    "python-wrong-typed-secret-property",
     "certificate-client-credentials",
     "unregistered-certificate-refused",
     "python-certificate-needs-instance-discovery",

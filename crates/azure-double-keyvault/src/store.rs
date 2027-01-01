@@ -30,10 +30,6 @@ pub(crate) fn set(
             &json!({"error":{"code":"InvalidRequest","message":"SetSecret requires a string 'value'."}}),
         );
     };
-    let properties = match properties::read(&input) {
-        Ok(properties) => properties,
-        Err(message) => return vault.bad_parameter(&message),
-    };
     // Reads the current entry and writes with the precondition that it hasn't changed since,
     // retrying against the newer state on conflict. Without this, two concurrent Set calls that
     // both read the same snapshot would race: the later unconditional write would silently
@@ -45,6 +41,11 @@ pub(crate) fn set(
             Some(SecretState::Deleted(_)) => return vault.recoverable_conflict(),
             None => None,
         };
+        // Read only after the conflict check, so that a deleted name answers `409` for any body.
+        let properties = match properties::read(&input) {
+            Ok(properties) => properties,
+            Err(message) => return vault.bad_parameter(&message),
+        };
         let precondition = entry.as_ref().map_or(Precondition::Absent, |entry| {
             Precondition::Matches(entry.version)
         });
@@ -54,13 +55,13 @@ pub(crate) fn set(
         versions.push(SecretVersion {
             version,
             value: value.to_owned(),
-            content_type: properties.content_type.clone(),
+            content_type: properties.content_type,
             enabled: properties.enabled.unwrap_or(true),
             not_before: properties.not_before,
             expires: properties.expires,
             created: now,
             updated: now,
-            tags: properties.tags.clone().unwrap_or_default(),
+            tags: properties.tags.unwrap_or_default(),
         });
         let secret = Secret {
             name: name.to_owned(),
@@ -139,10 +140,6 @@ pub(crate) fn update(
         Ok(input) => input,
         Err(response) => return response,
     };
-    let properties = match properties::read(&input) {
-        Ok(properties) => properties,
-        Err(message) => return vault.bad_parameter(&message),
-    };
     // Reads the current entry and writes with the precondition that it hasn't changed since,
     // retrying on conflict. Without this, a concurrent Set or Update that lands between this
     // read and the unconditional write would have its own version silently discarded by this
@@ -178,6 +175,11 @@ pub(crate) fn update(
                 StatusCode::NOT_FOUND,
                 &json!({"error":{"code":"SecretNotFound","message":format!("UpdateSecret: version '{version}' of secret '{name}' was not found.")}}),
             );
+        };
+        // Read only after the lookups, so that a missing secret or version answers `404` for any body.
+        let properties = match properties::read(&input) {
+            Ok(properties) => properties,
+            Err(message) => return vault.bad_parameter(&message),
         };
         if let Some(tags) = &properties.tags {
             item.tags.clone_from(tags);

@@ -419,6 +419,48 @@ class Cases(unittest.TestCase):
         deleted = [item.name for item in self.client.list_deleted_secrets(max_page_size=2)]
         self.assertCountEqual(deleted, [f"deleted-{index}" for index in range(30)])
 
+    def test_python_wrong_typed_secret_properties(self):
+        stored = self.client.set_secret("sample-secret", "synthetic",
+                                        content_type="text/plain", tags={"purpose": "test"})
+        version = stored.properties.version
+        refused = [
+            ("contentType", {"content_type": 7}),
+            ("attributes.enabled", {"enabled": "false"}),
+            ("tags", {"tags": {"count": 1}}),
+        ]
+        accepted = []
+        for name, change in refused:
+            operations = {
+                "Set Secret": lambda: self.client.set_secret("refused-secret", "synthetic", **change),
+                "Update Secret": lambda: self.client.update_secret_properties(
+                    "sample-secret", version, **change),
+            }
+            for operation, call in operations.items():
+                try:
+                    call()
+                except HttpResponseError as error:
+                    self.assertEqual((error.status_code, error.error.code), (400, "BadParameter"))
+                    self.assertTrue(error.error.message.startswith(
+                        f"Property {name} has invalid value."), error.error.message)
+                else:
+                    accepted.append(f"{operation} {name}")
+        self.assertEqual(accepted, [])
+        # The released client sent each value as given, without converting it.
+        bodies = [(item["request"]["method"], json.loads(item["request"]["body"]))
+                  for item in EXCHANGES.exchanges if item["response"]["status"] == 400]
+        self.assertEqual([method for method, _ in bodies], ["PUT", "PATCH"] * len(refused))
+        self.assertEqual(
+            [(body.get("contentType"), body.get("attributes", {}).get("enabled"), body.get("tags"))
+             for _, body in bodies],
+            [(7, None, None)] * 2 + [(None, "false", None)] * 2 + [(None, None, {"count": 1})] * 2)
+        with self.assertRaises(ResourceNotFoundError):
+            self.client.get_secret("refused-secret")
+        read = self.client.get_secret("sample-secret")
+        self.assertEqual(
+            (read.properties.version, read.properties.content_type, read.properties.enabled,
+             read.properties.tags, read.properties.updated_on),
+            (version, "text/plain", True, {"purpose": "test"}, stored.properties.updated_on))
+
     def test_python_enumerate_secret_pages(self):
         expected_versions = []
         for index in range(5):

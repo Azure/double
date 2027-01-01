@@ -1064,6 +1064,55 @@ fn update_secret_refuses_a_wrong_typed_property_and_changes_nothing() {
 }
 
 #[test]
+fn malformed_update_of_a_missing_secret_is_not_found() {
+    let server = Server::start();
+    for (body, property) in wrong_typed_properties() {
+        let (status, error) = server.request("PATCH", "/secrets/absent-secret/", &body);
+        assert_eq!(status, 404, "{property}: {error}");
+        assert_eq!(error["error"]["code"], "SecretNotFound", "{error}");
+    }
+}
+
+#[test]
+fn malformed_update_of_a_missing_version_is_not_found() {
+    let server = Server::start();
+    let (status, set) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic"}),
+    );
+    assert_eq!(status, 200, "{set}");
+    for (body, property) in wrong_typed_properties() {
+        let (status, error) = server.request(
+            "PATCH",
+            "/secrets/sample-secret/00000000000000000000000000000000",
+            &body,
+        );
+        assert_eq!(status, 404, "{property}: {error}");
+        assert_eq!(error["error"]["code"], "SecretNotFound", "{error}");
+    }
+}
+
+#[test]
+fn malformed_set_of_a_deleted_name_conflicts() {
+    let server = Server::start();
+    let (status, set) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic"}),
+    );
+    assert_eq!(status, 200, "{set}");
+    let (status, deleted) = server.request("DELETE", "/secrets/sample-secret", &json!({}));
+    assert_eq!(status, 200, "{deleted}");
+    for (mut body, property) in wrong_typed_properties() {
+        body["value"] = json!("synthetic");
+        let (status, error) = server.request("PUT", "/secrets/sample-secret", &body);
+        assert_eq!(status, 409, "{property}: {error}");
+        assert_eq!(error["error"]["code"], "Conflict", "{error}");
+    }
+}
+
+#[test]
 fn null_secret_properties_are_read_as_omitted() {
     let server = Server::start();
     let nulls = json!({"enabled": null, "nbf": null, "exp": null});

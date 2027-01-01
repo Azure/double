@@ -34,6 +34,8 @@ SKIPS = {
         "The case asks for a vault that Azure Double doesn't have, at an address that only Azure Double serves.",
     "python-wildcard-vault-name":
         "The case starts Azure Double with an address for any vault name.",
+    "python-wrong-typed-secret-property":
+        "The case expects Azure Double's own answer, and no recorded Azure run gives Azure's.",
     "python-certificate-needs-instance-discovery":
         "The case signs in at Azure Double with a certificate that Azure Double issued.",
 }
