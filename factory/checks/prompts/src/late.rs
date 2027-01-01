@@ -930,11 +930,11 @@ pub(crate) fn services_page(
     }
     // `owned` reports missing scenarios and an unregistered service.
     let removes = contract >= NOT_EMULATED;
-    let own = scenarios
+    let service = scenarios
         .filter(|_| removes)
         .and_then(|scenarios| registry.serving(text(scenarios, "service")))
         .and_then(|short| registry.name(short));
-    ownership::services_page(root, base, commit, removes, own)
+    ownership::services_page(root, base, commit, removes, service, &|_| false)
         .into_iter()
         .collect()
 }
@@ -977,6 +977,7 @@ pub(crate) fn owned(
         registry,
         short,
         shared,
+        granted: &|_| false,
     };
     let (files, mut defects) = match ownership::not_owned(root, base, commit, &lane) {
         Ok(found) => found,
