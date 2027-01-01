@@ -1,5 +1,6 @@
 //! Whether a contribution review needs a maintainer. The `prompts` check and `pr-watch` both
-//! include this file, so the result and the label follow from the same line of the report.
+//! include this file, so the result and the label follow from the same line of the report. The
+//! watcher also sets the label for a change to workflows or agent rules.
 
 /// The first step contract that holds a review's result to its maintainer line. A report from an
 /// older contract can need a maintainer without saying so.

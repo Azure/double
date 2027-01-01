@@ -71,7 +71,7 @@ pub(crate) struct Prepared {
 
 /// What preparing a review found.
 pub(crate) enum Preparation {
-    Ready(Prepared),
+    Ready(Box<Prepared>),
     /// The review can't run, for the reason given, and nothing went wrong.
     Skip(String),
 }
@@ -172,7 +172,7 @@ pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Pre
         None,
         &[],
     )?;
-    Ok(Preparation::Ready(Prepared {
+    Ok(Preparation::Ready(Box::new(Prepared {
         run: request.run,
         dir,
         work,
@@ -180,7 +180,7 @@ pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Pre
         texts,
         contract,
         base,
-    }))
+    })))
 }
 
 /// Fails unless the `agent-dispatch` that the run would start sets the limits of a `read_only`

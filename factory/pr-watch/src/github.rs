@@ -159,8 +159,8 @@ pub(crate) fn delete(id: u64) -> Result<(), String> {
     .map(drop)
 }
 
-/// Whether the pull request `number` has [`LABEL`].
-pub(crate) fn labeled(number: u64) -> Result<bool, String> {
+/// The names of the labels on the pull request `number`.
+pub(crate) fn labels(number: u64) -> Result<Vec<String>, String> {
     // GitHub allows at most 100 labels on an issue or pull request, so one page holds them all.
     let labels: Vec<Label> = gh::json(&[
         "api",
@@ -168,7 +168,7 @@ pub(crate) fn labeled(number: u64) -> Result<bool, String> {
         HOST[0],
         HOST[1],
     ])?;
-    Ok(labels.iter().any(|label| label.name == LABEL))
+    Ok(labels.into_iter().map(|label| label.name).collect())
 }
 
 /// Adds [`LABEL`] to the pull request `number`.

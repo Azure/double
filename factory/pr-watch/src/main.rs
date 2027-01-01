@@ -1,6 +1,6 @@
 //! Watches Azure Double for pull requests ready for review, reviews each head once with the
-//! pr-review workflow, posts the report as a comment, and labels the pull request when the report
-//! needs a maintainer: docs/factory/pr-watch.md.
+//! pr-review workflow, posts the report as a comment, and labels the pull request when a person
+//! must review it: docs/factory/pr-watch.md.
 //!
 //! Several people can run a watcher at once. Before a review, a watcher posts a comment that
 //! claims the head, and it edits that comment into the review when the review is done. Another
@@ -63,6 +63,10 @@ struct Watcher {
     /// Whether a read of `pr-dispatch` before a claim failed in this look.
     unread: Cell<bool>,
 }
+
+/// The labels of a pull request that changes workflows or agent rules, which always needs
+/// [`api::LABEL`] too. Only a maintainer removes them.
+const MODIFIES: [&str; 2] = ["modifies workflows", "modifies agent rules"];
 
 fn main() -> ExitCode {
     // The watcher runs programs in other folders, so a relative state path must not reach them.
@@ -258,7 +262,7 @@ impl Watcher {
             run,
         };
         let prepared = match review::prepare(&setup, request) {
-            Ok(review::Preparation::Ready(prepared)) => prepared,
+            Ok(review::Preparation::Ready(prepared)) => *prepared,
             Err(error) => {
                 let _ = fs::remove_dir_all(&reserved);
                 return Err(error);
@@ -389,12 +393,12 @@ impl Watcher {
                     ));
                     return Ok(());
                 }
-                post.label(maintainer::needed(&review.report), || {
+                post.label(needs_human(&review.report), |needed| {
                     let posted = github::edited_at(&answer)?;
                     let all = activity(number)?;
-                    // Whoever posted a newer review set the label for it, whatever its base.
+                    // An approval or a newer review settles the label, whatever its base.
                     let reading = self.reading(pull, &[]);
-                    Ok(claim::superseded(&all, head, id, &posted, &reading))
+                    Ok(claim::settled(&all, head, id, &posted, needed, &reading))
                 })
             }
             None => say(&text),
@@ -548,23 +552,36 @@ impl Post<'_> {
     }
 
     /// Adds the label to the pull request when its posted review needs a maintainer, as `needed`
-    /// says, and removes it otherwise. A label that is already right isn't written. When a newer
-    /// review of the head `superseded` this one, or the pull request moved to another head, the
-    /// label is left for that review.
+    /// says, or when it has one of the [`MODIFIES`] labels, and removes it otherwise. A label that
+    /// is already right isn't written. When `settled` gives a reason to leave the label, which can
+    /// depend on whether the label is needed, or when the pull request moved to another head, the
+    /// label is left alone.
     fn label(
         &self,
         needed: bool,
-        superseded: impl Fn() -> Result<bool, String>,
+        settled: impl Fn(bool) -> Result<Option<String>, String>,
     ) -> Result<(), String> {
         let (number, name) = (self.number, api::LABEL);
+        let labels = github::labels(number).map_err(|error| {
+            if needed {
+                format!(
+                    "posted the review, which needs a maintainer, but cannot add the `{name}` label: {error}"
+                )
+            } else {
+                format!(
+                    "posted the review, but cannot read the pull request's labels, so check whether it needs the `{name}` label: {error}"
+                )
+            }
+        })?;
+        let has = |name: &str| labels.iter().any(|label| label == name);
+        let needed = needed || MODIFIES.into_iter().any(has);
         let set = || {
-            if github::labeled(number)? == needed {
+            if has(name) == needed {
                 return Ok(());
             }
-            if superseded()? {
+            if let Some(reason) = settled(needed)? {
                 log(&format!(
-                    "#{number}: left the `{name}` label alone, someone posted a newer review of {}",
-                    self.head
+                    "#{number}: left the `{name}` label alone, {reason}"
                 ));
                 return Ok(());
             }
@@ -593,7 +610,7 @@ impl Post<'_> {
                 ("remove", "doesn't need")
             };
             format!(
-                "posted the review, which {need} a maintainer, but cannot {verb} the `{name}` label: {error}"
+                "posted the review of a pull request that {need} a maintainer, but cannot {verb} the `{name}` label: {error}"
             )
         })
     }
@@ -607,6 +624,17 @@ impl Post<'_> {
             ));
         }
     }
+}
+
+/// Whether `report` says that a person must review the pull request: it has the maintainer line, or
+/// the warning that the change modifies workflows or agent rules. Like that line, the warning comes
+/// before the first table.
+fn needs_human(report: &str) -> bool {
+    maintainer::needed(report)
+        || report
+            .lines()
+            .take_while(|line| !line.starts_with('|'))
+            .any(|line| line.starts_with("> **THIS PULL REQUEST MODIFIES "))
 }
 
 /// The comments on the pull request `number` and the reviews submitted on it.
