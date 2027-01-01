@@ -185,6 +185,43 @@ fn built(args: &[&str], target: &str) -> PathBuf {
         .unwrap_or_else(|| panic!("cargo reports the {target} executable"))
 }
 
+#[test]
+fn the_store_benchmark_checks_a_store_of_the_entries_it_is_given() {
+    let benchmark = built(
+        &[
+            "bench",
+            "--package",
+            "azure-double-state",
+            "--bench",
+            "store",
+            "--no-run",
+        ],
+        "store",
+    );
+    let run = |args: &[&str]| {
+        Command::new(&benchmark)
+            .args(args)
+            .output()
+            .expect("the benchmark starts")
+    };
+
+    // The count after `--entries` isn't the sample count.
+    for entries in ["1", "10"] {
+        let out = run(&["--entries", entries, "2"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{entries} entries: {stderr}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).lines().count(), 10);
+    }
+    let out = run(&["2", "--entries", "0"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.stdout, Vec::<u8>::new());
+    // A trailing `--entries` has no count, so it's an error rather than the default.
+    let out = run(&["2", "--entries"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "no count after --entries: {stderr}");
+    assert_eq!(out.stdout, Vec::<u8>::new());
+}
+
 /// Leaving out an operation makes the check after it fail. The benchmark then exits with
 /// status 1 and the check's error before it prints any timing.
 #[test]

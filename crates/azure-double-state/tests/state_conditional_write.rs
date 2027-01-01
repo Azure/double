@@ -1,6 +1,7 @@
 //! Conditional writes: a write whose precondition fails returns an error and leaves the store
 //! unchanged.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
@@ -256,6 +257,59 @@ fn a_checked_put_keeps_the_precondition() {
         })
         .unwrap();
     assert_eq!(read(&store, "a"), Some(("second", stored)));
+}
+
+/// Enough entries that the map has many nodes: each snapshot keeps its entries, in key order,
+/// while later writes and deletes change the store.
+#[test]
+fn snapshots_of_many_entries_keep_their_order_and_contents() {
+    const COUNT: usize = 1_000;
+    let store = Store::new();
+    let mut model = BTreeMap::new();
+    let mut saved = Vec::new();
+    // 7 and COUNT have no common factor, so the steps visit every key out of order.
+    let keys: Vec<String> = (0..COUNT)
+        .map(|step| format!("key-{:04}", step * 7 % COUNT))
+        .collect();
+
+    let expected = |model: &BTreeMap<String, (&'static str, Version)>| {
+        model
+            .iter()
+            .map(|(key, &(value, version))| (key.clone(), value, version))
+            .collect::<Vec<_>>()
+    };
+    let save = |model: &BTreeMap<_, _>| (store.snapshot(), expected(model));
+
+    for key in &keys {
+        let version = store.put(key, "first", Precondition::Absent).unwrap();
+        model.insert(key.clone(), ("first", version));
+    }
+    saved.push(save(&model));
+    for key in keys.iter().step_by(2) {
+        let version = store.put(key, "second", Precondition::Exists).unwrap();
+        model.insert(key.clone(), ("second", version));
+    }
+    saved.push(save(&model));
+    for key in keys.iter().step_by(3) {
+        assert_eq!(store.delete(key, Precondition::Exists), Ok(true));
+        model.remove(key);
+    }
+    saved.push(save(&model));
+
+    for (snapshot, contents) in &saved {
+        assert_eq!(snapshot.len(), contents.len());
+        assert_eq!(&entries(snapshot), contents);
+        for (key, value, version) in contents {
+            let entry = snapshot.get(key).expect("the snapshot keeps the entry");
+            assert_eq!((*entry.value, entry.version), (*value, *version));
+        }
+    }
+    for key in &keys {
+        assert_eq!(read(&store, key), model.get(key).copied());
+    }
+    let (first, contents) = &saved[0];
+    store.restore(first).unwrap();
+    assert_eq!(&entries(&store.snapshot()), contents);
 }
 
 /// Writers to different keys whose checks refuse any other key: the check runs again on the

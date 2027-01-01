@@ -94,7 +94,7 @@ impl Scratch {
     }
 
     /// Adds a second proof target to the checkout. The sample's locked dependencies are the
-    /// state store proof's, without the state store's own dependency.
+    /// state store proof's, without the state store's own dependencies.
     pub(super) fn pair(name: &str) -> Self {
         let pair = Self::pilot(name);
         pair.write("crates/proof-sample/Cargo.toml", SAMPLE_MANIFEST);
@@ -102,16 +102,21 @@ impl Scratch {
         pair.write(SAMPLE_PROOF, SAMPLE_PROOF_MANIFEST);
         let lock = pair.read("crates/azure-double-state/verus/Cargo.lock");
         let (header, packages) = lock.split_once(PACKAGE).expect("a locked package");
+        // `arc-swap` brings `rustversion`, and `immutable-chunkmap` brings `arrayvec`.
+        let own = ["arc-swap", "rustversion", "immutable-chunkmap", "arrayvec"];
         let packages: Vec<_> = packages
             .split(PACKAGE)
-            .filter(|p| !p.starts_with("name = \"arc-swap\"\n"))
-            .filter(|p| !p.starts_with("name = \"rustversion\"\n"))
+            .filter(|p| {
+                !own.iter()
+                    .any(|name| p.starts_with(&format!("name = \"{name}\"\n")))
+            })
             .map(|p| {
                 p.replace(
                     "name = \"azure-double-state-proof\"",
                     "name = \"proof-sample-proof\"",
                 )
                 .replace(" \"arc-swap\",\n", "")
+                .replace(" \"immutable-chunkmap\",\n", "")
             })
             .collect();
         pair.write(

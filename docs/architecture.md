@@ -262,7 +262,7 @@ The reference model in [support/model.rs](../crates/azure-double-state/tests/sup
 
 Run `cargo test --locked -p azure-double-state` from the repository root. Check that the [unit test, conditional writes, concurrent histories, generated sequences and documentation example](design/state-store.md#tests) all pass with no ignored tests. This command runs ordinary Rust without Verus. [Run the proof](local-checks.md#verify-the-verus-proofs) to check the decision over the full range of versions.
 
-A failing reference-model sequence is reduced to a minimal one and printed, and a failing linearizability run prints the schedule that reproduces it. Both tests start from a fixed seed. To check other sequences, set `PROPTEST_RNG_SEED` to another number, and to check other schedules, set `SHUTTLE_RANDOM_SEED`.
+A failing reference-model sequence is reduced to a minimal one and printed. A failing `many_keys` sequence isn't reduced: the test prints its seed and the operation that failed. A failing linearizability run prints the schedule that reproduces it. All three tests start from a fixed seed. To check other sequences, set `PROPTEST_RNG_SEED` to another number, and to check other schedules, set `SHUTTLE_RANDOM_SEED`.
 
 ## Replay a failing schedule
 
