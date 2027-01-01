@@ -15,6 +15,6 @@ A question that a maintainer other than the author already decided, on this pull
 | `human` | None of the above fits, or you aren't sure. | The place that asks the question |
 
 - A comment or review that starts with `<!-- human-review -->` and that a maintainer's account posted is that maintainer's decision. An agent [posts it](../../../../docs/factory/human-review.md#post-a-decision), but the maintainer made the decision.
-- Any other comment or report that an agent wrote isn't a maintainer's decision, even when a maintainer's account posted it. A decision is one that the maintainer states, or that the text attributes to a named maintainer.
+- Any other comment or report that an agent wrote isn't a maintainer's decision, even when a maintainer's account posted it. Otherwise a decision counts only when the maintainer states it from an account that you've checked is a maintainer's, or when the text links to such a statement. Attribution to a named maintainer alone isn't evidence.
 - A principle that permits an action doesn't approve the permissions, cost, or exposure the action adds.
 - Settled doesn't mean approved. The [merge conditions](../../../../CONTRIBUTING.md#how-a-pull-request-merges) still hold.
