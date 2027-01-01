@@ -1031,13 +1031,16 @@ fn set_secret_refuses_a_wrong_typed_property_and_stores_nothing() {
 
 #[test]
 fn update_secret_refuses_a_wrong_typed_property_and_changes_nothing() {
-    let server = Server::start();
+    let mut server = Server::start();
+    server.pin_clock("2026-01-01T00:00:00Z");
     let (status, set) = server.request(
         "PUT",
         "/secrets/sample-secret",
         &json!({"value": "synthetic", "contentType": "text/plain", "tags": {"owner": "test"}}),
     );
     assert_eq!(status, 200, "{set}");
+    // A later instant, so that a refused update that stamped `updated` would show.
+    server.pin_clock("2026-01-01T00:00:01Z");
     let versioned = format!("/secrets/sample-secret/{}", version_of(&set));
     for path in [versioned.as_str(), "/secrets/sample-secret/"] {
         for (mut body, property) in wrong_typed_properties() {
