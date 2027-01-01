@@ -94,6 +94,8 @@ pub struct KeyVault {
     seed: u64,
     identifiers: AtomicU64,
     request_ids: AtomicU64,
+    /// The number of vaults this provider has made, which gives each its own identifiers.
+    vaults_created: AtomicU64,
     /// The vaults created through the Resource Manager, by lowercase name. Each one is a vault of
     /// its own, served at its own local name.
     vaults: Arc<Store<vaults::Vault>>,
@@ -150,11 +152,22 @@ impl KeyVault {
             clock,
             space: Space::default(),
             seed: Randomness::new().seed(),
+            vaults_created: AtomicU64::new(0),
             identifiers: AtomicU64::new(0),
             request_ids: AtomicU64::new(0),
             vaults: Arc::new(Store::new()),
             home: None,
             resources: Resources::default(),
+        }
+    }
+
+    /// This provider drawing its version and request identifiers, and those of the vaults it
+    /// creates, from `randomness`. Without this, it draws its own seed.
+    #[must_use]
+    pub fn with_randomness(self, randomness: &Randomness) -> Self {
+        Self {
+            seed: randomness.seed(),
+            ..self
         }
     }
 

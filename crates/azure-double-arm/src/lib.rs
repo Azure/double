@@ -15,12 +15,12 @@ mod resource_groups;
 
 use std::sync::Arc;
 
-use azure_double_ambient::ServiceClock;
+use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, DIRECTORY, Directory, Tenant};
 use azure_double_provider::cloud::PIPELINE_CLOUD_NAME;
 use azure_double_provider::http::{self, StatusCode};
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, RANDOMNESS};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{
     ADMISSION, Admission, Call, Host, Origins, Provider, Response, Route, routes,
@@ -44,7 +44,9 @@ pub fn declaration() -> Declaration {
             let directory = handles.require(&DIRECTORY)?;
             let clock = handles.require(&CLOCK)?;
             let resources = handles.require(&RESOURCES)?;
-            let manager = ResourceManager::new(directory, clock).with_resources(resources);
+            let manager = ResourceManager::new(directory, clock)
+                .with_randomness(&handles.require(&RANDOMNESS)?.stream("arm"))
+                .with_resources(resources);
             Ok(Built::new()
                 .offer(&ADMISSION, manager.admission())
                 .provider(Box::new(manager)))
@@ -53,6 +55,7 @@ pub fn declaration() -> Declaration {
     .needs(&DIRECTORY)
     .needs(&CLOCK)
     .needs(&RESOURCES)
+    .needs(&RANDOMNESS)
     .offers(&ADMISSION)
     .hosts(&[Host::ResourceManager])
 }
@@ -81,6 +84,17 @@ impl ResourceManager {
             groups: Arc::default(),
             resources: Resources::default(),
             locations: locations::Locations::recorded(),
+        }
+    }
+
+    /// Generates delete operation IDs from `randomness`. Without this, they come from a seed
+    /// drawn from the host. Call it before [`ResourceManager::with_resources`], which keeps the
+    /// resource groups this replaces.
+    #[must_use]
+    pub fn with_randomness(self, randomness: &Randomness) -> Self {
+        Self {
+            groups: Arc::new(resource_groups::Groups::with_seed(randomness.seed())),
+            ..self
         }
     }
 

@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use azure_double_ambient::{Progress, Randomness, ServiceClock};
+use azure_double_ambient::{Progress, Sequence, ServiceClock};
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{Call, Host, Request, Response, resources, routes, secret};
 use azure_double_state::{Precondition, Store};
@@ -124,6 +124,7 @@ fn captured(route: QueueRoute<'_>) -> [String; 3] {
 pub(super) struct Queues {
     clock: ServiceClock,
     accounts: Accounts,
+    message_ids: Sequence,
 }
 
 pub(super) struct Contents {
@@ -134,7 +135,6 @@ pub(super) struct Contents {
 #[derive(Clone)]
 struct Queue {
     metadata: Metadata,
-    randomness: Randomness,
     messages: Vec<Message>,
 }
 
@@ -171,8 +171,13 @@ impl Deadline {
 }
 
 impl Queues {
-    pub(super) fn new(clock: ServiceClock, accounts: Accounts) -> Self {
-        Self { clock, accounts }
+    /// The account queues on `clock`, whose message IDs are the sequence `seed` names.
+    pub(super) fn new(clock: ServiceClock, accounts: Accounts, seed: u64) -> Self {
+        Self {
+            clock,
+            accounts,
+            message_ids: Sequence::new(seed),
+        }
     }
 
     /// Completes an answer as Azure sends it, after the response has its `x-ms-request-id`. Azure
@@ -239,6 +244,13 @@ impl Queues {
                 "The specifed resource name contains invalid characters.",
             );
         }
+        if action == "send" {
+            return incarnation
+                .queues
+                .change(&format!("{account}/{name}"), |queue| {
+                    queue.send(call, &query, &clock, &self.message_ids)
+                });
+        }
         incarnation.queues.queue(
             call,
             &format!("{account}/{name}"),
@@ -287,7 +299,6 @@ impl Contents {
                 .store
                 .get(name)
                 .map_or_else(queue_missing, |queue| peek(&queue.value, query, clock)),
-            "send" => self.change(name, |queue| queue.send(call, query, clock)),
             "receive" => self.change(name, |queue| queue.receive(query, clock)),
             "clear" => self.change(name, |queue| {
                 queue.messages.clear();
@@ -318,7 +329,6 @@ impl Contents {
             }
             let queue = Queue {
                 metadata: metadata.clone(),
-                randomness: Randomness::new(),
                 messages: Vec::new(),
             };
             if self.store.put(name, queue, Precondition::Absent).is_ok() {
@@ -402,6 +412,7 @@ impl Queue {
         call: &Call<'_>,
         query: &Query,
         clock: &Progress,
+        ids: &Sequence,
     ) -> Result<Response, Response> {
         let text = message_text(call.request.body())?;
         // `-1` asks for a message that never expires.
@@ -429,7 +440,7 @@ impl Queue {
             ));
         }
         let message = Message {
-            id: self.randomness.next_guid().to_string(),
+            id: ids.next_guid().to_string(),
             text,
             receipt: receipt()?,
             inserted: clock.now(),

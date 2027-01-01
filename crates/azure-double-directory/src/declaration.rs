@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Handle};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Handle, RANDOMNESS};
 
 use crate::{Directory, Management};
 
@@ -19,7 +19,8 @@ pub fn declaration() -> Declaration {
         "directory",
         "The tenant store, and the tenant management operations.",
         |handles| {
-            let directory = Arc::new(Directory::new());
+            let randomness = handles.require(&RANDOMNESS)?.stream("directory");
+            let directory = Arc::new(Directory::new().with_randomness(&randomness));
             let clock = handles.require(&CLOCK)?;
             Ok(Built::new()
                 .provider(Box::new(Management::with_clock(
@@ -30,6 +31,7 @@ pub fn declaration() -> Declaration {
         },
     )
     .needs(&CLOCK)
+    .needs(&RANDOMNESS)
     .offers(&DIRECTORY)
     .management(&["tenants"])
 }

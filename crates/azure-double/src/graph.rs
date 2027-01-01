@@ -10,7 +10,7 @@ use azure_double::LISTENING;
 use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_directory::{Collection, DIRECTORY, Directory, Resource, Tenant};
 use azure_double_provider::http::StatusCode;
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, RANDOMNESS};
 use azure_double_provider::{
     Ask, Call, Decision, Host, Plane, Principal, Provider, Refusal, Response, Route, Stage, Verdict,
 };
@@ -39,7 +39,7 @@ pub(crate) struct Settings {
     /// place of the instance's authority listener.
     pub(crate) authority: Option<String>,
     /// `AZURE_DOUBLE_GRAPH_SEED`: the seed of Graph's request identifiers, a whole number from 0
-    /// to 18446744073709551615. Without it, Graph draws a seed from the host. Only a `start`
+    /// to 18446744073709551615. Without it, they follow the environment's seed. Only a `start`
     /// that includes Graph validates it; other invocations ignore the value.
     pub(crate) seed: Option<OsString>,
 }
@@ -56,7 +56,7 @@ impl Settings {
                     .ok_or_else(|| {
                         format!(
                             "AZURE_DOUBLE_GRAPH_SEED is {}, which isn't a seed. Set it to a whole \
-                         number from 0 to {}, or unset it to let Graph draw a seed.",
+                         number from 0 to {}, or unset it to follow the environment's seed.",
                             value.to_string_lossy(),
                             u64::MAX
                         )
@@ -74,30 +74,33 @@ pub(crate) fn declaration(settings: Settings) -> Declaration {
         let directory = handles.require(&DIRECTORY)?;
         let clock = handles.require(&CLOCK)?;
         let listening = handles.get(&LISTENING).is_some();
+        let randomness = handles.require(&RANDOMNESS)?;
         let graph = configured(directory, clock, &settings, listening, || {
-            Randomness::new().seed()
+            randomness.stream("graph").seed()
         })?;
         Ok(Built::new().provider(Box::new(graph)))
     })
     .needs(&DIRECTORY)
     .needs(&CLOCK)
+    .needs(&RANDOMNESS)
     .hosts(&[Host::Graph])
 }
 
 /// Graph with `settings`. When `listening`, its request identifiers come from the configured
-/// seed, and only without one from `host_seed`, which draws a seed from the host. A command that
-/// answers no requests reads no seed setting, so a bad value can't stop it.
+/// seed, and only without one from `environment_seed`, which derives a seed from the
+/// environment's. A command that answers no requests reads no seed setting, so a bad value can't
+/// stop it.
 fn configured(
     directory: Arc<Directory>,
     clock: ServiceClock,
     settings: &Settings,
     listening: bool,
-    host_seed: impl FnOnce() -> u64,
+    environment_seed: impl FnOnce() -> u64,
 ) -> Result<Graph, String> {
     let configured = if listening { settings.seed()? } else { None };
     let seed = match configured {
         Some(seed) => seed,
-        None => host_seed(),
+        None => environment_seed(),
     };
     Ok(Graph::with_seed(directory, clock, seed).with_authority(settings.authority.clone()))
 }

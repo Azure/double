@@ -3,9 +3,9 @@
 //! does. The directory generates the secret, returns it once, and keeps it only to check a
 //! client's `client_secret`: no document or resource holds it.
 
+use std::cell::Cell;
 use std::time::SystemTime;
 
-use azure_double_ambient::Randomness;
 use azure_double_provider::{ManagementError, secret};
 use serde_json::{Map, Value};
 use time::format_description::well_known::Rfc3339;
@@ -33,8 +33,8 @@ impl Directory {
                 error,
             )
         })?;
-        let key_id = Randomness::new().next_guid().to_string();
-        credential.insert("keyId".to_owned(), Value::from(key_id.clone()));
+        // The keyId the credential takes, until a write attempt finds the application already has it.
+        let candidate = Cell::new(self.key_ids.next_guid());
         // Graph's passwordCredential hint is the first three characters of the secret.
         let hint: String = secret_text.chars().take(3).collect();
         credential.insert("hint".to_owned(), Value::from(hint));
@@ -49,7 +49,7 @@ impl Directory {
             secret: secret_text.clone(),
             start: text("startDateTime"),
             end: text("endDateTime"),
-            generated: Some(key_id),
+            generated: None,
         };
         self.change_amended(
             tenant,
@@ -69,7 +69,16 @@ impl Directory {
                 {
                     let held = &mut application["passwordCredentials"];
                     let mut credentials = held.as_array().cloned().unwrap_or_default();
-                    credentials.push(Value::Object(credential.clone()));
+                    // A document from an earlier run with this seed can hold the same keyId.
+                    while credentials
+                        .iter()
+                        .any(|held| held["keyId"] == candidate.get().to_string())
+                    {
+                        candidate.set(self.key_ids.next_guid());
+                    }
+                    let mut added = credential.clone();
+                    added.insert("keyId".to_owned(), Value::from(candidate.get().to_string()));
+                    credentials.push(Value::Object(added));
                     *held = Value::Array(credentials);
                 }
                 Ok(document)
@@ -84,11 +93,15 @@ impl Directory {
                     next.client_secrets
                         .entry(app_id)
                         .or_default()
-                        .push(kept.clone());
+                        .push(ClientSecret {
+                            generated: Some(candidate.get().to_string()),
+                            ..kept.clone()
+                        });
                 }
             },
         )?;
 
+        credential.insert("keyId".to_owned(), Value::from(candidate.get().to_string()));
         for absent in ["customKeyIdentifier", "displayName"] {
             credential.entry(absent).or_insert(Value::Null);
         }

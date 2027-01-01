@@ -52,7 +52,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use azure_double_ambient::{ServiceClock, Space};
+use azure_double_ambient::{Randomness, ServiceClock, Space};
 use serde_json::{Value, json};
 
 use crate::stream::StreamHandler;
@@ -73,6 +73,13 @@ pub const CLOCK: Handle<ServiceClock> = Handle::new("clock.service");
 /// `start` is told. A service that reports the caller's address reads it from
 /// [`Space::network_address`].
 pub const SPACE: Handle<Space> = Handle::new("platform.space");
+
+/// The environment's source of generated identifiers and random draws.
+///
+/// The platform supplies it from the seed `start` is told. A service draws from its own
+/// [`Randomness::stream`], never from a source it creates itself. Keys and secrets don't come
+/// from it.
+pub const RANDOMNESS: Handle<Randomness> = Handle::new("platform.randomness");
 
 /// Whether errors show the secrets that a service otherwise redacts, which the platform supplies
 /// from what `start` is told.

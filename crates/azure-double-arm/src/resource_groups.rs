@@ -584,7 +584,7 @@ impl Deleting {
 
 impl Groups {
     /// Groups whose delete operation IDs are the sequence `seed` names.
-    fn with_seed(seed: u64) -> Self {
+    pub(crate) fn with_seed(seed: u64) -> Self {
         Self {
             store: Arc::default(),
             operations: Arc::default(),

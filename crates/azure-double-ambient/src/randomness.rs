@@ -1,6 +1,7 @@
 //! Randomness: the seeded source of generated identifiers.
 
 use std::hash::{BuildHasher, Hasher, RandomState};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use azure_double_guid::Guid;
 
@@ -53,6 +54,26 @@ impl Randomness {
         *self = Self::from_seed(seed);
     }
 
+    /// Returns the source for the sequence that `name` names under this source's seed. Each
+    /// service takes its own, so two services don't generate the same identifiers, and one
+    /// service's requests don't change another's. The same seed and name give the same sequence,
+    /// however far this source has advanced.
+    ///
+    /// ```
+    /// use azure_double_ambient::Randomness;
+    ///
+    /// let environment = Randomness::from_seed(42);
+    /// assert_eq!(environment.stream("mail"), environment.stream("mail"));
+    /// assert_ne!(environment.stream("mail"), environment.stream("devops"));
+    /// ```
+    #[must_use]
+    pub fn stream(&self, name: &str) -> Self {
+        let seed = name.bytes().fold(self.seed, |state, byte| {
+            mix(state.wrapping_add(GOLDEN_GAMMA) ^ u64::from(byte))
+        });
+        Self::from_seed(seed)
+    }
+
     /// Returns the next generated identifier: a GUID with the version and variant bits of a random
     /// UUID, as [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-4) defines them.
     pub fn next_guid(&mut self) -> Guid {
@@ -91,6 +112,44 @@ impl Randomness {
     fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(GOLDEN_GAMMA);
         mix(self.state)
+    }
+}
+
+/// The identifiers of one seed, which many threads draw from, each taking the next position.
+///
+/// ```
+/// use azure_double_ambient::{Randomness, Sequence};
+///
+/// let sequence = Sequence::new(42);
+/// assert_eq!(sequence.next_guid(), Randomness::guid_at(42, 0));
+/// assert_eq!(sequence.next_guid(), Randomness::guid_at(42, 1));
+/// ```
+#[derive(Debug)]
+pub struct Sequence {
+    seed: u64,
+    position: AtomicU64,
+}
+
+impl Sequence {
+    /// The identifiers of `seed`, starting at the first.
+    #[must_use]
+    pub const fn new(seed: u64) -> Self {
+        Self {
+            seed,
+            position: AtomicU64::new(0),
+        }
+    }
+
+    /// Returns the identifier at the next position.
+    pub fn next_guid(&self) -> Guid {
+        Randomness::guid_at(self.seed, self.position.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl Default for Sequence {
+    /// The identifiers of a seed drawn from the host, as [`Randomness::new`] draws one.
+    fn default() -> Self {
+        Self::new(Randomness::new().seed())
     }
 }
 

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use azure_double_ambient::ServiceClock;
 use azure_double_directory::{DIRECTORY, Directory};
 use azure_double_provider::http::StatusCode;
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol, RANDOMNESS};
 use azure_double_provider::{
     Call, Host, Manage, ManagementError, Operation, Provider, Reply, Response, Route,
 };
@@ -42,9 +42,10 @@ pub fn declaration() -> Declaration {
                 .get(&CLOCK)
                 .ok_or("Azure App Configuration needs the service clock.")?;
             let directory = handles.require(&DIRECTORY)?;
+            let randomness = handles.require(&RANDOMNESS)?.stream("app-configuration");
             Ok(Built::new().provider(Box::new(AppConfiguration {
                 stores: stores::Stores::new(),
-                settings: settings::Settings::new(clock.clone()),
+                settings: settings::Settings::new(clock.clone(), randomness.seed()),
                 directory,
                 clock,
             })))
@@ -60,6 +61,7 @@ pub fn declaration() -> Declaration {
     }])
     .needs(&CLOCK)
     .needs(&DIRECTORY)
+    .needs(&RANDOMNESS)
 }
 
 struct AppConfiguration {

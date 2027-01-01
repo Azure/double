@@ -453,13 +453,13 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
-    /// No key-values.
-    pub(crate) fn new(clock: ServiceClock) -> Self {
+    /// No key-values. Their entity tags come from `seed`.
+    pub(crate) fn new(clock: ServiceClock, seed: u64) -> Self {
         Self {
             values: Arc::new(Store::new()),
             revisions: Arc::new(Store::new()),
             clock,
-            seed: Randomness::new().seed(),
+            seed,
             writes: AtomicU64::new(0),
         }
     }

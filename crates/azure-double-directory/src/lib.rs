@@ -36,6 +36,7 @@ mod tenant;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
+use azure_double_ambient::{Randomness, Sequence};
 use azure_double_guid::Guid;
 use azure_double_provider::ManagementError;
 use azure_double_provider::http::StatusCode;
@@ -309,6 +310,8 @@ pub struct Directory {
     tenants: Store<Arc<Tenant>>,
     /// The last resource version handed out. Resource versions are unique across the directory.
     versions: AtomicU64,
+    /// The `keyId` of each client secret the directory adds.
+    key_ids: Sequence,
 }
 
 impl Directory {
@@ -316,6 +319,16 @@ impl Directory {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// This directory drawing the identifiers it generates from `randomness`. Without this, it
+    /// draws its own seed.
+    #[must_use]
+    pub fn with_randomness(self, randomness: &Randomness) -> Self {
+        Self {
+            key_ids: Sequence::new(randomness.seed()),
+            ..self
+        }
     }
 
     /// Creates a directory with no tenants whose store calls `yield_point` wherever two changes
@@ -328,6 +341,7 @@ impl Directory {
         Self {
             tenants: Store::with_yield_point(yield_point),
             versions: AtomicU64::new(0),
+            key_ids: Sequence::default(),
         }
     }
 

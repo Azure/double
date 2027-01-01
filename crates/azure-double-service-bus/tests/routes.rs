@@ -1,8 +1,8 @@
 //! The Resource Manager checks on Service Bus routes, and the answer to a route Service Bus
 //! doesn't declare.
 
-use azure_double_ambient::ServiceClock;
-use azure_double_provider::registry::{CLOCK, Handles, Registry, Running};
+use azure_double_ambient::{Randomness, ServiceClock};
+use azure_double_provider::registry::{CLOCK, Handles, RANDOMNESS, Registry, Running};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::serde_json::{self, Value};
 use azure_double_provider::{Bytes, Call, Gate, Origins, Request, http::StatusCode};
@@ -12,6 +12,7 @@ const NAMESPACES: &str = "Microsoft.ServiceBus/namespaces";
 fn start() -> Running {
     let handles = Handles::new()
         .with(&CLOCK, ServiceClock::new())
+        .with(&RANDOMNESS, Randomness::from_seed(7))
         .with(&RESOURCES, Resources::default());
     Registry::new(vec![azure_double_service_bus::declaration()])
         .start(&["service-bus"], handles)

@@ -47,7 +47,7 @@ fn the_listener_runs_at_its_origin_and_readiness_lists_it() {
 
     assert_eq!(
         keys(&ready),
-        ["endpoints", "hosts", "managedIdentity", "ready"],
+        ["endpoints", "hosts", "managedIdentity", "ready", "seed"],
         "{ready}"
     );
     let origin = endpoint(&ready);
@@ -443,7 +443,11 @@ fn an_imds_request_without_the_metadata_header_gets_bad_request_102() {
 fn start_without_the_origin_runs_no_managed_identity_listener() {
     let mut server = start_server(&[]);
     let ready = server.ready();
-    assert_eq!(keys(&ready), ["endpoints", "hosts", "ready"], "{ready}");
+    assert_eq!(
+        keys(&ready),
+        ["endpoints", "hosts", "ready", "seed"],
+        "{ready}"
+    );
     assert!(
         ready["endpoints"].get("managedIdentity").is_none(),
         "{ready}"

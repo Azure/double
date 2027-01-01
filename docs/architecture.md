@@ -238,6 +238,8 @@ The clock also keeps, beside its mode and instant, the latest instant it showed 
 
 The assembly also supplies one `Space` through the `SPACE` platform handle, with the caller's address that `AZURE_DOUBLE_NETWORK_ADDRESS` sets. [Space](ambient-sources.md#space) describes it.
 
+The assembly also supplies one `Randomness` through the `RANDOMNESS` platform handle, with the seed that [`AZURE_DOUBLE_RANDOM_SEED`](start-azure-double.md#reproduce-generated-identifiers) sets. Each service draws from its own stream of it. [Randomness](ambient-sources.md#randomness) describes it.
+
 The `SHOW_SECRETS` platform handle says whether errors show secrets, which [`AZURE_DOUBLE_SHOW_SECRETS`](start-azure-double.md#show-secrets-in-signature-errors) sets.
 
 The assembly also supplies one `Flags` store through the `FEATURE_FLAGS` platform handle. The built-in `flag` operations and providers that need the handle share the same store. [Feature flags](design/feature-flags.md) describes the design and [Manage Azure Double](management.md#feature-flags) the commands.

@@ -12,7 +12,7 @@
 //! entry, so one conditional write publishes both, and a request never sees the settings of one
 //! write with the resource of another.
 
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use azure_double_ambient::Randomness;
@@ -545,8 +545,10 @@ fn same_id(resource: &Value, id: &str) -> bool {
 }
 
 /// A new, empty vault served at the request's `vaultUri`, which reads its settings from the
-/// registry entry that publishes it.
+/// registry entry that publishes it. Its identifiers come from the parent's seed and the number
+/// of vaults the parent has made, so a vault made again under a name repeats none.
 fn child(parent: &KeyVault, request: &Request<'_>) -> KeyVault {
+    let made = parent.vaults_created.fetch_add(1, Ordering::Relaxed);
     KeyVault {
         secrets: Store::new(),
         directory: Arc::clone(&parent.directory),
@@ -554,7 +556,10 @@ fn child(parent: &KeyVault, request: &Request<'_>) -> KeyVault {
         authority_cache: Store::new(),
         clock: parent.clock.clone(),
         space: parent.space.clone(),
-        seed: Randomness::new().seed(),
+        seed: Randomness::from_seed(parent.seed)
+            .stream(&format!("vault/{made}"))
+            .seed(),
+        vaults_created: AtomicU64::new(0),
         identifiers: AtomicU64::new(0),
         request_ids: AtomicU64::new(0),
         vaults: Arc::new(Store::new()),

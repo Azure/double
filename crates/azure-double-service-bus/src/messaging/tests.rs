@@ -50,7 +50,7 @@ fn bus() -> Arc<Bus> {
     let clock = ServiceClock::new();
     clock.stop(None).unwrap();
     clock.set(START, None).unwrap();
-    let mut bus = Bus::new(clock, Resources::default());
+    let mut bus = Bus::new(clock, Resources::default(), 7);
     Arc::get_mut(&mut bus).unwrap().entities = Store::with_yield_point(interleave);
     for name in ["orders", "billing"] {
         add_namespace(&bus, name, "first");

@@ -185,4 +185,4 @@ settings:
         meaning: An optional authority origin override; otherwise Graph uses the runtime's authority listener origin
       - name: '`AZURE_DOUBLE_GRAPH_SEED`'
         summary: An optional seed for error `request-id` values
-        meaning: An optional seed for the `request-id` values in Graph's error responses, a whole number from 0 to 18446744073709551615. Send the same requests in the same order with the same seed to reproduce the error IDs. Otherwise Graph draws a seed from the host. Only a `start` that includes Graph validates this setting. An invalid value stops that startup. Other invocations ignore the value.
+        meaning: An optional seed for the `request-id` values in Graph's error responses, a whole number from 0 to 18446744073709551615. Send the same requests in the same order with the same seed to reproduce the error IDs. Otherwise the `request-id` values follow the environment's seed, which [`AZURE_DOUBLE_RANDOM_SEED`](../../start-azure-double.md#reproduce-generated-identifiers) sets. Only a `start` that includes Graph validates this setting. An invalid value stops that startup. Other invocations ignore the value.
