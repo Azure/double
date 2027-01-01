@@ -23,7 +23,7 @@ use azure_double_provider::http::{self, StatusCode};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{
-    ADMISSION, Admission, Call, Host, Origins, Provider, Response, Route, routes,
+    ADMISSION, Admission, Call, Host, Origins, Provider, Response, Route, api_versions, routes,
 };
 use serde_json::{Map, Value, json};
 
@@ -480,13 +480,6 @@ fn check_version(call: &Call<'_>, supported: &[&'static str]) -> Result<&'static
                 ),
             )
         })
-}
-
-/// The values of the `api-version` fields in `query`, in the order sent, as [`fields`] reads
-/// them. Every Resource Manager operation reads its version this way and decides for itself what
-/// a missing, repeated or unsupported version gets.
-fn api_versions(query: &str) -> Vec<&str> {
-    fields(query, "api-version")
 }
 
 /// The raw values of the fields named `name` in `query`, in the order sent. A field counts

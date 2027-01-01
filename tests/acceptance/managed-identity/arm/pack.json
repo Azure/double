@@ -1,0 +1,130 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "create-and-read",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/identity/tests/latest/recordings/test_identity_management.yaml#L127-L180",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a",
+          "license": "MIT"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive.",
+        "action": "create_or_update an identity in westus with no tags, get it, and create_or_update it again.",
+        "expected_result": "201 with tags {}, isolationScope None, tenantId, principalId and clientId; get returns 200 with the same identity; the repeated PUT returns 200 and keeps the IDs.",
+        "comparison_rules": "Compare status codes, names, fields and the caller's tenant ID. Ignore generated principal and client IDs except that they are GUIDs, differ from each other and stay the same.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "update-tags",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/identity/tests/latest/recordings/test_identity_management.yaml#L478-L531",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a",
+          "license": "MIT"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive.",
+        "action": "update the identity's tags.",
+        "expected_result": "PATCH returns 200 with the new tags and the same principalId and clientId.",
+        "comparison_rules": "Compare status codes, names, fields and the caller's tenant ID. Ignore generated principal and client IDs except that they are GUIDs, differ from each other and stay the same.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "delete-and-confirm",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/identity/tests/latest/recordings/test_identity_management.yaml#L533-L581",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a",
+          "license": "MIT"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive.",
+        "action": "delete the identity, get it, and delete it again.",
+        "expected_result": "DELETE returns 200; get raises ResourceNotFoundError with code ResourceNotFound; the second DELETE returns 204.",
+        "comparison_rules": "Compare status codes, names, fields and the caller's tenant ID. Ignore generated principal and client IDs except that they are GUIDs, differ from each other and stay the same.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "list-by-resource-group",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/identity/tests/latest/recordings/test_identity_management.yaml#L232-L278",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a",
+          "license": "MIT"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive.",
+        "action": "Create two identities in workers and one in archive, then list_by_resource_group workers.",
+        "expected_result": "One 200 page with the two identities in workers.",
+        "comparison_rules": "Compare status codes, names, fields and the caller's tenant ID. Ignore generated principal and client IDs except that they are GUIDs, differ from each other and stay the same.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "list-by-subscription",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "version": "d3bcbfaa6d922b52f8e7a49268b234e3930c628b",
+          "license": "MIT"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive.",
+        "action": "Create one identity in each group, then list_by_subscription.",
+        "expected_result": "One 200 page with both identities.",
+        "comparison_rules": "Compare status codes, names, fields and the caller's tenant ID. Ignore generated principal and client IDs except that they are GUIDs, differ from each other and stay the same.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "list-pages",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json",
+          "version": "d3bcbfaa6d922b52f8e7a49268b234e3930c628b",
+          "license": "MIT"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive.",
+        "action": "Create 101 identities and iterate the pages of list_by_resource_group.",
+        "expected_result": "Two 200 pages that hold all 101 identities; the client follows the first page's nextLink, and the second has none. The page size of 100 is Azure Double's own.",
+        "comparison_rules": "Compare status codes, names, fields and the caller's tenant ID. Ignore generated principal and client IDs except that they are GUIDs, differ from each other and stay the same.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    }
+  ]
+}
