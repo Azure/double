@@ -6,6 +6,7 @@ use std::net::Ipv4Addr;
 use serde::Deserialize;
 
 use crate::link_local::link_local;
+use crate::reference;
 
 /// Roles the check gives its own containers and directory, so clients can't use them.
 const RESERVED: [&str; 5] = ["product", "recorder", "boundary", "readiness", "results"];
@@ -139,88 +140,12 @@ impl Suite {
 pub const TOOLS_VARIABLE: &str = "ACCEPTANCE_TOOLS_IMAGE";
 
 /// Whether an image reference is an image name followed by a full content digest, which names
-/// one image. The name is an optional registry host and port, path components of lowercase
-/// letters and digits joined by `.`, `_`, `__`, or dashes, and an optional tag; the digest is
+/// one image. The name is the one [`reference::name`] reads, with an optional tag; the digest is
 /// `sha256:` and 64 lowercase hexadecimal digits.
 fn pinned(reference: &str) -> bool {
     reference
         .rsplit_once("@sha256:")
-        .is_some_and(|(name, hex)| {
-            named(name)
-                && hex.len() == 64
-                && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        })
-}
-
-/// Whether `name` is an image name, with an optional tag.
-fn named(name: &str) -> bool {
-    let (path, tag) = match name.rsplit_once(':') {
-        Some((path, tag)) if !tag.contains('/') => (path, Some(tag)),
-        _ => (name, None),
-    };
-    let tagged = tag.is_none_or(|tag| {
-        tag.len() <= 128
-            && tag.bytes().enumerate().all(|(i, b)| {
-                b.is_ascii_alphanumeric() || b == b'_' || (i > 0 && matches!(b, b'.' | b'-'))
-            })
-            && !tag.is_empty()
-    });
-    let mut components: Vec<&str> = path.split('/').collect();
-    let first = components[0];
-    let registry = components.len() > 1
-        && (first.contains('.') || first.contains(':') || first == "localhost");
-    if registry {
-        if !host(first) {
-            return false;
-        }
-        components.remove(0);
-    }
-    tagged && components.iter().all(|c| component(c))
-}
-
-/// Whether `text` is a registry host name, with an optional port.
-fn host(text: &str) -> bool {
-    let (name, port) = match text.split_once(':') {
-        Some((name, port)) => (name, Some(port)),
-        None => (text, None),
-    };
-    let port = port.is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    port && name.split('.').all(|label| {
-        !label.is_empty()
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    })
-}
-
-/// Whether `text` is one path component of an image name: lowercase letters and digits, with
-/// `.`, `_`, `__`, or one or more dashes only between them.
-fn component(text: &str) -> bool {
-    let alphanumeric = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    loop {
-        let start = index;
-        while bytes.get(index).is_some_and(alphanumeric) {
-            index += 1;
-        }
-        if index == start {
-            return false;
-        }
-        if index == bytes.len() {
-            return true;
-        }
-        let separator = index;
-        while bytes.get(index).is_some_and(|b| !alphanumeric(b)) {
-            index += 1;
-        }
-        let separator = &text[separator..index];
-        if !matches!(separator, "." | "_" | "__") && !separator.bytes().all(|b| b == b'-') {
-            return false;
-        }
-    }
+        .is_some_and(|(name, hex)| reference::name(name).is_some() && reference::sha256(hex))
 }
 
 /// Reads a suite and checks that its scenarios and clients are consistent.

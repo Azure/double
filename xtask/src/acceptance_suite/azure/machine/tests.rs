@@ -336,7 +336,10 @@ fn the_script_starts_the_program_with_its_files_and_prints_the_results() {
         args.contains("--env\nDOTNET_CLI_TELEMETRY_OPTOUT=1\n"),
         "{args}"
     );
-    assert!(args.contains("--env\nNAME=it's a value\nimage\n"), "{args}");
+    assert!(
+        args.contains("--env\nNAME=it's a value\n--\nimage\n"),
+        "{args}"
+    );
     assert!(
         args.ends_with(
             "/acceptance/venv/bin/python /acceptance/run.py --results /results/results.json\n"

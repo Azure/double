@@ -92,14 +92,9 @@ fn compile(root: &Path, commit: &str, patterns: &[String]) -> Result<Vec<Defect>
 fn program(root: &Path, entries: &Entries<'_>, tree: &Path, project: &str) -> Result<(), String> {
     let (folder, file) = project.rsplit_once('/').unwrap_or(("", project));
     let (containerfile, sdk) = sdk(root, entries, folder)?;
-    if !pinned(&sdk) {
-        return Err(format!(
-            "`{containerfile}` builds from `{sdk}`, which needs both a tag and an `@sha256:` \
-             digest, so that one commit always compiles in one image"
-        ));
-    }
     let build = "dotnet build --no-restore -c Test \"./$2\"";
     let output = dotnet_run("podman", &sdk, tree, folder, Some(file), None, build)
+        .map_err(|error| format!("`{containerfile}`: {error}"))?
         .stdin(Stdio::null())
         .output()
         .map_err(|error| format!("cannot run podman: {error}"))?;
@@ -118,7 +113,7 @@ fn program(root: &Path, entries: &Entries<'_>, tree: &Path, project: &str) -> Re
 /// path. The commit decides what's there, never the files a checkout makes of it, which can
 /// hold a link's target as a file. The nearest one is the only one read: when it isn't a
 /// regular file, can't be read, or names no literal .NET SDK image, no other stands in for it.
-/// It finds a reference with no tag too, for [`pinned`] to refuse.
+/// It finds a reference with no tag too, for [`dotnet_run`] to refuse.
 fn sdk(root: &Path, entries: &Entries<'_>, folder: &str) -> Result<(String, String), String> {
     let folders = Path::new(folder)
         .ancestors()
@@ -153,16 +148,4 @@ fn sdk(root: &Path, entries: &Entries<'_>, folder: &str) -> Result<(String, Stri
         "no `Client.Containerfile` in its folder, a folder above it in its suite, or \
          {DEFAULT_SUITE}"
     ))
-}
-
-/// Whether `image` has both a tag and a digest.
-fn pinned(image: &str) -> bool {
-    image.split_once("@sha256:").is_some_and(|(name, digest)| {
-        name.rsplit('/')
-            .next()
-            .and_then(|last| last.split_once(':'))
-            .is_some_and(|(_, tag)| !tag.is_empty())
-            && digest.len() == 64
-            && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-    })
 }

@@ -33,6 +33,7 @@ mod args;
 mod control;
 mod engine;
 mod link_local;
+mod reference;
 mod replay;
 mod session;
 mod setup;

@@ -309,6 +309,54 @@ fn each_program_starts_with_its_own_runtime() {
     }
 }
 
+/// A client's image comes from a Containerfile the service owns, so a token the engine would read
+/// as an option, or that isn't a full pinned reference, never becomes a command. A pinned one
+/// follows `--` in each command that runs it, after which the engine reads no option.
+#[test]
+fn a_client_image_that_is_not_a_pinned_reference_never_reaches_the_engine() {
+    const DIGEST: &str = "@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd";
+    let programs = [
+        Program::Dotnet {
+            folder: ".",
+            assembly: "Test.dll",
+        },
+        Program::Node("run.mjs"),
+        Program::Python {
+            folder: ".",
+            script: "run_azure.py",
+        },
+    ];
+    for program in programs {
+        let repository = program.repository();
+        for from in [
+            format!("-v/:/host{repository}1{DIGEST}"),
+            format!("--privileged{repository}1{DIGEST}"),
+            format!("mcr.microsoft.com{repository}1"),
+        ] {
+            let containerfile = format!("FROM {from}\n");
+            assert!(program.image(&containerfile).is_err(), "{from}");
+        }
+        let image = format!("mcr.microsoft.com{repository}1{DIGEST}");
+        let pinned = program
+            .image(&format!("FROM {image}\n"))
+            .unwrap_or_else(|error| panic!("{image}: {error}"));
+        assert_eq!(pinned, image);
+        let commands = [
+            program.install(Path::new("out"), &image),
+            Some(test_command(Path::new("in"), &image, program, &[])),
+        ];
+        for command in commands.iter().flatten() {
+            let args: Vec<_> = command.get_args().collect();
+            let at = args.iter().position(|arg| *arg == image.as_str());
+            assert_eq!(
+                at.map(|at| args[at - 1]),
+                Some(OsStr::new("--")),
+                "{args:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_suites_programs_share_one_report() {
     let results = |started: &str, client: &str, id: &str| -> Results {

@@ -672,7 +672,7 @@ fn dotnet(
         None,
         Some(output),
         command,
-    ))
+    )?)
 }
 
 /// Builds an image and returns its ID. It takes no name, which a later build could move.
@@ -847,5 +847,7 @@ fn copy_tree(source: &Path, target: &Path) -> Result<(), Box<dyn Error>> {
 
 mod azure;
 mod dotnet;
+#[path = "../../factory/checks/acceptance/src/reference.rs"]
+mod reference;
 #[cfg(test)]
 mod tests;

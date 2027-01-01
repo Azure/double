@@ -295,7 +295,7 @@ fn script(
         write!(script, " --env {}", quote(&format!("{name}={value}")))?;
     }
     let command = quote(&command(program)?);
-    writeln!(script, " {} bash -euc {command}", quote(image))?;
+    writeln!(script, " -- {} bash -euc {command}", quote(image))?;
     script.push_str(PRINT);
     Ok(script)
 }

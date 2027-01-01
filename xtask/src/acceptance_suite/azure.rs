@@ -21,6 +21,7 @@ use factory_exchanges::{RECORDING, RULES, Recording, Rules, Run, Search};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::dotnet::pinned_reference;
 use super::{DOTNET_SDK, ENGINE, ROOT, Suite, copy_tree, dotnet, mount, pinned_image, stream};
 use crate::version;
 
@@ -117,6 +118,29 @@ impl Program {
         }
     }
 
+    /// The image of the program's repository that `containerfile` pins. A Containerfile the
+    /// service owns names it, so it's refused unless it's a [`pinned_reference`], and each
+    /// command that runs it names it after `--`, after which the engine reads no option.
+    fn image(self, containerfile: &str) -> Result<String, Box<dyn Error>> {
+        let image = pinned_image(containerfile, self.repository()).ok_or_else(|| {
+            let runtime = match self {
+                Self::Dotnet { .. } => ".NET SDK",
+                Self::Node(_) => "Node",
+                Self::Python { .. } => "Python",
+            };
+            format!("the Containerfile names no {runtime} image")
+        })?;
+        if !pinned_reference(&image) {
+            return Err(format!(
+                "the image `{image}` needs to be a whole reference, \
+                 `registry/name:tag@sha256:<64 lowercase hex digits>`, so that one commit always \
+                 runs in one image and the engine never reads it as an option"
+            )
+            .into());
+        }
+        Ok(image)
+    }
+
     /// Builds the program from `staged` into `output`, and returns the image to run it in.
     fn build(
         self,
@@ -134,36 +158,40 @@ impl Program {
                     output,
                     "dotnet publish --no-restore -c Release -o /output",
                 )?;
-                pinned_image(containerfile, self.repository())
-                    .ok_or("the Containerfile names no .NET SDK image")?
+                self.image(containerfile)?
             }
-            Self::Node(_) => {
-                let image = pinned_image(containerfile, self.repository())
-                    .ok_or("the Containerfile names no Node image")?;
-                copy_tree(source, output)?;
-                stream(
-                    Command::new(ENGINE)
-                        .args(["run", "--rm", "--workdir", "/acceptance", "--volume"])
-                        .arg(mount(output, "/acceptance"))
-                        .args(["--entrypoint", "npm", image.as_str(), "ci"])
-                        .args(["--ignore-scripts", "--no-audit", "--no-fund"]),
-                )?;
-                image
-            }
-            Self::Python { folder, .. } => {
-                let image = pinned_image(containerfile, self.repository())
-                    .ok_or("the Containerfile names no Python image")?;
-                copy_tree(&source.join(folder), output)?;
-                stream(
-                    Command::new(ENGINE)
-                        .args(["run", "--rm", "--volume"])
-                        .arg(mount(output, "/acceptance"))
-                        .args([image.as_str(), "bash", "-euc", PYTHON_PACKAGES]),
-                )?;
+            Self::Node(_) | Self::Python { .. } => {
+                let image = self.image(containerfile)?;
+                match self {
+                    Self::Python { folder, .. } => copy_tree(&source.join(folder), output)?,
+                    _ => copy_tree(source, output)?,
+                }
+                if let Some(mut install) = self.install(output, &image) {
+                    stream(&mut install)?;
+                }
                 image
             }
         };
         Ok(image)
+    }
+
+    /// The `engine` command that installs the packages of a Node or Python program built into
+    /// `output`, in `image`.
+    fn install(self, output: &Path, image: &str) -> Option<Command> {
+        let mut command = Command::new(ENGINE);
+        match self {
+            Self::Dotnet { .. } => return None,
+            Self::Node(_) => command
+                .args(["run", "--rm", "--workdir", "/acceptance", "--volume"])
+                .arg(mount(output, "/acceptance"))
+                .args(["--entrypoint", "npm", "--", image, "ci"])
+                .args(["--ignore-scripts", "--no-audit", "--no-fund"]),
+            Self::Python { .. } => command
+                .args(["run", "--rm", "--volume"])
+                .arg(mount(output, "/acceptance"))
+                .args(["--", image, "bash", "-euc", PYTHON_PACKAGES]),
+        };
+        Some(command)
     }
 
     /// The program that starts it, and its file.
@@ -1191,7 +1219,7 @@ fn test_command(built: &Path, image: &str, program: Program, settings: &[Setting
         .args(settings.iter().flat_map(|(name, _)| ["--env", *name]))
         .arg("--volume")
         .arg(mount(built, "/acceptance:ro"))
-        .arg(image)
+        .args(["--", image])
         .args(["sh", "-c", START, "sh", start])
         .arg(file);
     command

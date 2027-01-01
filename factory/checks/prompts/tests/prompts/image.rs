@@ -798,6 +798,17 @@ pub(crate) fn an_unpinned_client_sdk_image_never_reaches_the_engine() {
     refuses_sdk("client-digest", "FROM", &untagged);
 }
 
+/// A Containerfile can name an SDK "image" that the engine would read as one of its own
+/// options. The check refuses it, naming the Containerfile, and never starts the engine.
+pub(crate) fn a_client_sdk_image_that_reads_as_an_option_never_reaches_the_engine() {
+    let (pin, digest) = SDK.split_once('@').unwrap();
+    let (_, tag) = pin.rsplit_once(':').unwrap();
+    let mount = format!("-v/:/host/dotnet/sdk:{tag}@{digest}");
+    refuses_sdk("client-option-mount", "FROM", &mount);
+    let privileged = format!("-privileged/dotnet/sdk:{tag}@{digest}");
+    refuses_sdk("client-option-privileged", "FROM", &privileged);
+}
+
 /// An empty tag isn't a tag.
 pub(crate) fn a_client_sdk_image_with_an_empty_tag_is_refused() {
     let (_, digest) = SDK.split_once('@').unwrap();

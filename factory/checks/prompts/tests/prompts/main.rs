@@ -175,6 +175,10 @@ const TESTS: &[harness::Test] = &[
         image::a_client_test_program_named_with_a_leading_dash_compiles,
     ),
     (
+        "a_client_sdk_image_that_reads_as_an_option_never_reaches_the_engine",
+        image::a_client_sdk_image_that_reads_as_an_option_never_reaches_the_engine,
+    ),
+    (
         "a_client_sdk_image_with_an_empty_tag_is_refused",
         image::a_client_sdk_image_with_an_empty_tag_is_refused,
     ),

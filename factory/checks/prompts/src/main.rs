@@ -451,6 +451,8 @@ mod protocols;
 mod provided;
 mod question;
 mod record;
+#[path = "../../acceptance/src/reference.rs"]
+mod reference;
 mod register;
 mod registry;
 mod rerun;
