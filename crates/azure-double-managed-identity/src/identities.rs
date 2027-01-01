@@ -495,9 +495,9 @@ fn change(body: &[u8], creates: bool, api_version: &str) -> Result<Change, Respo
     Ok(Change { location, tags })
 }
 
-/// The code and message are those that Azure's
-/// [support article](https://github.com/Azure/SelfHelpContent/blob/c628adc0e790d08fe37c0a69e1b2cc24c804415f/articles/errormessage/717786bc029022059a2bbe57028c5072.md)
-/// for `LocationNotAvailableForResourceType` quotes.
+/// The status, code and wording of the message are those in
+/// [this recording of Azure PowerShell](https://github.com/Azure/azure-powershell/blob/3106774b82c859dc6445f7e1dc0f0f99ff6bd69f/src/FileShare/FileShare.Autorest/test/FileShare-Negative.Recording.json#L338-L372),
+/// where Resource Manager refuses a location for another resource type.
 fn check_location(location: &str) -> Result<String, Response> {
     let wanted = region(location);
     if crate::LOCATIONS.iter().any(|name| region(name) == wanted) {

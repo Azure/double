@@ -21,7 +21,7 @@ az identity list --resource-group identities --output table
 az identity delete --resource-group identities --name builder
 ```
 
-A `PUT` needs a `location`, the name or display name of a public Azure region, and replaces the identity's tags. A `PATCH` without `tags` keeps them. An identity can't move to another region. Each answer has `tags`, empty when none were sent, and `isolationScope` `None`; at `2025-05-31-preview` it also has `assignmentRestrictions` with no providers. A list returns up to 100 identities in the order they were created, and its `nextLink` returns the rest. A resource group that holds an identity can't be deleted until the identity is.
+A `PUT` needs a `location`, the name or display name of a public Azure region where Azure offers user-assigned identities ([recorded Providers - Get list](https://github.com/Azure/PSRule.Rules.Azure/blob/3a32b8c3ed39aa631d35211dd0943d899e5f14a5/data/providers/microsoft.managedidentity/types.json#L188-L263)), and replaces the identity's tags. A `PATCH` without `tags` keeps them. An identity can't move to another region. Each answer has `tags`, empty when none were sent, and `isolationScope` `None`; at `2025-05-31-preview` it also has `assignmentRestrictions` with no providers. A list returns up to 100 identities in the order they were created, and its `nextLink` returns the rest. A resource group that holds an identity can't be deleted until the identity is.
 
 ### Receive token requests
 
@@ -166,7 +166,7 @@ In the portal, open [Management](../../portal.md#management). Find `azure-double
 - Azure Double issues no managed identity tokens, at `/metadata/identity/oauth2/token` or `/MSI/token`.
 - Azure creates a service principal in Microsoft Entra ID for each identity. Azure Double creates none, so Microsoft Graph doesn't list an identity's `principalId` or `clientId`, and no client can sign in as the identity.
 - The user-assigned identity operations serve only `api-version` `2024-11-30` and `2025-05-31-preview`.
-- A location must be a region of the public cloud.
+- A location must be a public region where Azure offers user-assigned identities, as this [recorded Providers - Get list](https://github.com/Azure/PSRule.Rules.Azure/blob/3a32b8c3ed39aa631d35211dd0943d899e5f14a5/data/providers/microsoft.managedidentity/types.json#L188-L263) has them.
 - `isolationScope` accepts only `None`, and the preview's `assignmentRestrictions` only an empty list of providers. Azure accepts other values of both.
 - Three answers are Azure Double's own choices, because no published source gives Azure's: a list page holds 100 identities, a name that breaks the [naming rules](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftmanagedidentity) gets `400` `InvalidResourceName`, and a `PUT` or `PATCH` that names another region gets `InvalidResourceLocation` with the status `409`.
 - Federated identity credentials, system-assigned identities and the provider's operations list aren't implemented.
