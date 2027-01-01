@@ -1378,6 +1378,17 @@ mod tests {
     }
 
     #[test]
+    fn a_list_of_comments_inside_a_string_reads_like_an_empty_list() {
+        let empty = r#"const s = "knownAuthorities: [];";"#;
+        let comments = r#"const s = "knownAuthorities: [ /* none */ ];";"#;
+        let host = r#"const s = "knownAuthorities: [ /* none */ localhost:7402 ];";"#;
+
+        assert_eq!(slash_settings(empty), [] as [usize; 0]);
+        assert_eq!(slash_settings(comments), slash_settings(empty));
+        assert_eq!(slash_settings(host), [1]);
+    }
+
+    #[test]
     fn a_list_whose_comment_reads_as_a_setting_is_read_as_before() {
         // Rewriting such a list would hide the setting from the other checks,
         // so the list and the setting are both reported, as before.
