@@ -4,6 +4,8 @@ A maintainer's attention is scarce, so a question reaches a person only when it'
 
 An advisory row under What to fix, as the [report format](../SKILL.md#return-the-report) defines it, needs no person, even when the author disputes it. It doesn't block, so never ask a maintainer about it. A question for the maintainer and the maintainer line aren't advisory rows.
 
+A question that a maintainer other than the author already decided, on this pull request or another in its stack, is `settled`, even when the first row fits. A change since then that adds permissions, cost, or exposure, or otherwise changes what was decided, raises a new question.
+
 | Outcome | When it fits | What it cites |
 |---|---|---|
 | `human` | The question is about security, legal terms or licensing, a permission or spending in Azure, a change that can't be undone or that breaks something released, new product direction, or a change to a principle or project rule. | The rule or the place that asks the question |
