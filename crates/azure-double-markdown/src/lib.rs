@@ -100,6 +100,7 @@
 
 mod anchors;
 mod blocks;
+mod destinations;
 mod footnotes;
 mod html;
 mod lines;
@@ -110,6 +111,7 @@ pub mod wording;
 
 pub use anchors::{Heading, anchors, definition, headings};
 pub use blocks::between;
+pub use destinations::destinations;
 pub use lines::{fenced, lines, outside_code, without_code, without_list_markers};
 pub use percent::{decoded, names};
 pub use tables::{SourceRow, Table, cell_texts, header_cell_labels, source_rows, tables};

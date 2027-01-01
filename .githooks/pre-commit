@@ -4,7 +4,8 @@
 # `cargo xtask lint --staged`, and stops the commit when any reports a problem.
 #
 # The checks run on a copy of the index, so unstaged edits and untracked files
-# don't change the result. They build in this worktree's target/pre-commit and
+# don't change the result. A last step, which never stops the commit, lists the
+# out-of-date portal pictures. The checks build in this worktree's target/pre-commit and
 # ignore CARGO_TARGET_DIR, because a build directory that another worktree
 # shares can hold a newer result for the same path and hide a finding.
 set -eu
@@ -46,3 +47,6 @@ if [ -z "$xtask" ]; then
 fi
 (cd "$root" && "$xtask" lint --staged)
 echo "pre-commit: rustfmt, Clippy, and the content rules passed" >&2
+# Lists the portal pictures that the commit puts out of date. It takes no picture and never
+# blocks the commit.
+(cd "$root" && "$xtask" screenshots --hook >&2) || true

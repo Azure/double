@@ -2,5 +2,6 @@
   "file": "docs/images/portal-faults-light-1280.png",
   "doc": "docs/portal.md",
   "page": "faults.html",
-  "script": "portal/scripts/capture-faults-screenshots.mjs"
+  "script": "portal/scripts/capture-faults-screenshots.mjs",
+  "fingerprint": "b2936d7373da55a867020084721546d1"
 }

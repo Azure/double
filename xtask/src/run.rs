@@ -229,6 +229,14 @@ impl Run {
         Ok(r.name)
     }
 
+    /// Records an image for `role` and returns its name. Build the image with that tag and with
+    /// `LABEL` set to the run's ID.
+    pub(crate) fn reserve_image(&self, role: &str) -> Result<String> {
+        let r = Resource::new(&self.id, Kind::Image, role)?;
+        Manifest::update(&self.root, &self.id, Runtime::Podman, |run| record(run, &r))?;
+        Ok(r.name)
+    }
+
     /// Removes the resources the run recorded and created.
     pub(crate) fn cleanup(&self) -> Result<()> {
         cleanup(&Manifest::load(&self.root, &self.id, Runtime::Podman)?)

@@ -2,5 +2,6 @@
   "file": "docs/images/portal-overview-high-contrast-1280.png",
   "doc": "docs/portal.md",
   "page": "index.html",
-  "script": "portal/scripts/capture-docs-screenshots.mjs"
+  "script": "portal/scripts/capture-docs-screenshots.mjs",
+  "fingerprint": "686a68331d5942df11c23d513cbd3a99"
 }

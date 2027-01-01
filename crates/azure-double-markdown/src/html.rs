@@ -43,6 +43,7 @@ pub(crate) struct Html {
     end: bool,
     name: String,
     attributes: Vec<(String, String)>,
+    sources: Vec<String>,
 }
 
 impl Html {
@@ -51,6 +52,17 @@ impl Html {
         for character in html.chars() {
             while !self.step(character, found) {}
         }
+    }
+
+    /// Takes the URLs of the `src`, `href`, and `srcset` attributes of the start tags completed
+    /// so far.
+    pub(crate) fn take_sources(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.sources)
+    }
+
+    /// Whether no tag, comment, or declaration is open.
+    pub(crate) fn between_tags(&self) -> bool {
+        self.state == State::Data
     }
 
     /// Drops any tag or comment left open where an HTML block or a paragraph ends.
@@ -187,13 +199,21 @@ impl Html {
     /// Each value has its character references decoded, and is an anchor both
     /// as written and in lowercase, the form GitHub writes it in.
     fn emit(&mut self, found: &mut HashSet<String>) -> State {
+        let first = |key: &str| {
+            self.attributes
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| referenced(value))
+        };
+        if !self.end {
+            self.sources.extend(first("src"));
+            self.sources.extend(first("href"));
+            if let Some(set) = first("srcset") {
+                self.sources
+                    .extend(candidates(&set).into_iter().map(str::to_owned));
+            }
+        }
         if !self.end && KEPT.contains(&self.name.as_str()) {
-            let first = |key: &str| {
-                self.attributes
-                    .iter()
-                    .find(|(name, _)| name == key)
-                    .map(|(_, value)| referenced(value))
-            };
             let mut values = vec![first("id")];
             if self.name == "a" {
                 values.push(first("name"));
@@ -208,6 +228,38 @@ impl Html {
             }
         }
         State::Data
+    }
+}
+
+/// Returns the URL of each candidate of a `srcset`, as HTML splits it. A URL runs to the next
+/// space, so it can hold commas, and a comma at its end ends the candidate. Otherwise its
+/// descriptors run to the next comma outside parentheses.
+fn candidates(set: &str) -> Vec<&str> {
+    let mut urls = Vec::new();
+    let mut rest = set;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+        if rest.is_empty() {
+            return urls;
+        }
+        let end = rest
+            .find(|c: char| c.is_ascii_whitespace())
+            .unwrap_or(rest.len());
+        let (url, after) = rest.split_at(end);
+        urls.push(url.trim_end_matches(','));
+        rest = after;
+        if !url.ends_with(',') {
+            let mut open = false;
+            let comma = rest.find(|c| {
+                open = match c {
+                    '(' => true,
+                    ')' => false,
+                    _ => open,
+                };
+                c == ',' && !open
+            });
+            rest = &rest[comma.unwrap_or(rest.len())..];
+        }
     }
 }
 

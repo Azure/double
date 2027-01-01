@@ -2163,3 +2163,146 @@ fn the_full_check_reports_a_listed_file_that_git_does_not_track() {
     let staged = scratch.xtask(&["lint", "--staged"]);
     assert!(staged.status.success(), "{}", text(&staged));
 }
+
+/// A repository with a portal page, its script, and a page of documentation that shows one
+/// portal picture.
+fn portal_picture(name: &str) -> Scratch {
+    let scratch = Scratch::new(name);
+    scratch.stage("portal/shell.html", "<html></html>\n");
+    scratch.stage("portal/dist/index.html", "<html></html>\n");
+    scratch.stage("portal/launch.mjs", "// Starts azure-double.\n");
+    scratch.stage("portal/scripts/shots.mjs", "import \"../launch.mjs\";\n");
+    scratch.stage(
+        "docs/portal.md",
+        "# Portal\n\n![The overview](images/portal-overview.png)\n",
+    );
+    scratch.stage("docs/images/portal-overview.png", "a picture");
+    scratch
+}
+
+#[test]
+fn a_portal_picture_that_no_script_produces_fails() {
+    let scratch = portal_picture("picture-uncovered");
+
+    let full = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(full.status.code(), Some(1), "{}", text(&full));
+    assert!(
+        text(&full).contains(
+            "error: docs/images/portal-overview.png:1: No script produces this portal picture. Add portal/screenshots/portal-overview.json"
+        ),
+        "{}",
+        text(&full)
+    );
+}
+
+#[test]
+fn a_portal_picture_with_a_script_passes_even_when_it_is_out_of_date() {
+    let scratch = portal_picture("picture-covered");
+    scratch.stage(
+        "portal/screenshots/portal-overview.json",
+        "{\"file\":\"docs/images/portal-overview.png\",\"doc\":\"docs/portal.md\",\
+         \"page\":\"index.html\",\"script\":\"portal/scripts/shots.mjs\",\
+         \"fingerprint\":\"0\"}\n",
+    );
+
+    let full = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(full.status.code(), Some(0), "{}", text(&full));
+}
+
+#[test]
+fn only_the_design_pictures_that_an_issue_tracks_may_be_uncovered() {
+    let scratch = portal_picture("picture-marked-uncovered");
+    scratch.stage(
+        "portal/screenshots/portal-overview.json",
+        "{\"file\":\"docs/images/portal-overview.png\",\"doc\":\"docs/portal.md\",\
+         \"uncovered\":true}\n",
+    );
+
+    let refused = scratch.xtask(&["lint-content"]);
+
+    let output = text(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("docs/images/portal-overview.png can't be uncovered"),
+        "{output}"
+    );
+
+    let tracked = portal_picture("picture-tracked-uncovered");
+    let picture = "docs/images/portal-catalog-graph-dark-1280.png";
+    let page = "docs/design/portal-service-catalog.md";
+    tracked.stage(picture, "a picture");
+    tracked.stage(
+        page,
+        "![Graph](../images/portal-catalog-graph-dark-1280.png)\n",
+    );
+    tracked.stage(
+        "portal/screenshots/portal-catalog-graph-dark-1280.json",
+        &format!("{{\"file\":\"{picture}\",\"doc\":\"{page}\",\"uncovered\":true}}\n"),
+    );
+    tracked.stage(
+        "portal/screenshots/portal-overview.json",
+        "{\"file\":\"docs/images/portal-overview.png\",\"doc\":\"docs/portal.md\",\
+         \"page\":\"index.html\",\"script\":\"portal/scripts/shots.mjs\"}\n",
+    );
+
+    let accepted = tracked.xtask(&["lint-content"]);
+
+    assert_eq!(accepted.status.code(), Some(0), "{}", text(&accepted));
+}
+
+#[test]
+fn a_portal_picture_taken_from_the_fixture_server_fails() {
+    let scratch = portal_picture("picture-fixture");
+    scratch.stage(
+        "portal/tests/fixture-server.mjs",
+        "// Answers for the server.\n",
+    );
+    scratch.stage(
+        "portal/tests/harness.mjs",
+        "import \"./fixture-server.mjs\";\n",
+    );
+    scratch.stage(
+        "portal/scripts/shots.mjs",
+        "import \"../launch.mjs\";\nimport \"../tests/harness.mjs\";\n",
+    );
+    scratch.stage(
+        "portal/screenshots/portal-overview.json",
+        "{\"file\":\"docs/images/portal-overview.png\",\"doc\":\"docs/portal.md\",\
+         \"page\":\"index.html\",\"script\":\"portal/scripts/shots.mjs\"}\n",
+    );
+
+    let full = scratch.xtask(&["lint-content"]);
+
+    let output = text(&full);
+    assert_eq!(full.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("portal/scripts/shots.mjs loads portal/tests/fixture-server.mjs"),
+        "{output}"
+    );
+}
+
+#[test]
+fn a_picture_record_must_name_a_page_of_documentation_that_shows_the_picture() {
+    let scratch = portal_picture("picture-doc");
+    scratch.stage("docs/other.md", "# Other\n");
+    scratch.stage(
+        "portal/screenshots/portal-overview.json",
+        "{\"file\":\"docs/images/portal-overview.png\",\"doc\":\"docs/other.md\",\
+         \"page\":\"index.html\",\"script\":\"portal/scripts/gone.mjs\"}\n",
+    );
+
+    let full = scratch.xtask(&["lint-content"]);
+
+    let output = text(&full);
+    assert_eq!(full.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("docs/other.md doesn't show docs/images/portal-overview.png"),
+        "{output}"
+    );
+    assert!(
+        output.contains("portal/scripts/gone.mjs isn't a tracked file"),
+        "{output}"
+    );
+}

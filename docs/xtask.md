@@ -565,6 +565,8 @@ The named pipe rule keeps `mkfifo` in one place. A test that needs a named pipe 
 
 The pull request link rule keeps links to this repository's pull requests out of Markdown prose. A page states the fact that a pull request stood for, such as what was run, when, and the result, instead of linking to it. The rule reads every tracked Markdown file outside `fixtures` folders except changelogs and release notes, which link to pull requests on purpose, including to thank new contributors. Names are compared in any case and split into words at separators, where a lowercase letter meets an uppercase one, and where a letter meets a digit. A file is a changelog or release notes when whole words of its name spell `changelog`, `changelogs`, `changes`, `release notes`, `release note` or `what's new`, as in `CHANGELOG.md`, `change-log.md`, `Release_Notes.md` or `ReleaseNotes2026.md`; when its whole name is `news` or `history`, as in `NEWS.md`; when it names one release by number, as in `release-1.2.0.md` or `release-v2.md`; or when a folder above it has one of those names or is named `release` or `releases`. A file named `releases.md`, such as the release workflow guide, is checked. A name that only spans parts of words, such as `exchange-login.md`, or holds `news` or `history` among other words, such as `factory-history.md`, is checked. The rule reads lines as the link rule does, outside code blocks, inline code, and HTML comments. It also skips each generated block between `<!-- name:start -->` and `<!-- name:end -->`, such as a coverage matrix, whose sources the factory writes. An opening marker whose end doesn't come before the next opener of the same name, or before the end of the file, is reported on its own line, and the lines after it are still read, so a typo in an end marker can't hide a link. It reports each line with a link whose target is a pull request of this repository, `github.com/Azure/double/pull/N` in any letter case, or a relative path with a `pull` segment followed by a number, such as `../../pull/123`, and each line with a bare URL of one. Links to issues pass, and so does another repository's pull request, such as `https://github.com/dotnet/runtime/pull/123076`: each cites the source of a fact. A `/pull/` path on another host, such as `https://example.com/pull/123.json`, passes. The rule doesn't read HTML links, so an `<a href>` to a pull request passes. The rule is in [xtask/src/content/pull_links.rs](../xtask/src/content/pull_links.rs).
 
+The portal picture rule asks that each portal picture can be taken again. A portal picture is a picture in `docs/images` whose name starts with `portal-`, a picture in a service's `images` folder, or a picture that [the portal page](portal.md) links. Each needs its own file in `portal/screenshots`, in the format of [cargo xtask screenshots](#cargo-xtask-screenshots). The rule reports a picture without one, and a file that names a picture Git doesn't track, a page of documentation that doesn't show the picture, a script Git doesn't track, a portal page that `portal/dist` doesn't have, a script that fails the import check for [the real executable](#cargo-xtask-screenshots), an output outside the picture folders, an input that doesn't exist, or an unresolved merge conflict. It doesn't compare pixels or fingerprints, so an out-of-date picture passes. The rule is in [xtask/src/content/pictures.rs](../xtask/src/content/pictures.rs).
+
 The pinned version rule asks that container images, actions, and runners are named exactly, so that they change only through a commit. It skips generated `.lock.yml` workflows, whose pins `gh aw compile` writes, and `fixtures` folders.
 
 It reports an image from `mcr.microsoft.com`, `ghcr.io`, `docker.io`, `quay.io`, `gcr.io`, `registry.k8s.io`, `public.ecr.aws`, `registry.access.redhat.com`, `registry.fedoraproject.org`, or an `azurecr.io` registry that has no digest, where these name it outside a comment line:
@@ -831,6 +833,40 @@ portal/dist is stale; building the portal sources now produces different output 
 $ echo "exit $?"
 exit 1
 ```
+
+## cargo xtask screenshots
+
+This task takes the documentation's portal pictures with the scripts that their records name, such as [capture-docs-screenshots.mjs](../portal/scripts/capture-docs-screenshots.mjs).
+
+Every picture comes from the real `azure-double` executable. A script starts it with [launch.mjs](../portal/launch.mjs) and seeds any data that the picture needs through its CLI or REST API, with made-up names. The data can come from a fictional file, including one that the tests use, when the executable imports it. Never capture a page that the fixture server serves, or one that shows records the executable didn't return. A static import check, in the task and the content lint, rejects a script that doesn't import `portal/launch.mjs` or `portal/supervisor.mjs`, or that loads the fixture server, `fixture-server.mjs`. An import alone doesn't show that the script starts anything, so the task also fails a script that didn't start the `azure-double` it built through that launcher. Neither check shows that every pixel came from that server, so review the pictures.
+
+A record's `file` must be a picture in `docs/images` or in a service's `images` folder, and its `script` a `.mjs` file under `portal`. A path that is absolute, that climbs with `..`, or that goes through a symbolic link is rejected before the task writes or deletes anything.
+
+```shell
+cargo xtask screenshots              # the pictures that the current change affects
+cargo xtask screenshots --all        # every picture with a capture script
+cargo xtask screenshots --container  # in a container, with Podman
+cargo xtask screenshots --stale      # list the out-of-date pictures, without a browser
+```
+
+Without `--container`, the task needs Node.js, the portal's npm packages (`npm ci` in `portal`), and Microsoft Edge, or a Chromium browser that `PORTAL_BROWSER` names. It builds the portal and `azure-double`, then runs the scripts. With `--container`, it needs only Podman and the Rust toolchain: it builds the [portal check image](../portal/Containerfile.test) and runs the scripts in it with no network. Each run has its own image tag, containers, and scratch directories, and removes only those, as [cargo xtask run](#cargo-xtask-run) does. Prefer the container, because fonts and browsers differ between machines. The [development container](dev-container.md) has no browser, so run the command outside it, on the host that runs Podman. When something is missing, the task says what it is, lists the affected pictures, and takes none.
+
+Without `--all`, the task takes only the affected pictures. A picture is affected when what it shows differs from what its `fingerprint` records: what its portal page and its script load, the shared styles and components, the record's other inputs, or the lines of its page of documentation that link it. A change to what the server returns isn't detected, so use `--all` after one. A record without a `fingerprint` is compared with the merge base with `origin/main` instead, and `--stale` lists it as unrecorded. The task deletes each picture that no Markdown file shows, with its record. It prints each file that it writes.
+
+Each picture has its own file in `portal/screenshots`, so that changes to different pictures don't conflict. A picture in `docs/images` uses its own name, and a picture of a service uses `<service>--<name>`:
+
+```json
+{
+  "file": "docs/images/portal-overview-light-1280.png",
+  "doc": "docs/portal.md",
+  "page": "index.html",
+  "script": "portal/scripts/capture-docs-screenshots.mjs"
+}
+```
+
+`doc` is the page of documentation the picture is for, and `page` is the file of `portal/dist` it shows. `inputs` lists sources that the picture shows and that neither the page nor the script loads by name, such as the server code behind a page. A folder ends with `/`. `"uncovered": true` marks a picture that no script takes. The content lint allows it only for the extension host and service catalog pictures that [issue 1260](https://github.com/Azure/double/issues/1260) tracks, so a new portal picture needs a script. `"portal": false` marks a picture of something other than the portal. The task writes `fingerprint`, a hash of the picture's sources with line endings normalized. Don't edit it. To resolve a merge conflict in one of these files, run the command again.
+
+The [pre-commit hook](local-checks.md#pre-commit-hook) only lists the pictures that a commit puts out of date. It never builds, takes, overwrites, or stages a picture, because whoever takes one opens it before committing it. Continuous integration warns about out-of-date pictures and never fails for them.
 
 ## cargo xtask run
 

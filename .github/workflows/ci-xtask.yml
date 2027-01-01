@@ -84,12 +84,14 @@ jobs:
                 --exact --skip verus_reports_each_listed_production_function
             else
               cargo xtask ci --groups "$CI_GROUPS"
+              # Only warns about portal pictures that are out of date.
+              if [[ $TASK == lint ]]; then cargo xtask screenshots --stale; fi
             fi
         # The build is thrown away, so it keeps no incremental state or debug information, as
         # in an acceptance run.
         run: |
           podman run --rm --pull=never --network none --volume "$HOME_VOLUME:/home/dev" --user dev --workdir /home/dev/double \
-            --env HOME=/home/dev --env PATH="$DEV_PATH" --env CARGO_NET_OFFLINE=true --env TASK --env CI_GROUPS \
+            --env HOME=/home/dev --env PATH="$DEV_PATH" --env CARGO_NET_OFFLINE=true --env TASK --env CI_GROUPS --env GITHUB_ACTIONS \
             --env CARGO_INCREMENTAL=0 --env CARGO_PROFILE_DEV_DEBUG=0 \
             "$IMAGE" bash -euo pipefail -c "$SUITE"
 

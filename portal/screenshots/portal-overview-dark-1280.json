@@ -2,5 +2,6 @@
   "file": "docs/images/portal-overview-dark-1280.png",
   "doc": "docs/portal.md",
   "page": "index.html",
-  "script": "portal/scripts/capture-docs-screenshots.mjs"
+  "script": "portal/scripts/capture-docs-screenshots.mjs",
+  "fingerprint": "1649d9733fd01b6d1eb701ddf97b3a5f"
 }
