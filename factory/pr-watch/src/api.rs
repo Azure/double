@@ -1,7 +1,7 @@
 //! The REST calls that the pull request watcher and `human-review` share: reading every page of a
 //! list, and removing the label of a pull request that needs a maintainer. Both programs include
-//! this file.
-use crate::gh::{self, REPOSITORY};
+//! this file, and so does `cargo xtask release-notes`, to read lists.
+use super::gh::{self, REPOSITORY};
 use serde::de::DeserializeOwned;
 
 /// The host every API call goes to, whatever `GH_HOST` or the current repository says.
@@ -12,11 +12,19 @@ pub(crate) const LABEL: &str = "needs human review";
 
 /// Every item that the repository's `list` holds, from all its pages.
 pub(crate) fn pages<T: DeserializeOwned>(list: &str) -> Result<Vec<T>, String> {
+    pages_of(REPOSITORY, list)
+}
+
+/// Every item that the `list` of `repository` holds, from all its pages.
+pub(crate) fn pages_of<T: DeserializeOwned>(
+    repository: &str,
+    list: &str,
+) -> Result<Vec<T>, String> {
     let pages: Vec<Vec<T>> = gh::json(&[
         "api",
         "--paginate",
         "--slurp",
-        &format!("repos/{REPOSITORY}/{list}"),
+        &format!("repos/{repository}/{list}"),
         HOST[0],
         HOST[1],
     ])?;

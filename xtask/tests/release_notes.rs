@@ -191,13 +191,12 @@ impl Repository {
     /// Adds a commit that GitHub associates with `pull`.
     fn commit_of(&self, pull: &Value) {
         let commit = self.commit();
-        self.write(&format!("commit-{commit}"), &json!([pull]).to_string());
+        self.write(&format!("commit-{commit}"), &json!([[pull]]).to_string());
     }
 
     /// Sets the pages of files that GitHub lists for pull request `number`.
     fn files(&self, number: u64, pages: &[&[Value]]) {
-        let pages: String = pages.iter().map(|page| json!(page).to_string()).collect();
-        self.write(&format!("files-{number}"), &pages);
+        self.write(&format!("files-{number}"), &json!(pages).to_string());
     }
 
     fn dry_run(&self, since: &str) -> String {
@@ -219,12 +218,12 @@ fn merged(name: &str) -> (Repository, String) {
     let base = repository.head();
     repository.write(
         &format!("commit-{base}"),
-        &json!([pull(6, MERGED)]).to_string(),
+        &json!([[pull(6, MERGED)]]).to_string(),
     );
     for number in [7, 7, 8, 9] {
         repository.commit_of(&pull(number, MERGED));
     }
-    // Two pages, as GitHub CLI prints a long list.
+    // Two pages, as `--slurp` prints a long list.
     repository.files(
         7,
         &[
@@ -350,9 +349,9 @@ fn labeling_creates_each_label_once_and_adds_it_to_its_pull_request() {
     assert_eq!(
         added,
         [
-            "[api] [--method] [POST] [repos/o/r/issues/7/labels] \
+            "[api] [--method] [POST] [repos/o/r/issues/7/labels] [--hostname] [github.com] \
              [-f] [labels[]=service: azure-devops] [-f] [labels[]=service: storage]",
-            "[api] [--method] [POST] [repos/o/r/issues/8/labels] \
+            "[api] [--method] [POST] [repos/o/r/issues/8/labels] [--hostname] [github.com] \
              [-f] [labels[]=area: azure-platform] [-f] [labels[]=area: factory] \
              [-f] [labels[]=area: portal]",
         ]
@@ -417,11 +416,18 @@ fn gh() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let read = match words.as_slice() {
-        ["api", "--paginate", path] => path
+        [
+            "api",
+            "--paginate",
+            "--slurp",
+            path,
+            "--hostname",
+            "github.com",
+        ] => path
             .strip_prefix("repos/o/r/commits/")
             .and_then(|rest| rest.strip_suffix("/pulls"))
             .map(|sha| {
-                fs::read(dir.join(format!("commit-{sha}"))).unwrap_or_else(|_| b"[]".to_vec())
+                fs::read(dir.join(format!("commit-{sha}"))).unwrap_or_else(|_| b"[[]]".to_vec())
             })
             .or_else(|| {
                 let number = path
