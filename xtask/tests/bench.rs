@@ -215,6 +215,11 @@ fn the_store_benchmark_checks_a_store_of_the_entries_it_is_given() {
     let out = run(&["2", "--entries", "0"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(out.stdout, Vec::<u8>::new());
+    // A trailing `--entries` has no count, so it's an error rather than the default.
+    let out = run(&["2", "--entries"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "no count after --entries: {stderr}");
+    assert_eq!(out.stdout, Vec::<u8>::new());
 }
 
 /// Leaving out an operation makes the check after it fail. The benchmark then exits with

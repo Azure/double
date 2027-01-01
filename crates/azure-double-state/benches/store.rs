@@ -4,10 +4,10 @@
 //! The benchmark uses one store for the whole run. Each sample loads every entry into it, then
 //! times one put, one get, a snapshot, a restore after one write, and a reset. Outside the
 //! timed intervals, it checks the result of each: the put stored its value at the version it
-//! returned, the get returned the loaded value, the snapshot holds every entry with its value,
-//! the write before the restore changed its entry, the restore brought that entry back, and
-//! the reset left no entry. A failed check ends the benchmark with an error before it prints
-//! that sample's timings.
+//! returned, the get returned the middle key's loaded value, or the value the put wrote when
+//! there is one entry, the snapshot holds every entry with its value, the write before the
+//! restore changed its entry, the restore brought that entry back, and the reset left no entry.
+//! A failed check ends the benchmark with an error before it prints that sample's timings.
 //!
 //! Each timing is one `<name>\t<nanoseconds>` line on standard output, which the task
 //! summarizes. The first argument that is a number, and doesn't follow `--entries`, sets the
@@ -59,7 +59,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         .filter(|&(index, _)| index == 0 || args[index - 1] != "--entries")
         .find_map(|(_, arg)| arg.parse().ok())
         .unwrap_or(DEFAULT_SAMPLES);
-    let entries = value_of("--entries").map_or(Ok(ENTRIES), str::parse)?;
+    let entries = match args.iter().position(|arg| arg == "--entries") {
+        None => ENTRIES,
+        Some(index) => args
+            .get(index + 1)
+            .ok_or("--entries takes a number above 0")?
+            .parse()?,
+    };
     if entries == 0 {
         return Err("--entries takes a number above 0".into());
     }
