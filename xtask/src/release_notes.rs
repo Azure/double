@@ -17,6 +17,8 @@ use std::path::Path;
 use std::process::Command;
 
 use azure_double_service_registry::{matches, paths, provider_crate, services};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use crate::{content, succeeded};
 
@@ -165,13 +167,29 @@ fn options(args: impl Iterator<Item = OsString>) -> Result<Options, Box<dyn Erro
     })
 }
 
-/// The lines that GitHub CLI prints for `args`.
-fn lines(args: &[&str]) -> Result<Vec<String>, String> {
-    let output = gh::run(args)?;
-    Ok(String::from_utf8_lossy(&output)
-        .lines()
-        .map(str::to_owned)
-        .collect())
+/// A pull request that GitHub associates with a commit. An unmerged one has no `merged_at`.
+#[derive(Deserialize)]
+struct PullRequest {
+    number: u64,
+    merged_at: Option<String>,
+}
+
+/// A file that a pull request changes. A renamed one also has its earlier path.
+#[derive(Deserialize)]
+struct ChangedFile {
+    filename: String,
+    previous_filename: Option<String>,
+}
+
+/// The items of the GitHub list at `path`, from every page. GitHub CLI can print one JSON array
+/// for each page, one after another.
+fn list<T: DeserializeOwned>(path: &str) -> Result<Vec<T>, String> {
+    let output = gh::run(&["api", "--paginate", path])?;
+    let mut items = Vec::new();
+    for page in serde_json::Deserializer::from_slice(&output).into_iter::<Vec<T>>() {
+        items.extend(page.map_err(|error| format!("unexpected answer for {path}: {error}"))?);
+    }
+    Ok(items)
 }
 
 /// The merged pull requests that brought in the commits after `since` up to `until`.
@@ -205,16 +223,10 @@ fn merged(root: &Path, options: &Options) -> Result<BTreeSet<u64>, Box<dyn Error
     let mut numbers = BTreeSet::new();
     for commit in commits.lines() {
         let path = format!("repos/{}/commits/{commit}/pulls", options.repository);
-        let found = lines(&[
-            "api",
-            "--paginate",
-            &path,
-            "--jq",
-            ".[] | select(.merged_at != null) | .number",
-        ])?;
-        for number in found {
-            numbers.insert(number.parse()?);
-        }
+        let merged = list::<PullRequest>(&path)?
+            .into_iter()
+            .filter(|pull| pull.merged_at.is_some());
+        numbers.extend(merged.map(|pull| pull.number));
     }
     Ok(numbers)
 }
@@ -222,13 +234,10 @@ fn merged(root: &Path, options: &Options) -> Result<BTreeSet<u64>, Box<dyn Error
 /// The paths a pull request changes, with the earlier path of each renamed file.
 fn files(repository: &str, number: u64) -> Result<Vec<String>, String> {
     let path = format!("repos/{repository}/pulls/{number}/files");
-    lines(&[
-        "api",
-        "--paginate",
-        &path,
-        "--jq",
-        ".[] | .filename, (.previous_filename // empty)",
-    ])
+    Ok(list::<ChangedFile>(&path)?
+        .into_iter()
+        .flat_map(|file| std::iter::once(file.filename).chain(file.previous_filename))
+        .collect())
 }
 
 /// Creates the label in the repository, or sets its color and description when it exists.

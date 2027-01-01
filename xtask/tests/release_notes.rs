@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output};
 
 use scratch::Scratch;
+use serde_json::{Value, json};
 
 /// Names the folder where the stand-in finds its answers and records its calls.
 const ANSWERS: &str = "RELEASE_NOTES_TEST_ANSWERS";
@@ -152,30 +153,155 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// A pull request as GitHub's list of a commit's pull requests shows it, with only some of the
+/// fields that GitHub sends.
+fn pull(number: u64, merged_at: Option<&str>) -> Value {
+    json!({
+        "url": format!("https://api.github.com/repos/o/r/pulls/{number}"),
+        "number": number,
+        "state": if merged_at.is_some() { "closed" } else { "open" },
+        "title": "a change",
+        "merged_at": merged_at,
+        "base": { "ref": "main" },
+    })
+}
+
+/// A file as GitHub's list of a pull request's files shows it.
+fn file(filename: &str) -> Value {
+    json!({
+        "sha": "0000000000000000000000000000000000000000",
+        "filename": filename,
+        "status": "modified",
+        "additions": 1,
+        "deletions": 0,
+        "changes": 1,
+    })
+}
+
+fn renamed(from: &str, to: &str) -> Value {
+    let mut file = file(to);
+    file["status"] = json!("renamed");
+    file["previous_filename"] = json!(from);
+    file
+}
+
+const MERGED: Option<&str> = Some("2026-12-01T00:00:00Z");
+
+impl Repository {
+    /// Adds a commit that GitHub associates with `pull`.
+    fn commit_of(&self, pull: &Value) {
+        let commit = self.commit();
+        self.write(&format!("commit-{commit}"), &json!([pull]).to_string());
+    }
+
+    /// Sets the pages of files that GitHub lists for pull request `number`.
+    fn files(&self, number: u64, pages: &[&[Value]]) {
+        let pages: String = pages.iter().map(|page| json!(page).to_string()).collect();
+        self.write(&format!("files-{number}"), &pages);
+    }
+
+    fn dry_run(&self, since: &str) -> String {
+        stdout(&self.run(&[
+            "label",
+            "--repository",
+            "o/r",
+            "--since",
+            since,
+            "--dry-run",
+        ]))
+    }
+}
+
 /// A repository whose range after the returned commit holds two commits of pull request 7 and
 /// one each of 8 and 9.
 fn merged(name: &str) -> (Repository, String) {
     let repository = Repository::new(name);
     let base = repository.head();
-    repository.write(&format!("commit-{base}"), "6\n");
-    for number in ["7", "7", "8", "9"] {
-        let commit = repository.commit();
-        repository.write(&format!("commit-{commit}"), &format!("{number}\n"));
+    repository.write(
+        &format!("commit-{base}"),
+        &json!([pull(6, MERGED)]).to_string(),
+    );
+    for number in [7, 7, 8, 9] {
+        repository.commit_of(&pull(number, MERGED));
     }
-    repository.write(
-        "files-7",
-        "crates/azure-double-storage/src/lib.rs\nportal/pages/devops.js\nCargo.lock\n",
+    // Two pages, as GitHub CLI prints a long list.
+    repository.files(
+        7,
+        &[
+            &[file("crates/azure-double-storage/src/lib.rs")],
+            &[file("portal/pages/devops.js"), file("Cargo.lock")],
+        ],
     );
-    repository.write(
-        "files-8",
-        "crates/azure-double-arm/src/lib.rs\ncrates/azure-double-monitor/src/lib.rs\n\
-         crates/azure-double/src/cli/portal.rs\nfactory/README.md\n",
+    repository.files(
+        8,
+        &[&[
+            file("crates/azure-double-arm/src/lib.rs"),
+            file("crates/azure-double-monitor/src/lib.rs"),
+            file("crates/azure-double/src/cli/portal.rs"),
+            file("factory/README.md"),
+        ]],
     );
-    repository.write(
-        "files-9",
-        "README.md\nportal/dist/notices.txt\nportal/extensions/modules/catalog/data/all.json\n",
+    repository.files(
+        9,
+        &[&[
+            file("README.md"),
+            file("portal/dist/notices.txt"),
+            file("portal/extensions/modules/catalog/data/all.json"),
+        ]],
     );
     (repository, base)
+}
+
+fn each_platform_and_portal_path_alone_gives_its_area_label() {
+    let repository = Repository::new("single-file");
+    let base = repository.head();
+    for (number, path) in [
+        (1, "crates/azure-double-provider/src/resource_manager.rs"),
+        (2, "crates/azure-double-provider/src/authorization/tests.rs"),
+        (3, "docs/design/azure-monitor.md"),
+        (4, "docs/design/portal-observability.md"),
+    ] {
+        repository.commit_of(&pull(number, MERGED));
+        repository.files(number, &[&[file(path)]]);
+    }
+    assert_eq!(
+        repository.dry_run(&base),
+        "#1: would add area: azure-platform\n\
+         #2: would add area: azure-platform\n\
+         #3: would add area: azure-platform\n\
+         #4: would add area: portal\n\
+         Merged pull requests read: 4.\n"
+    );
+}
+
+fn an_unmerged_pull_request_gets_no_label() {
+    let repository = Repository::new("unmerged");
+    let base = repository.head();
+    repository.commit_of(&pull(10, None));
+    repository.files(10, &[&[file("docs/portal.md")]]);
+    repository.commit_of(&pull(11, MERGED));
+    repository.files(11, &[&[file("factory/README.md")]]);
+    let out = repository.run(&["label", "--repository", "o/r", "--since", &base]);
+    assert_eq!(
+        stdout(&out),
+        "#11: added area: factory\nMerged pull requests read: 1.\n"
+    );
+    let writes = repository.writes();
+    assert!(
+        writes.iter().all(|call| !call.contains("issues/10/")),
+        "{writes:?}"
+    );
+}
+
+fn a_file_renamed_out_of_an_area_keeps_the_area_label() {
+    let repository = Repository::new("renamed");
+    let base = repository.head();
+    repository.commit_of(&pull(12, MERGED));
+    repository.files(12, &[&[renamed("docs/portal.md", "notes/browser.md")]]);
+    assert_eq!(
+        repository.dry_run(&base),
+        "#12: would add area: portal\nMerged pull requests read: 1.\n"
+    );
 }
 
 fn a_dry_run_shows_the_labels_of_each_pull_request_and_writes_nothing() {
@@ -266,10 +392,22 @@ const TESTS: &[harness::Test] = &[
         a_revision_that_git_would_read_as_an_option_is_refused,
     ),
     ("a_reversed_range_is_refused", a_reversed_range_is_refused),
+    (
+        "each_platform_and_portal_path_alone_gives_its_area_label",
+        each_platform_and_portal_path_alone_gives_its_area_label,
+    ),
+    (
+        "an_unmerged_pull_request_gets_no_label",
+        an_unmerged_pull_request_gets_no_label,
+    ),
+    (
+        "a_file_renamed_out_of_an_area_keeps_the_area_label",
+        a_file_renamed_out_of_an_area_keeps_the_area_label,
+    ),
 ];
 
-/// Plays GitHub CLI. A read of a commit's pull requests or of a pull request's files prints what
-/// `--jq` would from the file that the test wrote. Every other call is recorded.
+/// Plays GitHub CLI. A read of a commit's pull requests or of a pull request's files prints the
+/// JSON that the test wrote. Every other call is recorded.
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
@@ -279,10 +417,12 @@ fn gh() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let read = match words.as_slice() {
-        ["api", "--paginate", path, "--jq", _] => path
+        ["api", "--paginate", path] => path
             .strip_prefix("repos/o/r/commits/")
             .and_then(|rest| rest.strip_suffix("/pulls"))
-            .map(|sha| fs::read(dir.join(format!("commit-{sha}"))).unwrap_or_default())
+            .map(|sha| {
+                fs::read(dir.join(format!("commit-{sha}"))).unwrap_or_else(|_| b"[]".to_vec())
+            })
             .or_else(|| {
                 let number = path
                     .strip_prefix("repos/o/r/pulls/")?
