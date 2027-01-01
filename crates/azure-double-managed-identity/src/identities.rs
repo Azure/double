@@ -509,3 +509,66 @@ fn check_location(location: &str) -> Result<String, Response> {
         ),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use azure_double_provider::resources::Scopes;
+
+    use super::*;
+
+    const ID: &str = "/subscriptions/s/resourceGroups/g/providers/Microsoft.ManagedIdentity/userAssignedIdentities/builder";
+
+    /// Writes the identity again right after a request first reads it, as a concurrent `PATCH`
+    /// would between a delete's read and its removal.
+    struct Racer {
+        table: Arc<Table>,
+        raced: AtomicBool,
+    }
+
+    impl Scopes for Racer {
+        fn refuse_write(&self, _path: &str, _resources: &Resources) -> Option<Response> {
+            None
+        }
+
+        fn reachable(&self, id: &str, _: &Admission, _: &Resources) -> bool {
+            if !self.raced.swap(true, Ordering::Relaxed) {
+                let key = id.to_ascii_lowercase();
+                let entry = self.table.0.get(&key).expect("the identity");
+                self.table
+                    .0
+                    .put(
+                        &key,
+                        (*entry.value).clone(),
+                        Precondition::Matches(entry.version),
+                    )
+                    .expect("the other write");
+            }
+            true
+        }
+    }
+
+    #[test]
+    fn a_delete_removes_an_identity_that_changes_while_it_runs() {
+        let resources = Resources::default();
+        let identities = Identities::new(resources.clone());
+        let change = Change {
+            location: Some("westus".to_owned()),
+            tags: None,
+        };
+        let (written, _) =
+            identities.store(ID, "builder", "tenant", &change, true, Admission::default());
+        written.expect("a new identity");
+        resources.govern(
+            "racer",
+            Arc::new(Racer {
+                table: Arc::clone(&identities.table),
+                raced: AtomicBool::new(false),
+            }),
+        );
+
+        assert_eq!(identities.delete(ID).status(), StatusCode::OK);
+        assert!(identities.table.0.get(&ID.to_ascii_lowercase()).is_none());
+    }
+}
