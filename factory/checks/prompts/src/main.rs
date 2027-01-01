@@ -23,7 +23,7 @@
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
 //!   The service-build workflow passes `--contract 56` to every step, the official-integration
-//!   workflow `--contract 57`, the version-update workflow `--contract 22`, and the pr-review
+//!   workflow `--contract 58`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -250,6 +250,11 @@
 //!   the version the report's `runner` observed for it, failing `client-runner-mismatch`, or
 //!   `client-scenario-unreported` for a scenario the report lacks or marks missing. A run on contract 56 or earlier keeps the per-file rule above.
 //!
+//!   From contract 58, expose-controls reads its `suite`, a repository path, with the acceptance
+//!   check's suite parser and the specification pack the suite cites with the pack validator,
+//!   failing `suite-invalid` with the suite's path and the parser's reason, or `pack-invalid`
+//!   with the pack's path and the validator's reason, before `run-client-tests` starts.
+//!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
 //!   the commit the build starts from; every other input is
@@ -452,6 +457,8 @@ mod forms;
 mod guides;
 mod issues;
 mod late;
+#[path = "../../acceptance/src/link_local.rs"]
+mod link_local;
 mod listeners;
 mod lists;
 mod maintainer;
@@ -479,6 +486,13 @@ mod setup;
 #[path = "../../../../xtask/src/guide_check/shown.rs"]
 mod shown;
 mod sources;
+#[path = "../../acceptance/src/suite.rs"]
+#[expect(
+    dead_code,
+    reason = "expose-controls reads a suite only to check it, so the fields and methods the \
+              acceptance check runs with go unused here"
+)]
+mod suite;
 mod trailers;
 mod transports;
 mod update;
@@ -580,9 +594,11 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// protocol is implemented in the protocol registry, contract 54, [`late::NOT_EMULATED`], lets a
 /// build remove its own service from the services that aren't emulated, contract 56,
 /// [`docs::MATRIX_WORDING`], holds the scope text the coverage matrix copies to the content wording
-/// rules, and contract 57, [`official::CLIENT_RUN`], runs the official integration's client tests
-/// in a runner step whose report the client test classifies.
-const CURRENT: u8 = official::CLIENT_RUN;
+/// rules, contract 57, [`official::CLIENT_RUN`], runs the official integration's client tests
+/// in a runner step whose report the client test classifies, and contract 58,
+/// [`official::SUITE_CHECKED`], checks the suite and pack those client tests run before the run
+/// step starts.
+const CURRENT: u8 = official::SUITE_CHECKED;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names

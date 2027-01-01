@@ -36,9 +36,12 @@
           "hash-object",
           "-w",
           "--no-filters",
-          "integration.txt"
+          "integration.txt",
+          "tests/acceptance/app-configuration/suite.toml",
+          "tests/acceptance/app-configuration/entra.toml",
+          "tests/acceptance/app-configuration/unauthorized.toml"
         ],
-        "stdout": "6bb4cd29e53329dc1da2694c65a8cf1ed5dc3c89"
+        "stdout": "6bb4cd29e53329dc1da2694c65a8cf1ed5dc3c89\n6f4c93c86283866dcc9f1d3fbaadee38eeba30f5\ne2f01d2834136e4de2e557e50be86d2172efa04a\n9ed88abbe186337fab9eab872f50775011cebb20"
       }
     },
     {
@@ -56,11 +59,11 @@
           "--cacheinfo",
           "100644,6bb4cd29e53329dc1da2694c65a8cf1ed5dc3c89,docs/services/app-configuration/README.md",
           "--cacheinfo",
-          "100644,6bb4cd29e53329dc1da2694c65a8cf1ed5dc3c89,tests/acceptance/app-configuration/suite.toml",
+          "100644,6f4c93c86283866dcc9f1d3fbaadee38eeba30f5,tests/acceptance/app-configuration/suite.toml",
           "--cacheinfo",
-          "100644,6bb4cd29e53329dc1da2694c65a8cf1ed5dc3c89,tests/acceptance/app-configuration/entra.toml",
+          "100644,e2f01d2834136e4de2e557e50be86d2172efa04a,tests/acceptance/app-configuration/entra.toml",
           "--cacheinfo",
-          "100644,6bb4cd29e53329dc1da2694c65a8cf1ed5dc3c89,tests/acceptance/app-configuration/unauthorized.toml"
+          "100644,9ed88abbe186337fab9eab872f50775011cebb20,tests/acceptance/app-configuration/unauthorized.toml"
         ]
       }
     },
@@ -80,7 +83,7 @@
           "git",
           "write-tree"
         ],
-        "stdout": "78aa7d781729f7df3ea7f091be86ed43234eae0b"
+        "stdout": "1bf3cf309156d7896c25286c38727fdaa5bd296d"
       }
     },
     {
@@ -95,7 +98,7 @@
           "base.commit",
           "integration.commit"
         ],
-        "stdout": "e5ff6f6a8d2204f4f53fb3e22cf428e502e0fa23\n0ba86b2e2a2853bf7c06ccccaac99b584db73212"
+        "stdout": "e5ff6f6a8d2204f4f53fb3e22cf428e502e0fa23\n6a4a47bfac7b89a3843600b8eee46ef12883f0f6"
       }
     },
     {
@@ -105,7 +108,7 @@
           "update-ref",
           "--no-deref",
           "HEAD",
-          "0ba86b2e2a2853bf7c06ccccaac99b584db73212"
+          "6a4a47bfac7b89a3843600b8eee46ef12883f0f6"
         ]
       }
     },

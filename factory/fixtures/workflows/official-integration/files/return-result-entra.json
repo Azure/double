@@ -1,6 +1,6 @@
 {
   "service": "App Configuration",
-  "commit": "0ba86b2e2a2853bf7c06ccccaac99b584db73212",
+  "commit": "6a4a47bfac7b89a3843600b8eee46ef12883f0f6",
   "base": "e5ff6f6a8d2204f4f53fb3e22cf428e502e0fa23",
   "versions": {
     "api": [
