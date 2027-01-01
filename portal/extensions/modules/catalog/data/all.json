@@ -1362,7 +1362,7 @@
         "tests/acceptance/key-vault/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 27,
+        "requiredScenarios": 28,
         "passedRecorded": 0,
         "clients": [
           "Azure.Security.KeyVault.Secrets 4.12.0",
@@ -2471,6 +2471,19 @@
           "service": "key-vault",
           "id": "python-wildcard-vault-name",
           "name": "Python wildcard vault name",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "python-wrong-typed-secret-property",
+          "name": "Python wrong typed secret property",
           "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
