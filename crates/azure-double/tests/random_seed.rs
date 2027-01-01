@@ -3,13 +3,27 @@
 
 use std::ffi::OsStr;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use ring::{digest, hmac};
+
+use crate::support::authority;
 use crate::support::instance;
+use authority::{form, random};
 use instance::{Answer, Instance};
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 const TENANT: &str = "11111111-1111-4111-8111-111111111111";
 const APPLICATION: &str = "33333333-3333-4333-8333-333333333333";
+/// The application's client ID.
+const CLIENT: &str = "44444444-4444-4444-8444-444444444444";
+const ARM_APP: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+const SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+const ACCOUNT: &str = "fixtureaccount";
+/// The time the service clock starts from, which signed requests name.
+const NOW: &str = "2026-01-01T00:00:00Z";
+const DATE: &str = "Thu, 01 Jan 2026 00:00:00 GMT";
 
 /// The seed an instance reports, and the identifiers it generates for one fixed list of requests,
 /// each under the name of what generated it.
@@ -18,7 +32,56 @@ fn run(seed: Option<&str>) -> (String, Vec<(&'static str, String)>) {
         .iter()
         .map(|seed| ("AZURE_DOUBLE_RANDOM_SEED", OsStr::new(seed)))
         .collect();
-    let server = Instance::start_with(BIN, &["--blob-port", "0", "--devops-port", "0"], &variables);
+    let listeners = [
+        "--app-configuration-port",
+        "--blob-port",
+        "--devops-port",
+        "--queue-port",
+        "--service-bus-port",
+    ];
+    let options: Vec<&str> = listeners.into_iter().flat_map(|port| [port, "0"]).collect();
+    let server = Instance::start_with(BIN, &options, &variables);
+    let mut ids = unauthenticated_requests(&server);
+
+    let secret = random();
+    import_tenant(&server, &secret);
+    let added = server.call(
+        "POST",
+        &format!("/api/management/tenants/{TENANT}/applications/{APPLICATION}/add-password"),
+        None,
+        Some("{}"),
+    );
+    ids.push(("directory", text(&added.json()["keyId"])));
+
+    server.run_json(&[
+        "fault", "set", "--name", "throttle", "--path", "/v1.0/me", "--count", "1",
+    ]);
+    let throttled = server.graph("GET", "/v1.0/me", None).json();
+    ids.push((
+        "fault rule",
+        text(&throttled["error"]["innerError"]["request-id"]),
+    ));
+
+    ids.push(("App Configuration", app_configuration_etag(&server)));
+
+    let clock = server.call(
+        "PUT",
+        "/api/management/time",
+        None,
+        Some(&json!({"instant": NOW}).to_string()),
+    );
+    assert_eq!(clock.status, 200, "{}", clock.text());
+    let arm = Arm::new(&server, &secret);
+    ids.push(("Resource Manager delete", arm.delete_operation()));
+    ids.push(("Service Bus", arm.namespace_operation()));
+    ids.push(("Storage queue message", arm.queue_message()));
+    ids.push(("Key Vault child vault", arm.vault_request()));
+
+    (text(&server.ready["seed"]), ids)
+}
+
+/// The identifiers of requests to a new instance that need nothing imported or created.
+fn unauthenticated_requests(server: &Instance) -> Vec<(&'static str, String)> {
     let mut ids = Vec::new();
 
     let refused = server.send(
@@ -66,13 +129,27 @@ fn run(seed: Option<&str>) -> (String, Vec<(&'static str, String)>) {
     assert_eq!(project.status, 202, "{}", project.text());
     ids.push(("Azure DevOps", text(&project.json()["id"])));
 
+    ids
+}
+
+/// Imports a tenant with a subscription, and an application that signs in with `secret`.
+fn import_tenant(server: &Instance, secret: &str) {
     let document = json!({
         "organization": {"id": TENANT, "displayName": "Contoso"},
         "applications": [{
             "id": APPLICATION,
-            "appId": "44444444-4444-4444-8444-444444444444",
+            "appId": CLIENT,
             "displayName": "daemon",
+            "passwordCredentials": [{"keyId": "66666666-6666-4666-8666-666666666666",
+                "secretText": secret, "startDateTime": "2020-01-01T00:00:00Z",
+                "endDateTime": "2099-01-01T00:00:00Z"}],
         }],
+        "servicePrincipals": [
+            {"id": "77777777-7777-4777-8777-777777777777", "appId": CLIENT},
+            {"id": "88888888-8888-4888-8888-888888888888", "appId": ARM_APP,
+                "servicePrincipalNames": [ARM_APP, "https://management.azure.com"]},
+        ],
+        "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "First"}],
     });
     let imported = server.call(
         "POST",
@@ -81,24 +158,233 @@ fn run(seed: Option<&str>) -> (String, Vec<(&'static str, String)>) {
         Some(&json!({"document": document}).to_string()),
     );
     assert_eq!(imported.status, 200, "{}", imported.text());
-    let added = server.call(
+}
+
+/// The entity tag of the first key-value written to a new App Configuration store.
+fn app_configuration_etag(server: &Instance) -> String {
+    let created = server.call(
         "POST",
-        &format!("/api/management/tenants/{TENANT}/applications/{APPLICATION}/add-password"),
+        "/api/management/app-configuration/stores",
         None,
-        Some("{}"),
+        Some(r#"{"name":"settings"}"#),
     );
-    ids.push(("directory", text(&added.json()["keyId"])));
+    assert_eq!(created.status, 200, "{}", created.text());
+    let record = created.json();
+    let connection = text(&record["connectionString"]);
+    let field = |name: &str| {
+        connection
+            .split(';')
+            .find_map(|field| field.strip_prefix(name))
+            .unwrap_or_else(|| panic!("{name} in the connection string"))
+    };
+    let access_key = STANDARD.decode(field("Secret=")).expect("a base64 secret");
 
-    server.run_json(&[
-        "fault", "set", "--name", "throttle", "--path", "/v1.0/me", "--count", "1",
-    ]);
-    let throttled = server.graph("GET", "/v1.0/me", None).json();
-    ids.push((
-        "fault rule",
-        text(&throttled["error"]["innerError"]["request-id"]),
-    ));
+    let port = server.port("appConfiguration");
+    let target = "/settings/kv/color?api-version=2026-04-01";
+    let body = br#"{"value":"blue"}"#;
+    let hash = STANDARD.encode(digest::digest(&digest::SHA256, body));
+    let signed = format!("PUT\n{target}\n{DATE};127.0.0.1:{port};{hash}");
+    let authorization = format!(
+        "HMAC-SHA256 Credential={}&SignedHeaders=date;host;x-ms-content-sha256&Signature={}",
+        field("Id="),
+        sign(&access_key, &signed)
+    );
+    let written = instance::send(
+        port,
+        "PUT",
+        target,
+        &[
+            ("Date", DATE),
+            ("x-ms-content-sha256", &hash),
+            ("Authorization", &authorization),
+        ],
+        body,
+    );
+    assert_eq!(written.status, 200, "{}", written.text());
+    text(&written.json()["etag"])
+}
 
-    (text(&server.ready["seed"]), ids)
+fn sign(key: &[u8], message: &str) -> String {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, key);
+    STANDARD.encode(hmac::sign(&key, message.as_bytes()))
+}
+
+/// Resource Manager on an instance, with a token for it and a resource group `kept`.
+struct Arm<'a> {
+    server: &'a Instance,
+    bearer: String,
+}
+
+impl<'a> Arm<'a> {
+    fn new(server: &'a Instance, secret: &str) -> Self {
+        let issued = authority::send(
+            server.endpoint("authority"),
+            "POST",
+            &format!("/{TENANT}/oauth2/v2.0/token"),
+            &form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", CLIENT),
+                ("client_secret", secret),
+                ("scope", "https://management.azure.com/.default"),
+            ]),
+            &[],
+        );
+        assert_eq!(issued.status, 200, "{}", issued.body);
+        let bearer = format!("Bearer {}", text(&issued.json()["access_token"]));
+        let arm = Self { server, bearer };
+        arm.create_group("kept");
+        arm
+    }
+
+    /// Sends a request for `path` under the subscription, and checks that it succeeded.
+    fn send(&self, method: &str, path: &str, body: &Value) -> authority::Answer {
+        let body = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        let answer = authority::send(
+            self.server.endpoint("resourceManager"),
+            method,
+            &format!("/subscriptions/{SUBSCRIPTION}{path}"),
+            &body,
+            &[("Authorization", &self.bearer)],
+        );
+        assert!(
+            answer.status < 300,
+            "{method} {path}: {} {}",
+            answer.status,
+            answer.body
+        );
+        answer
+    }
+
+    fn create_group(&self, name: &str) {
+        self.send(
+            "PUT",
+            &format!("/resourcegroups/{name}?api-version=2024-11-01"),
+            &json!({"location": "westus"}),
+        );
+    }
+
+    fn delete_operation(&self) -> String {
+        self.create_group("gone");
+        let deleted = self.send(
+            "DELETE",
+            "/resourcegroups/gone?api-version=2024-11-01",
+            &Value::Null,
+        );
+        operation(&deleted, "/operationresults/")
+    }
+
+    fn namespace_operation(&self) -> String {
+        let created = self.send(
+            "PUT",
+            "/resourceGroups/kept/providers/Microsoft.ServiceBus/namespaces/fixturebus?api-version=2026-01-01",
+            &json!({"location": "westus", "sku": {"name": "Standard"}}),
+        );
+        operation(&created, "/namespaceOperationResults/")
+    }
+
+    /// The ID of a message sent to a queue of a new storage account.
+    fn queue_message(&self) -> String {
+        let account =
+            format!("/resourceGroups/kept/providers/Microsoft.Storage/storageAccounts/{ACCOUNT}");
+        self.send(
+            "PUT",
+            &format!("{account}?api-version=2026-09-01"),
+            &json!({"location": "westus", "kind": "StorageV2", "sku": {"name": "Standard_LRS"}}),
+        );
+        let keys = self
+            .send(
+                "POST",
+                &format!("{account}/listKeys?api-version=2026-09-01"),
+                &Value::Null,
+            )
+            .json();
+        let key = STANDARD
+            .decode(text(&keys["keys"][0]["value"]))
+            .expect("a base64 key");
+        let queue = |method: &str, path: &str, body: &str| {
+            let length = if body.is_empty() {
+                String::new()
+            } else {
+                body.len().to_string()
+            };
+            let signed = format!(
+                "{method}\n\n\n{length}\n\n\n\n\n\n\n\n\nx-ms-date:{DATE}\nx-ms-version:2026-10-06\n/{ACCOUNT}{path}"
+            );
+            let authorization = format!("SharedKey {ACCOUNT}:{}", sign(&key, &signed));
+            let answer = instance::send(
+                self.server.port("queue"),
+                method,
+                path,
+                &[
+                    ("x-ms-date", DATE),
+                    ("x-ms-version", "2026-10-06"),
+                    ("Authorization", &authorization),
+                ],
+                body.as_bytes(),
+            );
+            assert_eq!(answer.status, 201, "{}", answer.text());
+            answer.text()
+        };
+        queue("PUT", &format!("/{ACCOUNT}/work"), "");
+        let sent = queue(
+            "POST",
+            &format!("/{ACCOUNT}/work/messages"),
+            "<QueueMessage><MessageText>work</MessageText></QueueMessage>",
+        );
+        sent.split_once("<MessageId>")
+            .and_then(|(_, rest)| rest.split_once("</MessageId>"))
+            .unwrap_or_else(|| panic!("a message ID: {sent}"))
+            .0
+            .to_owned()
+    }
+
+    /// The request ID of an answer from a vault created through Resource Manager, which refuses
+    /// the request for its missing token.
+    fn vault_request(&self) -> String {
+        let vault = self
+            .send(
+                "PUT",
+                "/resourceGroups/kept/providers/Microsoft.KeyVault/vaults/seeded-vault?api-version=2026-05-15",
+                &json!({"location": "eastus", "properties": {
+                    "tenantId": TENANT,
+                    "sku": {"family": "A", "name": "standard"},
+                    "accessPolicies": [],
+                }}),
+            )
+            .json();
+        let uri = text(&vault["properties"]["vaultUri"]);
+        let host = uri
+            .split_once("://")
+            .expect("an origin")
+            .1
+            .trim_end_matches('/');
+        assert!(host.starts_with("seeded-vault."), "{uri}");
+        let refused = instance::send_to(
+            "127.0.0.1",
+            host,
+            self.server.port("keyVault"),
+            "GET",
+            "/secrets/name?api-version=7.5",
+            &[],
+            b"",
+        );
+        assert_eq!(refused.status, 401, "{}", refused.text());
+        header(&refused, "x-ms-request-id")
+    }
+}
+
+/// The operation ID that follows `marker` in the `Location` header of `answer`.
+fn operation(answer: &authority::Answer, marker: &str) -> String {
+    answer
+        .header("location")
+        .and_then(|location| location.split_once(marker))
+        .and_then(|(_, rest)| rest.split('?').next())
+        .unwrap_or_else(|| panic!("a Location with {marker}: {}", answer.body))
+        .to_owned()
 }
 
 fn text(value: &Value) -> String {

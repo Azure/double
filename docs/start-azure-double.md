@@ -48,7 +48,7 @@ exit 0
 For scripts, `--output json` writes one JSON object when every listener is ready, instead of the banner. `endpoints` gives the URLs to pass to clients. Each `hosts` entry gives the service, scheme, advertised host, port, and `bind` array of socket addresses. When `start` imports [seeds](#load-tenants-at-start), `tenants` lists them. `seed` is the seed that [reproduces generated identifiers](#reproduce-generated-identifiers). Port `0` chooses a different port on each run. A port option serves its listener over plain HTTP at `localhost`, so every service in this run speaks plain HTTP.
 
 ```console
-$ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --output json
+$ AZURE_DOUBLE_RANDOM_SEED=42 ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --output json
 {"endpoints":{"authority":"http://localhost:62785/","graph":"http://localhost:62786/","keyVault":"http://localhost:62787/","portal":"http://127.0.0.1:62783/","resourceManager":"http://localhost:62784/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62783,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"localhost","port":62784,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"localhost","port":62785,"scheme":"http","service":"authority"},{"bind":["127.0.0.1"],"host":"localhost","port":62786,"scheme":"http","service":"graph"},{"bind":["127.0.0.1"],"host":"localhost","port":62787,"scheme":"http","service":"keyVault"}],"ready":true,"seed":"42"}
 ```
 
@@ -204,7 +204,7 @@ The [client endpoint probes](client-endpoints.md) obtained tokens from a stand-i
 The listener accepts an App Service token request only with its own secret in the `X-IDENTITY-HEADER` header. The secret is 32 random hexadecimal digits, new each start, unless `--managed-identity-header <secret>` gives one: printable ASCII with no spaces. A test that sets its client's environment before Azure Double starts gives the value it set. The banner prints the two settings after the Azure CLI commands, and `--output json` gives them as `managedIdentity.appService`:
 
 ```console
-$ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --managed-identity-origin http://127.0.0.1:0 --managed-identity-header synthetic-secret --output json
+$ AZURE_DOUBLE_RANDOM_SEED=42 ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --managed-identity-origin http://127.0.0.1:0 --managed-identity-header synthetic-secret --output json
 {"endpoints":{"authority":"http://localhost:62790/","graph":"http://localhost:62791/","keyVault":"http://localhost:62792/","managedIdentity":"http://127.0.0.1:62793/","portal":"http://127.0.0.1:62788/","resourceManager":"http://localhost:62789/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62788,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"localhost","port":62789,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"localhost","port":62790,"scheme":"http","service":"authority"},{"bind":["127.0.0.1"],"host":"localhost","port":62791,"scheme":"http","service":"graph"},{"bind":["127.0.0.1"],"host":"localhost","port":62792,"scheme":"http","service":"keyVault"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62793,"scheme":"http","service":"managedIdentity"}],"managedIdentity":{"appService":{"IDENTITY_ENDPOINT":"http://127.0.0.1:62793/MSI/token","IDENTITY_HEADER":"synthetic-secret"}},"ready":true,"seed":"42"}
 ```
 
@@ -413,7 +413,7 @@ The [managed identity listener](#run-the-managed-identity-listener), when it run
 The command warns on standard error for each `--bind` or `--portal-bind` address beyond loopback. Keep the listeners on loopback unless another machine or container needs to reach them. In this run, an explicit loopback bind also changes the advertised plain-HTTP service host from `localhost` to `127.0.0.1`:
 
 ```console
-$ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --bind 127.0.0.1 --output json
+$ AZURE_DOUBLE_RANDOM_SEED=42 ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --bind 127.0.0.1 --output json
 {"endpoints":{"authority":"http://127.0.0.1:62797/","graph":"http://127.0.0.1:62798/","keyVault":"http://127.0.0.1:62799/","portal":"http://127.0.0.1:62795/","resourceManager":"http://127.0.0.1:62796/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62795,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62796,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62797,"scheme":"http","service":"authority"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62798,"scheme":"http","service":"graph"},{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62799,"scheme":"http","service":"keyVault"}],"ready":true,"seed":"42"}
 ```
 
@@ -422,7 +422,7 @@ If you bind beyond loopback, a client on another machine uses a reachable addres
 In this run, Microsoft Graph has the origin `https://localhost:18443`, so its listener binds `::1` too. The other services still advertise `localhost` over plain HTTP.
 
 ```console
-$ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-origin https://localhost:18443 --key-vault-port 0 --output json
+$ AZURE_DOUBLE_RANDOM_SEED=42 ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-origin https://localhost:18443 --key-vault-port 0 --output json
 {"endpoints":{"authority":"http://localhost:49392/","graph":"https://localhost:18443/","keyVault":"http://localhost:49394/","portal":"http://127.0.0.1:49390/","resourceManager":"http://localhost:49391/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":49390,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"localhost","port":49391,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"localhost","port":49392,"scheme":"http","service":"authority"},{"bind":["127.0.0.1","::1"],"host":"localhost","port":18443,"scheme":"https","service":"graph"},{"bind":["127.0.0.1"],"host":"localhost","port":49394,"scheme":"http","service":"keyVault"}],"ready":true,"seed":"42"}
 ```
 
@@ -466,7 +466,7 @@ The variable changes no listener and no connection. Key Vault leaves the header 
 
 ## Reproduce generated identifiers
 
-Services draw generated identifiers, such as request IDs and Azure DevOps project IDs, from one seed for the environment. Each start draws a new seed, and [`--output json`](#run-in-the-foreground) reports it as `seed`, a whole number written as text. Set `AZURE_DOUBLE_RANDOM_SEED` to a recorded seed to reproduce a run:
+Services draw generated identifiers, such as request IDs and Azure DevOps project IDs, from one seed for the environment. Each start draws a new seed, and [`--output json`](#read-startup-output) reports it as `seed`, a whole number written as text. Set `AZURE_DOUBLE_RANDOM_SEED` to a recorded seed to reproduce a run:
 
 ```console
 $ AZURE_DOUBLE_RANDOM_SEED=42 azure-double start --output json
