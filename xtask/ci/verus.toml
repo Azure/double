@@ -18,3 +18,10 @@ package = "azure-double-graph-proof"
 production = "azure-double"
 source = "crates/azure-double/src/graph/range.rs"
 functions = ["azure_double::graph::range::page"]
+
+[[proofs]]
+manifest = "crates/azure-double-bearer/verus/Cargo.toml"
+package = "azure-double-bearer-claims-proof"
+production = "azure-double-bearer"
+source = "crates/azure-double-bearer/src/claim_decision.rs"
+functions = ["azure_double_bearer::claim_decision::decide"]

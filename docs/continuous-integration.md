@@ -44,13 +44,17 @@ The acceptance suite jobs run [cargo xtask acceptance-suite](xtask.md#cargo-xtas
 
 Only the `cargo xtask verus` job prepares Verus. With `CI_TASK=verus`, the `system` step of [prepare.sh](../xtask/ci/prepare.sh) installs `unzip`. The `tools` step checks the x86-64 archive against the [pinned checksum](../xtask/ci/verus.toml) before extraction. It then lists the proof manifests with [`cargo xtask verus --list-manifests`](xtask.md#cargo-xtask-verus), which reads the pins with the check's own parser, and fetches the locked crates of each one, such as the [state store proof's](../crates/azure-double-state/verus/Cargo.lock). So every proof that the check verifies gets its crates, however valid TOML writes its entry. The parser rejects a manifest path with a line break, which would read as two paths here, and the step stops when the listing fails or lists no proof.
 
-The offline job sets `VERUS_Z3_PATH` to the bundled solver and runs [cargo xtask verus](xtask.md#cargo-xtask-verus). Look for each function listed in the [tool pins](../xtask/ci/verus.toml), such as `azure_double_state::Precondition::check` or `azure_double::graph::range::page`, under its root in the JSON report. A missing or failed proof of any listed function fails the job, even if the generated methods and the other functions pass. After a successful proof, the job runs [the fault cases](../xtask/tests/verus.rs) in a disposable checkout. The job fails if the checker accepts a fault. The standard suite runs [the input checks](../xtask/tests/verus_inputs.rs) without Verus.
+The offline job sets `VERUS_Z3_PATH` to the bundled solver and runs [cargo xtask verus](xtask.md#cargo-xtask-verus). Look for each function listed in the [tool pins](../xtask/ci/verus.toml), such as `azure_double_state::Precondition::check`, `azure_double::graph::range::page` or `azure_double_bearer::claim_decision::decide`, under its root in the JSON report. A missing or failed proof of any listed function fails the job, even if the generated methods and the other functions pass. After a successful proof, the job runs [the fault cases](../xtask/tests/verus.rs) in a disposable checkout. The job fails if the checker accepts a fault. The standard suite runs [the input checks](../xtask/tests/verus_inputs.rs) without Verus.
 
 [Reproduce the proofs and test the checker locally](local-checks.md#verify-the-verus-proofs). The [precondition proof boundary](design/state-store.md#precondition-proof) explains why the store tests and released-client checks still matter.
 
 ### Graph page range proof
 
 The same job fetches the [Graph proof's lockfile](../crates/azure-double/verus/Cargo.lock) and verifies `azure_double::graph::range::page` under the `azure-double-graph-proof` root, after the state store root has compiled `vstd`. Its fault case, a page that offers a continuation after an exact final page, runs with the other fault cases. The [Graph routes page](services/graph/routes.md#routes-and-queries) describes the proof boundary, and the [local check](local-checks.md#graph-page-range-proof) gives its cost and when to repeat it.
+
+### Bearer claim decision proof
+
+The same job fetches the [bearer claims proof's lockfile](../crates/azure-double-bearer/verus/Cargo.lock) and verifies `azure_double_bearer::claim_decision::decide` under the `azure-double-bearer-claims-proof` root. Its fault case changes the exact-expiration boundary and must violate the proof contract. The [bearer claim contract](design/verus-verification.md#bearer-token-claims) describes what is checked and what remains with the caller.
 
 ## Samples
 
