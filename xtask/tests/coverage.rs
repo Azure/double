@@ -395,6 +395,16 @@ fn a_pin_that_counts_part_of_a_file_checks_off_its_operations_but_not_the_servic
     assert!(row.starts_with("| 🟡 |"), "{row}");
     assert!(row.contains(left_out), "{row}");
 
+    scratch.write("docs/services/services.yaml", &pin("/secrets, /keys"));
+    snapshot["services"][0]["only_paths"] = serde_json::json!({file: ["/secrets", "/keys"]});
+    scratch.write("docs/services/specs.json", &snapshot.to_string());
+    let failed = failed_check(&scratch);
+    let missing = format!(
+        "docs/services/specs.json has no operation of vault under `/keys` from {file}, which the spec pin lists in `only_paths`. Run `cargo xtask coverage --refresh`.\n"
+    );
+    assert!(failed.contains(&missing), "{failed}");
+    assert!(!failed.contains("under `/secrets`"), "{failed}");
+
     scratch.write("docs/services/services.yaml", &pin("/keys"));
     assert_eq!(
         failed_check(&scratch),
@@ -448,6 +458,16 @@ fn a_pin_that_counts_by_area_lists_only_the_operations_of_its_areas() {
         "docs/services/specs.json gives the operation GetSecret of vault at `{path}`, a path that the spec pin of vault doesn't count. Run `cargo xtask coverage --refresh`.\n"
     );
     assert!(failed.contains(&left_over), "{failed}");
+
+    scratch.write(
+        "docs/services/services.yaml",
+        &pin(&format!("        Stored Secrets: [\"{path}\", /other]\n")),
+    );
+    write(serde_json::json!({"Stored Secrets": [path, "/other"]}));
+    let failed = failed_check(&scratch);
+    let missing = "docs/services/specs.json has no operation of vault at `/other`, which the spec pin lists in `areas` under Stored Secrets. Run `cargo xtask coverage --refresh`.\n";
+    assert!(failed.contains(missing), "{failed}");
+    assert!(!failed.contains(&path), "{failed}");
 
     write(serde_json::json!({"Other": [path]}));
     assert_eq!(
