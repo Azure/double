@@ -6645,11 +6645,11 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-http_path_template 0.2.6
+http_path_template 0.2.7
 License: MIT
 Repository: https://github.com/microsoft/oxidizer/tree/main/crates/http_path_template
 
---- override from https://github.com/microsoft/oxidizer/blob/http_path_template-v0.2.6/LICENSE ---
+--- override from https://github.com/microsoft/oxidizer/blob/http_path_template-v0.2.7/LICENSE ---
 
     MIT License
 
@@ -11354,11 +11354,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-routerama 0.3.4
+routerama 0.3.5
 License: MIT
 Repository: https://github.com/microsoft/oxidizer/tree/main/crates/routerama
 
---- override from https://github.com/microsoft/oxidizer/blob/routerama-v0.3.4/LICENSE ---
+--- override from https://github.com/microsoft/oxidizer/blob/routerama-v0.3.5/LICENSE ---
 
     MIT License
 
@@ -11383,11 +11383,11 @@ Repository: https://github.com/microsoft/oxidizer/tree/main/crates/routerama
     SOFTWARE
 
 ================================================================================
-routerama_build 0.3.4
+routerama_build 0.3.5
 License: MIT
 Repository: https://github.com/microsoft/oxidizer/tree/main/crates/routerama_build
 
---- override from https://github.com/microsoft/oxidizer/blob/routerama_build-v0.3.4/LICENSE ---
+--- override from https://github.com/microsoft/oxidizer/blob/routerama_build-v0.3.5/LICENSE ---
 
     MIT License
 

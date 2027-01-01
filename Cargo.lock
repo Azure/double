@@ -1194,9 +1194,9 @@ dependencies = [
 
 [[package]]
 name = "http_path_template"
-version = "0.2.6"
+version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4a58a43a3400681b4de99591976ccd8928830687d05c78102f3db437a3cff4f"
+checksum = "d92d4e578ba03c67dd31984ce01082ec419328d3bc646af57eef3612453bc1d8"
 
 [[package]]
 name = "httparse"
@@ -1879,9 +1879,9 @@ dependencies = [
 
 [[package]]
 name = "routerama"
-version = "0.3.4"
+version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fd0ee266e4ccce6deb6a1afb4dfbca48abd72de578b76d311c27dc986747aaf"
+checksum = "9734a41af3db22082005a10556489a74e316d36a7d9b97f1a03466232ecdb0be"
 dependencies = [
  "http_path_template",
  "routerama_build",
@@ -1891,9 +1891,9 @@ dependencies = [
 
 [[package]]
 name = "routerama_build"
-version = "0.3.4"
+version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e6aa02700e1c5777467bfc0561d274239a77e27ab44ed928e079890007dead4"
+checksum = "1c8634b49b939652e00f15b44c3016dae3d8bc6dc44b1a1f1698b8ff60ea6a68"
 dependencies = [
  "http_path_template",
  "proc-macro-crate",
@@ -1905,9 +1905,9 @@ dependencies = [
 
 [[package]]
 name = "routerama_macros"
-version = "0.3.4"
+version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba8b9cd671bb34c8f5ce257d97cfc7de2fcc5c67590323f5a9f277bfaa5497b1"
+checksum = "d1dda3334a83e7f7382b38d89007c1171e8f4edc89cbe289f6399469083e4630"
 dependencies = [
  "routerama_build",
 ]
