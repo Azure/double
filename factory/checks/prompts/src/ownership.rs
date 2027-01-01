@@ -15,6 +15,9 @@ pub(crate) struct Lane<'a> {
     pub(crate) short: &'a str,
     /// Files every service build may change.
     pub(crate) shared: &'a [String],
+    /// The commit that holds the service's registration: its provider crate must be declared
+    /// there, and its pin and snapshot entry are compared from there.
+    pub(crate) registered: &'a str,
     /// Other files an earlier step of this run may change.
     pub(crate) granted: &'a dyn Fn(&str) -> bool,
 }
@@ -33,6 +36,7 @@ pub(crate) fn not_owned(
         registry,
         short,
         shared,
+        registered,
         granted,
     } = *lane;
     let occupied = registry.paths(short);
@@ -47,13 +51,13 @@ pub(crate) fn not_owned(
             })
         })
         .map_err(|error| defect("diff-failed", format!("{base}...{commit}: {error}")))?;
-    let mut defects = pin_changes(root, base, commit, short, &files);
+    let mut defects = pin_changes(root, registered, commit, short, &files);
     let provider = registry.provider_crate(short).and_then(|directory| {
         let pattern = format!("crates/{directory}/**");
         if !files.iter().any(|file| registry::matches(&pattern, file)) {
             return None;
         }
-        match declared_crate(root, base, directory) {
+        match declared_crate(root, registered, directory) {
             Ok(true) => Some(pattern),
             Ok(false) => None,
             Err(error) => {
