@@ -4,7 +4,7 @@ When Azure Double doesn't do something you need, you can ask a coding agent to h
 
 ## Write the request
 
-The example's request, tidied from the wording the example run used. The lines about flaky tests, publishing a stack, and fixing findings by hand were added after that run:
+The example's request, tidied from the wording the example run used. The lines about fix pull requests for factory defects, flaky tests, publishing a stack, and fixing findings by hand were added after that run:
 
 ```text
 Build the first slice of Azure/double#394 (Azure Pipelines) with the latest factory.
@@ -21,7 +21,9 @@ Run the service-build workflow unattended. Don't edit anything by hand during th
 unless a factory defect makes it unavoidable.
 
 When the run ends:
-- File an issue for each factory defect, with evidence from the run.
+- For each factory defect that stopped or failed the run, first open a pull request that fixes it,
+  with evidence from the run. An issue for it is optional.
+- File an issue for each other factory defect, with evidence from the run.
 - Show me the drafts of issues for flaky tests and ask which to file, following "Ask before you
   file an issue for a flaky test" in docs/factory/one-shot.md. File only those.
 - Publish any usable code as a stack of pull requests, following "Publish the result as a stack" in

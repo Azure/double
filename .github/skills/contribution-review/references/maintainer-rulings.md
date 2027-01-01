@@ -22,7 +22,7 @@ Permissions that a fictional local seed grants, with no access to a real directo
 
 ## Factory runs
 
-When a factory run stops or fails because of a factory defect, first open a pull request that fixes the defect. Filing a bug isn't enough. A run that stopped or failed, and that someone finished by hand, still doesn't block when the tests pass.
+When a factory run stops or fails because of a factory defect, open a pull request that fixes the defect before the service work is accepted. A reviewer asks for that pull request when it's missing. Filing a bug isn't enough. Finishing the run by hand still doesn't block when the tests pass.
 
 ## Stacks
 
