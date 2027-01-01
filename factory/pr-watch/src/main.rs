@@ -4,8 +4,8 @@
 //!
 //! Several people can run a watcher at once. Before a review, a watcher posts a comment that
 //! claims the head, and it edits that comment into the review when the review is done. Another
-//! watcher skips a head with a review or a recent claim, and waits a random time before it
-//! claims, so two watchers seldom claim the same head.
+//! watcher skips a head with a recent claim, or with a review from anyone, and waits a random time
+//! before it claims, so two watchers seldom claim the same head.
 mod api;
 mod claim;
 mod evidence;
@@ -181,9 +181,9 @@ impl Watcher {
         Ok(trusted)
     }
 
-    /// Reviews `ready` unless another watcher reviewed or claimed its head. With `wait`, it waits
-    /// a random time first and looks again, so watchers that saw the head together seldom both
-    /// claim it.
+    /// Reviews `ready` unless someone reviewed its head or another watcher claimed it. With `wait`,
+    /// it waits a random time first and looks again, so watchers that saw the head together seldom
+    /// both claim it.
     fn consider(&mut self, ready: &Ready, wait: bool) -> Result<(), String> {
         let number = ready.number;
         let head = &ready.head;
@@ -201,10 +201,9 @@ impl Watcher {
             ));
             return Ok(());
         }
-        let author = &pull.author.login;
-        let mut decision = self.checked(number, head, author)?;
+        let mut decision = self.checked(number, &pull, None)?;
         if wait && matches!(decision, Decision::Review { .. }) && self.pause(number, head) {
-            decision = self.checked(number, head, author)?;
+            decision = self.checked(number, &pull, None)?;
         }
         let Decision::Review { earlier } = decision else {
             return Ok(());
@@ -212,7 +211,7 @@ impl Watcher {
         let Some((setup, prepared)) = self.prepare(ready, &pull, earlier)? else {
             return Ok(());
         };
-        self.claim_and_run(ready, author, &setup, &prepared)
+        self.claim_and_run(ready, &pull, &setup, &prepared)
     }
 
     /// Waits a random time before claiming `head`, and returns whether it waited.
@@ -272,7 +271,7 @@ impl Watcher {
         };
         // Preparing takes a while, so look once more before claiming: the pull request may no
         // longer be ready, `watch` may no longer trust its author, its head may have moved, or
-        // another watcher may have claimed it.
+        // someone may have reviewed or claimed it.
         let go = still_ready(ready)
             .inspect_err(|_| self.unread.set(true))
             .and_then(|listed| {
@@ -289,7 +288,7 @@ impl Watcher {
                 let live = github::pull(number)?;
                 if &live.head_ref_oid == head {
                     Ok(!matches!(
-                        self.checked(number, head, &pull.author.login)?,
+                        self.checked(number, &live, Some(&prepared.base))?,
                         Decision::Skip(_)
                     ))
                 } else {
@@ -307,13 +306,13 @@ impl Watcher {
     }
 
     /// Claims the head, runs the review, edits the claim into it, and sets the label, unless the
-    /// trusted branch's contract is older than the maintainer line. Withdraws the claim if the
-    /// post-run head moved or can't be read. In a dry run it claims nothing, prints the review, and
-    /// leaves the label alone.
+    /// trusted branch's contract is older than the maintainer line. Withdraws the claim if, after
+    /// the run, the head moved, someone else posted a report of it, or either can't be read. In a dry
+    /// run it claims nothing, prints the review, and leaves the label alone.
     fn claim_and_run(
         &self,
         ready: &Ready,
-        author: &str,
+        pull: &github::Pull,
         setup: &review::Setup<'_>,
         prepared: &review::Prepared,
     ) -> Result<(), String> {
@@ -334,14 +333,17 @@ impl Watcher {
                 record_failure(&self.options.state, head);
                 review::discard(prepared);
             })?;
-            let outranked = github::comments(number)
-                .map(|comments| claim::outranked(&comments, head, id, &self.reading(author)));
+            let outranked =
+                self.reviews(number, pull, Some(&prepared.base))
+                    .map(|(comments, bases)| {
+                        claim::outranked(&comments, head, id, &self.reading(pull, &bases))
+                    });
             if outranked != Ok(false) {
                 post.withdraw(id);
                 review::discard(prepared);
                 return outranked.map(|_| {
                     log(&format!(
-                        "#{number}: skipped {head}, another watcher claimed it first"
+                        "#{number}: skipped {head}, someone else claimed or reviewed it first"
                     ));
                 });
             }
@@ -366,6 +368,7 @@ impl Watcher {
         };
         let text = claim::reviewed(
             head,
+            &prepared.base,
             self.world.now(),
             &review.report,
             &self.login,
@@ -373,19 +376,7 @@ impl Watcher {
         );
         match claimed {
             Some(id) => {
-                let live = github::pull(number)
-                    .inspect_err(|_| post.withdraw(id))
-                    .map_err(|error| {
-                        format!(
-                            "the review of {head} was not posted because the pull request's head couldn't be read: {error}"
-                        )
-                    })?;
-                if &live.head_ref_oid != head {
-                    post.withdraw(id);
-                    log(&format!(
-                        "#{number}: skipped {head}, the pull request moved to {}",
-                        live.head_ref_oid
-                    ));
+                if self.overtaken(&post, id, &prepared.base)? {
                     return Ok(());
                 }
                 let answer = post.review(id, &text)?;
@@ -400,9 +391,9 @@ impl Watcher {
                 }
                 post.label(maintainer::needed(&review.report), || {
                     let posted = github::edited_at(&answer)?;
-                    let mut all = github::comments(number)?;
-                    all.extend(github::reviews(number)?);
-                    let reading = self.reading(author);
+                    let all = activity(number)?;
+                    // Whoever posted a newer review set the label for it, whatever its base.
+                    let reading = self.reading(pull, &[]);
                     Ok(claim::superseded(&all, head, id, &posted, &reading))
                 })
             }
@@ -410,27 +401,101 @@ impl Watcher {
         }
     }
 
-    /// Whether to review `head` now, after logging a skip.
-    fn checked(&self, number: u64, head: &str, author: &str) -> Result<Decision, String> {
-        let decision = self.decide(number, head, author)?;
+    /// Whether the head moved, or someone else posted a report of it, during the run. Withdraws the
+    /// claim `id` then, and also when either can't be read.
+    fn overtaken(&self, post: &Post<'_>, id: u64, base: &str) -> Result<bool, String> {
+        let (number, head) = (post.number, post.head);
+        let live = github::pull(number)
+            .inspect_err(|_| post.withdraw(id))
+            .map_err(|error| {
+                format!(
+                    "the review of {head} was not posted because the pull request's head couldn't be read: {error}"
+                )
+            })?;
+        if live.head_ref_oid != *head {
+            post.withdraw(id);
+            log(&format!(
+                "#{number}: skipped {head}, the pull request moved to {}",
+                live.head_ref_oid
+            ));
+            return Ok(true);
+        }
+        let reviewed = self
+            .reviews(number, &live, Some(base))
+            .map(|(all, bases)| claim::reviewed_already(&all, head, &self.reading(&live, &bases)))
+            .inspect_err(|_| post.withdraw(id))
+            .map_err(|error| {
+                format!(
+                    "the review of {head} was not posted because the pull request's other reviews couldn't be read: {error}"
+                )
+            })?;
+        if reviewed {
+            post.withdraw(id);
+            log(&format!(
+                "#{number}: skipped {head}, someone else posted a report of it during the run"
+            ));
+        }
+        Ok(reviewed)
+    }
+
+    /// Whether to review `pull`'s head now, after logging a skip. `base` is as in
+    /// [`Watcher::reviews`].
+    fn checked(
+        &self,
+        number: u64,
+        pull: &github::Pull,
+        base: Option<&str>,
+    ) -> Result<Decision, String> {
+        let head = &pull.head_ref_oid;
+        let (comments, bases) = self.reviews(number, pull, base)?;
+        let decision = claim::decide(&comments, head, &self.reading(pull, &bases));
         if let Decision::Skip(why) = &decision {
             log(&format!("#{number}: skipped {head}, {why}"));
         }
         Ok(decision)
     }
 
-    /// Reads the pull request's comments and decides whether to review `head` now.
-    fn decide(&self, number: u64, head: &str, author: &str) -> Result<Decision, String> {
-        let comments = github::comments(number)?;
-        Ok(claim::decide(&comments, head, &self.reading(author)))
+    /// The pull request's comments and submitted reviews, and the bases that the reviews of its head
+    /// name and that still fit: where the head left such a base is where it left the target branch.
+    /// So a report can name that commit or a later tip of the branch. `base` is where the head left
+    /// the target branch, or `None` to ask GitHub, which it does only when a review names a base.
+    fn reviews(
+        &self,
+        number: u64,
+        pull: &github::Pull,
+        base: Option<&str>,
+    ) -> Result<(Vec<claim::Comment>, Vec<String>), String> {
+        let head = &pull.head_ref_oid;
+        let comments = activity(number)?;
+        let named = claim::bases(&comments, head, &self.reading(pull, &[]));
+        if named.is_empty() {
+            return Ok((comments, named));
+        }
+        let current = match base {
+            Some(base) => Some(base.to_owned()),
+            None => github::merge_base(&pull.base_ref_name, head)?,
+        };
+        let mut fit = Vec::new();
+        for base in named {
+            if current.as_ref() == Some(&base)
+                || (current.is_some() && github::merge_base(&base, head)? == current)
+            {
+                fit.push(base);
+            }
+        }
+        Ok((comments, fit))
     }
 
-    fn reading<'a>(&'a self, author: &'a str) -> Reading<'a> {
+    fn reading<'a>(&'a self, pull: &'a github::Pull, bases: &'a [String]) -> Reading<'a> {
         Reading {
             now: self.world.now(),
             stale: STALE,
             trust: &self.trust,
-            author,
+            author: &pull.author.login,
+            bases,
+            // A person who names a pull request asks for its report, which merging needs, so only
+            // `watch` leaves a head to whoever decided on it.
+            decisions: matches!(self.options.command, Command::Watch),
         }
     }
 }
@@ -542,6 +607,13 @@ impl Post<'_> {
             ));
         }
     }
+}
+
+/// The comments on the pull request `number` and the reviews submitted on it.
+fn activity(number: u64) -> Result<Vec<claim::Comment>, String> {
+    let mut all = github::comments(number)?;
+    all.extend(github::reviews(number)?);
+    Ok(all)
 }
 
 /// The pull requests `pr-dispatch` lists as ready for review.
