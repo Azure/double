@@ -873,13 +873,16 @@ fn an_unknown_resource_gets_invalid_resource_from_imds() {
     );
 }
 
-/// A token request without `resource` gets `400 invalid_request` and no token, on both endpoints.
+/// A token request with no `resource`, or an empty one, gets `400 invalid_request` and no token,
+/// on both endpoints.
 #[test]
 fn a_token_request_without_a_resource_gets_no_token() {
     let host = AssignedHost::start();
     for path in [
         "/metadata/identity/oauth2/token?api-version=2018-02-01",
+        "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=",
         "/MSI/token?api-version=2019-08-01",
+        "/MSI/token?api-version=2019-08-01&resource=",
     ] {
         let answer = host.send(path);
         assert_eq!(answer.status, 400, "{path}: {}", answer.text());
