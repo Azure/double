@@ -3907,6 +3907,472 @@
       "short": "storage"
     },
     {
+      "api_version": "2026-10-01",
+      "commit": "e5e59f73918da507f1295b2d6e7b6667206c7ae6",
+      "files": [
+        "specification/search/data-plane/Search/stable/2026-10-01/search.json"
+      ],
+      "newer_stable": [],
+      "operations": [
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Aliases_List",
+          "line": 66,
+          "method": "GET",
+          "path": "/aliases"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Aliases_Create",
+          "line": 153,
+          "method": "POST",
+          "path": "/aliases"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Aliases_Get",
+          "line": 209,
+          "method": "GET",
+          "path": "/aliases('{aliasName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Aliases_CreateOrUpdate",
+          "line": 262,
+          "method": "PUT",
+          "path": "/aliases('{aliasName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Aliases_Delete",
+          "line": 360,
+          "method": "DELETE",
+          "path": "/aliases('{aliasName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "DataSources_List",
+          "line": 431,
+          "method": "GET",
+          "path": "/datasources"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "DataSources_Create",
+          "line": 529,
+          "method": "POST",
+          "path": "/datasources"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "DataSources_Get",
+          "line": 585,
+          "method": "GET",
+          "path": "/datasources('{dataSourceName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "DataSources_CreateOrUpdate",
+          "line": 638,
+          "method": "PUT",
+          "path": "/datasources('{dataSourceName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "DataSources_Delete",
+          "line": 736,
+          "method": "DELETE",
+          "path": "/datasources('{dataSourceName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexers_List",
+          "line": 807,
+          "method": "GET",
+          "path": "/indexers"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexers_Create",
+          "line": 905,
+          "method": "POST",
+          "path": "/indexers"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexers_Get",
+          "line": 961,
+          "method": "GET",
+          "path": "/indexers('{indexerName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexers_CreateOrUpdate",
+          "line": 1014,
+          "method": "PUT",
+          "path": "/indexers('{indexerName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexers_Delete",
+          "line": 1112,
+          "method": "DELETE",
+          "path": "/indexers('{indexerName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexers_Reset",
+          "line": 1183,
+          "method": "POST",
+          "path": "/indexers('{indexerName}')/search.reset"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexers_Resync",
+          "line": 1235,
+          "method": "POST",
+          "path": "/indexers('{indexerName}')/search.resync"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexers_Run",
+          "line": 1296,
+          "method": "POST",
+          "path": "/indexers('{indexerName}')/search.run"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexers_GetStatus",
+          "line": 1348,
+          "method": "GET",
+          "path": "/indexers('{indexerName}')/search.status"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexes_List",
+          "line": 1406,
+          "method": "GET",
+          "path": "/indexes"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexes_Create",
+          "line": 1493,
+          "method": "POST",
+          "path": "/indexes"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexes_Get",
+          "line": 1552,
+          "method": "GET",
+          "path": "/indexes('{indexName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexes_CreateOrUpdate",
+          "line": 1605,
+          "method": "PUT",
+          "path": "/indexes('{indexName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexes_Delete",
+          "line": 1710,
+          "method": "DELETE",
+          "path": "/indexes('{indexName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Documents_SearchGet",
+          "line": 1781,
+          "method": "GET",
+          "path": "/indexes('{indexName}')/docs"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Documents_Count",
+          "line": 1949,
+          "method": "GET",
+          "path": "/indexes('{indexName}')/docs/$count"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Documents_AutocompleteGet",
+          "line": 2009,
+          "method": "GET",
+          "path": "/indexes('{indexName}')/docs/search.autocomplete"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Documents_Index",
+          "line": 2168,
+          "method": "POST",
+          "path": "/indexes('{indexName}')/docs/search.index"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Documents_AutocompletePost",
+          "line": 2238,
+          "method": "POST",
+          "path": "/indexes('{indexName}')/docs/search.post.autocomplete"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Documents_SearchPost",
+          "line": 2301,
+          "method": "POST",
+          "path": "/indexes('{indexName}')/docs/search.post.search"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Documents_SuggestPost",
+          "line": 2391,
+          "method": "POST",
+          "path": "/indexes('{indexName}')/docs/search.post.suggest"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Documents_SuggestGet",
+          "line": 2454,
+          "method": "GET",
+          "path": "/indexes('{indexName}')/docs/search.suggest"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Documents_Get",
+          "line": 2551,
+          "method": "GET",
+          "path": "/indexes('{indexName}')/docs('{key}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexes_Analyze",
+          "line": 2643,
+          "method": "POST",
+          "path": "/indexes('{indexName}')/search.analyze"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexes_GetStatistics",
+          "line": 2707,
+          "method": "GET",
+          "path": "/indexes('{indexName}')/search.stats"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "GetIndexStatsSummary",
+          "line": 2762,
+          "method": "GET",
+          "path": "/indexstats"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeBases_List",
+          "line": 2851,
+          "method": "GET",
+          "path": "/knowledgebases"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeBases_Create",
+          "line": 2938,
+          "method": "POST",
+          "path": "/knowledgebases"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeBases_Get",
+          "line": 2994,
+          "method": "GET",
+          "path": "/knowledgebases('{knowledgeBaseName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeBases_CreateOrUpdate",
+          "line": 3047,
+          "method": "PUT",
+          "path": "/knowledgebases('{knowledgeBaseName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeBases_Delete",
+          "line": 3145,
+          "method": "DELETE",
+          "path": "/knowledgebases('{knowledgeBaseName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeRetrieval_Retrieve",
+          "line": 3216,
+          "method": "POST",
+          "path": "/knowledgebases('{knowledgeBaseName}')/retrieve"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeSources_List",
+          "line": 3298,
+          "method": "GET",
+          "path": "/knowledgesources"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeSources_Create",
+          "line": 3403,
+          "method": "POST",
+          "path": "/knowledgesources"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeSources_Get",
+          "line": 3477,
+          "method": "GET",
+          "path": "/knowledgesources('{sourceName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeSources_CreateOrUpdate",
+          "line": 3548,
+          "method": "PUT",
+          "path": "/knowledgesources('{sourceName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeSources_Delete",
+          "line": 3664,
+          "method": "DELETE",
+          "path": "/knowledgesources('{sourceName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeSources_ListFiles",
+          "line": 3753,
+          "method": "GET",
+          "path": "/knowledgesources('{sourceName}')/files"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeSources_UploadFileMultipart",
+          "line": 3855,
+          "method": "POST",
+          "path": "/knowledgesources('{sourceName}')/files"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeSources_UpdateFile",
+          "line": 3913,
+          "method": "PUT",
+          "path": "/knowledgesources('{sourceName}')/files('{fileId}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeSources_DeleteFile",
+          "line": 3976,
+          "method": "DELETE",
+          "path": "/knowledgesources('{sourceName}')/files('{fileId}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeSources_GetStatus",
+          "line": 4038,
+          "method": "GET",
+          "path": "/knowledgesources('{sourceName}')/status"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "GetServiceStatistics",
+          "line": 4096,
+          "method": "GET",
+          "path": "/servicestats"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Skillsets_List",
+          "line": 4146,
+          "method": "GET",
+          "path": "/skillsets"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Skillsets_Create",
+          "line": 4244,
+          "method": "POST",
+          "path": "/skillsets"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Skillsets_Get",
+          "line": 4300,
+          "method": "GET",
+          "path": "/skillsets('{skillsetName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Skillsets_CreateOrUpdate",
+          "line": 4353,
+          "method": "PUT",
+          "path": "/skillsets('{skillsetName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Skillsets_Delete",
+          "line": 4451,
+          "method": "DELETE",
+          "path": "/skillsets('{skillsetName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "SynonymMaps_List",
+          "line": 4522,
+          "method": "GET",
+          "path": "/synonymmaps"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "SynonymMaps_Create",
+          "line": 4620,
+          "method": "POST",
+          "path": "/synonymmaps"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "SynonymMaps_Get",
+          "line": 4676,
+          "method": "GET",
+          "path": "/synonymmaps('{synonymMapName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "SynonymMaps_CreateOrUpdate",
+          "line": 4729,
+          "method": "PUT",
+          "path": "/synonymmaps('{synonymMapName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "SynonymMaps_Delete",
+          "line": 4827,
+          "method": "DELETE",
+          "path": "/synonymmaps('{synonymMapName}')"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "Indexes_ListWithSelectedProperties",
+          "line": 4900,
+          "method": "GET",
+          "path": "/indexes?_overload=listWithSelectedProperties"
+        },
+        {
+          "file": "specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "id": "KnowledgeRetrieval_RetrieveStream",
+          "line": 5000,
+          "method": "POST",
+          "path": "/knowledgebases('{knowledgeBaseName}')/retrieve?_overload=retrieveStream"
+        }
+      ],
+      "short": "ai-search"
+    },
+    {
       "api_version": "2026-04-01",
       "commit": "609f05e331fd1b5b71ed2c476f0d356d25053c9a",
       "files": [

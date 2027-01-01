@@ -198,6 +198,11 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "Tells the reader which variable the Azure CLI needs to sign in at the local authority.",
     ),
     test_only(
+        "tests/acceptance/ai-search/Program.cs",
+        1,
+        "Signs Azure Identity for .NET in at the local authority, which it can't validate, to call the search service with a token. Without the setting the sign-in passes only when its lookup at login.microsoftonline.com fails, and the lookup refuses the authority when it reaches Microsoft.",
+    ),
+    test_only(
         "tests/acceptance/app-configuration/dotnet/Program.cs",
         1,
         "Signs Azure Identity for .NET in at the local authority, which it can't validate, to call a store with a token. Without the setting the sign-in passes only when its lookup at login.microsoftonline.com fails, and the lookup refuses the authority when it reaches Microsoft.",

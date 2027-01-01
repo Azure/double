@@ -370,6 +370,17 @@ const SUITES: &[Suite] = &[
         }),
     },
     Suite {
+        name: "ai-search",
+        product: "ai-search/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/ai-search-client",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "app-configuration",
         product: "app-configuration/Product.Containerfile",
         clients: &[

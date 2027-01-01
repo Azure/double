@@ -7,6 +7,8 @@ mod support;
 
 mod add_password;
 mod addressing;
+mod ai_search;
+mod ai_search_access;
 mod app_configuration;
 mod app_configuration_access;
 mod arm_deployments;

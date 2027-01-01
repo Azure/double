@@ -323,6 +323,23 @@ services:
         Blob: /{account}
         BlockBlob: /{account}
       unpinned: [Table Storage, File Storage, Data Lake Storage, Storage resource provider]
+  - short: ai-search
+    name: Azure AI Search
+    source: https://learn.microsoft.com/en-us/azure/search/search-what-is-azure-search
+    aliases: []
+    provider_crate: azure-double-ai-search
+    paths:
+      - crates/azure-double/tests/ai_search.rs
+      - crates/azure-double/tests/ai_search_access.rs
+      - docs/services/ai-search/**
+      - tests/acceptance/ai-search/**
+    spec:
+      name: Azure AI Search
+      commit: e5e59f73918da507f1295b2d6e7b6667206c7ae6
+      api_version: "2026-10-01"
+      files:
+        - specification/search/data-plane/Search/stable/2026-10-01/search.json
+      unpinned: [AI Search resource provider]
   - short: app-configuration
     name: Azure App Configuration
     source: https://learn.microsoft.com/en-us/azure/azure-app-configuration/overview

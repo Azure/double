@@ -110,6 +110,7 @@ version = "0.1.1"
 dependencies = [
  "arc-swap",
  "aws-lc-rs",
+ "azure-double-ai-search",
  "azure-double-ambient",
  "azure-double-amqp",
  "azure-double-app-configuration",
@@ -148,6 +149,19 @@ dependencies = [
  "tokio-rustls",
  "toml",
  "zip",
+]
+
+[[package]]
+name = "azure-double-ai-search"
+version = "0.1.0"
+dependencies = [
+ "azure-double-ambient",
+ "azure-double-bearer",
+ "azure-double-directory",
+ "azure-double-provider",
+ "azure-double-state",
+ "serde_json",
+ "time",
 ]
 
 [[package]]

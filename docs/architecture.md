@@ -115,6 +115,7 @@ The table gives each crate's role from the `description` in the crate's `Cargo.t
 | Crate | Path | Role |
 |---|---|---|
 | `azure-double` | [crates/azure-double](../crates/azure-double) | The command line and server, which run the services that providers declare. |
+| `azure-double-ai-search` | [crates/azure-double-ai-search](../crates/azure-double-ai-search) | The Azure AI Search provider, which serves indexes, documents, and queries. |
 | `azure-double-ambient` | [crates/azure-double-ambient](../crates/azure-double-ambient) | The clock, location, region, address, and identifier sources that services read. |
 | `azure-double-amqp` | [crates/azure-double-amqp](../crates/azure-double-amqp) | The AMQP 1.0 protocol that services speak on a stream listener. |
 | `azure-double-app-configuration` | [crates/azure-double-app-configuration](../crates/azure-double-app-configuration) | The Azure App Configuration provider of key-values, locks, and revisions. |

@@ -1,0 +1,413 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "create-and-read-index",
+        "kind": "positive",
+        "initial_state": "A search service served by Azure Double with no indexes. An admin key was created through the double's management API and read from its response.",
+        "action": "On the same machine as Azure Double, offline with network egress denied and No Azure subscription, the test uses the released .NET client Azure.Search.Documents 12.1.0 with an admin key (AzureKeyCredential, sent in the api-key header). SearchIndexClient.CreateIndex creates an index named hotels with a key field HotelId (Edm.String, key true, searchable false, filterable true, sortable false, facetable false), a string field Description (Edm.String, searchable true, filterable false, sortable false, facetable false), a number field Rating (Edm.Double, searchable false, filterable true, sortable true, facetable true), a Boolean field ParkingIncluded (Edm.Boolean, searchable false, filterable true, sortable false, facetable true), a date field LastRenovationDate (Edm.DateTimeOffset, searchable false, filterable true, sortable true, facetable false), and a string collection field Tags (Collection(Edm.String), searchable true, filterable true, sortable false, facetable true). The test then calls SearchIndexClient.GetIndex(\"hotels\") to read the index definition back.",
+        "expected_result": "Indexes_Create (POST /indexes?api-version=2026-10-01) answers 201 Created and the client returns the created SearchIndex. Indexes_Get answers 200 OK, and the index definition it returns has name hotels and exactly the six fields HotelId, Description, Rating, ParkingIncluded, LastRenovationDate, and Tags, each with the type and the key, searchable, filterable, sortable, and facetable values the test sent.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/e5e59f73918da507f1295b2d6e7b6667206c7ae6/specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "license": "MIT",
+          "version": "e5e59f73918da507f1295b2d6e7b6667206c7ae6"
+        },
+        "comparison_rules": "Compare the index name and, for each field, name, type, key, searchable, filterable, sortable, and facetable. Ignore @odata.context, @odata.etag (service generated), field properties the test didn't set (such as retrievable, stored, analyzer), index-level defaults (similarity, scoring profiles, suggesters, analyzers), and response headers such as request-id and elapsed-time.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01); HTTPS endpoint; admin key in the api-key header.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "list-and-delete-index",
+        "kind": "state-transition",
+        "initial_state": "A search service served by Azure Double with no indexes. An admin key was created through the double's management API and read from its response.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and an admin key, the test creates two indexes, hotels-a and hotels-b, each with a key field HotelId (Edm.String), then lists the indexes of the search service with SearchIndexClient.GetIndexes and GetIndexNames, deletes one (SearchIndexClient.DeleteIndex(\"hotels-b\")), and lists the indexes again with GetIndexNames.",
+        "expected_result": "Each Indexes_Create answers 201 Created. The first Indexes_List answers 200 OK and the client yields exactly the indexes hotels-a and hotels-b (full definitions from GetIndexes, names from GetIndexNames, which sends $select=name). Indexes_Delete answers 204 No Content. The second Indexes_List yields exactly hotels-a.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/e1f9d2366f338e7d2b297e7b5e9067400970d3f9/sdk/search/Azure.Search.Documents/src/Generated/SearchIndexClient.RestClient.cs",
+          "license": "MIT",
+          "version": "e1f9d2366f338e7d2b297e7b5e9067400970d3f9"
+        },
+        "comparison_rules": "Compare the set of index names each listing yields; order isn't compared. Ignore @odata.context, @odata.etag, and response headers. When the response carries @odata.nextLink, the client follows it, and the listing is the union of the pages.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01); HTTPS endpoint; admin key in the api-key header; no other client changes the service's indexes during the test.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "document-batch",
+        "kind": "state-transition",
+        "initial_state": "Index hotels exists with the six fields create-and-read-index defines and no documents. An admin key was created through the double's management API and read from its response.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and an admin key, the test uploads a batch of documents with SearchClient.IndexDocuments: three upload actions for HotelId '1', '2', and '3' with all six fields set. It then sends one batch that merges a field into one of them (a merge action for HotelId '1' that sets Rating to 5.0) and deletes one (a delete action for HotelId '3'), and reads each result in each batch.",
+        "expected_result": "Each Documents_Index call answers 200 OK with one result per action, in the order of the actions. Every result reports its key (the HotelId of its action), status true, and a success statusCode, which the client surfaces as IndexingResult.Key, IndexingResult.Succeeded true, and IndexingResult.Status. No result carries an errorMessage.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/e5e59f73918da507f1295b2d6e7b6667206c7ae6/specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "license": "MIT",
+          "version": "e5e59f73918da507f1295b2d6e7b6667206c7ae6"
+        },
+        "comparison_rules": "Compare each result's key and status exactly, and the HTTP status 200. statusCode is compared only as a code from 200 through 299, since the contract documents more than one success code for an indexing action. errorMessage is null or absent.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01) and IndexDocumentsOptions with ThrowOnAnyError false; HTTPS endpoint; admin key in the api-key header.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "document-batch-limit",
+        "kind": "negative",
+        "initial_state": "Index hotels exists with the six fields create-and-read-index defines and no documents. An admin key was created through the double's management API and read from its response.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and an admin key, the test calls SearchClient.IndexDocuments with a batch of 1,000 upload actions, for HotelId '0' through '999', each with only the key set. It then sends a batch of 1,001 upload actions, for HotelId '1000' through '2000'. Last, it reads the document count with SearchClient.GetDocumentCount and the document '1000' with SearchClient.GetDocument.",
+        "expected_result": "The batch of 1,000 actions answers 200 OK with one successful result per action, in the order of the actions. The batch of 1,001 actions fails with HTTP 413 Payload Too Large, which the client raises as RequestFailedException with Status 413, and none of its actions applies: Documents_Count answers 1000, and Documents_Get for '1000' answers 404 Not Found.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/search/search-how-to-load-search-index",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2027-01-01",
+          "content": "Load data into a search index, troubleshooting: HTTP 413 Payload Too Large, Batch size exceeds limits. Reduce the number of documents per batch. Maximum batch size is 1,000 documents or 16 MB. Service limits (https://learn.microsoft.com/en-us/azure/search/search-limits-quotas-capacity): Supported maximum 1,000 documents per batch of index uploads, merges, or deletes."
+        },
+        "comparison_rules": "Compare the HTTP status of each batch, the keys and success of the first batch's results, the exception's Status, the document count, and the status of the read. The error body's code and message aren't compared, since no source gives them for an oversized batch. Ignore response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01) and IndexDocumentsOptions with ThrowOnAnyError false; HTTPS endpoint; admin key in the api-key header.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "date-milliseconds",
+        "kind": "positive",
+        "initial_state": "Index hotels exists with the six fields create-and-read-index defines and no documents. An admin key was created through the double's management API and read from its response.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and an admin key, the test uploads one document with SearchClient.IndexDocuments: HotelId '1' and LastRenovationDate (Edm.DateTimeOffset) set to the DateTimeOffset 2024-04-15T10:30:09.7552052Z, which has digits below a millisecond. It then reads the document with SearchClient.GetDocument(\"1\") and its LastRenovationDate with SearchDocument.GetDateTimeOffset.",
+        "expected_result": "Documents_Index answers 200 OK with a successful result for '1'. Documents_Get answers 200 OK, and LastRenovationDate reads back as 2024-04-15T10:30:09.755Z, with offset zero and nothing below the millisecond.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/rest/api/searchservice/supported-data-types",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2027-01-01",
+          "content": "Edm.DateTimeOffset: Precision of DateTimeOffset fields is limited to milliseconds. If you upload DateTimeOffset values with submillisecond precision, the value returned is rounded up to milliseconds (for example, 2024-04-15T10:30:09.7552052Z is returned as 2024-04-15T10:30:09.7550000Z). Azure AI Search normalizes values with time zone information to UTC."
+        },
+        "comparison_rules": "Compare the DateTimeOffset that the client reads exactly, to the tick, and its offset. The text form of the value on the wire isn't compared, since the client parses it. Ignore response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01); HTTPS endpoint; admin key in the api-key header.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "get-document-and-count",
+        "kind": "positive",
+        "initial_state": "Index hotels exists with the six fields create-and-read-index defines and three documents uploaded through Documents_Index: HotelId '1' (Description 'Quiet hotel near the lake', Rating 4.5, ParkingIncluded true, LastRenovationDate 2020-01-01T00:00:00Z, Tags ['pool','wifi']), '2' (Description 'Budget motel by the highway', Rating 3.0, ParkingIncluded false, LastRenovationDate 2015-06-01T00:00:00Z, Tags ['wifi']), and '3' (Description 'Resort with a lake view and spa', Rating 4.0, ParkingIncluded false, LastRenovationDate 2022-03-15T00:00:00Z, Tags ['spa','pool']). An admin key was created through the double's management API.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and an admin key, the test reads a document by key with SearchClient.GetDocument<SearchDocument>(\"1\"), and reads the index's document count with SearchClient.GetDocumentCount().",
+        "expected_result": "Documents_Get answers 200 OK and returns the document with the fields it stored: HotelId '1', Description 'Quiet hotel near the lake', Rating 4.5, ParkingIncluded true, LastRenovationDate 2020-01-01T00:00:00Z, and Tags ['pool','wifi']. Documents_Count answers 200 OK with the plain-number body 3, which the client returns as the document count 3.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/e1f9d2366f338e7d2b297e7b5e9067400970d3f9/sdk/search/Azure.Search.Documents/src/Generated/SearchClient.RestClient.cs",
+          "license": "MIT",
+          "version": "e1f9d2366f338e7d2b297e7b5e9067400970d3f9"
+        },
+        "comparison_rules": "Compare each stored field by value: Rating as a number, LastRenovationDate as an instant (any equivalent offset form), Tags in order. Ignore @odata.context and response headers. Compare the count as an integer.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01); HTTPS endpoint; admin key in the api-key header; the reads follow the upload batch's 200 response.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "search-all-paged-ordered",
+        "kind": "positive",
+        "initial_state": "Index hotels exists with the six fields create-and-read-index defines and five documents: HotelId '1' (Description 'Quiet hotel near the lake', Rating 4.5, ParkingIncluded true, Tags ['pool','wifi']), '2' (Description 'Budget motel by the highway', Rating 3.0, ParkingIncluded false, Tags ['wifi']), '3' (Description 'Resort with a lake view and spa', Rating 4.0, ParkingIncluded false, Tags ['spa','pool']), '4' (Description 'Downtown business hotel', Rating 2.0, ParkingIncluded true, Tags ['wifi','gym']), and '5' (Description 'Old roadside inn', Rating 1.5, ParkingIncluded true, Tags []), each with a LastRenovationDate. An admin key was created through the double's management API.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and an admin key, the test searches with `*` and no other options (SearchClient.Search<SearchDocument>(\"*\")), then searches with `*` and SearchOptions top 2, skip 1, select HotelId and Rating, and an orderby of 'Rating desc' on the sortable field Rating.",
+        "expected_result": "Both Documents_SearchPost calls answer 200 OK. The first returns every document: exactly the documents with HotelId '1', '2', '3', '4', and '5'. The second applies orderby, skip, and top: it returns exactly HotelId '3' (Rating 4.0) then HotelId '2' (Rating 3.0), in that order, and select limits each result to HotelId and Rating.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/e5e59f73918da507f1295b2d6e7b6667206c7ae6/specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "license": "MIT",
+          "version": "e5e59f73918da507f1295b2d6e7b6667206c7ae6"
+        },
+        "comparison_rules": "First search: compare the set of keys; order isn't compared. Second search: compare the keys in order and the fields of each result. Ignore @search.score values and the @search.* annotations, @odata.context, and response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01); HTTPS endpoint; admin key in the api-key header; no response is split into pages, since five documents fit the default page.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "search-filter",
+        "kind": "positive",
+        "initial_state": "Index hotels and the same five documents as search-all-paged-ordered: HotelId '1' (Rating 4.5, ParkingIncluded true), '2' (Rating 3.0, ParkingIncluded false), '3' (Rating 4.0, ParkingIncluded false), '4' (Rating 2.0, ParkingIncluded true), '5' (Rating 1.5, ParkingIncluded true). HotelId, Rating, and ParkingIncluded are filterable. An admin key was created through the double's management API.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and an admin key, the test searches with `*` and each of these filters on filterable fields, which use OData comparisons, and, or, and search.in: (a) 'Rating gt 3 and ParkingIncluded eq true'; (b) 'Rating lt 2 or HotelId eq '2''; (c) 'search.in(HotelId, '1,3')'; (d) 'Rating ge 2 and Rating le 4'.",
+        "expected_result": "Each Documents_SearchPost call answers 200 OK and returns exactly the matching documents: (a) HotelId '1'; (b) HotelId '2' and '5'; (c) HotelId '1' and '3'; (d) HotelId '2', '3', and '4'.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/search/search-query-odata-filter",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "The OData $filter syntax in Azure AI Search: comparison operators eq, ne, gt, lt, ge, le, the logical operators and, or, not, and the search.in function, applied to filterable fields."
+        },
+        "comparison_rules": "Compare the set of keys each filter returns; order isn't compared. Ignore @search.score values, @odata.context, and response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01); HTTPS endpoint; admin key in the api-key header.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "search-simple-term",
+        "kind": "positive",
+        "initial_state": "Index hotels and the same five documents as search-all-paged-ordered. Description and Tags are the searchable string fields; only HotelId '1' ('Quiet hotel near the lake') and '3' ('Resort with a lake view and spa') contain the lower-case term lake. An admin key was created through the double's management API.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and an admin key, the test runs a simple query with one term, SearchClient.Search<SearchDocument>(\"lake\") with the default simple query type, against the searchable string fields.",
+        "expected_result": "Documents_SearchPost answers 200 OK and returns exactly the documents that contain the term: HotelId '1' and '3'.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/e5e59f73918da507f1295b2d6e7b6667206c7ae6/specification/search/data-plane/Search/stable/2026-10-01/search.json",
+          "license": "MIT",
+          "version": "e5e59f73918da507f1295b2d6e7b6667206c7ae6"
+        },
+        "comparison_rules": "Compare the set of keys; result order and @search.score values aren't compared, since the scope doesn't emulate relevance ranking. Ignore @odata.context and response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01); default SearchOptions (simple query type, search mode any, every searchable field); HTTPS endpoint; admin key in the api-key header.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "search-total-count",
+        "kind": "positive",
+        "initial_state": "Index hotels and the same five documents as search-all-paged-ordered; HotelId '1', '4', and '5' have ParkingIncluded true. An admin key was created through the double's management API.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and an admin key, the test searches with `*`, filter 'ParkingIncluded eq true', top 1, and IncludeTotalCount true, so the request asks for the total count (count true).",
+        "expected_result": "Documents_SearchPost answers 200 OK; the response returns the total count 3 in @odata.count, which the client exposes as SearchResults.TotalCount 3, while value holds one document.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/e1f9d2366f338e7d2b297e7b5e9067400970d3f9/sdk/search/Azure.Search.Documents/src/Models/SearchResults.cs",
+          "license": "MIT",
+          "version": "e1f9d2366f338e7d2b297e7b5e9067400970d3f9"
+        },
+        "comparison_rules": "Compare @odata.count exactly and the number of documents in value. Which one document value holds isn't compared. Ignore @search.score values, @odata.context, and response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01); HTTPS endpoint; admin key in the api-key header.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "search-follows-pages",
+        "kind": "positive",
+        "initial_state": "Index hotels exists with the six fields create-and-read-index defines and 120 documents, whose HotelId runs from '001' to '120' and whose Rating is the same number. An admin key was created through the double's management API.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and an admin key, the test searches with `*`, an orderby of 'Rating desc', IncludeTotalCount true, and no top, and enumerates every result, which makes the client follow the continuation of each page.",
+        "expected_result": "Each Documents_SearchPost call answers 200 OK. The total count is 120. The results span more than one page, since a page holds 50 documents by default, and together the pages return every document once, from HotelId '120' down to '001'.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/e1f9d2366f338e7d2b297e7b5e9067400970d3f9/sdk/search/Azure.Search.Documents/src/Models/SearchResults.cs",
+          "license": "MIT",
+          "version": "e1f9d2366f338e7d2b297e7b5e9067400970d3f9"
+        },
+        "comparison_rules": "Compare the total count, and the keys in order over all pages. The size of each page isn't compared, except that there is more than one. Ignore @search.score values, @odata.context, and response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01); HTTPS endpoint; admin key in the api-key header.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "query-key-reads-and-searches",
+        "kind": "positive",
+        "initial_state": "Index hotels and the same five documents as search-all-paged-ordered. A query key was created through the double's management API and read from its response.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and a query key (AzureKeyCredential, sent in the api-key header), the test reads and searches documents: SearchClient.GetDocument<SearchDocument>(\"1\") and SearchClient.Search<SearchDocument>(\"*\").",
+        "expected_result": "Documents_Get answers 200 OK with HotelId '1', and Documents_SearchPost answers 200 OK with the documents HotelId '1' through '5': the query key reads and searches documents.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/search/search-security-api-keys",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Query keys grant read-only access to the documents collection of an index: search, suggest, and get document requests. Admin keys grant full rights, including creating, modifying, and deleting objects."
+        },
+        "comparison_rules": "Compare HTTP statuses, the key of the read document, and the set of keys searched. Ignore @search.score values, @odata.context, and response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01); HTTPS endpoint; query key in the api-key header.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "query-key-create-index-refused",
+        "kind": "negative",
+        "initial_state": "A search service served by Azure Double with no index named hotels-denied. A query key was created through the double's management API and read from its response.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and a query key in the api-key header, the test tries to create an index (SearchIndexClient.CreateIndex for an index hotels-denied with a key field HotelId).",
+        "expected_result": "Indexes_Create fails with the documented error 403 Forbidden, which the client raises as RequestFailedException with Status 403, and no index hotels-denied exists afterwards.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/searchservice/http-status-codes",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "HTTP status codes of the Azure AI Search REST API: 401 Unauthorized when credentials are missing, 403 Forbidden when authorization fails, 404 Not Found when the resource doesn't exist."
+        },
+        "comparison_rules": "Compare the HTTP status and the exception's Status. The error body's code and message aren't compared, since no source documents them for a query key used on an admin operation. Ignore response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01); HTTPS endpoint; query key in the api-key header.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "query-key-upload-refused",
+        "kind": "negative",
+        "initial_state": "Index hotels exists with the six fields create-and-read-index defines and no document with HotelId '9'. A query key was created through the double's management API and read from its response.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and a query key in the api-key header, the test tries to upload documents: SearchClient.IndexDocuments with one upload action for HotelId '9'.",
+        "expected_result": "Documents_Index fails with the documented error 403 Forbidden, which the client raises as RequestFailedException with Status 403, and the index still holds no document with HotelId '9'.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/search/search-security-api-keys",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Query keys grant read-only access to the documents collection of an index: search, suggest, and get document requests. Admin keys grant full rights, including creating, modifying, and deleting objects."
+        },
+        "comparison_rules": "Compare the HTTP status and the exception's Status. The error body's code and message aren't compared, since no source documents them for a query key used to index documents. Ignore response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01); HTTPS endpoint; query key in the api-key header.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "entra-token-all-operations",
+        "kind": "positive",
+        "initial_state": "A search service served by Azure Double with no indexes, and the entra service of Azure Double issuing tokens for a client application whose secret was created through Azure Double's management API. The application's principal holds the Search Service Contributor and Search Index Data Contributor roles on the search service.",
+        "action": "On the same machine as Azure Double, offline with network egress denied and No Azure subscription, the test authenticates with a Microsoft Entra ID token credential in place of the key: an Azure.Identity 1.21.0 ClientSecretCredential with AuthorityHost set to the entra service and DisableInstanceDiscovery true, given to SearchIndexClient and SearchClient of Azure.Search.Documents 12.1.0 with no api-key. With it the test creates index hotels-entra (key field HotelId), reads it with GetIndex, lists indexes with GetIndexNames, uploads HotelId '1' with IndexDocuments, reads it with GetDocument, reads GetDocumentCount, searches with `*`, and deletes the index.",
+        "expected_result": "Each search request carries Authorization: Bearer with a token for https://search.azure.com/.default and no api-key header, and succeeds: Indexes_Create 201 Created, Indexes_Get 200 OK with name hotels-entra, Indexes_List 200 OK including hotels-entra, Documents_Index 200 OK with key '1' and status true, Documents_Get 200 OK with HotelId '1', Documents_Count 200 OK with 1, Documents_SearchPost 200 OK with HotelId '1', and Indexes_Delete 204 No Content.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/search/search-security-rbac",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Azure AI Search accepts Microsoft Entra ID bearer tokens on data-plane requests when role-based access is enabled; Search Service Contributor manages indexes and Search Index Data Contributor loads and queries documents."
+        },
+        "comparison_rules": "Compare HTTP statuses, the index and document keys named, and the count. The token value isn't compared or stored. Ignore @odata.etag, @odata.context, @search.score values, and response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01, SearchAudience unset); HTTPS endpoint, since BearerTokenAuthenticationPolicy refuses http; the search service accepts role-based access; the token endpoint is the entra service's.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "entra-reader-only-reads",
+        "kind": "negative",
+        "initial_state": "A search service served by Azure Double that belongs to an imported tenant, and the entra service of Azure Double issuing tokens for a client application whose secret was created through Azure Double's management API. The application's principal holds only the Search Index Data Reader role on the search service. Index hotels holds the three documents of get-document-and-count.",
+        "action": "The test signs in with an Azure.Identity 1.21.0 ClientSecretCredential, as entra-token-all-operations does, and gives it to Azure.Search.Documents 12.1.0. It reads HotelId '1' with GetDocument, reads GetDocumentCount, and searches with `*`. Then it tries to upload HotelId '9' with IndexDocuments and to delete the index with DeleteIndex, and counts the documents with an admin key.",
+        "expected_result": "Documents_Get, Documents_Count, and Documents_SearchPost answer 200 OK with HotelId '1', the count 3, and the three documents. Documents_Index and Indexes_Delete fail with 403 Forbidden, which the client raises as RequestFailedException with Status 403, and the index still holds 3 documents.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/search/search-security-rbac",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Search Index Data Reader gives read-only access to the documents of an index, and no access to change documents or manage indexes."
+        },
+        "comparison_rules": "Compare HTTP statuses, the document keys, and the counts. The body of a 403 isn't compared, since no source documents it. Ignore @search.score values, @odata.context, and response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01, SearchAudience unset); HTTPS endpoint, since BearerTokenAuthenticationPolicy refuses http; the search service accepts role-based access; the token endpoint is the entra service's.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "entra-no-role-refused",
+        "kind": "negative",
+        "initial_state": "A search service served by Azure Double that belongs to an imported tenant, and the entra service of Azure Double issuing tokens for a client application whose secret was created through Azure Double's management API. The application's principal holds no role on the search service. Index hotels holds the three documents of get-document-and-count.",
+        "action": "The test signs in with an Azure.Identity 1.21.0 ClientSecretCredential, as entra-token-all-operations does, and gives it to Azure.Search.Documents 12.1.0. It searches with `*`, then reads HotelId '1' with GetDocument.",
+        "expected_result": "Documents_SearchPost and Documents_Get fail with the documented error 403 Forbidden, which the client raises as RequestFailedException with Status 403.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/searchservice/http-status-codes",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "HTTP status codes of the Azure AI Search REST API: 401 Unauthorized when credentials are missing, 403 Forbidden when authorization fails, 404 Not Found when the resource doesn't exist."
+        },
+        "comparison_rules": "Compare the HTTP status and the exception's Status. The body of a 403 isn't compared, since no source documents it. Ignore response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01, SearchAudience unset); HTTPS endpoint, since BearerTokenAuthenticationPolicy refuses http; the search service accepts role-based access; the token endpoint is the entra service's.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "error-document-not-found",
+        "kind": "negative",
+        "initial_state": "Index hotels exists with the six fields create-and-read-index defines and no document with HotelId '999'. An admin key was created through the double's management API.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and an admin key, the test reads a document that doesn't exist: SearchClient.GetDocument<SearchDocument>(\"999\").",
+        "expected_result": "Documents_Get fails with the documented not-found error: HTTP 404 Not Found, which the client raises as RequestFailedException with Status 404.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/blob/8d072f6f7c0b92076a4aa14add7f0be23b48ff15/net/sdk/search/Azure.Search.Documents/tests/SessionRecords/GetDocumentTests/ThrowsWhenNotFound.json",
+          "license": "MIT",
+          "version": "8d072f6f7c0b92076a4aa14add7f0be23b48ff15"
+        },
+        "comparison_rules": "Compare the HTTP status and the exception's Status. The response body isn't compared: the recording has none, and discovery leaves open whether Azure omits it or the recording sanitized it. Ignore response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01); HTTPS endpoint; admin key in the api-key header.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "error-index-not-found",
+        "kind": "negative",
+        "initial_state": "A search service served by Azure Double with no index named missing-index. An admin key was created through the double's management API.",
+        "action": "With the released .NET client Azure.Search.Documents 12.1.0 and an admin key, the test reads an index that doesn't exist: SearchIndexClient.GetIndex(\"missing-index\").",
+        "expected_result": "Indexes_Get fails with the documented not-found error: HTTP 404 Not Found, which the client raises as RequestFailedException with Status 404.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/searchservice/http-status-codes",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "HTTP status codes of the Azure AI Search REST API: 401 Unauthorized when credentials are missing, 403 Forbidden when authorization fails, 404 Not Found when the resource doesn't exist."
+        },
+        "comparison_rules": "Compare the HTTP status and the exception's Status. The error body's code and message aren't compared, since no source discovery read gives them for a missing index. Ignore response headers.",
+        "api_version": "2026-10-01",
+        "conditions": "Default SearchClientOptions (ServiceVersion V2026_10_01); HTTPS endpoint; admin key in the api-key header.",
+        "client": {
+          "name": "Azure.Search.Documents",
+          "version": "12.1.0"
+        }
+      }
+    }
+  ]
+}
