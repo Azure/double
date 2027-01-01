@@ -204,7 +204,7 @@ fn pinned(manifest: &Table) -> Vec<(String, String)> {
 
 /// The line in a dependency table of `manifest` that starts the dependency written under `key`,
 /// or the first line.
-fn line_of(manifest: &str, key: &str) -> usize {
+pub(super) fn line_of(manifest: &str, key: &str) -> usize {
     let mut dependencies = false;
     for (index, line) in manifest.lines().enumerate() {
         let line = line.trim();

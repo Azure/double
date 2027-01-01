@@ -406,6 +406,7 @@ mod tests {
             method: Some(method.to_owned()),
             path: Some(path.to_owned()),
             any_case: true,
+            resource_manager: true,
             file: file.to_owned(),
             line: 3,
         }

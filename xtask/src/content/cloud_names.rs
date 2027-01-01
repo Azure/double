@@ -25,7 +25,7 @@ use std::path::{Component, Path};
 use std::str::FromStr;
 
 use azure_double_cloud::{CloudProfile, MSAL_DISCOVERY_HOST};
-use proc_macro2::{Literal, TokenStream};
+use proc_macro2::{LexError, Literal, TokenStream};
 
 use super::Finding;
 use crate::rust_modules::{Build, File, Item, Module, inline_folders, module_folder, walk};
@@ -79,26 +79,50 @@ pub(super) fn check(
     let hosts = public_hosts();
     let applications = applications();
     let mut findings = Vec::new();
-    let mut declarations = Vec::new();
+    let declared = declarations(sources, manifests, outside, |path, item| match item {
+        Ok(Item::Literal(literal)) => {
+            findings.extend(finding(path, &hosts, &applications, literal));
+        }
+        Ok(_) => {}
+        Err(error) => findings.push(Finding::error(
+            path,
+            error.span().start().line,
+            "The cloud name rule can't read this file as Rust tokens.",
+        )),
+    });
+    let test = test_files(sources, outside, &declared);
+    findings.retain(|finding| !test.contains(&finding.path));
+    findings
+}
+
+/// The `mod name;` declarations of one or more crates, with the roots of their Cargo targets and
+/// the crates whose targets can't be told.
+pub(super) struct Declarations<'a> {
+    pub(super) modules: Vec<(&'a str, Module)>,
+    pub(super) roots: BTreeSet<String>,
+    untold: BTreeSet<String>,
+}
+
+/// Reads the declarations in `sources`, the files under `src`, and in each file in `outside` that
+/// production code may load. `manifests` maps each crate's `Cargo.toml` to its text. `visit` gets
+/// each other item of each file in `sources`, or the error that keeps the file from being read as
+/// Rust tokens.
+pub(super) fn declarations<'a>(
+    sources: &'a BTreeMap<String, String>,
+    manifests: &BTreeMap<String, String>,
+    outside: &'a BTreeMap<String, String>,
+    mut visit: impl FnMut(&str, Result<Item<'_>, LexError>),
+) -> Declarations<'a> {
+    let mut modules = Vec::new();
     let (roots, mut untold) = targets(sources, outside, manifests);
     for (path, text) in sources {
-        let tokens = match TokenStream::from_str(text) {
-            Ok(tokens) => tokens,
-            Err(error) => {
-                findings.push(Finding::error(
-                    path,
-                    error.span().start().line,
-                    "The cloud name rule can't read this file as Rust tokens.",
-                ));
-                continue;
-            }
-        };
-        walk(tokens, &mut |item| match item {
-            Item::Literal(literal) => {
-                findings.extend(finding(path, &hosts, &applications, literal));
-            }
-            Item::Module(module) => declarations.push((path.as_str(), module)),
-        });
+        match TokenStream::from_str(text) {
+            Ok(tokens) => walk(tokens, &mut |item| match item {
+                Item::Module(module) => modules.push((path.as_str(), module)),
+                item => visit(path, Ok(item)),
+            }),
+            Err(error) => visit(path, Err(error)),
+        }
     }
     // Modules can leave `src` and come back, so the rule follows each declaration outside a
     // test-only item, from every file under `src` and every root outside it, into each file outside
@@ -110,7 +134,7 @@ pub(super) fn check(
         .map(|(path, _)| path.as_str())
         .collect();
     let mut followed: BTreeSet<&str> = queue.iter().copied().collect();
-    for (path, module) in &declarations {
+    for (path, module) in &modules {
         follow(outside, &roots, path, module, &mut followed, &mut queue);
     }
     while let Some(path) = queue.pop() {
@@ -126,12 +150,14 @@ pub(super) fn check(
         });
         for module in found {
             follow(outside, &roots, path, &module, &mut followed, &mut queue);
-            declarations.push((path, module));
+            modules.push((path, module));
         }
     }
-    let test = test_files(sources, outside, &roots, &untold, &declarations);
-    findings.retain(|finding| !test.contains(&finding.path));
-    findings
+    Declarations {
+        modules,
+        roots,
+        untold,
+    }
 }
 
 /// Queues each file in `outside` that `module`, declared in `from` outside a test-only item, may
@@ -158,9 +184,9 @@ fn follow<'a>(
 }
 
 /// The files a declaration may load, as the compiler finds them.
-struct Loads {
+pub(super) struct Loads {
     /// Every file the declaration may load.
-    files: Vec<String>,
+    pub(super) files: Vec<String>,
     /// The files among them that a `path` attribute names.
     paths: Vec<String>,
     /// The folder of the module's own declared modules, when its file is settled and found by name.
@@ -175,20 +201,17 @@ struct Loads {
 /// code, so test code carries through files outside `src`, and a production declaration anywhere
 /// keeps a file production. A declaration whose file can't be told, or a crate whose targets can't
 /// be told, keeps each file in its crate, so the rule reads them.
-fn test_files(
+pub(super) fn test_files(
     sources: &BTreeMap<String, String>,
     outside: &BTreeMap<String, String>,
-    roots: &BTreeSet<String>,
-    untold: &BTreeSet<String>,
-    declarations: &[(&str, Module)],
+    declared: &Declarations<'_>,
 ) -> BTreeSet<String> {
-    // A file that a `path` attribute may load can hold module declarations relative to its own
-    // folder or to the folder named for it, so the rule considers both.
-    let path_loaded: BTreeSet<String> = declarations
-        .iter()
-        .filter_map(|(from, module)| loads(from, module, roots.contains(*from), false))
-        .flat_map(|found| found.paths)
-        .collect();
+    let Declarations {
+        modules: declarations,
+        roots,
+        untold,
+    } = declared;
+    let path_loaded = path_loaded(declared);
     let loads: Vec<(&str, &Module, Option<Loads>)> = declarations
         .iter()
         .map(|(from, module)| {
@@ -246,6 +269,17 @@ fn test_files(
     }
 }
 
+/// The files that a `path` attribute may load. Such a file can hold module declarations relative
+/// to its own folder or to the folder named for it, so the rules consider both.
+pub(super) fn path_loaded(declared: &Declarations<'_>) -> BTreeSet<String> {
+    declared
+        .modules
+        .iter()
+        .filter_map(|(from, module)| loads(from, module, declared.roots.contains(*from), false))
+        .flat_map(|found| found.paths)
+        .collect()
+}
+
 /// The crate folder that holds `file`, such as `crates/a`.
 fn crate_of(file: &str) -> &str {
     file.match_indices('/')
@@ -257,7 +291,7 @@ fn crate_of(file: &str) -> &str {
 /// read or leaves the repository. When `root`, `from` is a Cargo target's root. When `path_loaded`,
 /// `from` itself was loaded by a `path` attribute, so its declared modules may be in either of two
 /// folders.
-fn loads(from: &str, module: &Module, root: bool, path_loaded: bool) -> Option<Loads> {
+pub(super) fn loads(from: &str, module: &Module, root: bool, path_loaded: bool) -> Option<Loads> {
     let file = Path::new(from);
     let parent = file.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut folders = vec![module_folder(file, root)];

@@ -28,7 +28,7 @@ mod operations;
 mod page;
 mod pins;
 mod snapshot;
-mod sources;
+pub(crate) mod sources;
 
 use std::collections::BTreeSet;
 use std::error::Error;

@@ -17,7 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
-use proc_macro2::{Delimiter, Literal, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Literal, Span, TokenStream, TokenTree};
 
 /// Whether a production build compiles an item, as the `cfg` attributes over it say.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +114,9 @@ pub(crate) enum Item<'t> {
     Literal(&'t Literal),
     /// A `mod name;` declaration.
     Module(Module),
+    /// A group of test code, such as the body of a `#[cfg(test)]` module, or the `;` that ends a
+    /// test item.
+    Test(Span),
 }
 
 /// The folder that holds the files of the modules that `file` declares: a crate root's or
@@ -175,7 +178,8 @@ pub(crate) fn modules(text: &str) -> Result<Vec<Module>, proc_macro2::LexError> 
     Ok(modules)
 }
 
-/// Reports each literal outside test code and each `mod name;` declaration in `tokens`, in order.
+/// Reports each literal outside test code, each `mod name;` declaration, each group of test code,
+/// and each `;` that ends a test item in `tokens`, in order.
 pub(crate) fn walk(tokens: TokenStream, visit: &mut impl FnMut(Item<'_>)) {
     items(tokens, &[], &Build::Production, visit);
 }
@@ -229,7 +233,11 @@ fn items(
                     path.push((name, file.clone().and(inner_file(group.stream()))));
                 }
                 after_mod = false;
-                items(group.stream(), &path, &outer.and(&item), visit);
+                let build = outer.and(&item);
+                if build == Build::Test {
+                    visit(Item::Test(group.span()));
+                }
+                items(group.stream(), &path, &build, visit);
                 if brace {
                     (item, path_item, file) = (Build::Production, false, File::Named);
                 }
@@ -242,6 +250,9 @@ fn items(
             }
             TokenTree::Punct(punct) => {
                 if punct.as_char() == ';' {
+                    if outer.and(&item) == Build::Test {
+                        visit(Item::Test(punct.span()));
+                    }
                     if let Some((name, line)) = module.take() {
                         let mut path: Vec<String> =
                             inline.iter().map(|(name, _)| name.clone()).collect();
@@ -280,7 +291,7 @@ fn inner_file(body: TokenStream) -> File {
 }
 
 /// Whether `token` is the punctuation `character`.
-fn is_punct(token: &TokenTree, character: char) -> bool {
+pub(crate) fn is_punct(token: &TokenTree, character: char) -> bool {
     matches!(token, TokenTree::Punct(punct) if punct.as_char() == character)
 }
 

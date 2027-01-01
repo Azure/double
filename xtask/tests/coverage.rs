@@ -707,6 +707,30 @@ fn a_route_outside_every_pinned_service_is_refused() {
 }
 
 #[test]
+fn an_explicit_empty_operation_is_refused_and_an_omitted_one_is_not() {
+    let scratch = Scratch::written("empty-operation");
+    let listener = |operation: &str| {
+        format!(
+            "routes! {{\n    enum ListenerRoute on Named(\"example\") {{\n        #[route(GET, \"/listener\"{operation})]\n        Listener = \"listener\",\n    }}\n}}\n"
+        )
+    };
+    scratch.write("crates/vault-provider/src/listener.rs", &listener(""));
+
+    let omitted = scratch.coverage(&["--check"]);
+
+    assert!(omitted.status.success(), "{}", stderr(&omitted));
+    scratch.write(
+        "crates/vault-provider/src/listener.rs",
+        &listener(", operation = \"\""),
+    );
+    let refused = failed_check(&scratch);
+    assert!(
+        refused.contains("crates/vault-provider/src/listener.rs:3 names the operation , which Vault secrets 7.5 at 0123456 doesn't define."),
+        "{refused}"
+    );
+}
+
+#[test]
 fn a_route_template_with_a_query_is_refused() {
     let scratch = Scratch::written("query");
     scratch.write(
