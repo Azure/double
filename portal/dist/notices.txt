@@ -2143,7 +2143,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-bitflags 2.13.4
+bitflags 2.13.2
 License: MIT OR Apache-2.0
 Repository: https://github.com/bitflags/bitflags
 
@@ -5126,7 +5126,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-flate2 1.2.0
+flate2 1.1.11
 License: MIT OR Apache-2.0
 Repository: https://github.com/rust-lang/flate2-rs
 
@@ -6645,11 +6645,11 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-http_path_template 0.2.7
+http_path_template 0.2.6
 License: MIT
 Repository: https://github.com/microsoft/oxidizer/tree/main/crates/http_path_template
 
---- override from https://github.com/microsoft/oxidizer/blob/http_path_template-v0.2.7/LICENSE ---
+--- override from https://github.com/microsoft/oxidizer/blob/http_path_template-v0.2.6/LICENSE ---
 
     MIT License
 
@@ -7400,7 +7400,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-hyper-util 0.1.23
+hyper-util 0.1.22
 License: MIT
 Repository: https://github.com/hyperium/hyper-util
 
@@ -11354,11 +11354,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-routerama 0.3.5
+routerama 0.3.4
 License: MIT
 Repository: https://github.com/microsoft/oxidizer/tree/main/crates/routerama
 
---- override from https://github.com/microsoft/oxidizer/blob/routerama-v0.3.5/LICENSE ---
+--- override from https://github.com/microsoft/oxidizer/blob/routerama-v0.3.4/LICENSE ---
 
     MIT License
 
@@ -11383,11 +11383,11 @@ Repository: https://github.com/microsoft/oxidizer/tree/main/crates/routerama
     SOFTWARE
 
 ================================================================================
-routerama_build 0.3.5
+routerama_build 0.3.4
 License: MIT
 Repository: https://github.com/microsoft/oxidizer/tree/main/crates/routerama_build
 
---- override from https://github.com/microsoft/oxidizer/blob/routerama_build-v0.3.5/LICENSE ---
+--- override from https://github.com/microsoft/oxidizer/blob/routerama_build-v0.3.4/LICENSE ---
 
     MIT License
 
@@ -13311,7 +13311,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-serde_json 1.0.158
+serde_json 1.0.157
 License: MIT OR Apache-2.0
 Repository: https://github.com/serde-rs/json
 
@@ -13787,7 +13787,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-smallvec 1.16.8
+smallvec 1.16.7
 License: MIT OR Apache-2.0
 Repository: https://github.com/smallvec/smallvec
 
@@ -14298,7 +14298,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-thiserror 2.0.30
+thiserror 2.0.24
 License: MIT OR Apache-2.0
 Repository: https://github.com/dtolnay/thiserror
 

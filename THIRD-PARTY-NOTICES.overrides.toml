@@ -3,8 +3,8 @@
 
 [[override]]
 name = "http_path_template"
-version = "0.2.7"
-source = "https://github.com/microsoft/oxidizer/blob/http_path_template-v0.2.7/LICENSE"
+version = "0.2.6"
+source = "https://github.com/microsoft/oxidizer/blob/http_path_template-v0.2.6/LICENSE"
 text = """
     MIT License
 
@@ -31,8 +31,8 @@ text = """
 
 [[override]]
 name = "routerama"
-version = "0.3.5"
-source = "https://github.com/microsoft/oxidizer/blob/routerama-v0.3.5/LICENSE"
+version = "0.3.4"
+source = "https://github.com/microsoft/oxidizer/blob/routerama-v0.3.4/LICENSE"
 text = """
     MIT License
 
@@ -59,8 +59,8 @@ text = """
 
 [[override]]
 name = "routerama_build"
-version = "0.3.5"
-source = "https://github.com/microsoft/oxidizer/blob/routerama_build-v0.3.5/LICENSE"
+version = "0.3.4"
+source = "https://github.com/microsoft/oxidizer/blob/routerama_build-v0.3.4/LICENSE"
 text = """
     MIT License
 
