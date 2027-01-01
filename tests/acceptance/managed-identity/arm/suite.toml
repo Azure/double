@@ -1,0 +1,26 @@
+name = "managed-identity-arm"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["localhost"]
+ready_seconds = 90
+required = [
+    "create-and-read",
+    "update-tags",
+    "delete-and-confirm",
+    "list-by-resource-group",
+    "list-by-subscription",
+    "list-pages",
+]
+
+[product]
+ready = 18445
+args = []
+
+[[client]]
+name = "msi-sdk"
+image = "localhost/msi-sdk"
+results = "/tmp/results.json"
+args = ["--results", "/tmp/results.json"]
+versions = { "azure-mgmt-msi" = "7.1.0", "azure-mgmt-resource" = "26.0.0", "azure-identity" = "1.27.1", "msal" = "1.40.0" }
+version_command = ["/locked/bin/python", "-c", "from importlib.metadata import version; import sys; [print(version(name)) for name in sys.argv[1:]]"]

@@ -1,0 +1,20 @@
+{
+  "create-and-read": [
+    "tests/acceptance/managed-identity/arm/run.py::test_create_and_read"
+  ],
+  "update-tags": [
+    "tests/acceptance/managed-identity/arm/run.py::test_update_tags"
+  ],
+  "delete-and-confirm": [
+    "tests/acceptance/managed-identity/arm/run.py::test_delete_and_confirm"
+  ],
+  "list-by-resource-group": [
+    "tests/acceptance/managed-identity/arm/run.py::test_list_by_resource_group"
+  ],
+  "list-by-subscription": [
+    "tests/acceptance/managed-identity/arm/run.py::test_list_by_subscription"
+  ],
+  "list-pages": [
+    "tests/acceptance/managed-identity/arm/run.py::test_list_pages"
+  ]
+}

@@ -179,6 +179,13 @@ const SUITES: &[Suite] = &[
         azure: None,
     },
     Suite {
+        name: "managed-identity/arm",
+        product: "arm/Product.Containerfile",
+        clients: &[client("localhost/msi-sdk", "Client.Containerfile")],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "entra",
         product: "arm/Product.Containerfile",
         clients: &[client(

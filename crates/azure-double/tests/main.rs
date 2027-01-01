@@ -52,6 +52,7 @@ mod key_vault_service_time;
 mod key_vault_wildcard_origin;
 mod mail;
 mod managed_identity;
+mod managed_identity_identities;
 mod management;
 mod monitor;
 mod portal;
