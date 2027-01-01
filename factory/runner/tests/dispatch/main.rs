@@ -542,6 +542,14 @@ const TESTS: &[harness::Test] = &[
         halt::build_blocked_on_target_base_blocks_on_it,
     ),
     (
+        "unprovisioned_check_parks_and_rechecks_the_same_output",
+        halt::unprovisioned_check_parks_and_rechecks_the_same_output,
+    ),
+    (
+        "unprovisioned_command_step_parks_without_an_attempt",
+        halt::unprovisioned_command_step_parks_without_an_attempt,
+    ),
+    (
         "worker_count_forms_select_the_same_tests",
         harness_options::worker_count_forms_select_the_same_tests,
     ),

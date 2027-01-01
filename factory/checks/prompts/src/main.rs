@@ -15,8 +15,11 @@
 //!   `evidence-missing`, `schema-invalid`, `generated-value-seen`, `evaluation-file-missing`, or
 //!   `package-record-missing`. Exit status 5 prints the same lines when a defect is one only a
 //!   new version of a run input fixes, such as `target-base-unresolved`, and prints each such
-//!   input's name, such as `target-base`, on its own line of standard output. Exit status 2 is a
-//!   usage or file error.
+//!   input's name, such as `target-base`, on its own line of standard output. Exit status 6 prints
+//!   the same lines when every defect is that this machine can't provision the build image a task
+//!   runs in, such as when the input cache lacks a locked crate (`environment-unprovisioned`); with
+//!   any other defect the check exits as it would for that one. Exit status 2 is a usage or file
+//!   error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
 //!   The service-build workflow passes `--contract 56` to every step, the official-integration
@@ -561,6 +564,10 @@ const INPUT_ONLY: [(&str, &str); 1] = [("target-base-unresolved", "target-base")
 
 /// The exit status that says some finding needs a new version of a run input.
 const INPUT_ONLY_STATUS: u8 = 5;
+
+/// The exit status that says the machine couldn't provision what a task needs, so the output
+/// wasn't fully checked. The runner waits for the environment instead of counting an attempt.
+const UNPROVISIONED_STATUS: u8 = 6;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -1667,8 +1674,9 @@ fn target_base_update(from: &update::From, to: &Path) -> Result<ExitCode, String
 
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status:
 /// 5 when a defect is one only a new version of a run input fixes, with each such input's name
-/// on its own line of standard output, 3 when a `scenarios-unlisted` defect says that only the
-/// list describing committed work is missing, otherwise 1.
+/// on its own line of standard output, 6 when every defect is that a task couldn't run because
+/// this machine can't provision the build image, 3 when a `scenarios-unlisted` defect says that
+/// only the list describing committed work is missing, otherwise 1.
 fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
     if defects.is_empty() {
         let _ = writeln!(io::stdout().lock(), "{passed}");
@@ -1686,6 +1694,9 @@ fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
     let unlisted = defects
         .iter()
         .any(|found| found.code == "scenarios-unlisted");
+    let unprovisioned = defects
+        .iter()
+        .all(|found| found.code == operations::UNPROVISIONED);
     let mut stderr = io::stderr().lock();
     for found in defects.into_iter().collect::<BTreeSet<_>>() {
         // Indenting the later lines of a detail keeps them with their finding when the factory
@@ -1699,6 +1710,8 @@ fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
             let _ = writeln!(stdout, "{input}");
         }
         ExitCode::from(INPUT_ONLY_STATUS)
+    } else if unprovisioned {
+        ExitCode::from(UNPROVISIONED_STATUS)
     } else if unlisted {
         ExitCode::from(3)
     } else {

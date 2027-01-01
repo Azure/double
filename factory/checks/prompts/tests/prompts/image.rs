@@ -5,8 +5,8 @@
 //! records each host cargo run and fails. A small workspace whose `xtask` prints given findings
 //! stands in for the task.
 use crate::engine::{
-    BREAK, CHECKED, FAIL_CREATED, MOVE, NO_CARGO, NOT_FOUND, PROVISIONED, STAND_IN_IMAGE,
-    committed_pins, options,
+    BREAK, CHECKED, CRATES_FAIL, FAIL_CREATED, MOVE, NO_CARGO, NOT_FOUND, PROVISIONED,
+    STAND_IN_IMAGE, committed_pins, options,
 };
 use crate::owned::{
     check_claim, check_claim_from, check_claim_integrated, check_claim_under, check_claim_with,
@@ -1095,6 +1095,42 @@ pub(crate) fn an_unlisted_build_whose_package_builds_is_asked_for_its_list() {
         result.stderr
     );
     assert_eq!(package_containers(&tree).len(), 1);
+}
+
+/// A build image that can't be provisioned because the input cache lacks a locked crate makes
+/// the check exit 6, naming the crate, so the runner parks the run instead of sending the build
+/// back. A provisioning step that fails on what the build committed, such as a stale lock file,
+/// stays an ordinary failure.
+pub(crate) fn a_missing_locked_input_is_not_the_builds_failure() {
+    let tree = Tree::new("package-unprovisioned");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, COMPILES);
+    for (said, code) in [
+        ("The input cache lacks crate diffy 0.5.2.", 6),
+        (
+            "error: the lock file /build/Cargo.lock needs to be updated but --locked was passed",
+            1,
+        ),
+        // What an error says doesn't decide what kind it is.
+        ("error: no crate in /tmp/The input cache/Cargo.toml", 1),
+        // Only Podman's own error means the engine can't be reached.
+        ("Error: Cannot connect to Podman", 6),
+        ("error: the test printed: Cannot connect to Podman", 1),
+    ] {
+        let result = check_claim_under(&tree, &base, &own, "passed", &[(CRATES_FAIL, said)]);
+        assert_eq!(result.code, Some(code), "{}", result.stderr);
+        assert!(result.stderr.contains(said), "{}", result.stderr);
+    }
+    // A defect the check did find still sends the build back.
+    fs::write(tree.work().join("unowned.txt"), "").unwrap();
+    let own = commit(&tree.work(), "Change a file the build doesn't own");
+    let lacking = "The input cache lacks crate diffy 0.5.2.";
+    let result = check_claim_under(&tree, &base, &own, "passed", &[(CRATES_FAIL, lacking)]);
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    for said in ["path-not-owned: unowned.txt", lacking] {
+        assert!(result.stderr.contains(said), "{}", result.stderr);
+    }
+    assert_eq!(package_containers(&tree), Vec::<Vec<String>>::new());
 }
 
 /// Package builds of two fixtures whose packages share a name, run with a shared target folder,

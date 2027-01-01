@@ -216,6 +216,10 @@ const TESTS: &[harness::Test] = &[
         image::an_unlisted_build_whose_package_builds_is_asked_for_its_list,
     ),
     (
+        "a_missing_locked_input_is_not_the_builds_failure",
+        image::a_missing_locked_input_is_not_the_builds_failure,
+    ),
+    (
         "package_builds_keep_out_of_a_shared_target_folder",
         image::package_builds_keep_out_of_a_shared_target_folder,
     ),

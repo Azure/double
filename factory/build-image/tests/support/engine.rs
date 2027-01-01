@@ -96,6 +96,10 @@ pub(crate) const MOVE: &str = "BUILD_IMAGE_TEST_MOVE";
 pub(crate) const CHECKED: &str = "sha256:stand-in";
 /// The ID the stand-in toolchain image has in place of [`CHECKED`].
 pub(crate) const IMAGE_ID: &str = "BUILD_IMAGE_TEST_IMAGE_ID";
+/// Set, the provisioning's `crates` step fails and prints its value on standard error. A value
+/// that begins with "The input cache" fails with the status the script gives a cache gap, and one
+/// that begins with "Error: Cannot connect to Podman" with the status of Podman's own errors.
+pub(crate) const CRATES_FAIL: &str = "BUILD_IMAGE_TEST_CRATES_FAIL";
 /// When set, `cargo clean` fails as Cargo does when it can't remove an artifact.
 pub(crate) const CLEAN_FAILS: &str = "BUILD_IMAGE_TEST_CLEAN_FAILS";
 /// What the failed `cargo clean` prints.
@@ -261,6 +265,17 @@ fn podman(args: &[String]) -> ExitCode {
             say(&mut io::stdout(), PROVISIONED);
             break_logs("commit");
             ExitCode::SUCCESS
+        }
+        ["exec", .., "crates", _, _] if env::var_os(CRATES_FAIL).is_some() => {
+            let said = env::var(CRATES_FAIL).unwrap();
+            say(&mut io::stderr(), &said);
+            if said.starts_with("The input cache") {
+                ExitCode::from(69)
+            } else if said.starts_with("Error: Cannot connect to Podman") {
+                ExitCode::from(125)
+            } else {
+                ExitCode::FAILURE
+            }
         }
         ["exec", ..] if env::var_os(SCRIPTS).is_some() => contained(&words),
         ["cp", source, target] if env::var_os(SCRIPTS).is_some() => {

@@ -21,6 +21,10 @@ pub(super) const UNLISTED: i32 = 3;
 /// takes it; any other step takes its `failure` transition.
 pub(super) const OWN_OUTPUT: i32 = 4;
 
+/// The exit status with which a check, or a command step's command, says that it couldn't
+/// provision the environment it needs. It judges nothing, so no attempt is counted.
+pub(super) const UNPROVISIONED: i32 = 6;
+
 /// The status a program exited with, or `None` when it didn't exit.
 pub(super) fn exit_status(ended: &Result<Ended, String>) -> Option<i32> {
     match ended {

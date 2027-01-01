@@ -25,9 +25,10 @@ impl Run {
         if let Some(pending) = &self.record.pending {
             if pending.checking.is_some() {
                 return Err(format!(
-                    "step `{}`'s work finished and its result waits for its check; confirm the \
-                     changed check program and run `runner pin` before changing inputs",
-                    pending.step
+                    "step `{}`'s work finished and its result waits for its check; {} before \
+                     changing inputs",
+                    pending.step,
+                    self.awaited()
                 ));
             }
             return Err(format!(
@@ -74,9 +75,9 @@ impl Run {
         };
         if pending.checking.is_some() {
             return Err(format!(
-                "step `{}`'s work finished and its result waits for its check; confirm the \
-                 changed check program and run `runner pin` instead",
-                pending.step
+                "step `{}`'s work finished and its result waits for its check; {} instead",
+                pending.step,
+                self.awaited()
             ));
         }
         let change = Change::Settled {

@@ -17,13 +17,16 @@
 //! in the same image, and `prompts --xtask-coverage` runs the task the same way for a maintainer.
 
 use crate::{Defect, defect, flaky};
-use factory_build_image::{Access, Cargo};
+use factory_build_image::{Access, Cargo, Failure};
 use std::{
     cell::Cell,
     io::{self, Write},
     path::Path,
     process::{Command, ExitCode, ExitStatus, Stdio},
 };
+
+/// The defect code for a build image that this machine can't provision, which judges nothing.
+pub(crate) const UNPROVISIONED: &str = "environment-unprovisioned";
 
 /// The comment that starts the operations table.
 pub(crate) const START: &str = "<!-- operations:start -->";
@@ -141,7 +144,11 @@ pub(crate) fn build(
         task.waiting = waiting;
         task.settle(|task| built(task, coverage, package), Vec::is_empty)
     });
-    found.unwrap_or_else(|error| {
+    found.unwrap_or_else(|failure| {
+        let error = match failure {
+            Failure::Environment(error) => return vec![defect(UNPROVISIONED, error)],
+            Failure::Other(error) => error,
+        };
         [
             ("operations-check", coverage),
             ("package-failed", package.is_some()),
@@ -197,11 +204,11 @@ pub(crate) fn page(root: &Path, tables: bool, place: Place, lint: bool) -> Vec<D
         defects
     };
     let found = Task::new(root, place).and_then(|task| task.settle(run, Vec::is_empty));
-    found.unwrap_or_else(|error| {
-        let code = if tables {
-            "operations-check"
-        } else {
-            "content-lint"
+    found.unwrap_or_else(|failure| {
+        let (code, error) = match failure {
+            Failure::Environment(error) => (UNPROVISIONED, error),
+            Failure::Other(error) if tables => ("operations-check", error),
+            Failure::Other(error) => ("content-lint", error),
         };
         vec![defect(code, error)]
     })
@@ -303,13 +310,21 @@ struct Task<'a> {
     repeated: Cell<bool>,
 }
 
+/// Says that `failure` stopped the build image's provisioning, and keeps its kind.
+fn cannot_provision(failure: Failure) -> Failure {
+    let said = |error| format!("cannot provision the build image: {error}");
+    match failure {
+        Failure::Environment(error) => Failure::Environment(said(error)),
+        Failure::Other(error) => Failure::Other(said(error)),
+    }
+}
+
 impl<'a> Task<'a> {
-    fn new(root: &'a Path, place: Place) -> Result<Self, String> {
+    fn new(root: &'a Path, place: Place) -> Result<Self, Failure> {
         let image = match place {
             Place::Host => None,
             Place::Image => Some(
-                factory_build_image::build_image(root, None, false)
-                    .map_err(|error| format!("cannot provision the build image: {error}"))?,
+                factory_build_image::build_image(root, None, false).map_err(cannot_provision)?,
             ),
         };
         Ok(Self {
@@ -326,7 +341,7 @@ impl<'a> Task<'a> {
         mut self,
         run: impl Fn(&Self) -> T,
         passed: impl Fn(&T) -> bool,
-    ) -> Result<T, String> {
+    ) -> Result<T, Failure> {
         loop {
             let result = run(&self);
             if !passed(&result) {
@@ -719,14 +734,17 @@ fn carried(finding: &str) -> String {
 /// network. A task that passes with a reuse scope's build cache runs again from an empty one, so it
 /// prints its output twice. Returns the task's exit status.
 pub(crate) fn coverage(flag: Option<&str>) -> Result<ExitCode, String> {
-    let task = Task::new(Path::new("."), place(BUILD_IMAGE)?)?;
+    let task =
+        Task::new(Path::new("."), place(BUILD_IMAGE)?).map_err(|failure| failure.to_string())?;
     let run = |task: &Task<'_>| {
         task.command(false, flag)?
             .stdin(Stdio::null())
             .status()
             .map_err(|error| format!("cannot run `cargo xtask coverage`: {error}"))
     };
-    let status = task.settle(run, |status| status.as_ref().is_ok_and(ExitStatus::success))??;
+    let status = task
+        .settle(run, |status| status.as_ref().is_ok_and(ExitStatus::success))
+        .map_err(|failure| failure.to_string())??;
     Ok(match status.code() {
         Some(0) => ExitCode::SUCCESS,
         Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),

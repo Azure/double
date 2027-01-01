@@ -281,7 +281,8 @@ impl Run {
     fn dispatched(&self, id: &str) -> Result<Pending, String> {
         match &self.record.pending {
             Some(pending) if pending.step == id && pending.checking.is_some() => Err(format!(
-                "step `{id}`'s result is recorded and waits for `runner pin` to check it"
+                "step `{id}`'s result is recorded and waits for its check; {}",
+                self.awaited()
             )),
             Some(pending) if pending.step == id && self.step(id)?.kind != Some(Kind::Command) => {
                 Ok(pending.clone())
