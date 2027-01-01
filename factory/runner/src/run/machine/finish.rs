@@ -28,6 +28,7 @@ impl Run {
         output: Option<String>,
         spent: u64,
         failure: Option<(Vec<String>, String)>,
+        stopped: bool,
     ) -> Result<(), String> {
         let mut held = None;
         if failure.is_none()
@@ -64,13 +65,14 @@ impl Run {
             return self.park_unprovisioned(pending, cited, spent, failure, validated.reports);
         }
         let unlisted = status == Some(UNLISTED);
-        let own_output = status == Some(OWN_OUTPUT);
+        // Work stopped at its limit judged nothing, so it names no defect in an earlier step.
+        let own_output = stopped || status == Some(OWN_OUTPUT);
         let asked = failure
             .as_ref()
             .and_then(|_| self.ask_again(pending, unlisted));
         let halt = match (&failure, &asked) {
             (Some((_, detail)), None) => {
-                self.halt(step, pending, output.as_deref(), (status, detail), &named)
+                self.halt(step, pending, output.as_deref(), (own_output, detail), &named)
             }
             _ => None,
         };

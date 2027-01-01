@@ -78,7 +78,7 @@
           "properties": {
             "success": { "$ref": "#/$defs/target" },
             "failure": { "$ref": "#/$defs/target", "not": { "const": "complete" } },
-            "output_failure": { "$ref": "#/$defs/target", "not": { "const": "complete" }, "description": "The target a failure takes instead of `failure` when the step's check exits with status 4: every finding is about the output itself, and none names a defect in the work an earlier step did. The target spends its own attempts, so a step whose output failure names itself retries." },
+            "output_failure": { "$ref": "#/$defs/target", "not": { "const": "complete" }, "description": "The target a failure takes instead of `failure` when the step's check exits with status 4 (every finding is about the output itself, and none names a defect in the work an earlier step did) or when the runner stops the dispatched work at its time limit. The target spends its own attempts, so a step whose output failure names itself retries." },
             "branches": {
               "type": "array",
               "items": {

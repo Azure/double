@@ -18,7 +18,8 @@ pub(super) const UNLISTED: i32 = 3;
 
 /// The exit status with which a check says that every finding is about the output itself, and
 /// none names a defect in the work of an earlier step. A step with an `output_failure` transition
-/// takes it; any other step takes its `failure` transition.
+/// takes it, as it does for work the runner stopped at its time limit; any other step takes its
+/// `failure` transition.
 pub(super) const OWN_OUTPUT: i32 = 4;
 
 /// The exit status with which a check, or a command step's command, says that it couldn't

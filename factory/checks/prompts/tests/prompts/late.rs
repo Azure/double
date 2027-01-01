@@ -258,11 +258,9 @@ pub(crate) fn earlier_contract_judges_an_unfinished_evaluation() {
     );
 }
 
-/// Main's service-build workflow pins its runs to contract 38, and the JSON reading of
-/// `package.record` starts at contract 43, so a run pinned to 38 keeps the verdict main gave it.
-/// An evaluation whose record is its package command's log, as main's contract 38 prompt asks
-/// for, passes under 38 with no `evaluation-unfinished`, and under 43 the same record shows no
-/// finished run.
+/// The JSON reading of `package.record` starts at contract 63, so a run pinned before it keeps
+/// its verdict: an evaluation whose record is its package command's log passes under 38 with no
+/// `evaluation-unfinished`, and under 63 the same record shows no finished run.
 pub(crate) fn a_run_pinned_to_38_keeps_its_evaluation_verdict() {
     let tree = Tree::new("unfinished-pinned-38");
     let log = "running 2 tests\ntest result: ok. 2 passed; 0 failed\n";
@@ -274,7 +272,7 @@ pub(crate) fn a_run_pinned_to_38_keeps_its_evaluation_verdict() {
         pinned.stderr
     );
     pinned.passes("check-and-repair");
-    check_in_run_under("43", &tree, &evaluation, &pending())
+    check_in_run_under(CONTRACT, &tree, &evaluation, &pending())
         .unfinished("check-and-repair: evaluation-unfinished: ");
 }
 
