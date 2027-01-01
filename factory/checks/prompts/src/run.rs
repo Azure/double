@@ -71,9 +71,10 @@ pub(crate) fn acceptance(evaluation: &Path, contract: u8) -> Result<ExitCode, St
     finish(command, &report)
 }
 
-/// Replays the demonstrations of the page the docs output names on the image the acceptance
-/// report accepted, with the suite the evaluation recorded, through `acceptance --replay`. Prints
-/// the transcript and returns the check's exit status.
+/// Replays the demonstrations of the pages the docs output names, in the order of
+/// [`crate::docs::folder`], on the image the acceptance report accepted, with the suite the
+/// evaluation recorded, through `acceptance --replay`. Prints the transcript and returns the
+/// check's exit status.
 pub(crate) fn replay(
     docs: &Path,
     evaluation: &Path,
@@ -85,8 +86,8 @@ pub(crate) fn replay(
     if doc.is_empty() {
         return Err("the docs output names no doc".to_owned());
     }
-    let page = fs::read_to_string(doc).map_err(|error| format!("cannot read {doc}: {error}"))?;
-    let commands: Vec<String> = crate::docs::demonstrations(&page.replace("\r\n", "\n"))
+    let pages = crate::docs::folder(Path::new(""), doc).ok_or(format!("cannot read {doc}"))?;
+    let commands: Vec<String> = crate::docs::folder_demonstrations(&pages)
         .into_iter()
         .map(|shown| shown.command)
         .collect();

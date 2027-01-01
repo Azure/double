@@ -7,7 +7,10 @@ use serde_json::{Value, json};
 use std::fs;
 
 const STEP: &str = "replay-demonstrations";
-const DOC: &str = "docs/services/resource-groups/README.md";
+/// The fixture guide that shows the second command, which lists the groups.
+const DOC: &str = "docs/services/resource-groups/list.md";
+/// The fixture service's root page, whose How-to guides table orders the guides.
+const ROOT: &str = "docs/services/resource-groups/README.md";
 
 /// The output the fixture page shows for its second command, a list with one group.
 const LISTED: &str = "{\"value\":[{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/contoso-test-rg\",\"name\":\"contoso-test-rg\",\"type\":\"Microsoft.Resources/resourceGroups\",\"location\":\"eastus\",\"properties\":{\"provisioningState\":\"Succeeded\"}}]}";
@@ -30,6 +33,12 @@ pub(crate) fn page_matching_the_accepted_build_passes() {
         "{\"value\":[{\"id\":\"/subscriptions/[..]/resourceGroups/contoso-test-rg\",[..]}]}",
     );
     replay(&elided, &fixture(STEP), &fixture("write-service-docs")).passes(STEP);
+
+    // A guide linked as `./seed.md` keeps its place in the How-to guides table, so the seed still
+    // runs before the guide that lists what it created.
+    let dotted = Tree::new("replay-dotted");
+    dotted.edit(ROOT, "](seed.md)", "](./seed.md)");
+    replay(&dotted, &fixture(STEP), &fixture("write-service-docs")).passes(STEP);
 }
 
 /// A page and docs output that agree with each other but not with what the accepted build
@@ -110,6 +119,19 @@ pub(crate) fn unreproduced_demonstration_is_reported() {
     other["demonstrations"][0]["command"] = json!("curl -s \"$ENDPOINT/\"");
     replay(&tree, &other, &docs)
         .names("replay-demonstrations: demonstration-unreproduced: curl -s -X PUT");
+
+    // The guides' demonstrations run in the order of the root page's How-to guides table, so
+    // listing the groups before seeding them is another order than the replay ran.
+    let reordered = Tree::new("replay-reordered");
+    let seed = "| [Seed test data](seed.md) | Create a resource group. |\n";
+    reordered.edit(ROOT, seed, "");
+    reordered.edit(
+        ROOT,
+        "| Read the groups back in the Portal and through the API. |\n",
+        &format!("| Read the groups back in the Portal and through the API. |\n{seed}"),
+    );
+    replay(&reordered, &fixture(STEP), &docs)
+        .names("replay-demonstrations: demonstration-unreproduced: curl -s -X GET");
 }
 
 /// The replay counts only when it ran the accepted image under the docs output's setup, inside

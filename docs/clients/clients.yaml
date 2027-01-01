@@ -25,7 +25,7 @@
   documentation: https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli?view=azure-cli-latest
   pin: tests/acceptance/arm/suite.toml
   works: partly
-  note: Signs in only with [authority validation turned off](../services/entra/README.md#differences-from-azure)
+  note: Signs in only with [authority validation turned off](../services/entra/differences.md#client-validation)
   setup: azure-cli.md
   sample: tests/acceptance/arm/azure-cli-sign-in.sh
   services: [arm, entra, graph, storage]

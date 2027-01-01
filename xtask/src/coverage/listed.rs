@@ -106,7 +106,7 @@ mod tests {
     use super::super::sources::routes_in;
     use super::*;
 
-    const PAGE: &str = "docs/services/entra/reference.yaml";
+    const PAGE: &str = "docs/services/entra/coverage.yaml";
     const SOURCE: &str = "crates/entra/src/routes.rs";
 
     /// The findings for a page with the operations `items`, each without its summary, and a service
@@ -189,7 +189,7 @@ mod tests {
         assert_eq!(
             check(items, AUTHORIZE),
             [
-                "crates/entra/src/routes.rs:1 declares `GET /{tenant}/authorize`, which docs/services/entra/reference.yaml doesn't list. Add an entry for it and run `cargo xtask pages`."
+                "crates/entra/src/routes.rs:1 declares `GET /{tenant}/authorize`, which docs/services/entra/coverage.yaml doesn't list. Add an entry for it and run `cargo xtask pages`."
             ]
         );
     }
@@ -209,8 +209,8 @@ mod tests {
         assert_eq!(
             check(items, AUTHORIZE),
             [
-                "docs/services/entra/reference.yaml:9 lists `GET /{tenant}/logout`, but no route of entra serves it. Correct the method and path, or give the entry the status ❌.",
-                "docs/services/entra/reference.yaml:13 lists `DELETE /{tenant}/authorize`, but no route of entra serves it. Correct the method and path, or give the entry the status ❌.",
+                "docs/services/entra/coverage.yaml:9 lists `GET /{tenant}/logout`, but no route of entra serves it. Correct the method and path, or give the entry the status ❌.",
+                "docs/services/entra/coverage.yaml:13 lists `DELETE /{tenant}/authorize`, but no route of entra serves it. Correct the method and path, or give the entry the status ❌.",
             ]
         );
     }
@@ -226,7 +226,7 @@ mod tests {
         assert_eq!(
             check(items, &routes),
             [
-                "crates/entra/src/routes.rs:1 declares a route whose path the check can't read, so it can't compare the route with docs/services/entra/reference.yaml. Write the path as a string."
+                "crates/entra/src/routes.rs:1 declares a route whose path the check can't read, so it can't compare the route with docs/services/entra/coverage.yaml. Write the path as a string."
             ]
         );
     }
@@ -316,7 +316,7 @@ mod tests {
             let error = read(items, AUTHORIZE).unwrap_err();
 
             assert!(
-                error.starts_with("docs/services/entra/reference.yaml: line 5: "),
+                error.starts_with("docs/services/entra/coverage.yaml: line 5: "),
                 "{error}"
             );
             assert!(error.contains(problem), "{error}");

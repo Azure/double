@@ -2700,7 +2700,7 @@ pub(crate) fn provider_row_with_a_scenario_label_comes_first() {
         operation.contract
     );
     tree.edit(
-        "docs/services/resource-groups/README.md",
+        "docs/services/resource-groups/operations.md",
         list,
         &format!("{list}{send}"),
     );

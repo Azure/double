@@ -101,7 +101,7 @@ Open `http://localhost:5000`. Select **Sign in with your work account** (1). Des
 
 ![The fictional Contoso Expenses home page with the work account sign-in button marked 1.](../images/contoso-expenses-open-app.png)
 
-Select **Adele Vance** (2). Azure Double's [local sign-in page](../services/entra/README.md#local-sign-in) signs Adele in without asking for a password.
+Select **Adele Vance** (2). Azure Double's [local sign-in page](../services/entra/sign-in.md) signs Adele in without asking for a password.
 
 ![The local account picker with the fictional Adele Vance account marked 2.](../images/contoso-expenses-pick-account.png)
 

@@ -1,9 +1,11 @@
-//! The cell length rule: a Markdown table cell on a service's page shows at most [`LIMIT`]
-//! characters, because a longer one is hard to read in a column.
+//! The cell length rule: each line of a Markdown table cell on a service's page shows at most
+//! [`LIMIT`] characters, because a longer one is hard to read in a column.
 //!
-//! The rule reads each cell's rendered text with `cell_texts` from `azure-double-markdown`, so a
-//! link's target and other markup don't count. It skips a cell that is only a method and a path,
-//! and the tables between the markers in [`EXEMPT`], which other tools read cell by cell.
+//! The rule reads each cell's rendered lines with `cell_lines` from `azure-double-markdown`, which
+//! splits a cell at each `<br>`, so a cell that lists items one per line counts each item on its
+//! own, and a link's target and other markup don't count. It skips a line that is only a method
+//! and a path, and the tables between the markers in [`EXEMPT`], which other tools read cell by
+//! cell.
 
 use std::ops::RangeInclusive;
 
@@ -43,13 +45,18 @@ pub(super) fn check(path: &str, text: &str) -> Vec<Finding> {
         .collect()
 }
 
-/// The line and the length of each cell over the limit.
+/// The row's line and the length of each line of a cell over the limit.
 fn long_cells(text: &str) -> Vec<(usize, usize)> {
     let exempt = exempt_lines(text);
-    markdown::cell_texts(text)
+    markdown::cell_lines(text)
         .into_iter()
-        .filter(|(line, cell)| !is_route(cell) && !exempt.iter().any(|block| block.contains(line)))
-        .map(|(line, cell)| (line, cell.chars().count()))
+        .filter(|(line, _)| !exempt.iter().any(|block| block.contains(line)))
+        .flat_map(|(line, shown)| {
+            shown
+                .into_iter()
+                .filter(|shown| !is_route(shown))
+                .map(move |shown| (line, shown.chars().count()))
+        })
         .filter(|&(_, length)| length > LIMIT)
         .collect()
 }
@@ -125,6 +132,22 @@ mod tests {
 
         assert_eq!(check(PAGE, &linked), []);
         assert_eq!(check(PAGE, &code), []);
+    }
+
+    #[test]
+    fn each_line_of_a_cell_counts_on_its_own() {
+        let full = "a".repeat(LIMIT);
+        let listed = format!("| A |\n|---|\n| {full}<br>{full}<BR />{full} |\n");
+        let long = format!("| A |\n|---|\n| {full}<br/>{full}b |\n");
+
+        assert_eq!(check(PAGE, &listed), []);
+        assert_eq!(
+            check(PAGE, &long)
+                .iter()
+                .map(|finding| finding.line)
+                .collect::<Vec<_>>(),
+            [3]
+        );
     }
 
     #[test]

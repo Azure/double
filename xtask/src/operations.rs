@@ -119,6 +119,42 @@ fn irregular(root: &Path, path: &str) -> Result<Option<Finding>, String> {
     Ok(None)
 }
 
+/// Fails with a finding when `path`, relative to `root`, is or goes through a link, or isn't a
+/// regular file. A missing path is fine.
+///
+/// # Errors
+///
+/// Returns an error when a part of the path can't be read or when there is a finding.
+pub(crate) fn regular(root: &Path, path: &str) -> Result<(), String> {
+    match irregular(root, path)? {
+        Some(finding) => Err(finding.to_string()),
+        None => Ok(()),
+    }
+}
+
+/// The path of the file `name` in the folder of `service` under `docs/services`, checked so that a
+/// task may read or write it.
+///
+/// # Errors
+///
+/// Returns an error when `service` isn't the name of one folder, or when the file is or goes
+/// through a link, or isn't a regular file.
+pub(crate) fn page_path(root: &Path, service: &str, name: &str) -> Result<String, String> {
+    let mut parts = Path::new(service).components();
+    let one_folder = matches!(
+        (parts.next(), parts.next()),
+        (Some(Component::Normal(folder)), None) if folder == service
+    );
+    if !one_folder {
+        return Err(format!(
+            "`{service}` isn't the name of a folder in {PAGES}. Write one name without a `/`."
+        ));
+    }
+    let source = format!("{PAGES}/{service}/{name}");
+    regular(root, &source)?;
+    Ok(source)
+}
+
 /// The path and text of the file `name` in the folder of `service` under `docs/services`, or `None`
 /// when the folder has no such file.
 ///
@@ -131,20 +167,7 @@ pub(crate) fn page_file(
     service: &str,
     name: &str,
 ) -> Result<Option<(String, String)>, String> {
-    let mut parts = Path::new(service).components();
-    let one_folder = matches!(
-        (parts.next(), parts.next()),
-        (Some(Component::Normal(folder)), None) if folder == service
-    );
-    if !one_folder {
-        return Err(format!(
-            "`{service}` isn't the name of a folder in {PAGES}. Write one name without a `/`."
-        ));
-    }
-    let source = format!("{PAGES}/{service}/{name}");
-    if let Some(finding) = irregular(root, &source)? {
-        return Err(finding.to_string());
-    }
+    let source = page_path(root, service, name)?;
     Ok(current(root, &source)?.map(|text| (source, text)))
 }
 

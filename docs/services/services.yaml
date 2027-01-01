@@ -87,6 +87,7 @@ shared:
   - crates/azure-double/tests/version.rs
   - docs/management-reference.md
   - docs/services.md
+  - docs/api-coverage.md
 services:
   - short: entra
     name: Microsoft Entra ID

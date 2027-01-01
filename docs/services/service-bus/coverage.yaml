@@ -1,0 +1,115 @@
+# The AMQP operations in the tables of coverage.md. That page is written by hand, except for each
+# table between `<!-- table:<name>:start -->` and `<!-- table:<name>:end -->`, which
+# `cargo xtask pages` writes from this file. Edit them here and run the task. An entry's fields:
+#
+#   name      The operation as a client sends it.
+#   summary   One line for the page's table.
+#   status    A label from `statuses` below.
+#   source    The standard or Microsoft page that defines the operation.
+#
+# See docs/xtask.md#tables-from-yaml-files for the format.
+statuses:
+  - label: ✅
+    meaning: Azure Double serves the operation.
+  - label: ❌
+    meaning: Azure Double refuses the operation.
+operations:
+  amqp:
+    heading: Operation
+    items:
+      - name: SASL `MSSBCBS` or `ANONYMOUS`
+        summary: Opens the connection before a signature is put on `$cbs`.
+        status: ✅
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-protocol-guide#claims-based-authorization
+      - name: SASL `PLAIN`
+        summary: Signs in with a key name and key. Azure Double refuses it.
+        status: ❌
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-protocol-guide#claims-based-authorization
+      - name: '`open`'
+        summary: Opens the connection.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`begin`'
+        summary: Begins a session.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`put-token`'
+        summary: Puts a shared access signature on `$cbs`.
+        status: ✅
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-protocol-guide#claims-based-authorization
+      - name: '`attach`'
+        summary: Attaches a link to a queue, topic, subscription, dead-letter queue, or node.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`attach` to a transaction coordinator'
+        summary: Begins a transaction. The listener closes the connection.
+        status: ❌
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-transactions
+      - name: '`flow`'
+        summary: Gives a receiver link credit.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`transfer`'
+        summary: Sends a message or a batch, or delivers one to a receiver.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`disposition`'
+        summary: Completes, abandons, releases, defers, or dead-letters a message.
+        status: ✅
+        source: https://learn.microsoft.com/azure/service-bus-messaging/message-transfers-locks-settlement
+      - name: '`detach`, `end`, and `close`'
+        summary: End a link, a session, and the connection.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`com.microsoft:renew-lock`'
+        summary: Renews message locks.
+        status: ✅
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#message-renew-lock
+      - name: '`com.microsoft:peek-message`'
+        summary: Peeks messages without locking them.
+        status: ✅
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#peek-message
+      - name: '`com.microsoft:schedule-message`'
+        summary: Schedules messages on a queue or topic.
+        status: ✅
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#schedule-message
+      - name: '`com.microsoft:cancel-scheduled-message`'
+        summary: Cancels scheduled messages.
+        status: ✅
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#cancel-scheduled-message
+      - name: '`com.microsoft:receive-by-sequence-number`'
+        summary: Receives deferred messages.
+        status: ✅
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#receive-by-sequence-number
+      - name: '`com.microsoft:update-disposition`'
+        summary: Settles messages by lock token.
+        status: ✅
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#update-disposition-status
+      - name: '`com.microsoft:add-rule`'
+        summary: Adds a rule to a subscription.
+        status: ✅
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#add-rule
+      - name: '`com.microsoft:remove-rule`'
+        summary: Removes a rule from a subscription.
+        status: ✅
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#remove-rule
+      - name: '`com.microsoft:enumerate-rules`'
+        summary: Lists a subscription's rules.
+        status: ✅
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#get-rules
+      - name: '`com.microsoft:renew-session-lock`'
+        summary: Renews a session lock. Sessions aren't emulated.
+        status: ❌
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#session-renew-lock
+      - name: '`com.microsoft:set-session-state`'
+        summary: Sets a session's state. Sessions aren't emulated.
+        status: ❌
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#set-session-state
+      - name: '`com.microsoft:get-session-state`'
+        summary: Reads a session's state. Sessions aren't emulated.
+        status: ❌
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#get-session-state
+      - name: '`com.microsoft:get-message-sessions`'
+        summary: Lists sessions. Sessions aren't emulated.
+        status: ❌
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-request-response#enumerate-sessions

@@ -810,7 +810,7 @@
         "action": "Using Microsoft.Graph 5.99.0, against each product in turn, call Users[id].GetAsync three times in a row, each with an ID that no user has, and read the request-id response header and the ODataError's innerError request-id from each error.",
         "expected_result": "Each request returns 404 with code Request_ResourceNotFound. Each response's request-id header equals its body's innerError request-id. Each product's three identifiers differ, and the two products return the same three identifiers in the same order.",
         "source": {
-          "location": "../../../docs/services/graph/routes.md",
+          "location": "../../../docs/services/graph/operations.md",
           "license": "MIT",
           "retrieved_on": "2026-12-19",
           "content": "AZURE_DOUBLE_GRAPH_SEED: An optional seed for the request-id values in Graph's error responses, a whole number from 0 to 18446744073709551615. The same seed and the same requests give the same identifiers, so a test can reproduce them. Otherwise Graph draws a seed from the host. A value that isn't a whole number stops start with a message that names the variable."

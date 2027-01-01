@@ -681,8 +681,8 @@ pub(crate) fn scenario<'a>(scenarios: &'a mut Value, id: &str) -> &'a mut Value 
 /// The stand-in for `cargo xtask coverage`. With `--check` it prints the text of the worktree's
 /// `findings` file to standard error, or of its `findings-on-stdout` file to standard output, and
 /// then fails. It reads them from the worktree, `WORK`, also when it runs in a clone, so a test
-/// gives findings without a commit. It also reports a stale coverage table when the services page
-/// where it runs holds [`WRONG_COUNT`].
+/// gives findings without a commit. It also reports a stale coverage table when the coverage page,
+/// `docs/api-coverage.md`, where it runs holds [`WRONG_COUNT`].
 /// Without it, or with `--refresh`, it writes its arguments to `docs/services/specs.json`. As
 /// `cargo xtask lint-content`, it prints the text of a `lint-findings` file to standard output,
 /// then the text of a `lint-log` file, if any, and a summary to standard error, as the task does,
@@ -729,14 +729,14 @@ const COVERAGE_STAND_IN: &str = r#"fn main() {
     let uncovered = std::path::Path::new(WORK).join("uncovered");
     if let Ok(text) = std::fs::read_to_string(&uncovered) {
         report(&text);
-        eprintln!("docs/services/arm/README.md has a stale operations table. Run `cargo xtask coverage`.");
+        eprintln!("docs/services/arm/coverage.md has a stale operations table. Run `cargo xtask coverage`.");
         if text.lines().next() == Some(NEXT_BUILD_COVERS) {
             std::fs::remove_file(uncovered).unwrap();
         }
         std::process::exit(1);
     }
-    if std::fs::read_to_string("docs/services.md").is_ok_and(|page| page.contains(WRONG_COUNT)) {
-        eprintln!("docs/services.md has a stale coverage table. Run `cargo xtask coverage`.");
+    if std::fs::read_to_string("docs/api-coverage.md").is_ok_and(|page| page.contains(WRONG_COUNT)) {
+        eprintln!("docs/api-coverage.md has a stale coverage table. Run `cargo xtask coverage`.");
         std::process::exit(1);
     }
 }
@@ -751,7 +751,7 @@ fn report(uncovered: &str) {
 }
 "#;
 
-/// A row of the services page that the stand-in for `cargo xtask coverage --check` reports.
+/// A row of the coverage page that the stand-in for `cargo xtask coverage --check` reports.
 pub(crate) const WRONG_COUNT: &str = "a wrong count";
 
 /// The first line of an `uncovered` file whose operations the next build covers.

@@ -33,7 +33,7 @@ Open the [local portal](http://127.0.0.1:7400/). If you started Azure Double in 
 
 ## Services
 
-Azure Double aims to emulate all Azure services and builds on a [different approach](docs/motivation.md#why-another-emulator) from existing emulators. [Emulated Services](docs/services.md#emulated-services) shows each service's status, and [API Coverage](docs/services.md#api-coverage) counts the REST operations it implements for each pinned specification. [Not Emulated](docs/services.md#not-emulated) lists well-known services without an emulator. We would love your [help](docs/factory/one-shot.md)!
+Azure Double aims to emulate all Azure services and builds on a [different approach](docs/motivation.md#why-another-emulator) from existing emulators. [Emulated Services](docs/services.md#emulated-services) shows what a test can do with each service, and [API coverage](docs/api-coverage.md) counts the operations it implements. [Not Emulated](docs/services.md#not-emulated) lists well-known services without an emulator. We would love your [help](docs/factory/one-shot.md)!
 
 ✅ Implemented · 🚧 Implemented for an earlier API version · 🟡 Partially implemented · ❌ Not implemented
 

@@ -1151,17 +1151,17 @@ const OWNED_FILES: &str = "\
 
 /// What step 2 then says from contract 25 to 53.
 const COVERAGE_TABLE_ONLY: &str = "\
-    On the services page, `docs/services.md`, change only the generated table between the \
-    `<!-- coverage:start -->` and `<!-- coverage:end -->` lines, or the check reports \
-    `table-not-owned`. If the build needs such a change, stop and describe it in your \
+    On the API coverage page, `docs/api-coverage.md`, change only the generated \
+    table between the `<!-- coverage:start -->` and `<!-- coverage:end -->` lines, and leave \
+    the services page, `docs/services.md`, as it is, or the check reports `table-not-owned`. If the build needs such a change, stop and describe it in your \
     output's `documentation` instead of making it.";
 
 /// What step 2 then says from contract 54.
 const COVERAGE_TABLE_AND_OWN_ENTRY: &str = "\
-    On the services page, `docs/services.md`, make only two changes: update the generated \
-    table between the `<!-- coverage:start -->` and `<!-- coverage:end -->` lines, and remove \
-    the service's own entry under Not Emulated as step 8 says. The check reports \
-    `table-not-owned` for any other change to that page. If the build needs any other \
+    On the API coverage page, `docs/api-coverage.md`, change only the generated \
+    table between the `<!-- coverage:start -->` and `<!-- coverage:end -->` lines. On the \
+    services page, `docs/services.md`, only remove the service's own entry under Not Emulated \
+    as step 8 says. The check reports `table-not-owned` for any other change to those pages. If the build needs any other \
     change, stop and describe it in your output's `documentation` instead of making it.";
 
 /// What step 8 adds from contract 54.

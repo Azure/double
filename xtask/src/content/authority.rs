@@ -34,7 +34,7 @@ pub(super) const LIST: &str = "xtask/src/content/authority.rs";
 pub(super) const WARNING: &str = "WARNING: Don't keep this setting in production code. It turns \
     off authority validation, so the client doesn't confirm that its sign-in server is a genuine \
     Microsoft one. It's off here only because the client can't validate Azure Double's authority: \
-    https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure \
+    https://github.com/Azure/double/blob/main/docs/services/entra/differences.md#client-validation \
     and https://github.com/Azure/double/issues/986";
 
 /// The C# preprocessor symbol that only a test build defines.
@@ -153,24 +153,44 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "Records the Azure CLI sign-in as a terminal session.",
     ),
     allow(
-        "docs/services/arm/README.md",
-        2,
-        "Describes the Azure CLI tests that use the setting.",
+        "docs/services/arm/connect.md",
+        1,
+        "Tells the reader which test-only setting the Azure CLI sample needs to sign in.",
     ),
     allow(
-        "docs/services/arm/reference.yaml",
+        "docs/services/arm/differences.md",
+        1,
+        "Records that the Azure CLI signs in only with authority validation turned off.",
+    ),
+    allow(
+        "docs/services/arm/operations.md",
+        1,
+        "Shows the Resource Manager table row, generated from operations.yaml, for the setting that the Azure CLI needs to sign in.",
+    ),
+    allow(
+        "docs/services/arm/operations.yaml",
         2,
         "Holds the Resource Manager table row for the test-environment setting that the Azure CLI needs to sign in.",
     ),
     allow(
-        "docs/services/entra/README.md",
-        9,
-        "Records which released clients can't validate the local authority and the setting each one documents.",
-    ),
-    allow(
-        "docs/services/entra/reference.yaml",
+        "docs/services/entra/clients.md",
         1,
         "Holds the Microsoft Entra ID table row for the test-environment setting that the Azure CLI needs to sign in.",
+    ),
+    allow(
+        "docs/services/entra/clients.yaml",
+        1,
+        "Holds the Microsoft Entra ID table row for the test-environment setting that the Azure CLI needs to sign in.",
+    ),
+    allow(
+        "docs/services/entra/connect.md",
+        6,
+        "Gives the Azure CLI sign-in setting and records which released clients can't validate the local authority and the setting each one documents.",
+    ),
+    allow(
+        "docs/services/entra/differences.md",
+        6,
+        "Records which released clients can't validate the local authority and the setting each one documents.",
     ),
     allow(
         "docs/start-azure-double.md",

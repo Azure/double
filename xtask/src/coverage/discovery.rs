@@ -145,7 +145,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "docs/services/login/discovery.json";
-    const PAGE: &str = "docs/services/login/reference.yaml";
+    const PAGE: &str = "docs/services/login/coverage.yaml";
     const SAVED: &str = r#"{
   "source": "https://login.example.com/common/openid-configuration",
   "endpoints": {
@@ -254,7 +254,7 @@ mod tests {
         assert_eq!(
             check(items),
             [
-                "docs/services/login/discovery.json has `token_endpoint` at `/common/token`, which docs/services/login/reference.yaml doesn't list. Add an entry for it, with the status ❌ if Azure Double doesn't serve it, and run `cargo xtask pages`."
+                "docs/services/login/discovery.json has `token_endpoint` at `/common/token`, which docs/services/login/coverage.yaml doesn't list. Add an entry for it, with the status ❌ if Azure Double doesn't serve it, and run `cargo xtask pages`."
             ]
         );
     }

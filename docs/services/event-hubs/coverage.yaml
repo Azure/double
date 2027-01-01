@@ -1,0 +1,75 @@
+# The AMQP operations in the tables of coverage.md. That page is written by hand, except for each
+# table between `<!-- table:<name>:start -->` and `<!-- table:<name>:end -->`, which
+# `cargo xtask pages` writes from this file. Edit them here and run the task. An entry's fields:
+#
+#   name      The operation as a client sends it.
+#   summary   One line for the page's table.
+#   status    A label from `statuses` below.
+#   source    The standard or Microsoft page that defines the operation.
+#
+# See docs/xtask.md#tables-from-yaml-files for the format.
+statuses:
+  - label: ✅
+    meaning: Azure Double serves the operation.
+  - label: ❌
+    meaning: Azure Double refuses the operation.
+operations:
+  amqp:
+    heading: Operation
+    items:
+      - name: SASL `MSSBCBS` or `ANONYMOUS`
+        summary: Opens the connection before a signature is put on `$cbs`.
+        status: ✅
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-protocol-guide#claims-based-authorization
+      - name: SASL `PLAIN`
+        summary: Signs in with a user name and password. Azure Double refuses it.
+        status: ❌
+        source: https://www.rfc-editor.org/rfc/rfc4616
+      - name: '`open`'
+        summary: Opens the connection.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`begin`'
+        summary: Begins a session.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`attach`'
+        summary: Attaches a sender or receiver link to an event hub, partition, or node.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`flow`'
+        summary: Grants a receiver link credit for events or answers.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`transfer`'
+        summary: Carries an event, a batch, or a request.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`disposition`'
+        summary: Settles a delivery.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`detach`'
+        summary: Detaches a link.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`end`'
+        summary: Ends a session.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`close`'
+        summary: Closes the connection.
+        status: ✅
+        source: http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html
+      - name: '`put-token` on `$cbs`'
+        summary: Puts a shared access signature for the resources under its URI.
+        status: ✅
+        source: https://learn.microsoft.com/azure/service-bus-messaging/service-bus-amqp-protocol-guide#claims-based-authorization
+      - name: '`READ` of `com.microsoft:eventhub` on `$management`'
+        summary: Returns the event hub's name, creation time, and partition IDs.
+        status: ✅
+        source: https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpManagement.cs#L17-L44
+      - name: '`READ` of `com.microsoft:partition` on `$management`'
+        summary: Returns a partition's sequence numbers, offset, and last enqueued time.
+        status: ✅
+        source: https://github.com/Azure/azure-sdk-for-net/blob/11598634ace84b3bfdbed33231cf048dac70eb8b/sdk/eventhub/Azure.Messaging.EventHubs/src/Amqp/AmqpManagement.cs#L17-L44

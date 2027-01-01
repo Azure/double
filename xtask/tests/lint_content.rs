@@ -10,6 +10,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 
+#[path = "support/link.rs"]
+mod link;
+
 #[path = "support/unpinned.rs"]
 mod unpinned;
 
@@ -99,8 +102,8 @@ impl Scratch {
             "# Azure CLI\n\n<!-- sample:start -->\n<!-- sample:end -->\n",
         );
         self.write(
-            "docs/services/arm/README.md",
-            "# Azure Resource Manager\n\n<!-- clients:start -->\n<!-- clients:end -->\n",
+            "docs/services/arm/connect.md",
+            "# Connect a client\n\n<!-- clients:start -->\n<!-- clients:end -->\n",
         );
         // The crate table needs a workspace and a page with its markers.
         self.write("Cargo.toml", "[workspace]\nmembers = []\n");
@@ -1086,6 +1089,95 @@ fn a_test_file_needs_one_owner_in_the_registry() {
     assert_eq!(owned.status.code(), Some(0), "{}", text(&owned));
 }
 
+/// A commit that moves a linked test fails the staged check, as the pre-commit hook runs it, until
+/// `cargo xtask test-links` updates the link.
+#[test]
+fn a_commit_that_moves_a_linked_test_fails_until_test_links_updates_the_link() {
+    let scratch = Scratch::new("test-links");
+    let test = "tests/acceptance/key-vault/run.py";
+    let page = "docs/services/key-vault/README.md";
+    scratch.stage("docs/services/services.yaml", &registry(&[], &[test], &[]));
+    scratch.stage(test, "import os\ndef test_peek():\n    pass\n");
+    scratch.stage(
+        page,
+        "# Key Vault\n\n## Emulated scenarios\n\n| Scenario | What your test sees | Tests | |\n|---|---|---|---|\n| Peek | The value. | [`test_peek.py`](../../../tests/acceptance/key-vault/run.py#L2) | |\n",
+    );
+    scratch.git(["commit", "--quiet", "-m", "Link the test."]);
+    scratch.stage(
+        test,
+        "import os\nimport sys\n\ndef test_peek():\n    pass\n",
+    );
+
+    let moved = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&moved);
+    assert_eq!(moved.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&format!("error: {page}:7: The link ../../../tests/acceptance/key-vault/run.py#L2 names a line that doesn't define the test, which line 4 does. Run `cargo xtask test-links` to update it.")),
+        "{output}"
+    );
+
+    let fixed = scratch.xtask(&["test-links", &scratch.dir.to_string_lossy()]);
+    assert_eq!(fixed.status.code(), Some(0), "{}", text(&fixed));
+    scratch.git(["add", page]);
+
+    let updated = scratch.xtask(&["lint", "--staged"]);
+
+    assert_eq!(updated.status.code(), Some(0), "{}", text(&updated));
+}
+
+/// `cargo xtask test-links` fails on a registered service's page that it can't read, rather than
+/// reporting every link current, and skips a registered service that has no page.
+#[test]
+fn test_links_fails_on_a_page_it_cannot_read() {
+    let scratch = Scratch::new("test-links-unreadable");
+    let page = "docs/services/key-vault/README.md";
+    scratch.write("docs/services/services.yaml", &registry(&[], &[], &[]));
+    scratch.write(page, "# Key Vault\n");
+    fs::write(scratch.dir.join(page), b"# Key Vault \xff\n").expect("the page is written");
+
+    let unreadable = scratch.xtask(&["test-links", &scratch.dir.to_string_lossy()]);
+
+    let output = text(&unreadable);
+    assert_eq!(unreadable.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&format!("could not read {page}: ")),
+        "{output}"
+    );
+    assert!(!output.contains("Each test link names"), "{output}");
+}
+
+/// `cargo xtask test-links` refuses a service folder that links outside the workspace and leaves
+/// the page there unchanged, though its link is stale.
+#[test]
+fn test_links_refuses_a_linked_service_folder() {
+    let scratch = Scratch::new("test-links-linked");
+    let test = "tests/acceptance/key-vault/run.py";
+    scratch.write("docs/services/services.yaml", &registry(&[], &[test], &[]));
+    scratch.write(test, "import os\n\ndef test_peek():\n    pass\n");
+    let page = "# Key Vault\n\n## Emulated scenarios\n\n| Scenario | What your test sees | Tests | |\n|---|---|---|---|\n| Peek | The value. | [`test_peek.py`](../../../tests/acceptance/key-vault/run.py#L2) | |\n";
+    scratch.write("outside/README.md", page);
+    link::link_folder(
+        &scratch.dir.join("outside"),
+        &scratch.dir.join("docs/services/key-vault"),
+    );
+
+    let refused = scratch.xtask(&["test-links", &scratch.dir.to_string_lossy()]);
+
+    let output = text(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(
+            "docs/services/key-vault: This is a link or isn't a regular file. Replace it with one in the workspace."
+        ),
+        "{output}"
+    );
+    assert_eq!(
+        fs::read_to_string(scratch.dir.join("outside/README.md")).expect("the page is read"),
+        page
+    );
+}
+
 /// The staged check leaves the icon alone, because a service build commits the coverage table
 /// before a later step writes the row.
 #[test]
@@ -1094,11 +1186,15 @@ fn a_service_marked_implemented_needs_a_complete_row_in_the_coverage_table() {
     fs::create_dir_all(scratch.dir.join("docs")).unwrap();
     let page = |icon: &str| {
         format!(
-            "# Services\n\n|  | Service |\n|---|---|\n| ✅ | Vault, [secrets](services/vault/README.md) |\n\n<!-- coverage:start -->\n|  | Service |\n|---|---|\n| {icon} | [Vault](services/vault/README.md) |\n<!-- coverage:end -->\n"
+            "# API coverage\n\n<!-- coverage:start -->\n|  | Service |\n|---|---|\n| {icon} | [Vault](services/vault/README.md) |\n<!-- coverage:end -->\n"
         )
     };
     scratch.stage("docs/services/vault/README.md", "# Vault\n");
-    scratch.stage("docs/services.md", &page("🟡"));
+    scratch.stage(
+        "docs/services.md",
+        "# Services\n\n|  | Service |\n|---|---|\n| ✅ | Vault, [secrets](services/vault/README.md) |\n",
+    );
+    scratch.stage("docs/api-coverage.md", &page("🟡"));
 
     let refused = scratch.xtask(&["lint-content"]);
     let staged = scratch.xtask(&["lint-content", "--staged"]);
@@ -1115,7 +1211,7 @@ fn a_service_marked_implemented_needs_a_complete_row_in_the_coverage_table() {
     );
     assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
 
-    scratch.stage("docs/services.md", &page("✅"));
+    scratch.stage("docs/api-coverage.md", &page("✅"));
 
     let allowed = scratch.xtask(&["lint-content"]);
 

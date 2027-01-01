@@ -98,7 +98,33 @@ fn line_at(breaks: &[usize], offset: usize) -> usize {
 /// footnote reference add nothing. A cell that GitHub drops from a row isn't listed.
 #[must_use]
 pub fn cell_texts(text: &str) -> Vec<(usize, String)> {
-    read_cell_texts(text, cell_events(text))
+    joined(read_cell_lines(text, cell_events(text)))
+}
+
+/// Returns the line, counted from 1, and the rendered lines of each table cell of `text`, header
+/// cells included, as [`cell_texts`] reads them, split at each `<br>` tag.
+///
+/// A `<br>`, `<br/>`, or `<br />` in any letter case starts a new line, so a cell with no such
+/// tag has one line, and a cell that ends with one has an empty last line.
+#[must_use]
+pub fn cell_lines(text: &str) -> Vec<(usize, Vec<String>)> {
+    read_cell_lines(text, cell_events(text))
+}
+
+fn joined(cells: Vec<(usize, Vec<String>)>) -> Vec<(usize, String)> {
+    cells
+        .into_iter()
+        .map(|(line, lines)| (line, lines.concat()))
+        .collect()
+}
+
+/// Whether the inline HTML `html` is a line break tag.
+fn is_break(html: &str) -> bool {
+    html.trim()
+        .strip_prefix('<')
+        .and_then(|tag| tag.strip_suffix('>'))
+        .map(|tag| tag.trim_end().trim_end_matches('/').trim_end())
+        .is_some_and(|tag| tag.eq_ignore_ascii_case("br"))
 }
 
 /// Returns each table header cell's line and rendered label, with autolinks replaced by spaces.
@@ -122,7 +148,7 @@ pub fn header_cell_labels(text: &str) -> Vec<(usize, String)> {
         }
         (header && !autolink).then_some((event, range))
     });
-    read_cell_texts(text, labels)
+    joined(read_cell_lines(text, labels))
 }
 
 fn cell_events(text: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
@@ -130,12 +156,12 @@ fn cell_events(text: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
     Parser::new_ext(text, options() | Options::ENABLE_STRIKETHROUGH).into_offset_iter()
 }
 
-fn read_cell_texts<'a>(
+fn read_cell_lines<'a>(
     text: &str,
     events: impl Iterator<Item = (Event<'a>, Range<usize>)>,
-) -> Vec<(usize, String)> {
+) -> Vec<(usize, Vec<String>)> {
     let breaks = line_breaks(text);
-    let mut cells: Vec<(usize, String)> = Vec::new();
+    let mut cells: Vec<(usize, Vec<String>)> = Vec::new();
     let mut row_line = 1;
     let mut inside = false;
     let mut images = 0_usize;
@@ -145,15 +171,20 @@ fn read_cell_texts<'a>(
                 row_line = line_at(&breaks, range.start);
             }
             Event::Start(Tag::TableCell) => {
-                cells.push((row_line, String::new()));
+                cells.push((row_line, vec![String::new()]));
                 inside = true;
             }
             Event::End(TagEnd::TableCell) => inside = false,
             Event::Start(Tag::Image { .. }) => images += 1,
             Event::End(TagEnd::Image) => images = images.saturating_sub(1),
             Event::Text(shown) | Event::Code(shown) if inside && images == 0 => {
-                if let Some((_, cell)) = cells.last_mut() {
-                    cell.push_str(&shown);
+                if let Some(line) = cells.last_mut().and_then(|(_, lines)| lines.last_mut()) {
+                    line.push_str(&shown);
+                }
+            }
+            Event::InlineHtml(html) if inside && images == 0 && is_break(&html) => {
+                if let Some((_, lines)) = cells.last_mut() {
+                    lines.push(String::new());
                 }
             }
             _ => {}
@@ -227,7 +258,7 @@ fn cells(row: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{Table, cell_texts, header_cell_labels, tables};
+    use super::{Table, cell_lines, cell_texts, header_cell_labels, tables};
 
     #[test]
     fn table_readers_agree_on_lines_with_mixed_endings() {
@@ -465,6 +496,26 @@ mod tests {
                 vec!["x \\\\| y", "value"],
             ]
         );
+    }
+
+    #[test]
+    fn a_break_tag_in_any_form_splits_a_cell_into_lines() {
+        let text = "| A<br>B |\n|---|\n| one<br/>two<BR />three |\n| [a](a.md)<br>`b` |\n| x<br> |\n| <b>bold</b> |\n";
+
+        assert_eq!(
+            cell_lines(text),
+            [
+                (1, vec!["A".to_owned(), "B".to_owned()]),
+                (
+                    3,
+                    vec!["one".to_owned(), "two".to_owned(), "three".to_owned()]
+                ),
+                (4, vec!["a".to_owned(), "b".to_owned()]),
+                (5, vec!["x".to_owned(), String::new()]),
+                (6, vec!["bold".to_owned()]),
+            ]
+        );
+        assert_eq!(cell_texts(text)[1], (3, "onetwothree".to_owned()));
     }
 
     #[test]

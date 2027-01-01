@@ -44,7 +44,7 @@ The runner, `run_suite.py`, runs each scenario's named tests from `tests.json` t
 
 ## What the certificate results establish
 
-The three certificate cases specify their own conditions. The registered .NET case checks that the authenticated PUT and GET return 200 and carry `api-version=2026-04-01`. The unregistered .NET case checks the token refusal and that no authenticated request is attempted at the vault origin, even without a response. Python stops during discovery and supplies no evidence of an authenticated vault API version. The report retains observed destinations, methods, sanitized paths, statuses (null means no response), and authorization presence, not query strings or header values. See [Certificate client credentials](../../../docs/services/entra/README.md#certificate-client-credentials) for the limits of those results.
+The three certificate cases specify their own conditions. The registered .NET case checks that the authenticated PUT and GET return 200 and carry `api-version=2026-04-01`. The unregistered .NET case checks the token refusal and that no authenticated request is attempted at the vault origin, even without a response. Python stops during discovery and supplies no evidence of an authenticated vault API version. The report retains observed destinations, methods, sanitized paths, statuses (null means no response), and authorization presence, not query strings or header values. See [Sign in with a certificate](../../../docs/services/entra/certificate-credentials.md) for the limits of those results.
 
 A connection-closing control that fails at the launch adapter establishes a dependency on that adapter only. It does not distinguish registered-certificate success from unregistered-certificate or discovery refusal.
 

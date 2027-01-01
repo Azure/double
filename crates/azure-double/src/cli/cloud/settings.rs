@@ -51,7 +51,7 @@ const SDK_GAP: &str = "Gap: the Azure Identity credential can't validate Azure D
      authority it doesn't know, it asks Microsoft's public cloud about it (instance discovery). \
      Microsoft's public cloud doesn't know Azure Double's authority, so the credential refuses \
      to sign in, and when that request fails, as with no network, it refuses too. See \
-     docs/services/entra/README.md, Differences from Azure.";
+     docs/services/entra/differences.md.";
 
 /// The .NET snippet's gap. Azure.Identity 1.21.0 depends on MSAL.NET 4.83.1, as [its
 /// dependencies] list. MSAL.NET refuses an authority that instance discovery answers is unknown,
@@ -67,8 +67,8 @@ const DOTNET_GAP: &str = "Gap: Azure.ResourceManager takes the Resource Manager 
      about it (instance discovery). Microsoft's public cloud answers that it doesn't know Azure \
      Double's authority, so the credential refuses to sign in. When that request fails instead, \
      as with no network, Azure.Identity 1.21.0 goes on without validating the authority, and \
-     Azure Double doesn't support a sign-in made that way. See docs/services/entra/README.md, \
-     Differences from Azure.";
+     Azure Double doesn't support a sign-in made that way. See \
+     docs/services/entra/differences.md.";
 
 /// The Python snippet's note. Python Requests 2.34.2, which the client and its credential send
 /// their requests with, takes the bundle `REQUESTS_CA_BUNDLE` names in place of its own, as its

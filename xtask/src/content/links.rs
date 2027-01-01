@@ -251,7 +251,7 @@ pub(super) fn external(target: &str) -> bool {
 /// repository's root, or `None` when it climbs out of the repository. A target
 /// that starts with `/` counts from the root, as GitHub reads it. An empty
 /// target names the file itself.
-fn resolve(path: &str, target: &str) -> Option<String> {
+pub(super) fn resolve(path: &str, target: &str) -> Option<String> {
     if target.is_empty() {
         return Some(path.to_owned());
     }

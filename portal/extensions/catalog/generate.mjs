@@ -2,7 +2,8 @@
 //
 // The catalog never holds a hand-typed list of services or of what a service does. The services
 // are the ones the repository publishes (see discoverServices). Each service's generated
-// documentation page carries an operations table and a coverage matrix between markers, and its
+// documentation carries an operations table and a coverage matrix between markers, the matrix on
+// the service folder's tested-clients page, and its
 // acceptance suite names the required scenarios and the released client versions. This script
 // reads those and writes one file, `all.json`: the services list, and a record for each service
 // that has a matrix. A service with no record is listed and has no entry under `records`.
@@ -98,12 +99,15 @@ function acceptanceOf(evidence) {
 // isn't a scenario, so it has none, and no case's versions apply to it.
 const scenarioOf = new WeakMap();
 
-/** Reads the operations table and the coverage matrix of one service page. */
-export function parseDocument(markdown, rules) {
+/**
+ * Reads the operations table and the coverage matrix of one service page. The API versions the
+ * service serves come from `prose`, which is the page itself unless the caller gives other text.
+ */
+export function parseDocument(markdown, rules, prose = markdown) {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  const apiVersion = markdown.match(/API version `([^`]+)`/)?.[1] ?? null;
+  const apiVersion = prose.match(/API version `([^`]+)`/)?.[1] ?? null;
   // A page that serves several versions names them in its first "API versions `a`, `b` and `c`".
-  const listed = markdown.match(/API versions ((?:`[^`]+`(?:,\s*and\s+|,\s*|\s+and\s+)?)+)/)?.[1];
+  const listed = prose.match(/API versions ((?:`[^`]+`(?:,\s*and\s+|,\s*|\s+and\s+)?)+)/)?.[1];
   const servedVersions = listed ? [...listed.matchAll(/`([^`]+)`/g)].map((match) => match[1]) : apiVersion ? [apiVersion] : [];
   const entries = [];
   const problems = [];
@@ -187,7 +191,8 @@ export function parseDocument(markdown, rules) {
 
   const start = lines.findIndex((line) => line.includes("<!-- coverage-matrix:start -->"));
   const end = lines.findIndex((line) => line.includes("<!-- coverage-matrix:end -->"));
-  if (start >= 0 && end > start) {
+  // Empty markers hold no matrix yet, as on a page the factory hasn't filled.
+  if (start >= 0 && end > start && lines.slice(start + 1, end).some((line) => line.trim() !== "")) {
     // The generator writes one table, or one per protocol, each after a line that names it.
     const headers = [];
     let shape = true;
@@ -433,11 +438,15 @@ const titleOf = (markdown, id) => markdown?.match(/^#\s+(.+?)\s*$/m)?.[1] ?? `${
  *   - a folder under tests/acceptance that holds a suite.toml, or a folder of its own that does;
  *     the service's suites are all of them
  *   - a folder under docs/providers (its page is README.md, its coverage data coverage.json)
- *   - a service folder with a README.md, or a standalone page, under docs/services
+ *   - a service folder with a README.md, or a standalone page, under docs/services; the folder's
+ *     clients.md holds its coverage matrix
  *   - a provider crate, crates/azure-double-<name>, that has a page docs/<name>.md; the two names
  *     match when hyphens and case are ignored, so the crate keyvault finds docs/key-vault.md
  * The service's candidate pages, in order, are its provider README, service README, standalone
- * service page, topic page, and the first matching topic with a suffix.
+ * service page, topic page, and the first matching topic with a suffix. The first that exists
+ * gives the service's title. A service folder's coverage comes only from its tested-clients page,
+ * which holds the coverage matrix, and its Operations page, which holds the operations table; any
+ * other service's comes from the first candidate page that holds a matrix.
  */
 export async function discoverServices(root) {
   const found = new Map();
@@ -456,7 +465,13 @@ export async function discoverServices(root) {
   for (const name of await namesIn(join(root, "docs/providers"), { directories: true })) add(name);
   for (const name of await namesIn(join(root, "docs/services"), { directories: true })) {
     const guide = `docs/services/${name}/README.md`;
-    if ((await readIfPresent(join(root, guide))) !== null) add(name).guide = guide;
+    if ((await readIfPresent(join(root, guide))) !== null) {
+      const service = add(name);
+      service.guide = guide;
+      service.evidence = `docs/services/${name}/clients.md`;
+      service.operations = `docs/services/${name}/operations.md`;
+      service.prose = ["README.md", "connect.md"].map((page) => `docs/services/${name}/${page}`);
+    }
   }
   for (const name of await namesIn(join(root, "docs/services"))) if (name.endsWith(".md")) add(name.slice(0, -3));
   const pages = (await namesIn(join(root, "docs"))).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3));
@@ -526,16 +541,29 @@ export async function generate({ root = REPO, surfaces = join(here, "surfaces.js
       }
     }
     let firstPage = null;
-    let matrix = null;
     for (const path of service.docs ?? []) {
-      const markdown = await readIfPresent(join(root, path));
-      if (markdown === null) continue;
-      firstPage ??= markdown;
-      if (record) break;
-      const parsed = parseDocument(markdown, rules[service.id]);
+      firstPage = await readIfPresent(join(root, path));
+      if (firstPage !== null) break;
+    }
+    let matrix = null;
+    // A service folder's pages are read as one: the tested-clients page first, then the
+    // Operations page, which holds the operations table. The served API versions come from the
+    // first of those pages, the root page, and the Connect a client guide that names them.
+    const candidates = service.evidence ? [[service.evidence, service.operations]] : (service.docs ?? []).map((path) => [path]);
+    for (const paths of record ? [] : candidates) {
+      const read = [];
+      for (const path of paths) {
+        const markdown = await readIfPresent(join(root, path));
+        if (markdown !== null) read.push({ path, markdown });
+      }
+      if (read.length === 0 || (service.evidence && read[0].path !== service.evidence)) continue;
+      const markdown = read.map((page) => page.markdown).join("\n\n");
+      const prose = [markdown];
+      for (const path of service.evidence ? service.prose : []) prose.push((await readIfPresent(join(root, path))) ?? "");
+      const parsed = parseDocument(markdown, rules[service.id], prose.join("\n\n"));
       for (const problem of parsed.problems) report.problems.push(`${short}: ${problem}`);
       if (parsed.entries.length > 0) {
-        matrix = { path, entries: parsed.entries };
+        matrix = { paths: read.map((page) => page.path), entries: parsed.entries };
         break;
       }
     }
@@ -570,7 +598,7 @@ export async function generate({ root = REPO, surfaces = join(here, "surfaces.js
         service: service.id,
         title: service.title,
         classifiedBy: "hand",
-        generatedFrom: [matrix.path, ...(service.suites ?? [])],
+        generatedFrom: [...matrix.paths, ...(service.suites ?? [])],
         acceptance: {
           requiredScenarios: suite.required.length,
           // Counted from the matrix rows, because a case that declares several versions becomes several rows.

@@ -61,7 +61,8 @@
       "title": "Microsoft Graph",
       "classifiedBy": "hand",
       "generatedFrom": [
-        "docs/services/graph/README.md",
+        "docs/services/graph/clients.md",
+        "docs/services/graph/operations.md",
         "tests/acceptance/graph/suite.toml",
         "tests/acceptance/graph/python/suite.toml"
       ],
@@ -196,6 +197,48 @@
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://learn.microsoft.com/en-us/graph/api/serviceprincipal-get?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "me.ListMemberOf",
+          "name": "me.ListMemberOf",
+          "request": "GET /v1.0/me/memberOf",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "me.checkMemberGroups",
+          "name": "me.checkMemberGroups",
+          "request": "POST /v1.0/me/checkMemberGroups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "me.getMemberGroups",
+          "name": "me.getMemberGroups",
+          "request": "POST /v1.0/me/getMemberGroups",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0",
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -385,8 +428,8 @@
         },
         {
           "service": "graph",
-          "id": "OAuth token request: client_credentials and authorization_code",
-          "name": "OAuth token request: client_credentials and authorization_code",
+          "id": "OAuth token request",
+          "name": "OAuth token request",
           "request": "POST /{tenant}/oauth2/v2.0/token",
           "apiVersion": "v1.0",
           "surface": "data-plane",
@@ -990,7 +1033,8 @@
       "title": "Azure Resource Manager",
       "classifiedBy": "hand",
       "generatedFrom": [
-        "docs/services/arm/README.md",
+        "docs/services/arm/clients.md",
+        "docs/services/arm/operations.md",
         "tests/acceptance/arm/suite.toml"
       ],
       "acceptance": {
@@ -1358,7 +1402,8 @@
       "title": "Azure Key Vault",
       "classifiedBy": "hand",
       "generatedFrom": [
-        "docs/services/key-vault/README.md",
+        "docs/services/key-vault/clients.md",
+        "docs/services/key-vault/operations.md",
         "tests/acceptance/key-vault/suite.toml"
       ],
       "acceptance": {
@@ -2817,7 +2862,8 @@
       "title": "Azure Storage",
       "classifiedBy": "hand",
       "generatedFrom": [
-        "docs/services/storage/README.md",
+        "docs/services/storage/clients.md",
+        "docs/services/storage/operations.md",
         "tests/acceptance/storage/suite.toml",
         "tests/acceptance/storage/blob/suite.toml",
         "tests/acceptance/storage/javascript/suite.toml",
@@ -3259,7 +3305,8 @@
       "title": "Azure App Configuration",
       "classifiedBy": "hand",
       "generatedFrom": [
-        "docs/services/app-configuration/README.md",
+        "docs/services/app-configuration/clients.md",
+        "docs/services/app-configuration/operations.md",
         "tests/acceptance/app-configuration/suite.toml"
       ],
       "acceptance": {
@@ -3675,7 +3722,8 @@
       "title": "Azure Service Bus",
       "classifiedBy": "hand",
       "generatedFrom": [
-        "docs/services/service-bus/README.md",
+        "docs/services/service-bus/clients.md",
+        "docs/services/service-bus/operations.md",
         "tests/acceptance/service-bus/suite.toml",
         "tests/acceptance/service-bus/python/suite.toml"
       ],
@@ -5128,7 +5176,8 @@
       "title": "Azure Event Hubs",
       "classifiedBy": "hand",
       "generatedFrom": [
-        "docs/services/event-hubs/README.md",
+        "docs/services/event-hubs/clients.md",
+        "docs/services/event-hubs/operations.md",
         "tests/acceptance/event-hubs/suite.toml",
         "tests/acceptance/event-hubs/python/suite.toml"
       ],
@@ -5797,7 +5846,8 @@
       "title": "Azure Compute",
       "classifiedBy": "hand",
       "generatedFrom": [
-        "docs/services/compute/README.md",
+        "docs/services/compute/clients.md",
+        "docs/services/compute/operations.md",
         "tests/acceptance/compute/suite.toml"
       ],
       "acceptance": {

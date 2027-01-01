@@ -8,17 +8,18 @@
 //! field, and a `#[route]` in a `routes!` declaration in its `operation` argument. The task reads
 //! both from the Rust sources under each `src` folder in `crates`. A test marks each operation it
 //! sends over HTTP with a `// covers: <service> <OperationId>` comment, which the task reads from
-//! each `tests` folder in `crates`. The task writes each service page's operations table between
-//! its markers, and one table that counts the implemented operations of every pinned service in
-//! `docs/services.md`. A service page's table must sit in the page's operation reference section.
-//! `--check` fails instead when a table is stale, when a route, a marker, a page, or the snapshot
-//! disagrees, or when `docs/services.md` lists a registered service as not
-//! emulated.
+//! each `tests` folder in `crates`. The task writes each service's operations table between the
+//! markers of its coverage page, `docs/services/<short>/coverage.md`, and one
+//! table that counts the implemented operations of every pinned service in
+//! `docs/api-coverage.md`. `--check` fails instead when a table is stale, when a route, a
+//! marker, a page, or the snapshot disagrees, or when `docs/services.md` lists a registered service
+//! as not emulated.
 //!
 //! A service without a pinned specification can list its operations by hand, in the
-//! `reference.yaml` beside its page. `--check` then compares that list with the routes that the
-//! service's `routes!` declarations declare, and with the endpoints saved in `discovery.json` from
-//! the service's live discovery document. `--refresh-discovery` reads that document again.
+//! `coverage.yaml` beside its coverage page. `--check` then compares that list with the
+//! routes that the service's `routes!` declarations declare, and with the endpoints saved in
+//! `discovery.json` from the service's live discovery document. `--refresh-discovery` reads that
+//! document again.
 
 mod check;
 mod discovery;
@@ -42,7 +43,7 @@ use self::page::{END, START};
 use self::pins::Pin;
 use self::snapshot::Spec;
 use self::sources::{DeclaredRoute, Marker, NamedRoute};
-use crate::operations::{README_SOURCE, page_file};
+use crate::operations::{page_file, page_path, regular};
 use crate::rust_files::rust_files;
 use crate::workspace_root;
 use azure_double_service_registry::coverage::{END as COVERAGE_END, START as COVERAGE_START};
@@ -53,10 +54,18 @@ const USAGE: &str =
 const SOURCES: &str = "crates";
 /// The folder that holds a folder for each service's pages.
 const PAGES: &str = "docs/services";
-/// The file beside a service's page that holds the saved endpoints of its discovery document.
+/// The page in a service's folder that holds its operations table.
+const REFERENCE: &str = "coverage.md";
+/// The file beside a service's coverage page that lists its operations by hand.
+const LISTED: &str = "coverage.yaml";
+/// The file beside a service's coverage page that holds the saved endpoints of its
+/// discovery document.
 const DISCOVERY: &str = "discovery.json";
-/// The services page, which counts the implemented operations of every pinned service.
-pub(crate) const COVERAGE: &str = "docs/services.md";
+/// The API coverage page, which counts the implemented operations of every pinned service.
+pub(crate) const COVERAGE: &str = "docs/api-coverage.md";
+/// The services page, whose table under Not Emulated lists the services that Azure Double doesn't
+/// emulate.
+pub(crate) const SERVICES: &str = "docs/services.md";
 
 /// What the task does with the tables it renders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,18 +136,18 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
                 table_in(file)
             )
         }));
-        if root.join(COVERAGE).is_file() {
+        if root.join(SERVICES).is_file() {
             findings.extend(not_emulated::findings(
                 &registry,
-                COVERAGE,
-                &read(root, COVERAGE)?,
+                SERVICES,
+                &read(root, SERVICES)?,
             )?);
         }
     }
     let mut out = io::stdout();
     if matches!(mode, Mode::Check | Mode::RefreshDiscovery) {
         for service in pins::unpinned(&registry)? {
-            let Some((file, text)) = page_file(root, &service.short, README_SOURCE)? else {
+            let Some((file, text)) = page_file(root, &service.short, LISTED)? else {
                 continue;
             };
             if mode == Mode::Check {
@@ -196,9 +205,9 @@ fn table_in(file: &str) -> &'static str {
 /// The pages whose tables changed, each with its new text, and the findings about the pages.
 type Tables = (Vec<(String, String)>, Vec<String>);
 
-/// Each pinned service page, and the services page, whose table differs from the rendered one, with
-/// its new text, and a finding for each page that doesn't exist, lacks the markers, or has
-/// them outside their section.
+/// Each pinned service's coverage page, and the API coverage page, whose table differs
+/// from the rendered one, with its new text, and a finding for each page that doesn't exist or
+/// lacks the markers.
 fn tables(
     root: &Path,
     pins: &[Pin],
@@ -221,11 +230,10 @@ fn tables(
             .map(|route| route.operation.as_str())
             .collect();
         rows.push(page::coverage_row(pin, spec, &named));
-        let file = format!("{PAGES}/{}/README.md", pin.short);
-        let section = page::section(pin);
+        let file = page_path(root, &pin.short, REFERENCE)?;
         if !root.join(&file).is_file() {
             findings.push(format!(
-                "{file} doesn't exist. Create the service page with the `{START}` and `{END}` markers under a `## {section}` heading."
+                "{file} doesn't exist. Create the coverage page with the `{START}` and `{END}` markers."
             ));
             continue;
         }
@@ -235,14 +243,9 @@ fn tables(
             .filter(|marker| marker.service == pin.short)
             .cloned()
             .collect();
-        if !page::in_section(&current, &section) {
-            findings.push(format!(
-                "{file} has its operations table outside the `## {section}` section. Put the `{START}` and `{END}` markers under that heading."
-            ));
-        }
         match page::replace(&current, &page::render(pin, spec, &named, &own)) {
             None => findings.push(format!(
-                "{file} has no `{START}` and `{END}` markers. Add them under a `## {section}` heading."
+                "{file} has no `{START}` and `{END}` markers. Add them where the operations table belongs."
             )),
             Some(updated) if updated != current => stale.push((file, updated)),
             Some(_) => {}
@@ -252,6 +255,7 @@ fn tables(
     if unmatched {
         return Ok((stale, findings));
     }
+    regular(root, COVERAGE)?;
     if !root.join(COVERAGE).is_file() {
         findings.push(format!(
             "{COVERAGE} doesn't exist. Create it with the `{COVERAGE_START}` and `{COVERAGE_END}` markers."
@@ -269,7 +273,7 @@ fn tables(
     Ok((stale, findings))
 }
 
-/// A finding for each service page with an operations table whose service has no pin.
+/// A finding for each coverage page with an operations table whose service has no pin.
 fn orphans(root: &Path, pins: &[Pin]) -> Result<Vec<String>, String> {
     let folder = root.join(PAGES);
     let mut names = fs::read_dir(&folder)
@@ -282,7 +286,7 @@ fn orphans(root: &Path, pins: &[Pin]) -> Result<Vec<String>, String> {
     names.sort();
     let mut findings = Vec::new();
     for short in names {
-        let file = format!("{PAGES}/{short}/README.md");
+        let file = format!("{PAGES}/{short}/{REFERENCE}");
         if pins.iter().any(|pin| pin.short == short) || !root.join(&file).is_file() {
             continue;
         }
