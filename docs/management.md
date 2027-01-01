@@ -276,7 +276,7 @@ A rule matches the listener a request arrives on, not how it arrives, so it answ
 
 ### Throttle Microsoft Graph
 
-Without `--status` and `--body`, a rule answers with `429 Too Many Requests`, the status Microsoft Graph sends when it [throttles](https://learn.microsoft.com/en-us/graph/throttling) a client:
+Without `--status`, `--body`, and `--latency-ms`, a rule answers with `429 Too Many Requests`, the status Microsoft Graph sends when it [throttles](https://learn.microsoft.com/en-us/graph/throttling) a client:
 
 ```console
 $ azure-double fault set --name users --path /v1.0/users --count 4 --retry-after 1
@@ -334,7 +334,7 @@ x-ms-ratelimit-remaining-subscription-reads: 0
 
 Azure Resource Manager's [common error schema](https://github.com/Azure/azure-rest-api-specs/blob/6c9cbe1b656158821552dcc822fd366d018680a7/specification/common-types/resource-management/v5/types.json#L125) defines `code` and `message` as properties of `error`, and Resource Manager's [throttling guidance](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/request-limits-and-throttling#remaining-requests) lists the `x-ms-ratelimit-remaining-subscription-reads` response header, which it returns on read operations with the number of reads the subscription has left. The code, message, and header value in this example are made up, because Azure Double knows no `503` body that Microsoft documents for it.
 
-Azure Double never makes up an error body. So it answers without `--body` only for Microsoft Graph's `429`, whose body Microsoft documents. For any other status or listener, a rule must name its body, and `fault set` refuses one that doesn't:
+Azure Double never makes up an error body. So it answers without `--body` only for Microsoft Graph's `429`, whose body Microsoft documents. For any other status or listener, an error rule must name its body, and `fault set` refuses one that doesn't:
 
 ```console
 $ azure-double fault set --name vault --host keyVault --path '/secrets/*' --status 503 --count 1
@@ -359,7 +359,7 @@ remaining  3
 etag       "1"
 ```
 
-The next 3 resource `PUT` requests on the Resource Manager listener each wait 1.5 seconds and then get the answer they would have got without the rule. Requests the rule holds at the same time wait side by side, so two such requests sent together both finish after about 1.5 seconds, not 3. Requests that don't match never wait.
+The next 3 top-level resource `PUT` requests on the Resource Manager listener each wait 1.5 seconds and then get the answer they would have got without the rule. Requests the rule holds at the same time wait side by side, so two such requests sent together both finish after about 1.5 seconds, not 3. Requests that don't match never wait.
 
 The rule also holds a request that a provider sends to a Resource Manager route in-process through `call.resource_manager`, because that request passes the same fault rules as a request on the listener ([provider dispatch](providers.md#call-a-resource-manager-route)). Requests held this way also wait side by side, so a test that records when each write starts and finishes can check that independent writes overlap and that a write sent only after another finishes waits for it.
 
@@ -376,7 +376,7 @@ A held request appears in the [request log](#request-log) like any other request
 
 ### Choose the requests
 
-A rule matches the request path one segment at a time, ignoring the letter case and the query string. A `*` segment matches any one segment, so `/v1.0/users/*/memberOf` matches the groups of every user. `--method GET` limits the rule to one method. `--principal <object ID>` limits it to one caller: the user or service principal whose ID is in the `oid` claim of the request's bearer token. The [access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference) describes `oid` as the requestor's immutable identifier, which Microsoft Graph returns as the user's `id`. A request without a token doesn't match a rule with a principal. When several rules match, the one whose name sorts first answers.
+A rule matches the request path one segment at a time, ignoring the letter case and the query string. A `*` segment matches any one segment, so `/v1.0/users/*/memberOf` matches the groups of every user. `--method GET` limits the rule to one method. `--principal <object ID>` limits it to one caller: the user or service principal whose ID is in the `oid` claim of the request's bearer token. The [access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference) describes `oid` as the requestor's immutable identifier, which Microsoft Graph returns as the user's `id`. A request without a token doesn't match a rule with a principal. When several error rules match, the one whose name sorts first answers. When several delay rules match, only the one whose name sorts first holds the request and spends a count, so their delays don't add up.
 
 A rule also answers a route that no provider serves, so a test can fake an error there instead of the `501` that a service listener otherwise answers, as [Routes](providers.md#routes) describes.
 

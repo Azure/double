@@ -226,6 +226,8 @@ The seeds that the factory's generated tests record are separate, as [reference 
 
 By default, Azure Double adds no latency. A test sets latency for an environment, and it applies only to **Azure Double's own responses**.
 
+A [delay fault rule](../management.md#slow-requests-down), in [faults.rs](../../crates/azure-double/src/faults.rs), holds a set number of matching requests for a static time. The rest of this section isn't built: targets, percentile and random delays, modeled profiles, long-running operations, and saving latency settings with the environment.
+
 **Targets.** A latency setting applies to a bucket: the whole environment, one service, the **control plane** or the **data plane** of one service, or one operation. When settings overlap, the **narrower setting wins**.
 
 **Set values.** A setting is a static or random delay, set as a target P50, P75, and P90, or as a minimum and maximum. The portal and CLI check that related entries are consistent: the percentiles rise from P50 through P75 to P90, and the minimum stays at or below the maximum. When entries aren't consistent, the portal and CLI adjust them and show what changed, as [values](values.md) requires. A random delay draws from the environment's [seed](#randomness). Added latency passes in real time, so it advances service time only while the clock runs.

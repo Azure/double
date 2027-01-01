@@ -1239,6 +1239,37 @@ fn a_latency_rule_takes_1_to_60000_milliseconds() {
     );
 }
 
+/// When two latency rules match a request, only the one whose name sorts first holds it and spends
+/// one of its count, so their delays don't add up.
+#[test]
+fn only_the_first_named_of_two_latency_rules_holds_a_request() {
+    let server = Instance::start(BIN, &[]);
+    let authority = server.port("authority");
+    let path = "/*/v2.0/.well-known/openid-configuration";
+    for (name, latency) in [("slow-b", 60_000), ("slow-a", 1_500)] {
+        let body = json!({ "host": "authority", "path": path, "latencyMs": latency, "count": 1 });
+        let answer = server.call(
+            "PUT",
+            &format!("/api/management/faults/{name}"),
+            None,
+            Some(&body.to_string()),
+        );
+        assert_eq!(answer.status, 200, "{name}: {}", answer.text());
+    }
+
+    let (held, sent, read) = timed(authority, DISCOVERY);
+    assert!(
+        read.saturating_sub(sent) >= LATENCY,
+        "the request waits: {:?}",
+        read.saturating_sub(sent)
+    );
+    assert_eq!(held.status, 200, "{}", held.text());
+    for (name, remaining) in [("slow-a", 0), ("slow-b", 1)] {
+        let shown = server.call("GET", &format!("/api/management/faults/{name}"), None, None);
+        assert_eq!(shown.json()["remaining"], remaining, "{name}");
+    }
+}
+
 /// When a latency rule and an error rule both match a request, each spends one of its count: the
 /// request waits the delay and then gets the error rule's answer. The delay is host time, so it
 /// holds the request just as long while the service clock is stopped.
