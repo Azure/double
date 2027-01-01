@@ -6,6 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 
+#[path = "support/unpinned.rs"]
+mod unpinned;
 #[path = "support/vault.rs"]
 mod vault;
 
@@ -50,6 +52,9 @@ impl Scratch {
                 .expect("the scratch workspace is created");
             fs::copy(repository().join(source), path).expect("the source is copied");
         }
+        let registry = dir.join("docs/services/services.yaml");
+        let pinned = fs::read_to_string(&registry).expect("the registry is readable");
+        fs::write(&registry, unpinned::without_pins(&pinned)).expect("the registry is written");
         for (path, text) in [
             ("Cargo.toml", "[workspace]\nmembers = [\"crates/tool\"]\n"),
             (
@@ -82,6 +87,8 @@ impl Scratch {
             .arg("pages")
             .args(args)
             .arg(&self.dir)
+            // The management reference builds the workspace's program.
+            .env("CARGO_TARGET_DIR", self.dir.join("target"))
             .output()
             .expect("xtask starts")
     }
@@ -165,23 +172,10 @@ fn pages_writes_each_page_from_its_sources_and_then_finds_it_current() {
 /// Gives the workspace what the coverage tables and the management reference come from: one pinned
 /// service, and an `azure-double` package whose program prints the reference.
 fn add_coverage_and_reference_sources(scratch: &Scratch) {
-    // This repository's registry keeps the names that the client pages read, without its pins.
     let registry = scratch
         .page("docs/services/services.yaml")
         .expect("the registry is readable")
-        .replace("\r\n", "\n");
-    let mut pin = false;
-    let mut unpinned = String::new();
-    for line in registry.lines() {
-        pin = line == "    spec:" || pin && line.starts_with("      ");
-        if line == "services:" {
-            unpinned.push_str(vault::REGISTRY);
-        } else if !pin {
-            unpinned.push_str(line);
-            unpinned.push('\n');
-        }
-    }
-    let registry = unpinned;
+        .replacen("services:\n", vault::REGISTRY, 1);
     for (path, text) in [
         ("docs/services/services.yaml", registry.as_str()),
         ("docs/services/specs.json", vault::snapshot!()),
@@ -224,15 +218,7 @@ fn pages_regenerates_a_stale_coverage_table_and_management_reference() {
     const REFERENCE: &str = "docs/management-reference.md";
     let scratch = Scratch::new("delegated");
     add_coverage_and_reference_sources(&scratch);
-    let pages = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_xtask"))
-            .arg("pages")
-            .args(args)
-            .arg(&scratch.dir)
-            .env("CARGO_TARGET_DIR", scratch.dir.join("target"))
-            .output()
-            .expect("xtask starts")
-    };
+    let pages = |args: &[&str]| scratch.pages(args);
     fs::write(
         scratch.dir.join(REFERENCE),
         "# Management reference\n\nOld.\n",
@@ -272,6 +258,23 @@ fn pages_regenerates_a_stale_coverage_table_and_management_reference() {
 
     let current = pages(&["--check"]);
     assert!(current.status.success(), "{}", text(&current));
+}
+
+#[test]
+fn pages_check_fails_when_a_pinned_specification_has_no_snapshot() {
+    let scratch = Scratch::new("no-snapshot");
+    add_coverage_and_reference_sources(&scratch);
+    let written = scratch.pages(&[]);
+    assert!(written.status.success(), "{}", text(&written));
+    fs::remove_file(scratch.dir.join("docs/services/specs.json")).expect("the snapshot is removed");
+
+    let output = scratch.pages(&["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("Couldn't read docs/services/specs.json: "),
+        "{}",
+        text(&output)
+    );
 }
 
 #[test]

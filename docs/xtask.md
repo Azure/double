@@ -729,7 +729,7 @@ This task writes each documentation page that Azure Double generates from its so
 
 The task also writes two kinds of generated text that have their own commands, which keep working:
 
-- The [coverage tables](#cargo-xtask-coverage). The task runs `coverage`, or `coverage --check` with `--check`, so the same findings stop it. It does this in a workspace with `docs/services/specs.json`.
+- The [coverage tables](#cargo-xtask-coverage). The task runs `coverage`, or `coverage --check` with `--check`, so the same findings stop it. It does this in a workspace whose registry pins a specification, or that has `docs/services/specs.json`, so a missing snapshot fails a workspace with pins.
 - The [management reference](management-reference.md). The task runs `cargo run --locked --package azure-double -- management reference`, which builds Azure Double and prints the page from the definitions it serves. It does this in a workspace with `crates/azure-double`.
 
 `lint-content` checks neither, so it doesn't build Azure Double. The `coverage` step of [cargo xtask lint](#cargo-xtask-lint) checks the coverage tables, and the `reference_page` [test of `azure-double`](../crates/azure-double/tests/management.rs) checks the management reference.
