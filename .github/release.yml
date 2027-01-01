@@ -1,0 +1,33 @@
+# The headings of GitHub's generated release notes. A pull request appears under the first category
+# that has one of its labels. The Label pull requests workflow adds the labels.
+# docs/releases.md has the rules.
+changelog:
+  categories:
+    - title: Portal
+      labels: ["area: portal"]
+    - title: Azure Platform
+      labels: ["area: azure-platform"]
+    - title: "Services: Microsoft Entra ID"
+      labels: ["service: entra"]
+    - title: "Services: Microsoft Graph"
+      labels: ["service: graph"]
+    - title: "Services: Key Vault"
+      labels: ["service: key-vault"]
+    - title: "Services: Managed Identity"
+      labels: ["service: managed-identity"]
+    - title: "Services: Azure DevOps"
+      labels: ["service: azure-devops"]
+    - title: "Services: Storage"
+      labels: ["service: storage"]
+    - title: "Services: App Configuration"
+      labels: ["service: app-configuration"]
+    - title: "Services: Service Bus"
+      labels: ["service: service-bus"]
+    - title: "Services: Event Hubs"
+      labels: ["service: event-hubs"]
+    - title: "Services: Compute"
+      labels: ["service: compute"]
+    - title: Factory
+      labels: ["area: factory"]
+    - title: Housekeeping
+      labels: ["*"]

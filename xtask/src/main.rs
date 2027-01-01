@@ -39,6 +39,7 @@ mod package;
 mod pages;
 mod portal_assets;
 mod release;
+mod release_notes;
 mod run;
 mod rust_files;
 mod rust_modules;
@@ -181,6 +182,10 @@ Tasks:
                  from what its sources give. lint-content does the same for
                  each page except the coverage tables and the management
                  reference
+  release-notes label --since <revision> [--until <revision>]
+                 [--repository <owner/name>] [--dry-run]
+                 Add area labels to the pull requests merged after <revision>,
+                 with GitHub CLI, or with --dry-run only show them
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way. It also
@@ -258,6 +263,7 @@ fn main() -> ExitCode {
         Some("notices") => notices::run(args),
         Some("package") => package::run(args),
         Some("pages") => pages::run(args),
+        Some("release-notes") => release_notes::run(args),
         Some("portal-assets") => match args.next().as_deref().and_then(|arg| arg.to_str()) {
             None => portal_assets::run(),
             Some("--check") => portal_assets::check(),

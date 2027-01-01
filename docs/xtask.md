@@ -894,6 +894,16 @@ Each picture has its own file in `portal/screenshots`, so that changes to differ
 
 The [pre-commit hook](local-checks.md#pre-commit-hook) only lists the pictures that a commit puts out of date. It never builds, takes, overwrites, or stages a picture, because whoever takes one opens it before committing it. Continuous integration warns about out-of-date pictures and never fails for them.
 
+## cargo xtask release-notes
+
+This task labels merged pull requests, which groups the [release notes](releases.md#release-note-headings):
+
+```shell
+cargo xtask release-notes label --since <revision> [--until <revision>] [--repository <owner/name>] [--dry-run]
+```
+
+It reads the commits after `--since`, up to `--until` (default `HEAD`), from the checkout, and fails when `--since` isn't an ancestor of `--until`. It asks GitHub which merged pull requests brought in each commit and which files each one changes, and adds the area labels to the pull request. It takes the paths of each service from the [service registry](services/services.yaml). `--repository` defaults to `Azure/double`. `--dry-run` prints the labels and changes nothing. It needs a signed-in [GitHub CLI](https://cli.github.com/), and each commit and pull request costs at least one API request.
+
 ## cargo xtask run
 
 This task gives a check its own [hermetic run](hermetic-runs.md): a run ID, and containers, networks, volumes, image tags, and scratch directories that belong to that run alone. Without an operation, it prints its usage and exits with status 1:

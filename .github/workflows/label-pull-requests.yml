@@ -1,0 +1,47 @@
+name: Label pull requests
+
+# Adds area labels to merged pull requests, which group the release notes. It runs the code of
+# main, after the merge, and never a pull request's code. docs/releases.md has the rules.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      since:
+        description: Label the pull requests merged after this tag or commit
+        required: true
+        type: string
+
+permissions: {}
+
+# No concurrency group: GitHub cancels a waiting run when a newer one queues, which would leave the
+# older push without labels. Runs only add labels, so they can overlap.
+jobs:
+  label:
+    name: Label merged pull requests
+    if: github.repository == 'Azure/double' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install --profile minimal
+
+      # A step of its own, so that no dependency's build script sees the token.
+      - name: Build the task
+        run: cargo build --locked --package xtask
+
+      - name: Add the area labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SINCE: ${{ inputs.since || github.event.before }}
+        run: target/debug/xtask release-notes label --repository "$GITHUB_REPOSITORY" --since "$SINCE"
