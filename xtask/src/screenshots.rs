@@ -132,8 +132,8 @@ fn list<'a>(records: impl Iterator<Item = &'a Record>) -> String {
     })
 }
 
-/// The pictures that differ from what the merge base with `origin/main` shows and from what was
-/// last taken.
+/// The pictures that differ from what was last taken. One without a recorded fingerprint is
+/// affected when it also differs from what the merge base with `origin/main` shows.
 fn affected(
     root: &Path,
     files: &mut Files<'_>,
@@ -152,8 +152,10 @@ fn affected(
         }
         let changed = record.conflicted || !root.join(&record.file).is_file() || {
             let now = files.fingerprint(&record)?;
-            record.fingerprint.as_ref() != Some(&now)
-                && base_fingerprint(&mut base, &before, &path, &record)? != Some(now)
+            match &record.fingerprint {
+                Some(recorded) => *recorded != now,
+                None => base_fingerprint(&mut base, &before, &path, &record)? != Some(now),
+            }
         };
         if changed {
             selected.insert(path, record);
@@ -271,6 +273,14 @@ fn take(
             unrestored = Err(format!("can't restore {path}: {error}"));
         }
     }
+    // A failed capture leaves no picture that wasn't there before it.
+    if ran.is_err() {
+        for path in wanted.iter().filter(|path| !before.contains_key(**path)) {
+            if let Err(error) = remove(&root.join(path)) {
+                unrestored = Err(error.to_string());
+            }
+        }
+    }
     unrestored?;
     for path in pictures(root)?.keys() {
         if !before.contains_key(path) && !wanted.contains(path.as_str()) {
@@ -353,7 +363,11 @@ fn hook(root: &Path, out: &mut dyn Write) -> Result<(), Box<dyn Error>> {
         if record.fingerprint.as_ref() == Some(&now) {
             continue;
         }
+        // Older staleness isn't this commit's, unless the commit records another fingerprint.
         if let Some(head) = &mut head
+            && before
+                .get(&path)
+                .is_some_and(|old| old.fingerprint == record.fingerprint)
             && base_fingerprint(head, &before, &path, &record)?.as_ref() == Some(&now)
         {
             continue;

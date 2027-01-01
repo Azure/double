@@ -17,6 +17,7 @@ const PAGE_SCRIPT: &str = "portal/pages/management.js";
 struct Fake {
     root: PathBuf,
     missing: bool,
+    fails: bool,
     ran: Vec<String>,
 }
 
@@ -34,6 +35,9 @@ impl Generator for Fake {
         fs::write(self.root.join(PICTURE), "retaken")?;
         // A script takes more pictures than a change affects.
         fs::write(self.root.join("docs/images/portal-other.png"), "retaken")?;
+        if self.fails {
+            return Err("the capture failed".into());
+        }
         Ok(())
     }
 }
@@ -113,6 +117,7 @@ impl Repository {
         Fake {
             root: self.root().to_owned(),
             missing,
+            fails: false,
             ran: Vec::new(),
         }
     }
@@ -186,6 +191,53 @@ fn the_hook_is_silent_for_matching_fingerprints_and_older_staleness() {
     repository.write("notes.txt", "unrelated\n");
     repository.git(&["add", "notes.txt"]);
     assert_eq!(repository.hook(), "");
+}
+
+#[test]
+fn a_failed_capture_leaves_no_picture_that_was_missing_before_it() {
+    let repository = Repository::new();
+    fs::remove_file(repository.root().join(PICTURE)).expect("the picture is removed");
+    let mut fake = repository.fake(false);
+    fake.fails = true;
+
+    repository
+        .command(&mut fake)
+        .expect_err("the capture failed");
+
+    assert_eq!(fake.ran.len(), 1);
+    assert!(!repository.root().join(PICTURE).exists());
+}
+
+/// Takes the picture from a changed input, then puts the input back as it was.
+fn take_then_revert() -> Repository {
+    let repository = Repository::new();
+    repository.write(PAGE_SCRIPT, "draw(2);\n");
+    repository
+        .command(&mut repository.fake(false))
+        .expect("the picture is taken");
+    repository.write(PAGE_SCRIPT, "draw();\n");
+    repository
+}
+
+#[test]
+fn the_command_takes_a_picture_again_when_its_inputs_are_reverted() {
+    let repository = take_then_revert();
+
+    let taken = repository
+        .command(&mut repository.fake(false))
+        .expect("the picture is taken");
+
+    assert!(taken.contains(&format!("Wrote {PICTURE}")), "{taken}");
+}
+
+#[test]
+fn the_hook_lists_a_picture_taken_from_inputs_that_the_commit_lacks() {
+    let repository = take_then_revert();
+    repository.git(&["add", "--all"]);
+
+    let output = repository.hook();
+
+    assert!(output.contains(PICTURE), "{output}");
 }
 
 #[test]
