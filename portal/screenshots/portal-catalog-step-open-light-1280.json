@@ -1,0 +1,7 @@
+{
+  "file": "docs/images/portal-catalog-step-open-light-1280.png",
+  "doc": "docs/design/portal-service-catalog.md",
+  "page": "index.html",
+  "script": "portal/extensions/catalog/screenshots.mjs",
+  "inputs": ["portal/extensions/modules/catalog/"]
+}
