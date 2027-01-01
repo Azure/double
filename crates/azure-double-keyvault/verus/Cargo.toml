@@ -1,0 +1,27 @@
+[package]
+name = "azure-double-keyvault-page-proof"
+version = "0.1.0"
+description = "Verify Key Vault secret page bounds with Verus"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata.verus]
+verify = true
+
+[lib]
+name = "azure_double_keyvault_range"
+path = "../src/paging/range.rs"
+
+[features]
+default = ["verus"]
+verus = ["dep:vstd"]
+
+[dependencies]
+vstd = { version = "=0.0.0-2026-12-13-1030", optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# Only the verifier needs vstd and its procedural macros.
+[workspace]

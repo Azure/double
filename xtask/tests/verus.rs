@@ -24,6 +24,11 @@ const GRAPH_SOURCE: &str = "crates/azure-double/src/graph/range.rs";
 const GRAPH_PROOF: &str = "azure-double-graph-proof";
 /// The name Verus reports for [`GRAPH_PAGE`], from the proof package's library.
 const GRAPH_REPORTED: &str = "azure_double_graph_range::page";
+const KEYVAULT_PAGE: &str = "azure_double_keyvault::paging::range::page_range";
+const KEYVAULT_SOURCE: &str = "crates/azure-double-keyvault/src/paging/range.rs";
+const KEYVAULT_PROOF: &str = "azure-double-keyvault-page-proof";
+/// The name Verus reports for [`KEYVAULT_PAGE`], from the proof package's library.
+const KEYVAULT_REPORTED: &str = "azure_double_keyvault_range::page_range";
 const SAMPLE_PROOF: &str = "proof-sample-proof";
 
 fn pins(pilot: &Scratch) -> toml::Table {
@@ -81,6 +86,7 @@ fn listed_targets() -> Vec<(String, Vec<String>)> {
     vec![
         (STATE_PROOF.to_owned(), vec![DECISION.to_owned()]),
         (GRAPH_PROOF.to_owned(), vec![GRAPH_PAGE.to_owned()]),
+        (KEYVAULT_PROOF.to_owned(), vec![KEYVAULT_PAGE.to_owned()]),
     ]
 }
 
@@ -199,6 +205,12 @@ fn verus_rejects_each_fault() {
         "postcondition",
     );
     pilot.rejects(
+        KEYVAULT_SOURCE,
+        "if count - start > limit {",
+        "if count - start >= limit {",
+        "postcondition",
+    );
+    pilot.rejects(
         pilot::SOURCE,
         "feature = \"verus\", vstd::prelude::verus_spec",
         "any(), vstd::prelude::verus_spec",
@@ -260,6 +272,11 @@ fn listed_reports(version: &str) -> Scratch {
         report::with(version, &[GRAPH_REPORTED]).to_string(),
     )
     .expect("the Graph report");
+    fs::write(
+        reports.path("crates_azure-double-keyvault_verus_Cargo.toml"),
+        report::with(version, &[KEYVAULT_REPORTED]).to_string(),
+    )
+    .expect("the Key Vault report");
     reports
 }
 
@@ -277,7 +294,7 @@ fn verus_rejects_an_input_change_during_verification() {
         .env_remove("DOUBLE_TEST_VERUS_EDIT");
     let accepted = verified(check.output().unwrap());
     let state = &report::root(&version)["verification-results"]["verified"];
-    assert_eq!(accepted["verified"], state.as_u64().unwrap() + 1);
+    assert_eq!(accepted["verified"], state.as_u64().unwrap() + 2);
 
     let source = pilot.path(pilot::SOURCE);
     let before = fs::read(&source).unwrap();
@@ -324,7 +341,7 @@ fn verus_requires_one_result_for_each_target_in_its_own_root() {
 
     let accepted = verified(check(&[DECISION], &[SAMPLE_TARGET], None));
     assert_eq!(targets(&accepted), pair_targets());
-    assert_eq!(accepted["verified"], 3);
+    assert_eq!(accepted["verified"], 4);
 
     // A missing result, a duplicate, a result in the other root, and another package's result.
     let failure = format!("{SAMPLE_PROOF} (crates/proof-sample/verus/Cargo.toml)");
@@ -387,7 +404,7 @@ fn verus_rejects_a_change_to_the_module_file_that_declares_the_source() {
         .env_remove("DOUBLE_TEST_VERUS_EDIT");
     let accepted = verified(check.output().unwrap());
     assert_eq!(
-        targets(&accepted)[2],
+        targets(&accepted)[3],
         (
             SAMPLE_PROOF.to_owned(),
             vec!["proof_sample::copy::larger".to_owned()]

@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 
 use crate::{KeyVault, SecretState};
 
+mod range;
+
 /// The value of the query parameter `name`, percent-decoded. The parameter's name is decoded before
 /// it's compared and its value is decoded once, as RFC 3986, section 6.2.2.2, makes `%2D` and `-`
 /// equivalent, so `api%2Dversion=7%2E5` is `api-version=7.5`.
@@ -43,18 +45,21 @@ pub(crate) fn page(vault: &KeyVault, call: &Call<'_>, items: Vec<Value>) -> Resp
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(25);
     let total = items.len();
-    let page = items.into_iter().skip(offset).take(max).collect::<Vec<_>>();
-    let has_next = offset.saturating_add(page.len()) < total;
+    let bounds = range::page_range(total, offset, max);
+    let page = items
+        .into_iter()
+        .skip(bounds.start)
+        .take(bounds.end - bounds.start)
+        .collect::<Vec<_>>();
     let mut body = json!({"value": page, "nextLink": null});
-    if has_next {
+    if let Some(next) = bounds.next {
         let page_size = query(call, "maxresults")
             .map_or_else(String::new, |size| format!("&maxresults={size}"));
         body["nextLink"] = Value::String(format!(
-            "{}{}?api-version={}{page_size}&continuation={}",
+            "{}{}?api-version={}{page_size}&continuation={next}",
             vault.origin(call),
             call.request.uri().path().trim_start_matches('/'),
-            query(call, "api-version").unwrap_or_default(),
-            offset + max
+            query(call, "api-version").unwrap_or_default()
         ));
     }
     vault.response(StatusCode::OK, &body)

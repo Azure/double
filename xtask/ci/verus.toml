@@ -18,3 +18,10 @@ package = "azure-double-graph-proof"
 production = "azure-double"
 source = "crates/azure-double/src/graph/range.rs"
 functions = ["azure_double::graph::range::page"]
+
+[[proofs]]
+manifest = "crates/azure-double-keyvault/verus/Cargo.toml"
+package = "azure-double-keyvault-page-proof"
+production = "azure-double-keyvault"
+source = "crates/azure-double-keyvault/src/paging/range.rs"
+functions = ["azure_double_keyvault::paging::range::page_range"]
