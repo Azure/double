@@ -228,6 +228,11 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "Signs Azure Identity for .NET in at the local authority, which it can't validate, to create the Resource Manager resources that the suite uses.",
     ),
     test_only(
+        "tests/acceptance/managed-identity/arm/run.py",
+        1,
+        "Signs Azure Identity for Python in at the isolated local authority to manage user-assigned identities. Azure Identity for Python can't validate a local authority.",
+    ),
+    test_only(
         "tests/acceptance/service-bus/Program.cs",
         1,
         "Signs Azure Identity for .NET in at the local authority, which it can't validate, to create the Resource Manager resources that the suite uses.",
