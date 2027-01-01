@@ -14,7 +14,8 @@ use crate::{html::Html, parser};
 /// for each line of the tag.
 #[must_use]
 pub fn destinations(text: &str) -> Vec<(usize, String)> {
-    let line = |at: usize| text[..at].matches('\n').count() + 1;
+    // Bytes, because the last byte of an event can be inside a character.
+    let line = |at: usize| text.as_bytes()[..at].split(|&byte| byte == b'\n').count();
     let events = parser(text).into_offset_iter();
     let mut found: Vec<(usize, String)> = events
         .reference_definitions()

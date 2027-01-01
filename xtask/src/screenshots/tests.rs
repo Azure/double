@@ -433,6 +433,53 @@ fn cleanup_keeps_a_picture_that_an_html_tag_shows() {
     }
 }
 
+#[test]
+fn cleanup_keeps_a_picture_that_a_srcset_url_with_a_comma_shows() {
+    for set in [
+        "images/portal-a,b.png 2x",
+        " , images/portal-none.png (1, 2) 1x,images/portal-a,b.png",
+        "images/portal-a,b.png, images/portal-none.png 2x",
+    ] {
+        let repository = Repository::new();
+        let picture = "docs/images/portal-a,b.png";
+        repository.write(picture, "committed");
+        repository.write("docs/other.md", &format!("<img srcset=\"{set}\">\n"));
+        let record = "portal/screenshots/portal-a,b.json";
+        repository.write(
+            record,
+            &format!("{{\"file\":\"{picture}\",\"doc\":\"docs/other.md\",\"uncovered\":true}}\n"),
+        );
+
+        let output = repository
+            .command(&mut repository.fake(false))
+            .expect("the command succeeds");
+
+        assert!(!output.contains("No page shows"), "{set}: {output}");
+        assert_eq!(repository.read(picture), "committed");
+        assert!(repository.root().join(record).is_file(), "{set}");
+    }
+}
+
+#[test]
+fn cleanup_reads_an_html_block_that_ends_in_a_multibyte_character() {
+    let repository = Repository::new();
+    repository.write(
+        "docs/other.md",
+        "<img src=\"images/portal-other.png\">\ncafé",
+    );
+    repository.write(
+        "portal/screenshots/portal-other.json",
+        "{\"file\":\"docs/images/portal-other.png\",\"doc\":\"docs/other.md\",\
+         \"uncovered\":true}\n",
+    );
+
+    repository
+        .command(&mut repository.fake(false))
+        .expect("the command succeeds");
+
+    assert_eq!(repository.read("docs/images/portal-other.png"), "committed");
+}
+
 /// Commits a data file and the record, with or without its fingerprint, then changes only the
 /// record's `inputs` to name that file.
 fn name_another_input(recorded: bool) -> Repository {

@@ -206,12 +206,9 @@ impl Html {
         };
         if !self.end {
             self.sources.extend(first("src"));
-            // Each candidate of a `srcset` is a URL, then an optional size.
             if let Some(set) = first("srcset") {
-                let urls = set
-                    .split(',')
-                    .filter_map(|one| one.split_ascii_whitespace().next());
-                self.sources.extend(urls.map(str::to_owned));
+                self.sources
+                    .extend(candidates(&set).into_iter().map(str::to_owned));
             }
         }
         if !self.end && KEPT.contains(&self.name.as_str()) {
@@ -229,6 +226,38 @@ impl Html {
             }
         }
         State::Data
+    }
+}
+
+/// Returns the URL of each candidate of a `srcset`, as HTML splits it. A URL runs to the next
+/// space, so it can hold commas, and a comma at its end ends the candidate. Otherwise its
+/// descriptors run to the next comma outside parentheses.
+fn candidates(set: &str) -> Vec<&str> {
+    let mut urls = Vec::new();
+    let mut rest = set;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+        if rest.is_empty() {
+            return urls;
+        }
+        let end = rest
+            .find(|c: char| c.is_ascii_whitespace())
+            .unwrap_or(rest.len());
+        let (url, after) = rest.split_at(end);
+        urls.push(url.trim_end_matches(','));
+        rest = after;
+        if !url.ends_with(',') {
+            let mut open = false;
+            let comma = rest.find(|c| {
+                open = match c {
+                    '(' => true,
+                    ')' => false,
+                    _ => open,
+                };
+                c == ',' && !open
+            });
+            rest = &rest[comma.unwrap_or(rest.len())..];
+        }
     }
 }
 
