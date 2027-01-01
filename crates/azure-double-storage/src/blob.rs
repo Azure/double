@@ -994,9 +994,15 @@ fn requested_range(request: &Request) -> Result<Option<ByteRange>, ()> {
     Ok(Some((first, last)))
 }
 
-/// The blob's content, or the part of it in `range`.
+/// The blob's content, or the part of it in `range`. A blob without a content type is sent as
+/// `application/octet-stream`, the default that
+/// [Get Blob](https://learn.microsoft.com/en-us/rest/api/storageservices/get-blob#response-headers)
+/// documents, though the blob's properties don't name one.
 fn download(blob: &Blob, version: Version, range: Option<ByteRange>) -> Response {
     let mut response = read(blob, version);
+    if !response.headers().contains_key("content-type") {
+        set_header(&mut response, "content-type", DEFAULT_CONTENT_TYPE);
+    }
     let Some((first, last)) = range else {
         *response.body_mut() = blob.content.clone();
         return response;
