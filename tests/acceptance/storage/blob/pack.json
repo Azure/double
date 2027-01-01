@@ -454,8 +454,8 @@
         "id": "blob-set-http-headers",
         "kind": "state-transition",
         "initial_state": "The account exists, with no container named blob-headers.",
-        "action": "After uploading greeting.txt, BlobClient calls SetHttpHeaders with a content type, encoding, language, disposition, cache control, and the MD5 of the content, reads the properties, calls SetHttpHeaders with none, and reads the properties again.",
-        "expected_result": "Each call answers 200. The properties first hold each value, and then none of them, with the metadata unchanged.",
+        "action": "After uploading greeting.txt, BlobClient calls SetHttpHeaders with a content type, encoding, language, disposition, cache control, and the MD5 of the content, reads the properties, calls SetHttpHeaders with none, reads the properties again, and downloads the blob.",
+        "expected_result": "Each call answers 200. The properties first hold each value, and then none of them, with the metadata unchanged. The download answers the content type application/octet-stream.",
         "source": {
           "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L4774",
           "license": "MIT",
