@@ -1,14 +1,16 @@
 {
-  "description": "How an exchange of the Storage suite for JavaScript, which is one request and the response to it, is saved in a run against Azure and compared in a run against Azure Double. A header in redact keeps no value. A header in connection belongs to one connection and isn't recorded. The Content-Length of an answer with a status in bodiless isn't recorded, because HTTP gives it no body. Each pattern replaces a value that changes from run to run with its placeholder, in order. A pattern with a body replaces a value only in the headers of an exchange with that text in a body, so the digest of a body that is the same in every run is compared. The recording holds the values of the headers in headers only, and a value that looks like a secret or an identifier only if fixed has it, with what it is. The MD5 and CRC64 values in fixed were computed from the bodies, which are the same in every run, because the last run against Azure recorded only that they were there. The next run records Azure's own.",
+  "description": "How an exchange of the Storage suite for JavaScript, which is one request and the response to it, is saved in a run against Azure and compared in a run against Azure Double. A header in redact keeps no value. A header in connection belongs to one connection and isn't recorded. The Content-Length of an answer with a status in bodiless isn't recorded, because HTTP gives it no body. Each pattern replaces a value that changes from run to run with its placeholder, in order. A pattern with a body replaces a value only in the headers of an exchange with that text in a body, so the digest of a body that is the same in every run is compared. The recording holds the values of the headers in headers only, and a value that looks like a secret or an identifier only if fixed has it, with what it is.",
   "redact": ["authorization"],
   "bodiless": [204],
   "connection": ["transfer-encoding", "host", "connection"],
   "patterns": [
     {"pattern": "[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT", "placeholder": "{date}"},
     {"pattern": "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{7}Z", "placeholder": "{time}"},
+    {"pattern": "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}(?::|%3A)[0-9]{2}(?::|%3A)[0-9]{2}Z", "placeholder": "{seconds}"},
     {"pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "placeholder": "{guid}"},
     {"pattern": "0x[0-9A-F]{15}", "placeholder": "{etag}"},
     {"pattern": "MAC signature found in the HTTP request '[^']*'", "placeholder": "MAC signature found in the HTTP request '{signature}'"},
+    {"pattern": "sig=[^&]*", "placeholder": "sig={signature}"},
     {"pattern": "/\\{account\\}/\\{account\\}/?", "placeholder": "/{account}/"},
     {"pattern": "<PopReceipt>(?:AgAAAAMAAAAAAAAA[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=|AwAAAAMAAAAAAAAA[A-Za-z0-9+/]{16})</PopReceipt>", "placeholder": "<PopReceipt>{pop-receipt}</PopReceipt>"},
     {"pattern": "popreceipt=(?:AgAAAAMAAAAAAAAA(?:[A-Za-z0-9+/]|%2[BbFf]){10}[AEIMQUYcgkosw048](?:=|%3[Dd])|AwAAAAMAAAAAAAAA(?:[A-Za-z0-9+/]|%2[BbFf]){16})&", "placeholder": "popreceipt={pop-receipt}&"},
@@ -21,7 +23,7 @@
     {"pattern": "^azsdk-js-(azure-)?storage-(blob|queue)/.*$", "placeholder": "{user-agent}"}
   ],
   "headers": [
-    "accept", "accept-ranges", "cache-control", "content-length", "content-md5", "content-type", "etag", "server",
+    "accept", "accept-ranges", "cache-control", "content-length", "content-md5", "content-type", "etag", "if-none-match", "server",
     "www-authenticate", "x-ms-access-tier", "x-ms-access-tier-inferred", "x-ms-approximate-messages-count",
     "x-ms-blob-type", "x-ms-content-crc64", "x-ms-delete-type-permanent", "x-ms-error-code", "x-ms-lease-state",
     "x-ms-lease-status", "x-ms-meta-1invalid", "x-ms-meta-invalid-name", "x-ms-meta-invalid.name", "x-ms-meta-key",
