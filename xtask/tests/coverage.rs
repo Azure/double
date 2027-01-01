@@ -7,6 +7,10 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 
+#[cfg(unix)]
+#[path = "support/executable.rs"]
+mod executable;
+
 const REGISTRY: &str = r#"services:
   - short: vault
     name: Vault
@@ -779,9 +783,9 @@ fn an_unknown_option_is_refused() {
     let checked = scratch.coverage(&["--write"]);
 
     assert_eq!(checked.status.code(), Some(1));
-    assert!(
-        stderr(&checked).contains("Usage: cargo xtask coverage [--check | --refresh] [<root>]")
-    );
+    assert!(stderr(&checked).contains(
+        "Usage: cargo xtask coverage [--check | --refresh | --refresh-discovery] [<root>]"
+    ));
 }
 
 /// A workspace with a service that has no pin and declares `POST /{tenant}/token`.
@@ -888,4 +892,158 @@ fn a_page_listed_by_hand_in_a_linked_file_or_folder_is_refused() {
     )
     .expect("a link");
     refused(LISTED);
+}
+
+/// The `reference.yaml` of a page that lists `POST` at `path` as not implemented.
+fn unserved(path: &str) -> String {
+    format!(
+        "{}        status: ❌\nstatuses:\n  - {{label: ❌, meaning: Not served.}}\n",
+        listing(path)
+    )
+}
+
+/// A workspace with a service whose page lists `POST /{tenant}/device` by hand, beside a saved
+/// discovery document that names that endpoint.
+fn with_discovery(name: &str) -> Scratch {
+    let scratch = Scratch::new(name);
+    scratch.write(
+        "docs/services/services.yaml",
+        &format!(
+            "{REGISTRY}  - short: login\n    name: Login\n    provider_crate: login-provider\n    paths:\n      - docs/services/login/**\n"
+        ),
+    );
+    scratch.write(LISTED, &unserved("/{tenant}/device"));
+    scratch.write(
+        "docs/services/login/discovery.json",
+        r#"{"source": "https://login.example.com/d", "endpoints": {"device_endpoint": "https://login.example.com/common/device"}}"#,
+    );
+    let written = scratch.coverage(&[]);
+    assert!(written.status.success(), "{}", stderr(&written));
+    scratch
+}
+
+#[test]
+fn a_page_listed_by_hand_lists_each_endpoint_of_the_discovery_document() {
+    let scratch = with_discovery("discovery");
+    let passed = scratch.coverage(&["--check"]);
+    assert!(passed.status.success(), "{}", stderr(&passed));
+
+    scratch.write(LISTED, &unserved("/{tenant}/saml2"));
+    let message = failed_check(&scratch);
+
+    assert!(
+        message.contains(
+            "docs/services/login/discovery.json has `device_endpoint` at `/common/device`, which docs/services/login/reference.yaml doesn't list."
+        ),
+        "{message}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn refresh_discovery_saves_the_live_document_and_reports_a_new_endpoint() {
+    let scratch = with_discovery("refresh-discovery");
+    let snapshot = scratch.read("docs/services/specs.json");
+    let bin = scratch.dir.join("bin");
+    fs::create_dir(&bin).expect("the folder is created");
+    executable::write_executable(
+        &bin.join("curl"),
+        r#"#!/bin/sh
+for url; do :; done
+[ "$url" = https://login.example.com/d ] || { echo "unexpected $url" >&2; exit 22; }
+echo '{"device_endpoint": "https://login.example.com/common/device", "new_endpoint": "https://login.example.com/common/new"}'
+"#,
+    );
+
+    let refresh = || {
+        Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["coverage", "--refresh-discovery"])
+            .arg(&scratch.dir)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .output()
+            .expect("xtask starts")
+    };
+    let refreshed = refresh();
+
+    assert_eq!(refreshed.status.code(), Some(1));
+    let message = stderr(&refreshed);
+    assert!(
+        message.contains("docs/services/login/discovery.json has `new_endpoint` at `/common/new`"),
+        "{message}"
+    );
+    assert!(
+        scratch
+            .read("docs/services/login/discovery.json")
+            .contains("\"new_endpoint\": \"https://login.example.com/common/new\"")
+    );
+    assert_eq!(scratch.read("docs/services/specs.json"), snapshot);
+    let wrote = |output: &Output| String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(wrote(&refreshed).contains("Wrote docs/services/login/discovery.json."));
+    assert!(wrote(&refresh()).contains("docs/services/login/discovery.json is current."));
+
+    // A document with an endpoint that isn't a URL leaves the saved one alone.
+    let saved = scratch.read("docs/services/login/discovery.json");
+    for (value, shown) in [
+        ("null", "null"),
+        (r#""https://u@/common/device""#, "https://u@/common/device"),
+    ] {
+        executable::write_executable(
+            &bin.join("curl"),
+            &format!(
+                "#!/bin/sh\necho '{{\"device_endpoint\": \"https://login.example.com/common/device\", \"new_endpoint\": {value}}}'\n"
+            ),
+        );
+        let malformed = refresh();
+        assert_eq!(malformed.status.code(), Some(1));
+        assert!(
+            stderr(&malformed).contains(&format!("gives `new_endpoint` the value `{shown}`")),
+            "{}",
+            stderr(&malformed)
+        );
+        assert_eq!(scratch.read("docs/services/login/discovery.json"), saved);
+    }
+
+    // A source that isn't a URL never reaches curl, which could read it as an option.
+    let started = scratch.dir.join("started");
+    executable::write_executable(
+        &bin.join("curl"),
+        &format!("#!/bin/sh\ntouch '{}'\n", started.display()),
+    );
+    scratch.write(
+        "docs/services/login/discovery.json",
+        r#"{"source": "-Kevil.cfg", "endpoints": {"device_endpoint": "https://login.example.com/common/device"}}"#,
+    );
+    let refused = refresh();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        stderr(&refused).contains("Write a URL that starts with `https://`."),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(!started.exists(), "curl started");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_discovery_document_is_neither_read_nor_written() {
+    let scratch = with_discovery("linked-discovery");
+    let saved = scratch.dir.join("docs/services/login/discovery.json");
+    let elsewhere = scratch.dir.join("elsewhere.json");
+    fs::rename(&saved, &elsewhere).expect("the file moves");
+    std::os::unix::fs::symlink(&elsewhere, &saved).expect("a link");
+    let before = scratch.read("elsewhere.json");
+
+    for option in ["--check", "--refresh-discovery"] {
+        let refused = scratch.coverage(&[option]);
+
+        assert_eq!(refused.status.code(), Some(1), "{option}");
+        assert!(
+            stderr(&refused).contains(
+                "docs/services/login/discovery.json: This is a link or isn't a regular file."
+            ),
+            "{option}: {}",
+            stderr(&refused)
+        );
+    }
+    assert_eq!(scratch.read("elsewhere.json"), before);
 }

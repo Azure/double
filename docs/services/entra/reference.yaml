@@ -152,6 +152,21 @@ operations:
         status: ❌
         behavior: Returns HTTP 501 with the code `NotImplemented`.
         source: '[Federation metadata](https://learn.microsoft.com/en-us/entra/identity-platform/federation-metadata)'
+      - method: GET
+        path: /oidc/userinfo
+        also:
+          - method: POST
+            path: /oidc/userinfo
+        summary: Returns claims about the signed-in user, on the Microsoft Graph host.
+        status: ❌
+        behavior: The Microsoft Graph listener returns HTTP 501 with the code `NotImplemented`.
+        source: '[UserInfo endpoint](https://learn.microsoft.com/en-us/entra/identity-platform/userinfo)'
+      - method: POST
+        path: /{tenant}/kerberos
+        summary: Carries Kerberos messages to Microsoft Entra Kerberos.
+        status: ❌
+        behavior: Returns HTTP 501 with the code `NotImplemented`. The discovery document names the path without a method. `POST` is the method of the Kerberos proxy protocol.
+        source: '[Microsoft Entra Kerberos](https://learn.microsoft.com/en-us/entra/identity/authentication/kerberos) and [Kerberos proxy protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-kkdcp/835af631-9ad7-4647-8281-ab5201ff8716)'
   grants:
     heading: Grant type
     items:

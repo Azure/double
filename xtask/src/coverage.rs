@@ -17,9 +17,11 @@
 //!
 //! A service without a pinned specification can list its operations by hand, in the
 //! `reference.yaml` beside its page. `--check` then compares that list with the routes that the
-//! service's `routes!` declarations declare.
+//! service's `routes!` declarations declare, and with the endpoints saved in `discovery.json` from
+//! the service's live discovery document. `--refresh-discovery` reads that document again.
 
 mod check;
+mod discovery;
 mod listed;
 mod not_emulated;
 mod operations;
@@ -40,15 +42,19 @@ use self::page::{END, START};
 use self::pins::Pin;
 use self::snapshot::Spec;
 use self::sources::{DeclaredRoute, Marker, NamedRoute};
+use crate::operations::{README_SOURCE, page_file};
 use crate::rust_files::rust_files;
 use crate::workspace_root;
 use azure_double_service_registry::coverage::{END as COVERAGE_END, START as COVERAGE_START};
 
-const USAGE: &str = "Usage: cargo xtask coverage [--check | --refresh] [<root>]";
+const USAGE: &str =
+    "Usage: cargo xtask coverage [--check | --refresh | --refresh-discovery] [<root>]";
 /// The folder whose Rust sources hold the routes and the tests.
 const SOURCES: &str = "crates";
 /// The folder that holds a folder for each service's pages.
 const PAGES: &str = "docs/services";
+/// The file beside a service's page that holds the saved endpoints of its discovery document.
+const DISCOVERY: &str = "discovery.json";
 /// The services page, which counts the implemented operations of every pinned service.
 pub(crate) const COVERAGE: &str = "docs/services.md";
 
@@ -61,6 +67,9 @@ enum Mode {
     Check,
     /// Reads the snapshot again from the pinned repositories, then writes each stale table.
     Refresh,
+    /// Reads each saved discovery document again from its source, then writes each stale table. The
+    /// live documents can change at any time, so `Refresh`, which reads pinned commits, leaves them.
+    RefreshDiscovery,
 }
 
 /// Runs the task with its command-line arguments.
@@ -75,6 +84,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
         match arg.to_str() {
             Some("--check") if mode == Mode::Write => mode = Mode::Check,
             Some("--refresh") if mode == Mode::Write => mode = Mode::Refresh,
+            Some("--refresh-discovery") if mode == Mode::Write => mode = Mode::RefreshDiscovery,
             Some(other) if !other.starts_with('-') && root.is_none() => {
                 root = Some(PathBuf::from(other));
             }
@@ -109,11 +119,6 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
                 table_in(file)
             )
         }));
-        for service in pins::unpinned(&registry)? {
-            if let Some((file, text)) = crate::operations::readme_source(root, &service.short)? {
-                findings.extend(listed::findings(&service, &file, &text, &declared)?);
-            }
-        }
         if root.join(COVERAGE).is_file() {
             findings.extend(not_emulated::findings(
                 &registry,
@@ -122,10 +127,35 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
             )?);
         }
     }
+    let mut out = io::stdout();
+    if matches!(mode, Mode::Check | Mode::RefreshDiscovery) {
+        for service in pins::unpinned(&registry)? {
+            let Some((file, text)) = page_file(root, &service.short, README_SOURCE)? else {
+                continue;
+            };
+            if mode == Mode::Check {
+                findings.extend(listed::findings(&service, &file, &text, &declared)?);
+            }
+            let Some((saved, endpoints)) = page_file(root, &service.short, DISCOVERY)? else {
+                continue;
+            };
+            let mut document = discovery::from_text(&saved, &endpoints)?;
+            if mode == Mode::RefreshDiscovery {
+                document = document.refresh(&snapshot::curl)?;
+                let live = document.to_text()?;
+                if live == endpoints {
+                    writeln!(out, "{saved} is current.")?;
+                } else {
+                    write(root, &saved, &live)?;
+                    writeln!(out, "Wrote {saved}.")?;
+                }
+            }
+            findings.extend(document.findings(&saved, &file, &text)?);
+        }
+    }
     if !findings.is_empty() {
         return Err(findings.join("\n").into());
     }
-    let mut out = io::stdout();
     if mode == Mode::Check || stale.is_empty() {
         match pins.len() {
             1 => writeln!(

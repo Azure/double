@@ -71,13 +71,20 @@ fn serves(route: &DeclaredRoute, entry: &Listed) -> bool {
     let Some(path) = &route.path else {
         return false;
     };
-    let template = segments(path, route.any_case);
-    let listed = segments(&entry.path, route.any_case);
     route.method == entry.method
-        && template.len() == listed.len()
+        && fits(
+            &segments(path, route.any_case),
+            &segments(&entry.path, route.any_case),
+        )
+}
+
+/// Whether the path with the segments `path` matches the one with the segments `template`, whose
+/// captures take any value.
+pub(super) fn fits(template: &[String], path: &[String]) -> bool {
+    template.len() == path.len()
         && template
             .iter()
-            .zip(&listed)
+            .zip(path)
             .all(|(ours, theirs)| takes(ours, theirs))
 }
 
@@ -252,6 +259,37 @@ mod tests {
                 )),
                 "{found:?}"
             );
+        }
+    }
+
+    #[test]
+    fn case_counts_only_on_a_host_whose_paths_keep_it() {
+        let text = "operations:
+  routes:
+    heading: Operation
+    items:
+      - method: GET
+        path: /Projects/Main
+        summary: Gets a project.
+      - method: GET
+        path: /Projects/{name}
+        summary: Gets a project.
+";
+        let service = Unpinned {
+            short: "projects".to_owned(),
+            owns: vec!["crates/projects/**".to_owned()],
+        };
+        for (host, expected) in [("ResourceManager", 0), ("Authority", 3)] {
+            let source = format!(
+                r#"routes! {{ enum Projects<'p> on {host} {{ #[route(GET, "/projects/{{name}}")] Get {{ name }} = "get" }} }}"#
+            );
+            let declared = routes_in("crates/projects/src/lib.rs", &source)
+                .unwrap()
+                .declared;
+
+            let found = findings(&service, PAGE, text, &declared).unwrap();
+
+            assert_eq!(found.len(), expected, "{host}: {found:?}");
         }
     }
 
