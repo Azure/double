@@ -333,7 +333,7 @@ fn final_capture(path: &str) -> bool {
 
 /// The segments of `path`, with each `{capture}` written as `{}` and, when `fold` is set, the
 /// literal text in lowercase.
-fn segments(path: &str, fold: bool) -> Vec<String> {
+pub(super) fn segments(path: &str, fold: bool) -> Vec<String> {
     path.split('/')
         .map(|segment| {
             let mut normal = String::new();
@@ -689,7 +689,9 @@ mod tests {
                 }
             }
         "#;
-        let routes = super::super::sources::routes_in("crates/arm/src/lib.rs", source).unwrap();
+        let routes = super::super::sources::routes_in("crates/arm/src/lib.rs", source)
+            .unwrap()
+            .named;
 
         assert_eq!(
             findings(

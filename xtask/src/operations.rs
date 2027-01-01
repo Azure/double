@@ -18,7 +18,7 @@ use std::error::Error;
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 
@@ -117,6 +117,34 @@ fn irregular(root: &Path, path: &str) -> Result<Option<Finding>, String> {
         }
     }
     Ok(None)
+}
+
+/// The path and text of the YAML file that holds the tables of the `README.md` of `service`, a
+/// folder under `docs/services`, or `None` when the folder has no such file.
+///
+/// # Errors
+///
+/// Returns an error when `service` isn't the name of one folder, or when the file can't be read, is
+/// or goes through a link, or isn't a regular file.
+pub(crate) fn readme_source(
+    root: &Path,
+    service: &str,
+) -> Result<Option<(String, String)>, String> {
+    let mut parts = Path::new(service).components();
+    let one_folder = matches!(
+        (parts.next(), parts.next()),
+        (Some(Component::Normal(name)), None) if name == service
+    );
+    if !one_folder {
+        return Err(format!(
+            "`{service}` isn't the name of a folder in {PAGES}. Write one name without a `/`."
+        ));
+    }
+    let source = format!("{PAGES}/{service}/{README_SOURCE}");
+    if let Some(finding) = irregular(root, &source)? {
+        return Err(finding.to_string());
+    }
+    Ok(current(root, &source)?.map(|text| (source, text)))
 }
 
 /// The text of one YAML value, with what locates its lines in the file.
@@ -269,7 +297,7 @@ fn replace(page: &Path, text: &str) -> io::Result<()> {
     written
 }
 
-/// The page at `target` under `root`, or `None` when it doesn't exist.
+/// The text of the file at `target` under `root`, or `None` when it doesn't exist.
 fn current(root: &Path, target: &str) -> Result<Option<String>, String> {
     match fs::read_to_string(root.join(target)) {
         Ok(text) => Ok(Some(text)),
@@ -330,6 +358,27 @@ pub(crate) fn entries<T: DeserializeOwned>(text: &str) -> Result<Vec<T>, Problem
         .iter()
         .map(|item| schema::entry(item).map_err(|message| problem(item.line, message)))
         .collect()
+}
+
+/// A method and path that a page's operations tables list, from an entry's `method` and `path` or
+/// from its `also`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Listed {
+    /// The line of the YAML file where the entry starts.
+    pub(crate) line: usize,
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) status: Option<String>,
+}
+
+/// Each method and path in the operations tables of the YAML file `text`, in the order that the
+/// page shows them. An entry without both, such as a grant type's, has none.
+///
+/// # Errors
+///
+/// Returns the first problem that stops `cargo xtask pages` from reading the file's tables.
+pub(crate) fn listed(text: &str) -> Result<Vec<Listed>, Problem> {
+    Ok(Tables::read(&yaml::load(text)?)?.listed())
 }
 
 /// The folder whose pages say how each operation behaves. Another service's table may give that in
