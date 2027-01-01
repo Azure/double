@@ -93,3 +93,15 @@ too_long_first_doc_paragraph = "warn"
 # tens of megabytes, and the unoptimized digest took most of their time.
 [profile.dev.package.factory-runner]
 opt-level = 3
+
+# The mail service serializes documents of up to 16 MiB. Unoptimized, one export took about two
+# seconds, and on a busy machine it outlasted the time a test waits for the answer. Leave
+# azure-double unoptimized: its level covers its test executable too, which builds much slower.
+[profile.dev.package.azure-double-mail]
+opt-level = 3
+
+[profile.dev.package.serde]
+opt-level = 3
+
+[profile.dev.package.serde_json]
+opt-level = 3
