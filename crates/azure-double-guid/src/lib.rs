@@ -27,6 +27,9 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
+#[cfg(feature = "verus")]
+use vstd::prelude::*;
+
 /// A GUID, held as the 128-bit number its text names.
 ///
 /// It displays as 32 lowercase hexadecimal digits in groups of 8, 4, 4, 4, and 12, separated by
@@ -61,11 +64,65 @@ impl From<Guid> for u128 {
 }
 
 /// The length of a GUID's text: 32 digits and 4 hyphens.
-const TEXT_LENGTH: usize = 36;
+/// Continues parsing a fixed-length GUID after the accepted prefix.
+#[cfg_attr(
+    feature = "verus",
+    vstd::prelude::verus_spec(
+        result =>
+            requires
+                bytes.len() == 36,
+                index <= bytes.len(),
+                value == guid_text_value_prefix(bytes@, index as int),
+                forall|position: int| 0 <= position < index as int ==> {
+                    if is_separator(position) {
+                        bytes@[position] == b'-'
+                    } else {
+                        is_hex_digit(bytes@[position])
+                    }
+                },
+            ensures
+                match result {
+                    Some(parsed) => valid_guid_text(bytes@)
+                        && parsed == guid_text_value(bytes@),
+                    None => !valid_guid_text(bytes@),
+                },
+            decreases bytes.len() - index,
+    )
+)]
+fn parse_guid_bytes_from(bytes: &[u8], index: usize, value: u128) -> Option<u128> {
+    if index == bytes.len() {
+        return Some(value);
+    }
 
-/// Whether the byte at `index` of a GUID's text is a hyphen.
-const fn is_hyphen_at(index: usize) -> bool {
-    matches!(index, 8 | 13 | 18 | 23)
+    if matches!(index, 8 | 13 | 18 | 23) {
+        if bytes[index] != b'-' {
+            return None;
+        }
+        return parse_guid_bytes_from(bytes, index + 1, value);
+    }
+
+    let digit = match bytes[index] {
+        b'0'..=b'9' => bytes[index] - b'0',
+        b'a'..=b'f' => bytes[index] - b'a' + 10,
+        b'A'..=b'F' => bytes[index] - b'A' + 10,
+        _ => return None,
+    };
+    parse_guid_bytes_from(bytes, index + 1, value << 4 | u128::from(digit))
+}
+
+/// Parses the GUID digits from their byte representation.
+#[cfg_attr(feature = "verus", vstd::prelude::verus_spec(result =>
+    ensures
+        match result {
+            Some(value) => valid_guid_text(bytes@) && value == guid_text_value(bytes@),
+            None => !valid_guid_text(bytes@),
+        },
+))]
+fn parse_guid_bytes(bytes: &[u8]) -> Option<u128> {
+    if bytes.len() != 36 {
+        return None;
+    }
+    parse_guid_bytes_from(bytes, 0, 0)
 }
 
 impl fmt::Display for Guid {
@@ -87,22 +144,9 @@ impl FromStr for Guid {
     type Err = ParseGuidError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let bytes = text.as_bytes();
-        if bytes.len() != TEXT_LENGTH {
-            return Err(ParseGuidError);
-        }
-        let mut value = 0_u128;
-        for (index, byte) in bytes.iter().enumerate() {
-            if is_hyphen_at(index) {
-                if *byte != b'-' {
-                    return Err(ParseGuidError);
-                }
-            } else {
-                let digit = char::from(*byte).to_digit(16).ok_or(ParseGuidError)?;
-                value = (value << 4) | u128::from(digit);
-            }
-        }
-        Ok(Self(value))
+        parse_guid_bytes(text.as_bytes())
+            .map(Self)
+            .ok_or(ParseGuidError)
     }
 }
 
@@ -121,6 +165,69 @@ impl fmt::Display for ParseGuidError {
 
 impl Error for ParseGuidError {}
 
+#[cfg(feature = "verus")]
+verus! {
+
+/// Whether `index` is one of the four separator positions.
+pub open spec fn is_separator(index: int) -> bool {
+    index == 8 || index == 13 || index == 18 || index == 23
+}
+
+/// Whether `byte` is an ASCII hexadecimal digit.
+pub open spec fn is_hex_digit(byte: u8) -> bool {
+    b'0' <= byte <= b'9'
+        || b'a' <= byte <= b'f'
+        || b'A' <= byte <= b'F'
+}
+
+/// The numeric value of an ASCII hexadecimal digit, and zero otherwise.
+pub open spec fn hex_digit_value(byte: u8) -> int {
+    if b'0' <= byte <= b'9' {
+        (byte - b'0') as int
+    } else if b'a' <= byte <= b'f' {
+        (byte - b'a') as int + 10
+    } else if b'A' <= byte <= b'F' {
+        (byte - b'A') as int + 10
+    } else {
+        0
+    }
+}
+
+/// Whether `bytes` has exactly the accepted GUID spelling.
+pub open spec fn valid_guid_text(bytes: Seq<u8>) -> bool {
+    bytes.len() == 36
+        && forall|index: int| 0 <= index < 36 ==> {
+            if is_separator(index) {
+                bytes[index] == b'-'
+            } else {
+                is_hex_digit(bytes[index])
+            }
+        }
+}
+
+/// The value of the first `length` text bytes, with separators omitted.
+pub open spec fn guid_text_value_prefix(bytes: Seq<u8>, length: int) -> u128
+    decreases length,
+{
+    if length <= 0 || length > bytes.len() as int {
+        0
+    } else {
+        let previous = guid_text_value_prefix(bytes, length - 1);
+        if is_separator(length - 1) {
+            previous
+        } else {
+            previous << 4 | hex_digit_value(bytes[length - 1]) as u128
+        }
+    }
+}
+
+/// The value of the 32 hexadecimal digits in text order.
+pub open spec fn guid_text_value(bytes: Seq<u8>) -> u128 {
+    guid_text_value_prefix(bytes, 36)
+}
+
+} // verus!
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +238,22 @@ mod tests {
 
         assert_eq!("96105bea-7666-4165-8e4e-220407addb9b".parse(), Ok(expected));
         assert_eq!("96105BEA-7666-4165-8E4E-220407ADDB9B".parse(), Ok(expected));
+    }
+
+    #[test]
+    fn parser_handles_leading_zeros_mixed_case_and_the_largest_value() {
+        assert_eq!(
+            "00000000-0000-0000-0000-000000000001".parse::<Guid>(),
+            Ok(Guid::from_u128(1))
+        );
+        assert_eq!(
+            "aBcd1234-56Ef-7890-AbCd-Ef0123456789".parse::<Guid>(),
+            Ok(Guid::from_u128(0xabcd_1234_56ef_7890_abcd_ef01_2345_6789))
+        );
+        assert_eq!(
+            "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF".parse::<Guid>(),
+            Ok(Guid::from_u128(u128::MAX))
+        );
     }
 
     #[test]
@@ -145,7 +268,7 @@ mod tests {
             "96105bea+7666-4165-8e4e-220407addb9b",
             "96105bea-7666-4165-8e4e2-20407addb9b",
             "+6105bea-7666-4165-8e4e-220407addb9b",
-            "96105bea-7666-4165-8e4e-220407addb\u{e9}",
+            "\u{e9}6105be-7666-4165-8e4e-220407addb9b",
         ] {
             assert_eq!(text.parse::<Guid>(), Err(ParseGuidError), "{text:?}");
         }

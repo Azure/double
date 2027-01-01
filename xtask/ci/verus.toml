@@ -18,3 +18,10 @@ package = "azure-double-graph-proof"
 production = "azure-double"
 source = "crates/azure-double/src/graph/range.rs"
 functions = ["azure_double::graph::range::page"]
+
+[[proofs]]
+manifest = "crates/azure-double-guid/verus/Cargo.toml"
+package = "azure-double-guid-proof"
+production = "azure-double-guid"
+source = "crates/azure-double-guid/src/lib.rs"
+functions = ["azure_double_guid::parse_guid_bytes"]

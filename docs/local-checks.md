@@ -4,13 +4,13 @@
 
 ## Verify the Verus proofs
 
-[Verus](https://github.com/verus-lang/verus) proves each function that the [tool pins](../xtask/ci/verus.toml) list in the Rust code Azure Double runs: the [state store's precondition decision](#state-store-proof) and the [Microsoft Graph page range](#graph-page-range-proof). Each proof has its own manifest and lockfile outside the main workspace. The Verus standard library, `vstd`, needs `synstructure` 0.13 through its macros. The main workspace needs 0.14. Separate Cargo workspaces let both pass the same [dependency policy](dependency-policy.md) without allowing a duplicate version. The product build neither downloads nor links `vstd`.
+[Verus](https://github.com/verus-lang/verus) proves each function that the [tool pins](../xtask/ci/verus.toml) list in the Rust code Azure Double runs: the [state store's precondition decision](#state-store-proof), the [Microsoft Graph page range](#graph-page-range-proof) and the [GUID parser](#guid-parsing-proof). Each proof has its own manifest and lockfile outside the main workspace. The Verus standard library, `vstd`, needs `synstructure` 0.13 through its macros. The main workspace needs 0.14. Separate Cargo workspaces let both pass the same [dependency policy](dependency-policy.md) without allowing a duplicate version. The product build neither downloads nor links `vstd`.
 
 ### Run the proofs
 
 **Prepare with network access.** Run these blocks in one Bash session at the repository root on an x86-64 Linux host with Podman. Stop on any error and follow the cleanup step below. Build the [dev image](dev-container.md) with the guide's `podman build` command. Give it a tag unique to this run and set `image` to that tag. The image needs `unzip`. If it's missing, add it to the `tdnf install` command in a disposable copy of the [Containerfile](../.devcontainer/Containerfile) and rebuild the image.
 
-The first container clones the commit at `HEAD`, without uncommitted edits. A Git bundle carries the commit even from a linked worktree. Give the two volumes unique names so they survive `--rm` and stay separate from other runs. One holds the checkout. The other holds the `dev` account's home, including both manifests' cached crates, the advisory database, Verus and its [Z3 solver](https://github.com/Z3Prover/z3). The [`verus_tools` helper](../xtask/ci/prepare.sh) reads the [verifier pins](../xtask/ci/verus.toml), checks the archive before extraction, lists the proof manifests with `cargo xtask verus --list-manifests` and fetches each proof's dependencies as in the [CI job](continuous-integration.md#verus-proofs).
+The first container clones the commit at `HEAD`, without uncommitted edits. A Git bundle carries the commit even from a linked worktree. Give the two volumes unique names so they survive `--rm` and stay separate from other runs. One holds the checkout. The other holds the `dev` account's home, including the proof manifests' cached crates, the advisory database, Verus and its [Z3 solver](https://github.com/Z3Prover/z3). The [`verus_tools` helper](../xtask/ci/prepare.sh) reads the [verifier pins](../xtask/ci/verus.toml), checks the archive before extraction, lists the proof manifests with `cargo xtask verus --list-manifests` and fetches each proof's dependencies as in the [CI job](continuous-integration.md#verus-proofs).
 
 ```bash
 set -o pipefail
@@ -65,6 +65,12 @@ The [Graph proof manifest](../crates/azure-double/verus/Cargo.toml) builds [src/
 The same `cargo xtask verus` run checks it: find `azure_double::graph::range::page` under the `azure-double-graph-proof` root of the JSON summary. The checker tests above include its fault case, a page that offers a continuation after an exact final page. Its cost appears in that root's `duration_ms`. A run of both listed proofs on 16 virtual CPUs, with dependencies already compiled, took 77,250 milliseconds for the state store root, including `vstd`, and 1,851 milliseconds for the 8 verified functions of the Graph page range root.
 
 The proof covers `range::page` and the paging walk in the same file. Repeat it, and revise its `ensures` clause or proof, when a change alters the arguments or result of `range::page`, the page sizes it accepts, how the next offset relates to the page end, or what `page_with_size` does with the page: for example skipping or taking by anything other than the page's start and end, adding a page cap outside `range::page`, or computing a continuation without `page.next`. A change to filtering, ordering, `@odata.count`, the cursor encoding or the link needs only the ordinary tests.
+
+### GUID parsing proof
+
+The [GUID proof manifest](../crates/azure-double-guid/verus/Cargo.toml) builds the same production source as the `azure-double-guid` crate and has its own [lockfile](../crates/azure-double-guid/verus/Cargo.lock). The proof checks `azure_double_guid::parse_guid_bytes`, which `Guid::from_str` calls. The [GUID parsing contract](design/verus-verification.md#guid-parsing) defines the byte length, hyphen positions, ASCII hexadecimal alphabet, value order and rejection boundary.
+
+The fault controls change the production digit conversion and require the verifier to reject the false result. The proof covers parsing only; formatting and caller-specific error mapping stay under their own guarantees and tests. The proof's container duration and verifier-reported time belong in the pull request description and the run report.
 
 ### Update the verifier
 
