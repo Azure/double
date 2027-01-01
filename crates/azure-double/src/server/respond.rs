@@ -7,7 +7,8 @@
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Weak};
 
 use azure_double_ambient::{ServiceClock, SystemClock};
 use azure_double_guid::Guid;
@@ -97,15 +98,18 @@ impl Served {
         extensions: PortalExtensions,
     ) -> Result<Self, String> {
         let management = catalog.router()?;
+        let routes = Routes::new(&providers, &services.service_names)?;
         Ok(Self {
-            dispatcher: Arc::new(Dispatcher {
-                routes: Routes::new(&providers, &services.service_names)?,
+            dispatcher: Arc::new_cyclic(|this| Dispatcher {
+                routes,
                 providers,
                 catalog,
                 origins: Arc::new(origins),
                 authorizer: services.authorizer,
                 resources: services.resources,
                 admission: services.admission,
+                this: Weak::clone(this),
+                stopped: AtomicBool::new(false),
             }),
             management,
             requests: services.requests,
@@ -123,6 +127,12 @@ impl Served {
 
     pub(super) fn addresses(&self) -> &[Vec<SocketAddr>] {
         &self.listening.addresses
+    }
+
+    /// Stops each dispatch, from a listener's request or from a provider's own thread, from
+    /// reaching an interceptor or a route once the server has stopped serving.
+    pub(super) fn stop(&self) {
+        self.dispatcher.stop();
     }
 
     /// Answers a request that arrived on the listener for `host`, and records it in the request
