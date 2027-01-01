@@ -224,7 +224,9 @@ test("every_portal_action_has_a_command", async (t) => {
 
   const findings = [];
   let changes = 0;
-  for (const url of pages) {
+  // The request log keeps the last 1,000 requests, and auditing a page sends many, so the view is
+  // audited first, while the request it waits for is still in the log.
+  for (const url of [view, ...pages.filter((page) => page !== view)]) {
     const result = await audit(context, url, operations, url === view ? { ready } : {});
     if (url === view) {
       const trace = result.requests.find(({ command, query }) =>
