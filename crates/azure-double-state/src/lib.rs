@@ -5,12 +5,12 @@
 //! with an `ETag`. A write whose precondition fails returns [`PreconditionFailed`] and changes
 //! nothing.
 //!
-//! The store never takes a lock. The current state is a persistent map behind an atomic
-//! pointer: the next map shares every node a write doesn't change. A write reads the current
-//! state, builds the next state, and publishes it with one compare-and-swap. A write that loses
-//! the race to another write retries against the newer state, so a paused or crashed caller never
-//! blocks another caller. [`Store::put_checked`] also runs a check on every entry the write
-//! replaces, so a write can depend on other keys without a lock.
+//! The store never takes a lock. A backend keeps the current state, a persistent map and the
+//! version counter. The next map shares every node a write doesn't change. A write reads the
+//! current state, decides its change, and commits it on the condition that the state is still
+//! current. A write that loses the race to another write retries against the newer state, so a
+//! paused or crashed caller never blocks another caller. [`Store::put_checked`] also runs a check
+//! on every entry the write replaces, so a write can depend on other keys without a lock.
 //!
 //! A [`Snapshot`] shares the map it captures, so taking one copies no entries. Restoring a
 //! snapshot brings back its entries with the versions they had, so a version saved in the
@@ -27,8 +27,9 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
-use arc_swap::ArcSwap;
-use immutable_chunkmap::map::Map;
+use backend::{Backend, Change, Entries, Memory, Revision};
+
+mod backend;
 
 /// Identifies one write of one entry in one store.
 ///
@@ -166,21 +167,9 @@ impl<V> Clone for Versioned<V> {
     }
 }
 
-/// The most entries one node of the map holds. A write copies one node at each level it changes,
-/// so a larger node makes writes slower, and a smaller one makes iteration and drop slower.
-const NODE_ENTRIES: usize = 64;
-
-type Entries<V> = Map<Arc<str>, Versioned<V>, NODE_ENTRIES>;
-
 /// The identity of one store. Each store allocates its own, and its snapshots share it.
 #[derive(Debug)]
 struct Origin;
-
-#[derive(Debug)]
-struct State<V> {
-    entries: Arc<Entries<V>>,
-    next_version: u64,
-}
 
 /// A store's entries at one instant.
 ///
@@ -209,7 +198,7 @@ impl<V> Snapshot<V> {
 
     /// Iterates over the entries in key order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Versioned<V>)> {
-        self.entries.into_iter().map(|(key, entry)| (&**key, entry))
+        self.entries.iter()
     }
 
     /// Returns the number of entries.
@@ -221,7 +210,7 @@ impl<V> Snapshot<V> {
     /// Returns `true` if the snapshot holds no entries.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.len() == 0
+        self.entries.is_empty()
     }
 }
 
@@ -249,7 +238,7 @@ impl<V> Snapshot<V> {
 /// ```
 #[derive(Debug)]
 pub struct Store<V> {
-    state: ArcSwap<State<V>>,
+    memory: Memory<V>,
     origin: Arc<Origin>,
     yield_point: fn(),
 }
@@ -277,21 +266,23 @@ impl<V> Store<V> {
     /// function, so the scheduler can run another thread at each of those points.
     #[must_use]
     pub fn with_yield_point(yield_point: fn()) -> Self {
-        let state = State {
-            entries: Arc::new(Entries::new()),
-            next_version: 1,
-        };
         Self {
-            state: ArcSwap::from_pointee(state),
+            memory: Memory::default(),
             origin: Arc::new(Origin),
             yield_point,
         }
     }
 
+    /// The store reaches its entries only through the backend contract, as a trait object, so
+    /// the contract stays one that any backend can implement behind a `Store<V>`.
+    fn backend(&self) -> &dyn Backend<V> {
+        &self.memory
+    }
+
     /// Returns the entry stored under `key`.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<Versioned<V>> {
-        self.state.load().entries.get(key).cloned()
+        self.backend().get(key)
     }
 
     /// Stores `value` under `key` if `precondition` holds, and returns the write's version.
@@ -335,28 +326,24 @@ impl<V> Store<V> {
     ) -> Result<Version, PutRefused<E>> {
         let key: Arc<str> = Arc::from(key);
         let value = Arc::new(value);
-        self.update(|state| {
+        self.update(|revision| {
             precondition
-                .check(state.entries.get(&*key).map(|entry| entry.version))
+                .check(revision.entries().get(&key).map(|entry| entry.version))
                 .map_err(PutRefused::Precondition)?;
             let current = Snapshot {
-                entries: Arc::clone(&state.entries),
+                entries: Arc::clone(revision.entries()),
                 origin: Arc::clone(&self.origin),
             };
             check(&current).map_err(PutRefused::Check)?;
-            let version = Version(state.next_version);
-            let (entries, _) = state.entries.insert(
-                Arc::clone(&key),
-                Versioned {
+            let version = Version(revision.sequence() + 1);
+            let change = Change::Put {
+                key: Arc::clone(&key),
+                entry: Versioned {
                     value: Arc::clone(&value),
                     version,
                 },
-            );
-            let next = State {
-                entries: Arc::new(entries),
-                next_version: state.next_version + 1,
             };
-            Ok((Some(next), version))
+            Ok((Some(change), version))
         })
     }
 
@@ -372,18 +359,16 @@ impl<V> Store<V> {
         key: &str,
         precondition: Precondition,
     ) -> Result<bool, PreconditionFailed> {
-        self.update(|state| {
-            let current = state.entries.get(key).map(|entry| entry.version);
+        self.update(|revision| {
+            let current = revision.entries().get(key).map(|entry| entry.version);
             precondition.check(current)?;
             if current.is_none() {
                 return Ok((None, false));
             }
-            let (entries, _) = state.entries.remove(key);
-            let next = State {
-                entries: Arc::new(entries),
-                next_version: state.next_version,
+            let change = Change::Delete {
+                key: Arc::from(key),
             };
-            Ok((Some(next), true))
+            Ok((Some(change), true))
         })
     }
 
@@ -391,7 +376,7 @@ impl<V> Store<V> {
     #[must_use]
     pub fn snapshot(&self) -> Snapshot<V> {
         Snapshot {
-            entries: Arc::clone(&self.state.load().entries),
+            entries: Arc::clone(self.backend().snapshot().entries()),
             origin: Arc::clone(&self.origin),
         }
     }
@@ -417,38 +402,31 @@ impl<V> Store<V> {
     ///
     /// The next write gets a version that no earlier write has used.
     pub fn reset(&self) {
-        self.replace(&Arc::new(Entries::new()));
+        self.replace(&Arc::default());
     }
 
     fn replace(&self, entries: &Arc<Entries<V>>) {
-        let Ok(()) = self.update::<(), Infallible>(|state| {
+        let Ok(()) = self.update::<(), Infallible>(|_| {
             let entries = Arc::clone(entries);
-            Ok((
-                Some(State {
-                    entries,
-                    next_version: state.next_version,
-                }),
-                (),
-            ))
+            Ok((Some(Change::Replace { entries }), ()))
         });
     }
 
-    /// Applies `change` to the current state and publishes the result with a compare-and-swap,
-    /// retrying when another write publishes first. `change` returns `None` to publish nothing.
+    /// Commits the change that `change` makes of the current revision, retrying when another
+    /// write commits first. `change` returns `None` to commit nothing.
     fn update<T, E>(
         &self,
-        change: impl Fn(&State<V>) -> Result<(Option<State<V>>, T), E>,
+        change: impl Fn(&Revision<V>) -> Result<(Option<Change<V>>, T), E>,
     ) -> Result<T, E> {
         loop {
             (self.yield_point)();
-            let current = self.state.load_full();
+            let current = self.backend().snapshot();
             let (next, output) = change(&current)?;
             let Some(next) = next else {
                 return Ok(output);
             };
             (self.yield_point)();
-            let previous = self.state.compare_and_swap(&current, Arc::new(next));
-            if Arc::ptr_eq(&previous, &current) {
+            if self.backend().commit(&current, next) {
                 return Ok(output);
             }
         }

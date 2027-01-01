@@ -244,7 +244,7 @@ The assembly also supplies one `Flags` store through the `FEATURE_FLAGS` platfor
 
 ## State engine
 
-The standalone `azure-double-state` crate provides the state engine's `Store`, in [crates/azure-double-state/src/lib.rs](../crates/azure-double-state/src/lib.rs). The example provider keeps its items in it, the tenant store keeps its tenants in it, the server keeps its fault rules in it, and the service clock keeps its one entry in it. A store maps keys to values, and each successful put gets a new version, the way a service issues an `ETag`. Every write carries a precondition on the entry's current version, so a write based on a stale read fails with `PreconditionFailed` and changes nothing. A snapshot captures the whole store, and restore or reset replaces it in one step.
+The standalone `azure-double-state` crate provides the state engine's `Store`, in [crates/azure-double-state/src/lib.rs](../crates/azure-double-state/src/lib.rs). A `Store` keeps its entries through a [backend contract](design/state-store.md#backend-contract), whose only implementation keeps them in process memory. The example provider keeps its items in it, the tenant store keeps its tenants in it, the server keeps its fault rules in it, and the service clock keeps its one entry in it. A store maps keys to values, and each successful put gets a new version, the way a service issues an `ETag`. Every write carries a precondition on the entry's current version, so a write based on a stale read fails with `PreconditionFailed` and changes nothing. A snapshot captures the whole store, and restore or reset replaces it in one step.
 
 The [simulation depth proposal](design/simulation-depth.md) explains how a test distinguishes a change in stored state from an operation that runs locally. The [state store design](design/state-store.md) describes the engine:
 
@@ -260,7 +260,7 @@ The crate's API documentation is in its source, and `cargo doc -p azure-double-s
 
 The reference model in [support/model.rs](../crates/azure-double-state/tests/support/model.rs) specifies sequences of store operations. When the engine and the model disagree, fix the engine.
 
-Run `cargo test --locked -p azure-double-state` from the repository root. Check that the [unit test, conditional writes, concurrent histories, generated sequences and documentation example](design/state-store.md#tests) all pass with no ignored tests. This command runs ordinary Rust without Verus. [Run the proof](local-checks.md#verify-the-verus-proofs) to check the decision over the full range of versions.
+Run `cargo test --locked -p azure-double-state` from the repository root. Check that the [unit test, conditional writes, backend contract, concurrent histories, generated sequences and documentation example](design/state-store.md#tests) all pass with no ignored tests. This command runs ordinary Rust without Verus. [Run the proof](local-checks.md#verify-the-verus-proofs) to check the decision over the full range of versions.
 
 A failing reference-model sequence is reduced to a minimal one and printed. A failing `many_keys` sequence isn't reduced: the test prints its seed and the operation that failed. A failing linearizability run prints the schedule that reproduces it. All three tests start from a fixed seed. To check other sequences, set `PROPTEST_RNG_SEED` to another number, and to check other schedules, set `SHUTTLE_RANDOM_SEED`.
 

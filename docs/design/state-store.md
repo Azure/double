@@ -167,6 +167,19 @@ In-memory reads are faster at every size. In-memory writes are faster at 100 ent
 
 The [`azure-double-state`](../../crates/azure-double-state) crate implements the chosen store. A `Store` holds one environment's entries, each a value with the version of the write that stored it.
 
+### Backend contract
+
+A `Store` keeps its entries in a backend, through the [backend contract](../../crates/azure-double-state/src/backend.rs). The preconditions, the caller's check, retries and snapshot ownership belong to the store, so they don't depend on the backend. A backend holds one current revision, which is the entries in key order and the sequence, the number of the newest version. A revision never changes. The `Backend` trait has no generic methods, so a store can call any backend through a trait object, and it offers these operations:
+
+| Operation | What it does |
+|---|---|
+| Get | `Backend::get` returns one entry of the current revision. |
+| Snapshot | `Backend::snapshot` returns the current revision, whose entries and sequence belong to the same instant. |
+| Conditional commit | `Backend::commit` puts, deletes or replaces entries only if the revision the caller read is still current. |
+| Sequence | `Revision::sequence` returns the newest version committed, or 0 before the first put. |
+
+`Memory` is the only backend, and every store uses it. It keeps the current revision in process memory behind an atomic pointer, and it shares each value with its readers without serializing it.
+
 ### Versions and preconditions
 
 The store assigns version 1 to the first successful put. Each successful `Store::put` or `Store::put_checked` advances the same counter by exactly one across all keys. An entry's version maps to an HTTP `ETag`.
@@ -196,25 +209,25 @@ The proof does not cover which entry the store reads, the caller's check, retrie
 
 ### Concurrency
 
-The store follows [No locks](principles.md#p9-no-locks). A write never waits for another caller, so a paused or crashed caller can't stall it. The diagram shows how `Store::put` and `Store::delete` retry:
+The store follows [No locks](principles.md#p9-no-locks). A write never waits for another caller, so a paused or crashed caller can't stall it. A commit succeeds only if no other commit came since the revision the write read, and `Memory` checks that with a compare-and-swap. The diagram shows how `Store::put` and `Store::delete` retry:
 
 ```mermaid
 flowchart TD
-    Yield1["Yield point"] --> Load["Load the current state"]
+    Yield1["Yield point"] --> Load["Load the current revision"]
     Load --> Check{"Precondition holds?"}
     Check -- No --> Fail["Return PreconditionFailed"]
-    Check -- Yes --> Change{"Anything to publish?"}
-    Change -- No --> Same["Return without publishing"]
-    Change -- Yes --> Build["Build the next map and version"]
+    Check -- Yes --> Change{"Anything to commit?"}
+    Change -- No --> Same["Return without committing"]
+    Change -- Yes --> Build["Describe the change and its version"]
     Build --> Yield2["Yield point"]
-    Yield2 --> Swap{"Compare-and-swap succeeds?"}
+    Yield2 --> Swap{"Commit succeeds?"}
     Swap -- Yes --> Done["Return the result"]
     Swap -- No --> Yield1
 ```
 
-A snapshot loads the current map and shares it, so later writes leave the snapshot unchanged. Restore and reset publish a different map with the same compare-and-swap loop. A restore first checks that the snapshot shares the store's identity, which each store allocates when it's created and passes to its snapshots.
+A snapshot takes the entries of the current revision and shares them, so later writes leave the snapshot unchanged. Restore and reset commit other entries with the same loop. A restore first checks that the snapshot shares the store's identity, which each store allocates when it's created and passes to its snapshots.
 
-A store from `Store::with_yield_point` calls the given function at the two yield points in the flowchart, where another change can interleave: before the loop loads the current state, and before the compare-and-swap. The linearizability tests pass the yield of their thread scheduler there. Without those calls, the scheduler switches threads only between whole operations, and a store that loses an update still passes. `Store::with_yield_point` is a scheduling hook for concurrency tests. Production code uses `Store::new`, which passes a function that does nothing.
+A store from `Store::with_yield_point` calls the given function at the two yield points in the flowchart, where another change can interleave: before the loop loads the current revision, and before it commits. The linearizability tests pass the yield of their thread scheduler there. Without those calls, the scheduler switches threads only between whole operations, and a store that loses an update still passes. `Store::with_yield_point` is a scheduling hook for concurrency tests. Production code uses `Store::new`, which passes a function that does nothing.
 
 ### Dependencies
 
@@ -229,6 +242,7 @@ The tests exercise the store, including the state it reads and publishes. They s
 - The [unit test](../../crates/azure-double-state/src/lib.rs) calls the decision directly with versions that short store histories cannot produce. It checks exact matches at both ends of the `u64` range, absence and mismatches in the highest and lowest bits.
 - The example in the `Store` documentation runs as a doc test. It creates a store, writes with `Absent` and then `Matches`, reads the entry back, and checks that a write at the earlier version fails.
 - [`state_conditional_write`](../../crates/azure-double-state/tests/state_conditional_write.rs) checks each precondition and verifies that a failed precondition skips the caller's check. It checks entries and the next version after refusals, saved and discarded versions after restore or reset, and rejection of a foreign snapshot. It also checks that eight writers competing for one version or for the only entry in the store produce exactly one winner. It also checks that snapshots of 1,000 entries keep their order and contents across later writes and deletes.
+- The [backend contract tests](../../crates/azure-double-state/src/backend/tests.rs) run against `Memory`: gets that return the committed value, commits against an old revision, the sequence, snapshots that later commits leave unchanged, and iteration in key order. A new backend runs the same tests.
 - [`reference_model`](../../crates/azure-double-state/tests/reference_model.rs) generates sequences of up to 39 operations with [`proptest-state-machine`](https://docs.rs/proptest-state-machine) and runs each sequence on a store and on a plain-Rust [model](../../crates/azure-double-state/tests/support/model.rs). It generates gets, puts, checked puts, deletes, lists, snapshots, restores, and resets over three keys. Puts and deletes can use any precondition. Each checked put selects one key other than the target. If the selected key exists in the snapshot, the check refuses the write and reports that key's version. After every generated operation, the result and all entries must match the model's. A final unconditional put reveals a skipped version even if the sequence ends in a refusal. The test reduces a failing sequence to a minimal one. It runs 1024 sequences from a fixed seed, and `PROPTEST_RNG_SEED` selects another seed. Failures aren't saved to a file, so an earlier failure can't change which sequences a later run checks.
 - [`many_keys`](../../crates/azure-double-state/tests/many_keys.rs) runs generated sequences over 20,000 keys on a store and on a plain `BTreeMap`. The three keys of `reference_model` never fill a node of 64 entries, so this test makes the map split, merge and rebalance its nodes: each sequence grows the store past 1,000 entries, shrinks it below 100 with mostly removals, then grows and shrinks it past both limits again. A phase ends when it passes its limit, and the test fails if a phase doesn't pass it within 10,000 operations. It generates puts that insert or update, removals of stored and of absent keys, gets, snapshots, and restores of the latest snapshot. After every operation, the result and all entries must match the `BTreeMap`'s, and each snapshot must still hold its entries when the test drops it. It runs four sequences from a fixed seed, and `PROPTEST_RNG_SEED` selects another seed. A failure reports the sequence's seed and the operation that failed, and isn't reduced, because the sequences are too long to reduce quickly.
 - [`linearizability`](../../crates/azure-double-state/tests/linearizability.rs) runs two or three operations on each of three threads against one store under [`shuttle`](https://docs.rs/shuttle), which controls the thread schedule. Each test explores 2000 random schedules and 2000 schedules from the probabilistic concurrency testing scheduler at depth 3. Every run records when each operation starts and returns, then searches for an order that gives every recorded result in the reference model. If one operation returns before another starts, it must come first in that order. A save records the keys, values, and versions in the snapshot it took. A run with no such order fails. The three tests cover conditional writes including a checked put that depends on another key, unconditional writes to different keys, and restore and reset during writes.
