@@ -87,17 +87,9 @@ impl Run {
                 self.settled_move(step, &pending.step, failure.is_some(), own_output, &bytes)
             }
         };
-        if let Some((program, actual)) = &failure {
+        if let Some(failure) = &failure {
             let role = self.role(step, &next);
-            self.record.repairs.push(Repair {
-                step: pending.step.clone(),
-                attempt: pending.attempt,
-                inputs: pending.inputs.clone(),
-                expected: expected(program, asked.as_deref()),
-                actual: actual.clone(),
-                artifacts: output.iter().cloned().collect(),
-                role,
-            });
+            self.record_repair(pending, failure, asked.as_deref(), output.as_deref(), role);
         }
         self.record.budget.settle(pending.reserved, spent);
         self.record.results.push(StepResult {
@@ -136,6 +128,25 @@ impl Run {
             .filter(|detail| detail.starts_with(CANNOT_START));
         let why = unstarted.map(Why::Unstarted).or(holds);
         self.advance(&pending.step, next, passed, false, why, route)
+    }
+
+    fn record_repair(
+        &mut self,
+        pending: &Pending,
+        (program, actual): &(Vec<String>, String),
+        asked: Option<&str>,
+        output: Option<&str>,
+        role: String,
+    ) {
+        self.record.repairs.push(Repair {
+            step: pending.step.clone(),
+            attempt: pending.attempt,
+            inputs: pending.inputs.clone(),
+            expected: expected(program, asked),
+            actual: actual.clone(),
+            artifacts: output.map(str::to_owned).into_iter().collect(),
+            role,
+        });
     }
 
     /// The step a settled result moves to, as `next_step` decides it, and why the run waits when
