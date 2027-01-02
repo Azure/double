@@ -527,7 +527,7 @@ fn guides(root: &Path) -> Vec<String> {
 }
 
 /// Whether `path` is one of the guides.
-fn is_guide(path: &str) -> bool {
+pub(crate) fn is_guide(path: &str) -> bool {
     path.strip_prefix("docs/").is_some_and(|name| {
         !name.contains('/')
             && name != "services.md"

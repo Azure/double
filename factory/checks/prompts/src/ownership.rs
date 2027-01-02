@@ -15,11 +15,14 @@ pub(crate) struct Lane<'a> {
     pub(crate) short: &'a str,
     /// Files every service build may change.
     pub(crate) shared: &'a [String],
+    /// Other files an earlier step of this run may change.
+    pub(crate) granted: &'a dyn Fn(&str) -> bool,
 }
 
 /// The files `commit` changes since `base` besides the crate table, suite entries, and catalog
 /// entry, and a defect for each that `lane` doesn't hold: the service's registered paths, its
-/// declared provider crate, the shared files, and its own pin and snapshot entry.
+/// declared provider crate, the shared files, its own pin and snapshot entry, and what `lane`
+/// grants.
 pub(crate) fn not_owned(
     root: &Path,
     base: &str,
@@ -30,6 +33,7 @@ pub(crate) fn not_owned(
         registry,
         short,
         shared,
+        granted,
     } = *lane;
     let occupied = registry.paths(short);
     let files = changed(root, base, commit)
@@ -69,6 +73,7 @@ pub(crate) fn not_owned(
                         .chain(provider.iter())
                         .chain(shared)
                         .any(|pattern| registry::matches(pattern, file))
+                    && !granted(file)
             })
             .map(|file| defect("path-not-owned", file.clone())),
     );
@@ -121,16 +126,18 @@ fn pin_changes(
     defects
 }
 
-/// The check reports edits outside the coverage table. When `removes` is true, the build may also
-/// remove the service named by `own` from Not Emulated. The coverage table is read by its
-/// markers. Every service shares the page. `cargo xtask coverage` writes only the coverage table,
-/// and its check fails while a registered service is listed as not emulated.
+/// The check reports edits outside the coverage table, which is read by its markers, and the rows
+/// of the services list `own` accepts. When `removes` is true, the build may also remove the
+/// service named by `service` from Not Emulated. Every service shares the page.
+/// `cargo xtask coverage` writes only the coverage table, and its check fails while a registered
+/// service is listed as not emulated.
 pub(crate) fn services_page(
     root: &Path,
     base: &str,
     commit: &str,
     removes: bool,
-    own: Option<&str>,
+    service: Option<&str>,
+    own: &dyn Fn(&str) -> bool,
 ) -> Option<Defect> {
     // `not_owned` reports a comparison that fails.
     let Ok(files) = changed(root, base, commit) else {
@@ -145,14 +152,14 @@ pub(crate) fn services_page(
         Err(error) => error,
         Ok((before, after)) => {
             let around = |page: &Option<String>| {
-                page.as_deref()
-                    .and_then(crate::docs::around_counts)
+                let page = without_rows(page.as_deref()?, own);
+                crate::docs::around_counts(&page)
                     .map(|(before, after)| (before.to_owned(), after.to_owned()))
             };
             match (around(&before), around(&after)) {
                 (Some(before), Some(after))
                     if before == after
-                        || own.is_some_and(|own| emulates(&before, own) == after) =>
+                        || service.is_some_and(|name| emulates(&before, name) == after) =>
                 {
                     return None;
                 }
@@ -169,7 +176,42 @@ pub(crate) fn services_page(
     Some(defect("table-not-owned", detail))
 }
 
+/// Whether `row` of the services list is the service's: its first cell links to the service's
+/// documentation or names the service.
+pub(crate) fn own_row(registry: &Registry, short: &str, row: &str) -> bool {
+    let cell = row.trim_start_matches('|').split('|').next().unwrap_or("");
+    let cell = cell.trim();
+    let (name, target) = cell
+        .strip_prefix('[')
+        .and_then(|link| link.split_once("]("))
+        .map_or((cell, ""), |(name, target)| (name, target));
+    let name = name
+        .split(" (")
+        .next()
+        .unwrap_or(name)
+        .trim()
+        .to_lowercase();
+    target.starts_with(&format!("services/{short}/"))
+        || registry
+            .forms(short)
+            .iter()
+            .any(|form| form.to_lowercase() == name)
+}
+
 /// The services page around its coverage table once `service` isn't listed as not emulated.
 fn emulates((before, after): &(String, String), service: &str) -> (String, String) {
     (without(before, service), without(after, service))
+}
+
+/// `page` without the rows of its "Emulated Services" table that `own` accepts.
+fn without_rows(page: &str, own: &dyn Fn(&str) -> bool) -> String {
+    let mut listed = false;
+    page.split_inclusive('\n')
+        .filter(|line| {
+            if line.starts_with("## ") {
+                listed = line.trim_end() == "## Emulated Services";
+            }
+            !(listed && line.starts_with('|') && own(line))
+        })
+        .collect()
 }

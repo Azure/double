@@ -2,7 +2,8 @@
 //! them, and the shared files the registry's `shared` list gives from contract 25. The
 //! output a real Microsoft Graph build returned is replayed against a Git repository whose
 //! commit changes the same paths that build's commit changed.
-use crate::support::{CONTRACT, Checked, Tree, WORKFLOW, WRONG_COUNT, repo};
+use crate::adapter::script_acceptance;
+use crate::support::{CONTRACT, Checked, Tree, WORKFLOW, WRONG_COUNT, fixture, repo};
 use azure_double_service_registry::not_emulated::{END, START};
 use serde_json::{Value, json};
 use std::{
@@ -1646,6 +1647,205 @@ pub(crate) fn a_count_corrected_only_in_the_worktree_is_still_wrong() {
 
     let right = commit_count(&tree, "the right count");
     check(&tree, &base, &right, "graph").passes("build-the-fake");
+}
+
+const GUIDE: &str = "docs/guide.md";
+const BUILT: &str = "crates/azure-double/src/graph.rs";
+/// The run that retains the replay of its docs step and the rebuild after it.
+const RETAINED: &str = "state/runs/r1";
+
+/// Graph's row of the services list.
+const GRAPH_ROW: &str = "| [Microsoft Graph](services/graph/README.md) |\n";
+
+/// The services page with `rows` under its list of emulated services.
+fn listed(rows: &str) -> String {
+    format!(
+        "{}\n## Emulated Services\n\n| Service |\n| --- |\n| [Other](services/other/README.md) |\n{rows}",
+        content(SERVICES, "before")
+    )
+}
+
+/// A run whose docs step committed guide text and Graph's row of the services list after
+/// Graph's build, and whose replay of that page then ran. Returns the build's base and the
+/// replay's output.
+fn documented(tree: &Tree) -> (String, String) {
+    documented_with(tree, &listed(GRAPH_ROW))
+}
+
+/// [`documented`] for a docs step that commits `page` as the services page.
+fn documented_with(tree: &Tree, page: &str) -> (String, String) {
+    tree.install_engine();
+    history(tree, &[BUILT]);
+    let work = tree.work();
+    write(tree, SERVICES, &listed(""));
+    write(tree, GUIDE, "# Guide\n\nbefore\n");
+    let base = commit(&work, "Base");
+    write(tree, BUILT, "built\n");
+    commit(&work, "Build");
+    write(tree, GUIDE, "# Guide\n\nGraph is documented.\n");
+    write(tree, SERVICES, page);
+    commit(&work, "Document Graph");
+
+    let replayed = {
+        script_acceptance(tree, 0, &fixture("run-acceptance"));
+        let docs = tree.write("docs", &fixture("write-service-docs"));
+        let evaluation = tree.write("evaluation", &fixture("check-and-repair"));
+        let acceptance = tree.write("acceptance", &fixture("run-acceptance"));
+        tree.prompts(&[
+            "--replay-demonstrations",
+            "--docs",
+            docs.to_str().unwrap(),
+            "--evaluation",
+            evaluation.to_str().unwrap(),
+            "--acceptance",
+            acceptance.to_str().unwrap(),
+        ])
+    };
+    assert_eq!(replayed.code, Some(0), "{}", replayed.stderr);
+    (base, replayed.stdout)
+}
+
+/// Keeps `replayed` as the output the run's replay-demonstrations step passed with.
+fn retain(tree: &Tree, replayed: &str) {
+    let run = tree.root.join(RETAINED);
+    let cited = "runs/r1/steps/replay-demonstrations/1/output.json";
+    let output = tree.root.join("state").join(cited);
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    fs::write(output, replayed).unwrap();
+    fs::create_dir_all(run.join("record")).unwrap();
+    let record = json!({ "results": [
+        { "step": "replay-demonstrations", "passed": true, "output": cited }
+    ] });
+    fs::write(run.join("record/1.json"), record.to_string()).unwrap();
+}
+
+/// Commits `contents` as the file `path` in a rebuild and runs the build-the-fake check on the
+/// rebuild's output, which the run retains.
+fn rebuild(tree: &Tree, base: &str, path: &str, contents: &str) -> Checked {
+    write(tree, path, contents);
+    let work = tree.work();
+    git(&work, &["add", path]);
+    git(
+        &work,
+        &["commit", "--quiet", "--no-verify", "-m", "Rebuild"],
+    );
+    let mut build = recorded();
+    build["base"] = json!(base);
+    build["commit"] = json!(git(&work, &["rev-parse", "HEAD"]));
+    let registration = json!({ "service": "graph", "base": base, "commit": base });
+    let based = Based {
+        target: base,
+        crates: base,
+        registration: Some(&registration),
+    };
+    let mut args = arguments(tree, &build, &build, UNBUILT, "graph", &based);
+    let at = args.iter().position(|arg| arg == "--output").unwrap() + 1;
+    let retained = tree.root.join(RETAINED).join("steps/build-the-fake/2");
+    fs::create_dir_all(&retained).unwrap();
+    fs::copy(&args[at], retained.join("output.json")).unwrap();
+    args[at] = retained.join("output.json").display().to_string();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    tree.prompts_env(&args, &[])
+}
+
+/// A rebuild after the docs step committed keeps the guide text and services row that step
+/// left. Without the run's passed replay, the build's own rules refuse both.
+pub(crate) fn a_rebuild_keeps_what_the_docs_step_committed() {
+    let tree = Tree::new("owned-after-docs");
+    let (base, replayed) = documented(&tree);
+    let before = rebuild(&tree, &base, BUILT, "rebuilt\n");
+    before.names(&format!("build-the-fake: path-not-owned: {GUIDE}"));
+    before.names("build-the-fake: table-not-owned: ");
+
+    retain(&tree, &replayed);
+    rebuild(&tree, &base, BUILT, "repaired\n").passes("build-the-fake");
+}
+
+/// A rebuild compares the services page with its base, so it may restore another service's row
+/// that the docs step changed, and keeping that change fails.
+pub(crate) fn a_rebuild_may_restore_another_services_row() {
+    let tree = Tree::new("owned-after-docs-row");
+    let changed = listed(GRAPH_ROW).replace("[Other]", "[Another]");
+    let (base, replayed) = documented_with(&tree, &changed);
+    retain(&tree, &replayed);
+    let kept = rebuild(&tree, &base, BUILT, "rebuilt\n");
+    kept.names("build-the-fake: table-not-owned: ");
+
+    rebuild(&tree, &base, SERVICES, &listed(GRAPH_ROW)).passes("build-the-fake");
+}
+
+/// A rebuild may not change the guides the docs step edited further, or another service's row of
+/// the services list. It may change its own service's row.
+pub(crate) fn a_rebuild_may_not_change_the_docs_step_files_further() {
+    let tree = Tree::new("owned-after-docs-changed");
+    let (base, replayed) = documented(&tree);
+    retain(&tree, &replayed);
+    let page = fs::read_to_string(tree.work().join(SERVICES)).unwrap();
+
+    let result = rebuild(&tree, &base, GUIDE, "# Guide\n\nRewritten.\n");
+    assert_eq!(
+        defects(&result),
+        format!("build-the-fake: path-not-owned: {GUIDE}")
+    );
+    rebuild(&tree, &base, GUIDE, "# Guide\n\nGraph is documented.\n").passes("build-the-fake");
+
+    let own = page.replace("[Microsoft Graph]", "[Microsoft Graph (all of it)]");
+    rebuild(&tree, &base, SERVICES, &own).passes("build-the-fake");
+    let other = own.replace("[Other]", "[Another]");
+    let result = rebuild(&tree, &base, SERVICES, &other);
+    assert_eq!(
+        defects(&result),
+        "build-the-fake: table-not-owned: docs/services.md: the build changes more than the \
+         coverage table"
+    );
+}
+
+/// A rebuild that keeps the guide the docs step committed and also changes a file outside its
+/// lane is refused for that file alone, whether it's a platform file or a guide the docs step
+/// didn't edit.
+pub(crate) fn a_rebuild_keeps_the_docs_step_guide_beside_a_refused_file() {
+    let tree = Tree::new("owned-after-docs-beside");
+    let (base, replayed) = documented(&tree);
+    retain(&tree, &replayed);
+    let platform = "crates/azure-double/src/server/routes.rs";
+    let guide = "docs/other.md";
+
+    let result = rebuild(&tree, &base, platform, "routed\n");
+    assert_eq!(
+        defects(&result),
+        format!("build-the-fake: path-not-owned: {platform}")
+    );
+    let result = rebuild(&tree, &base, guide, "# Other\n\nGraph is here too.\n");
+    assert_eq!(
+        defects(&result),
+        format!(
+            "build-the-fake: path-not-owned: {platform}\nbuild-the-fake: path-not-owned: {guide}"
+        )
+    );
+}
+
+/// A rebuild may change its own service's row of the services list, but a change beside it to
+/// the list's header row or to a line of the list that isn't a row is refused.
+pub(crate) fn a_rebuild_may_change_its_own_row_but_not_the_list_around_it() {
+    let tree = Tree::new("owned-after-docs-row-beside");
+    let (base, replayed) = documented(&tree);
+    retain(&tree, &replayed);
+    let page = fs::read_to_string(tree.work().join(SERVICES)).unwrap();
+    let own = page.replace("[Microsoft Graph]", "[Microsoft Graph (all of it)]");
+    let refused = "build-the-fake: table-not-owned: docs/services.md: the build changes more \
+                   than the coverage table";
+
+    let list = "## Emulated Services\n\n| Service |\n| --- |\n";
+    let header = own.replacen(
+        list,
+        &list.replace("| Service |", "| Emulated service |"),
+        1,
+    );
+    assert_eq!(defects(&rebuild(&tree, &base, SERVICES, &header)), refused);
+    let note = own.replacen(list, &format!("{list}Graph is listed first.\n"), 1);
+    assert!(header != own && note != own);
+    assert_eq!(defects(&rebuild(&tree, &base, SERVICES, &note)), refused);
+    rebuild(&tree, &base, SERVICES, &own).passes("build-the-fake");
 }
 
 /// The check's defect lines, without the lines that report the build image it provisioned.

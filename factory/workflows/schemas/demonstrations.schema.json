@@ -9,6 +9,10 @@
       "description": "The image the replay ran: the product the acceptance report accepted.",
       "$ref": "common.schema.json#/$defs/text"
     },
+    "head": {
+      "description": "The commit the replay ran at, which holds the docs step's commit. A later build-the-fake attempt keeps the guides this commit holds.",
+      "$ref": "common.schema.json#/$defs/sha"
+    },
     "images": {
       "description": "Each image reference the replay ran, with the image ID it resolved to.",
       "type": "object",

@@ -1,5 +1,7 @@
 //! Rules for the build, evaluation, acceptance, and published outputs against the locked scenarios.
 use crate::docs::SERVICES;
+use crate::guides;
+use crate::lists::beside_crate_table;
 use crate::operations::Place;
 use crate::ownership::{self, Lane};
 use crate::pins;
@@ -912,15 +914,17 @@ pub(crate) const NOT_EMULATED: u8 = 54;
 
 /// A defect when the build changes the services page outside the coverage table, which the check
 /// reads by its markers, other than, from contract [`NOT_EMULATED`], to remove its own service from
-/// the table of services that aren't emulated. Every service shares the page. `cargo xtask coverage`
-/// writes only the coverage table, and its check fails while a registered service is listed as not
-/// emulated.
+/// the table of services that aren't emulated, and, on a `rebuild`, to change its own service's
+/// row of the services list, which the docs step adds. Every service shares the page.
+/// `cargo xtask coverage` writes only the coverage table, and its check fails while a registered
+/// service is listed as not emulated.
 pub(crate) fn services_page(
     build: &Value,
     scenarios: Option<&Value>,
     registry: &Registry,
     root: &Path,
     contract: u8,
+    rebuild: bool,
 ) -> Vec<Defect> {
     let base = text(build, "base");
     let commit = text(build, "commit");
@@ -930,19 +934,37 @@ pub(crate) fn services_page(
     }
     // `owned` reports missing scenarios and an unregistered service.
     let removes = contract >= NOT_EMULATED;
-    let own = scenarios
+    let short = scenarios.and_then(|scenarios| registry.serving(text(scenarios, "service")));
+    let service = short
         .filter(|_| removes)
-        .and_then(|scenarios| registry.serving(text(scenarios, "service")))
         .and_then(|short| registry.name(short));
-    ownership::services_page(root, base, commit, removes, own)
+    let own =
+        |row: &str| rebuild && short.is_some_and(|short| ownership::own_row(registry, short, row));
+    ownership::services_page(root, base, commit, removes, service, &own)
         .into_iter()
         .collect()
 }
 
+/// The commit the run's docs step left, which its passed replay reports, when the build keeps it
+/// on top of its base.
+pub(crate) fn documented(build: &Value, root: &Path, replayed: Option<&Value>) -> Option<String> {
+    let head = text(replayed?, "head");
+    let base = text(build, "base");
+    let commit = text(build, "commit");
+    let kept = |from, to| matches!(descends(root, from, to), Ok(true));
+    (commit_id(head)
+        && commit_id(base)
+        && commit_id(commit)
+        && kept(base, head)
+        && kept(head, commit))
+    .then(|| head.to_owned())
+}
+
 /// The build changes only what [`ownership::not_owned`] lets the service the scenarios describe
-/// change. With `package`, the target base's commit, the check also builds the package and runs
-/// its tests at the build commit, in `place`, and with `clients` it compiles the service's client
-/// test programs there.
+/// change, and, on a rebuild, the guides as the docs step left them at `documented`. With `run`,
+/// the check also runs its tasks at the build commit, in the place it names, and, when `run` holds
+/// the target base's commit, builds the package and runs its tests. With `clients` it compiles the
+/// service's client test programs there.
 #[expect(
     clippy::too_many_arguments,
     reason = "each is an input of its own rule"
@@ -953,8 +975,8 @@ pub(crate) fn owned(
     registry: &Registry,
     root: &Path,
     shared: &[String],
-    place: Option<Place>,
-    package: Option<&str>,
+    documented: Option<&str>,
+    run: Option<(Place, Option<&str>)>,
     clients: bool,
 ) -> Vec<Defect> {
     let base = text(build, "base");
@@ -973,17 +995,29 @@ pub(crate) fn owned(
     let Some(short) = registry.serving(service) else {
         return vec![defect("service-unregistered", service)];
     };
+    // The guides the docs step edited stay while the rebuild leaves them as it committed them.
+    let since = documented.and_then(|head| {
+        changed(root, head, commit)
+            .and_then(|files| beside_crate_table(root, head, commit, files))
+            .ok()
+    });
+    let granted = |file: &str| {
+        since.as_ref().is_some_and(|since| {
+            guides::is_guide(file) && !since.iter().any(|changed| changed == file)
+        })
+    };
     let lane = Lane {
         registry,
         short,
         shared,
+        granted: &granted,
     };
     let (files, mut defects) = match ownership::not_owned(root, base, commit, &lane) {
         Ok(found) => found,
         Err(found) => return vec![found],
     };
     let page = files.iter().any(|file| file == SERVICES);
-    if let Some(place) = place {
+    if let Some((place, package)) = run {
         let waiting: Vec<(String, String)> = waiting_operations(build, scenarios)
             .iter()
             .map(|operation| (short.to_owned(), (*operation).to_owned()))
