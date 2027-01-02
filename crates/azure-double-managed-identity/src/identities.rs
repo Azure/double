@@ -602,4 +602,60 @@ mod tests {
         assert_eq!(identities.delete(ID).status(), StatusCode::OK);
         assert!(identities.table.0.get(&ID.to_ascii_lowercase()).is_none());
     }
+
+    /// An identity in a scope where another write changes it right after the next request reads
+    /// it, once `prepare` has run.
+    fn raced(prepare: impl FnOnce(&Identities)) -> Identities {
+        let resources = Resources::default();
+        let identities = Identities::new(resources.clone());
+        let change = Change {
+            location: Some("westus".to_owned()),
+            tags: None,
+        };
+        let (written, _) =
+            identities.store(ID, "builder", "tenant", &change, true, Admission::default());
+        written.expect("a new identity");
+        prepare(&identities);
+        resources.govern(
+            "racer",
+            Arc::new(Racer {
+                table: Arc::clone(&identities.table),
+                raced: AtomicBool::new(false),
+            }),
+        );
+        identities
+    }
+
+    const CREDENTIAL: &[u8] =
+        br#"{"properties":{"issuer":"https://issuer.example","subject":"s","audiences":["a"]}}"#;
+
+    #[test]
+    fn a_credential_write_that_loses_to_another_write_conflicts() {
+        let identities = raced(|_| {});
+
+        let lost = identities.put_credential(CREDENTIAL, ID, "first");
+
+        assert_eq!(lost.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            identities.get_credential(ID, "first").status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn a_delete_removes_a_credential_of_an_identity_that_changes_while_it_runs() {
+        let identities = raced(|identities| {
+            let created = identities.put_credential(CREDENTIAL, ID, "first");
+            assert_eq!(created.status(), StatusCode::CREATED);
+        });
+
+        assert_eq!(
+            identities.delete_credential(ID, "first").status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            identities.get_credential(ID, "first").status(),
+            StatusCode::NOT_FOUND
+        );
+    }
 }

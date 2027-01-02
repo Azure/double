@@ -105,12 +105,12 @@ impl Identities {
         match route {
             CredentialRoute::List { .. } => self.list_credentials(call, &id),
             CredentialRoute::Get { .. } => self.get_credential(&id, &name),
-            CredentialRoute::Put { .. } => self.put_credential(call, &id, &name),
+            CredentialRoute::Put { .. } => self.put_credential(call.request.body(), &id, &name),
             CredentialRoute::Delete { .. } => self.delete_credential(&id, &name),
         }
     }
 
-    fn get_credential(&self, id: &str, name: &str) -> Response {
+    pub(super) fn get_credential(&self, id: &str, name: &str) -> Response {
         let Some((identity, _)) = self.find(id) else {
             return no_identity();
         };
@@ -125,8 +125,8 @@ impl Identities {
 
     /// `FederatedIdentityCredentials_CreateOrUpdate`. The write replaces the identity only when no
     /// other request changed it, so two writes can't both take one issuer and subject.
-    fn put_credential(&self, call: &Call<'_>, id: &str, name: &str) -> Response {
-        let settings = match settings(call.request.body()) {
+    pub(super) fn put_credential(&self, body: &[u8], id: &str, name: &str) -> Response {
+        let settings = match settings(body) {
             Ok(settings) => settings,
             Err(refused) => return refused,
         };
@@ -205,7 +205,7 @@ impl Identities {
 
     /// `FederatedIdentityCredentials_Delete`: `200` when the credential existed, and `204` when
     /// not. A delete that loses to another write of the identity tries again.
-    fn delete_credential(&self, id: &str, name: &str) -> Response {
+    pub(super) fn delete_credential(&self, id: &str, name: &str) -> Response {
         let key = id.to_ascii_lowercase();
         loop {
             let Some((mut identity, version)) = self.find(id) else {
