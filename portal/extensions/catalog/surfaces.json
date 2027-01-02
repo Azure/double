@@ -16,6 +16,12 @@
       { "pattern": ".", "surface": "control-plane" }
     ]
   },
+  "event-grid": {
+    "rules": [
+      { "pattern": "^arm-|^\\S+ (Topics|Namespaces|NamespaceTopics|NamespaceTopicEventSubscriptions)_", "surface": "control-plane" },
+      { "pattern": "claims challenge|^(Token|OpenIdConfiguration|InstanceDiscovery) ", "surface": "cross-cutting" }
+    ]
+  },
   "graph": {
     "rules": [
       { "pattern": "throttl", "surface": "external-trigger" },

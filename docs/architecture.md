@@ -125,6 +125,7 @@ The table gives each crate's role from the `description` in the crate's `Cargo.t
 | `azure-double-devops` | [crates/azure-double-devops](../crates/azure-double-devops) | The Azure DevOps provider. |
 | `azure-double-directory` | [crates/azure-double-directory](../crates/azure-double-directory) | The Microsoft Entra tenant store that providers share. |
 | `azure-double-entra` | [crates/azure-double-entra](../crates/azure-double-entra) | The Microsoft Entra ID authority provider for local sign-in and tokens. |
+| `azure-double-event-grid` | [crates/azure-double-event-grid](../crates/azure-double-event-grid) | The Azure Event Grid provider: custom topics and namespace pull delivery. |
 | `azure-double-event-hubs` | [crates/azure-double-event-hubs](../crates/azure-double-event-hubs) | Azure Event Hubs provider for Azure Double |
 | `azure-double-flags` | [crates/azure-double-flags](../crates/azure-double-flags) | The feature flag declarations and their state in one instance. |
 | `azure-double-guid` | [crates/azure-double-guid](../crates/azure-double-guid) | The parser and formatter of the GUID text that Azure uses. |
@@ -193,6 +194,7 @@ The [service guide check](../factory/checks/prompts/src/guides.rs) gives each gu
 | Check a bearer token for a provider in the executable | [azure-double-bearer/src/lib.rs](../crates/azure-double-bearer/src/lib.rs) | |
 | Answer a management API request with an error | `ManagementError` in [azure-double-provider/src/management.rs](../crates/azure-double-provider/src/management.rs) | |
 | Answer an Azure request with the error body `{"error":{"code":...,"message":...}}` | `error` in [azure-double-provider/src/response.rs](../crates/azure-double-provider/src/response.rs), which Event Hubs and Service Bus use. The Resource Manager, Key Vault, Storage, the example provider, the fault rules, and the server each build this body themselves. Microsoft Graph adds `innerError` in `Failure` in [graph.rs](../crates/azure-double/src/graph.rs). | [`a_topic_setting_azure_refuses_is_refused_with_its_message`](../crates/azure-double/tests/service_bus/topics.rs), [`a_subscription_setting_azure_refuses_is_refused_with_its_message`](../crates/azure-double/tests/service_bus/topics.rs) |
+| Read an ISO 8601 duration, such as `PT1M` | `parse_duration` and `parse_long_duration` in [azure-double-provider/src/duration.rs](../crates/azure-double-provider/src/duration.rs) | |
 | Answer a sign-in request with an OAuth error body | `coded_error` in [azure-double-entra/src/respond.rs](../crates/azure-double-entra/src/respond.rs) | |
 | Answer an Azure DevOps request with an error body | `error` in [azure-double-devops/src/protocol.rs](../crates/azure-double-devops/src/protocol.rs) | |
 | Answer an Azure DevOps OAuth token request with an error | `oauth_error` in [azure-double-devops/src/protocol.rs](../crates/azure-double-devops/src/protocol.rs) | |

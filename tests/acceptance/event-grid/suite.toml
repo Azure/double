@@ -1,0 +1,48 @@
+name = "event-grid"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["127.0.0.1", "localhost"]
+required = [
+    "arm-topic-create-event-grid-schema",
+    "arm-topic-create-cloudevents-schema",
+    "arm-topic-get",
+    "arm-topic-list-keys",
+    "publish-event-grid-one-key",
+    "publish-event-grid-batch-key",
+    "publish-cloudevents-key",
+    "publish-event-grid-sas-token",
+    "publish-cloudevents-sas-token",
+    "publish-event-grid-entra-token",
+    "publish-cloudevents-entra-token",
+    "publish-wrong-key",
+    "publish-schema-mismatch-event-grid-to-cloudevents-topic",
+    "publish-schema-mismatch-cloudevents-to-event-grid-topic",
+    "arm-namespace-create",
+    "arm-namespace-topic-create",
+    "arm-namespace-event-subscription-create",
+    "namespace-publish-one-and-receive",
+    "namespace-publish-batch-and-receive",
+    "namespace-acknowledge",
+    "namespace-release",
+    "namespace-reject",
+    "namespace-acknowledge-unknown-lock-token",
+]
+
+[excluded]
+"publish-wrong-key-error-text" = "Open (investigation wrong-key-error-text): Microsoft's page gives 401 for a wrong access key and the error body's shape with placeholder values, not the code or the message. The 401 itself is required in publish-wrong-key. Source: https://learn.microsoft.com/azure/event-grid/post-to-custom-topic"
+"publish-schema-mismatch-error-text" = "Open (investigation schema-mismatch-error-text): Microsoft's page gives 400 for an event in the wrong schema and the error body's shape with placeholder values, not the code or the message. The 400 itself is required in both publish-schema-mismatch scenarios. Source: https://learn.microsoft.com/azure/event-grid/post-to-custom-topic"
+"accepted-events-review-request" = "Open (investigation accepted-events-review-client): the list of accepted events is Azure Double's own management operation, so no released client sends it and no Azure source shows it. The publish scenarios read it to check what each topic accepted, and crates/azure-double/tests/event_grid.rs tests it."
+"namespace-acknowledge-unknown-lock-token-error-text" = "Open (investigation unknown-lock-token-error-text): the specification defines the failed token's error object, and its example shows the code BadToken with an empty message, but no recording shows Azure's answer for an unknown token. The failed token itself is required in namespace-acknowledge-unknown-lock-token. Source: https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json#L562-L776"
+
+[product]
+ready = 7411
+args = ["start", "--event-grid-origin", "https://localhost:7411/", "--output", "json"]
+
+[[client]]
+name = "dotnet-event-grid"
+image = "localhost/event-grid-client"
+results = "/tmp/results-event-grid.json"
+args = ["--results", "/tmp/results-event-grid.json"]
+versions = { "Azure.Messaging.EventGrid" = "5.0.0", "Azure.Messaging.EventGrid.Namespaces" = "1.1.0", "Azure.ResourceManager.EventGrid" = "1.1.0", "Azure.ResourceManager" = "1.14.0", "Azure.Identity" = "1.21.0" }
+version_command = ["dotnet", "/acceptance/EventGridAcceptance.dll", "--versions"]

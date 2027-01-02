@@ -387,6 +387,17 @@ const SUITES: &[Suite] = &[
         input: None,
         azure: None,
     },
+    Suite {
+        name: "event-grid",
+        product: "event-grid/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/event-grid-client",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
 ];
 
 /// What a run tests.

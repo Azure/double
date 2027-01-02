@@ -34,6 +34,7 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double devops task install` | `POST /api/management/devops/tasks/{organization}` | yes |
 | `azure-double devops pipeline create` | `POST /api/management/devops/pipelines/{organization}/{projectId}` | yes |
 | `azure-double devops pipeline run complete` | `POST /api/management/devops/pipelines/{organization}/{projectId}/{pipelineId}/runs/{runId}/complete` | yes |
+| `azure-double event-grid event list` | `GET /api/management/event-grid/subscriptions/{subscription}/groups/{group}/topics/{topic}/events` | no |
 | `azure-double key vault configure` | `PUT /api/management/key-vault/configuration` | yes |
 | `azure-double key vault show` | `GET /api/management/key-vault/configuration` | no |
 | `azure-double mail list` | `GET /api/management/mail/{address}/messages` | no |
@@ -536,6 +537,28 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | `result` | string | The result the run completed with. |
 | `createdDate` | string | When the run was queued, on the service clock. |
 | `finishedDate` | string | When the run completed, on the service clock. |
+
+## `azure-double event-grid event list`
+
+List the events that a custom topic accepted, oldest first.
+
+- Request: `GET /api/management/event-grid/subscriptions/{subscription}/groups/{group}/topics/{topic}/events`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--subscription <text>` | `subscription` | path | string | yes | The ID of the topic's subscription. |
+| `--group <text>` | `group` | path | string | yes | The name of the topic's resource group. |
+| `--topic <text>` | `topic` | path | string | yes | The name of the custom topic. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | The event's ID, as its publisher set it. |
+| `type` | string | The event's type. |
+| `acceptedAt` | string | When the topic accepted the event, on the service clock. |
+| `event` | object | The event, with the members that Event Grid adds. |
 
 ## `azure-double key vault configure`
 

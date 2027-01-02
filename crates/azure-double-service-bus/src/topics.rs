@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use azure_double_provider::duration::parse_long_duration;
 use azure_double_provider::http::StatusCode;
 use azure_double_provider::namespaces::{date_time, invalid_content, not_implemented, unserved};
 use azure_double_provider::resources::decode;
@@ -21,7 +22,7 @@ use crate::bus::{Bus, Contents, Entity, Namespace, Queue, Topic, TopicContents, 
 use crate::namespaces::{
     DUPLICATE_WINDOW, LOCK_DURATION, LONGEST_DUPLICATE_WINDOW, LONGEST_LOCK_DURATION,
     MAX_DELIVERY_COUNT, NO_LIMIT, SERVICE, SHORTEST_DUPLICATE_WINDOW, format_duration,
-    missing_namespace, name_taken, parse_duration, read_properties,
+    missing_namespace, name_taken, read_properties,
 };
 use crate::rules::{self, DEFAULT_RULE, Rule};
 
@@ -296,28 +297,6 @@ fn time_to_live(properties: &Value, name: &str) -> Result<Option<Duration>, Resp
             "The {name} must be an ISO 8601 duration."
         ))),
     }
-}
-
-/// Reads an ISO 8601 duration of whole days, hours, minutes and seconds, such as `P1DT2H` or
-/// `PT90S`.
-pub(crate) fn parse_long_duration(text: &str) -> Option<Duration> {
-    let rest = text.strip_prefix('P')?;
-    let (days, time) = match rest.split_once('T') {
-        Some((days, time)) => (days, Some(time)),
-        None => (rest, None),
-    };
-    let mut seconds = 0u64;
-    if !days.is_empty() {
-        let days = days.strip_suffix('D')?;
-        if days.is_empty() || !days.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        seconds = days.parse::<u64>().ok()?.checked_mul(86_400)?;
-    }
-    if let Some(time) = time {
-        seconds = seconds.checked_add(parse_duration(&format!("PT{time}"))?.as_secs())?;
-    }
-    (seconds > 0).then(|| Duration::from_secs(seconds))
 }
 
 /// Writes a duration as ISO 8601 with whole days, as Azure writes one, such as `P1DT2H`.
@@ -1090,19 +1069,10 @@ fn rule_document(rule: &Rule, parent: &str, read: bool, location: &str) -> Value
 mod tests {
     use std::time::Duration;
 
-    use super::{format_long_duration, parse_long_duration, quoted};
+    use super::{format_long_duration, quoted};
 
     #[test]
-    fn long_durations_read_and_write_days() {
-        assert_eq!(parse_long_duration("P1D"), Some(Duration::from_hours(24)));
-        assert_eq!(
-            parse_long_duration("P1DT2H3M4S"),
-            Some(Duration::from_secs(93_784))
-        );
-        assert_eq!(parse_long_duration("PT90S"), Some(Duration::from_secs(90)));
-        for invalid in ["", "P", "PT", "1D", "P1.5D", "PXD", "P1H"] {
-            assert_eq!(parse_long_duration(invalid), None, "{invalid}");
-        }
+    fn long_durations_write_days() {
         assert_eq!(
             format_long_duration(Some(Duration::from_secs(93_784))),
             "P1DT2H3M4S"

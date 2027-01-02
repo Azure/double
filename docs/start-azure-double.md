@@ -18,6 +18,7 @@ The following table lists the listeners. Each one uses a fixed port by default, 
 | Queue Storage | The Azure Queue Storage data plane, for storage accounts created through [Resource Manager](services/storage/connect.md#create-an-account-and-read-its-key). | Off unless selected | `--queue-port <port>` or `--queue-origin <https-origin>` |
 | Table Storage | The [Azure Table Storage data plane](services/storage/operations.md#table-storage), for storage accounts created through Resource Manager. | Off unless selected | `--table-port <port>` or `--table-origin <https-origin>` |
 | App Configuration | The Azure App Configuration data plane: key-values, locks, and revisions of the stores the management API creates, as [Azure App Configuration](services/app-configuration/README.md) describes. | Off unless selected | `--app-configuration-port <port>` or `--app-configuration-origin <https-origin>` |
+| Event Grid | The Azure Event Grid data plane: publishing to custom topics, and publishing to and receiving from namespaces, as [Azure Event Grid](services/event-grid/README.md) describes. | Off unless selected | `--event-grid-port <port>` or `--event-grid-origin <https-origin>` |
 
 Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `501` on every listener but the portal, which serves its own pages for it, as the [provider guide](providers.md#matching-order) describes.
 
@@ -57,6 +58,8 @@ Selecting the Azure DevOps listener adds `endpoints.devOps`. With `--devops-port
 Selecting a Storage listener adds its entry to `endpoints`: `blob`, `queue`, or `table`. [Fault rules](management.md#fault-rules) and the [request log](management.md#request-log) use the same names.
 
 Selecting the App Configuration listener adds `endpoints.appConfiguration`, and fault rules and the request log call it `appConfiguration`.
+
+Selecting the Event Grid listener adds `endpoints.eventGrid`, and fault rules and the request log call it `eventGrid`.
 
 ## Fix startup errors
 
@@ -229,7 +232,7 @@ The [client endpoint probes](client-endpoints.md) obtained tokens from stand-ins
 
 `--name-suffix <suffix>` chooses the suffix of Azure Double's own cloud. It defaults to `azure-double.localhost` and must end in `.localhost`. Each suffix names its own cloud, so two instances with different suffixes register as different clouds. The suffix also bounds the [origin options](#serve-a-listener-over-https): every origin uses `localhost`, `127.0.0.1`, or a name under the suffix.
 
-`--addressing` doesn't name the opt-in listeners: Azure DevOps, Blob Storage, Queue Storage, Table Storage, and App Configuration. Under either addressing, each keeps the address its own port or origin option gives, such as `localhost`. In Azure, the Storage and App Configuration listeners are named per resource, such as `<account>.table.core.windows.net` and `<store>.azconfig.io`.
+`--addressing` doesn't name the opt-in listeners: Azure DevOps, Blob Storage, Queue Storage, Table Storage, App Configuration, and Event Grid. Under either addressing, each keeps the address its own port or origin option gives, such as `localhost`. In Azure, the Storage, App Configuration, and Event Grid listeners are named per resource, such as `<account>.table.core.windows.net`, `<store>.azconfig.io`, and `<topic>.<region>-1.eventgrid.azure.net`.
 
 Azure Double's own cloud needs a client whose resolver sends every `*.localhost` name to this machine on its own, as [RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) lets resolvers do. `start` never changes the hosts file, a resolver, a trust store, or a client's configuration, and it prints the same on a machine that's ready for its addressing as on one that isn't; `azure-double status` reports what's missing. A client without native `*.localhost` resolution uses the default.
 
@@ -373,6 +376,7 @@ Give a service one of the following options in place of its port option. The [ma
 | Queue Storage | `--queue-origin <origin>` |
 | Table Storage | `--table-origin <origin>` |
 | App Configuration | `--app-configuration-origin <origin>` |
+| Event Grid | `--event-grid-origin <origin>` |
 
 An origin is `https://<host>` or `https://<host>:<port>`. Use `localhost`, `127.0.0.1`, or a concrete name under the [name suffix](#choose-the-addressing), `azure-double.localhost` by default, where the listener binds. The Key Vault origin can also be a wildcard, one leading `*.` label before a concrete name under the name suffix, such as `https://*.vault.azure-double.localhost`. A wildcard directly under the suffix, such as `https://*.azure-double.localhost`, is refused, since its certificate would also cover the other services' names. The instance serves one vault: the Key Vault configuration's `vaultName` chooses its name under the wildcard, such as `contoso` for `contoso.vault.azure-double.localhost`, as [Configure the vault](services/key-vault/connect.md#configure-the-vault) describes. The listener returns `421 Misdirected Request` if the connection cannot serve the requested host. For requests routed to Key Vault, an unsupported method gets `405 Method Not Allowed` and an unknown path gets `501 Not Implemented` before Key Vault checks the configured vault name. A supported Key Vault route at any other name under the wildcard then gets `421 Misdirected Request` from the vault and reads and changes nothing. Returned identifiers and links use the name in the request.
 

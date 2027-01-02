@@ -36,6 +36,7 @@ jobs:
           - { suite: storage/listing }
           - { suite: storage/update }
           - { suite: app-configuration }
+          - { suite: event-grid }
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0

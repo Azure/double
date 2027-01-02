@@ -224,6 +224,7 @@ fn with_no_selection_every_service_starts_and_each_is_served_as_before() {
             "compute",
             "devops",
             "directory",
+            "event-grid",
             "event-hubs",
             "faults",
             "graph",

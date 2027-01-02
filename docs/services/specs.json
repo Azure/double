@@ -4566,6 +4566,1279 @@
       "short": "service-bus"
     },
     {
+      "api_version": "2025-02-15",
+      "commit": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+      "files": [
+        "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+        "specification/eventgrid/data-plane/EventGrid/stable/2018-01-01/EventGrid.json",
+        "specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json"
+      ],
+      "newer_stable": [],
+      "operations": [
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "CaCertificates_Get",
+          "line": 26,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/caCertificates/{caCertificateName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "CaCertificates_CreateOrUpdate",
+          "line": 92,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/caCertificates/{caCertificateName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "CaCertificates_Delete",
+          "line": 179,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/caCertificates/{caCertificateName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "CaCertificates_ListByNamespace",
+          "line": 259,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/caCertificates"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Channels_Get",
+          "line": 326,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerNamespaces/{partnerNamespaceName}/channels/{channelName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Channels_CreateOrUpdate",
+          "line": 383,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerNamespaces/{partnerNamespaceName}/channels/{channelName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Channels_Delete",
+          "line": 457,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerNamespaces/{partnerNamespaceName}/channels/{channelName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Channels_Update",
+          "line": 523,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerNamespaces/{partnerNamespaceName}/channels/{channelName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Channels_ListByPartnerNamespace",
+          "line": 590,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerNamespaces/{partnerNamespaceName}/channels"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Channels_GetFullUrl",
+          "line": 651,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerNamespaces/{partnerNamespaceName}/channels/{channelName}/getFullUrl"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "ClientGroups_Get",
+          "line": 710,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/clientGroups/{clientGroupName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "ClientGroups_CreateOrUpdate",
+          "line": 776,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/clientGroups/{clientGroupName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "ClientGroups_Delete",
+          "line": 863,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/clientGroups/{clientGroupName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "ClientGroups_ListByNamespace",
+          "line": 943,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/clientGroups"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Clients_Get",
+          "line": 1010,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/clients/{clientName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Clients_CreateOrUpdate",
+          "line": 1076,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/clients/{clientName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Clients_Delete",
+          "line": 1163,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/clients/{clientName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Clients_ListByNamespace",
+          "line": 1243,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/clients"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Domains_Get",
+          "line": 1310,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Domains_CreateOrUpdate",
+          "line": 1360,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Domains_Delete",
+          "line": 1422,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Domains_Update",
+          "line": 1481,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Domains_ListBySubscription",
+          "line": 1548,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventGrid/domains"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Domains_ListByResourceGroup",
+          "line": 1595,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Domains_ListSharedAccessKeys",
+          "line": 1649,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/listKeys"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Domains_RegenerateKey",
+          "line": 1701,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/regenerateKey"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainTopics_Get",
+          "line": 1764,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/topics/{domainTopicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainTopics_CreateOrUpdate",
+          "line": 1821,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/topics/{domainTopicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainTopics_Delete",
+          "line": 1879,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/topics/{domainTopicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainTopics_ListByDomain",
+          "line": 1947,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/topics"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "TopicEventSubscriptions_GetDeliveryAttributes",
+          "line": 2008,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}/getDeliveryAttributes"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainEventSubscriptions_GetDeliveryAttributes",
+          "line": 2067,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/eventSubscriptions/{eventSubscriptionName}/getDeliveryAttributes"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "NamespaceTopicEventSubscriptions_Get",
+          "line": 2126,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "NamespaceTopicEventSubscriptions_CreateOrUpdate",
+          "line": 2202,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "NamespaceTopicEventSubscriptions_Delete",
+          "line": 2299,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "NamespaceTopicEventSubscriptions_Update",
+          "line": 2387,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "NamespaceTopicEventSubscriptions_ListByNamespaceTopic",
+          "line": 2491,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "NamespaceTopicEventSubscriptions_GetDeliveryAttributes",
+          "line": 2568,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}/getDeliveryAttributes"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_Get",
+          "line": 2646,
+          "method": "GET",
+          "path": "/{scope}/providers/Microsoft.EventGrid/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_CreateOrUpdate",
+          "line": 2724,
+          "method": "PUT",
+          "path": "/{scope}/providers/Microsoft.EventGrid/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_Delete",
+          "line": 2814,
+          "method": "DELETE",
+          "path": "/{scope}/providers/Microsoft.EventGrid/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_Update",
+          "line": 2880,
+          "method": "PATCH",
+          "path": "/{scope}/providers/Microsoft.EventGrid/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainTopicEventSubscriptions_Get",
+          "line": 2972,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainTopicEventSubscriptions_CreateOrUpdate",
+          "line": 3036,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainTopicEventSubscriptions_Delete",
+          "line": 3118,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainTopicEventSubscriptions_Update",
+          "line": 3191,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "TopicEventSubscriptions_Get",
+          "line": 3269,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "TopicEventSubscriptions_CreateOrUpdate",
+          "line": 3326,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "TopicEventSubscriptions_Delete",
+          "line": 3401,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "TopicEventSubscriptions_Update",
+          "line": 3467,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainEventSubscriptions_Get",
+          "line": 3538,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainEventSubscriptions_CreateOrUpdate",
+          "line": 3595,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainEventSubscriptions_Delete",
+          "line": 3670,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainEventSubscriptions_Update",
+          "line": 3736,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "SystemTopicEventSubscriptions_Get",
+          "line": 3807,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/systemTopics/{systemTopicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "SystemTopicEventSubscriptions_CreateOrUpdate",
+          "line": 3864,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/systemTopics/{systemTopicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "SystemTopicEventSubscriptions_Delete",
+          "line": 3933,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/systemTopics/{systemTopicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "SystemTopicEventSubscriptions_Update",
+          "line": 3999,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/systemTopics/{systemTopicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "SystemTopicEventSubscriptions_GetFullUrl",
+          "line": 4070,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/systemTopics/{systemTopicName}/eventSubscriptions/{eventSubscriptionName}/getFullUrl"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_GetFullUrl",
+          "line": 4129,
+          "method": "POST",
+          "path": "/{scope}/providers/Microsoft.EventGrid/eventSubscriptions/{eventSubscriptionName}/getFullUrl"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "SystemTopicEventSubscriptions_ListBySystemTopic",
+          "line": 4188,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/systemTopics/{systemTopicName}/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopicEventSubscriptions_Get",
+          "line": 4249,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerTopics/{partnerTopicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopicEventSubscriptions_CreateOrUpdate",
+          "line": 4306,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerTopics/{partnerTopicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopicEventSubscriptions_Delete",
+          "line": 4381,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerTopics/{partnerTopicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopicEventSubscriptions_Update",
+          "line": 4447,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerTopics/{partnerTopicName}/eventSubscriptions/{eventSubscriptionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopicEventSubscriptions_GetFullUrl",
+          "line": 4518,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerTopics/{partnerTopicName}/eventSubscriptions/{eventSubscriptionName}/getFullUrl"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopicEventSubscriptions_ListByPartnerTopic",
+          "line": 4577,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerTopics/{partnerTopicName}/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainTopicEventSubscriptions_GetFullUrl",
+          "line": 4638,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}/getFullUrl"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "TopicEventSubscriptions_GetFullUrl",
+          "line": 4704,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}/getFullUrl"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainEventSubscriptions_GetFullUrl",
+          "line": 4763,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/eventSubscriptions/{eventSubscriptionName}/getFullUrl"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_ListGlobalBySubscription",
+          "line": 4822,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventGrid/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_ListGlobalBySubscriptionForTopicType",
+          "line": 4869,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventGrid/topicTypes/{topicTypeName}/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_ListGlobalByResourceGroup",
+          "line": 4923,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_ListGlobalByResourceGroupForTopicType",
+          "line": 4977,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topicTypes/{topicTypeName}/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_ListRegionalBySubscription",
+          "line": 5038,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventGrid/locations/{location}/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_ListRegionalByResourceGroup",
+          "line": 5092,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/locations/{location}/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_ListRegionalBySubscriptionForTopicType",
+          "line": 5153,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventGrid/locations/{location}/topicTypes/{topicTypeName}/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_ListRegionalByResourceGroupForTopicType",
+          "line": 5214,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/locations/{location}/topicTypes/{topicTypeName}/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_ListByResource",
+          "line": 5282,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/{providerNamespace}/{resourceTypeName}/{resourceName}/providers/Microsoft.EventGrid/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "TopicEventSubscriptions_List",
+          "line": 5357,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainEventSubscriptions_List",
+          "line": 5418,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_ListByDomainTopic",
+          "line": 5479,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/topics/{topicName}/providers/Microsoft.EventGrid/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "EventSubscriptions_GetDeliveryAttributes",
+          "line": 5547,
+          "method": "POST",
+          "path": "/{scope}/providers/Microsoft.EventGrid/eventSubscriptions/{eventSubscriptionName}/getDeliveryAttributes"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "SystemTopicEventSubscriptions_GetDeliveryAttributes",
+          "line": 5597,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/systemTopics/{systemTopicName}/eventSubscriptions/{eventSubscriptionName}/getDeliveryAttributes"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainTopicEventSubscriptions_List",
+          "line": 5656,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/topics/{topicName}/eventSubscriptions"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopicEventSubscriptions_GetDeliveryAttributes",
+          "line": 5724,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerTopics/{partnerTopicName}/eventSubscriptions/{eventSubscriptionName}/getDeliveryAttributes"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "DomainTopicEventSubscriptions_GetDeliveryAttributes",
+          "line": 5783,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/domains/{domainName}/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}/getDeliveryAttributes"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Namespaces_Get",
+          "line": 5849,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Namespaces_CreateOrUpdate",
+          "line": 5905,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Namespaces_Delete",
+          "line": 5982,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Namespaces_Update",
+          "line": 6050,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Namespaces_ListBySubscription",
+          "line": 6134,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventGrid/namespaces"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Namespaces_ListByResourceGroup",
+          "line": 6184,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Namespaces_ListSharedAccessKeys",
+          "line": 6241,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/listKeys"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Namespaces_RegenerateKey",
+          "line": 6299,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/regenerateKey"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "NamespaceTopics_Get",
+          "line": 6380,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "NamespaceTopics_CreateOrUpdate",
+          "line": 6446,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "NamespaceTopics_Delete",
+          "line": 6533,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "NamespaceTopics_Update",
+          "line": 6611,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "NamespaceTopics_ListByNamespace",
+          "line": 6705,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "NamespaceTopics_ListSharedAccessKeys",
+          "line": 6772,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}/listKeys"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "NamespaceTopics_RegenerateKey",
+          "line": 6840,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}/regenerateKey"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Operations_List",
+          "line": 6931,
+          "method": "GET",
+          "path": "/providers/Microsoft.EventGrid/operations"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Topics_Get",
+          "line": 6969,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Topics_CreateOrUpdate",
+          "line": 7019,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Topics_Delete",
+          "line": 7081,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Topics_Update",
+          "line": 7137,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Topics_ListBySubscription",
+          "line": 7204,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventGrid/topics"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Topics_ListByResourceGroup",
+          "line": 7251,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Topics_ListSharedAccessKeys",
+          "line": 7305,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}/listKeys"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Topics_RegenerateKey",
+          "line": 7357,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}/regenerateKey"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerConfigurations_Get",
+          "line": 7429,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerConfigurations/default"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerConfigurations_CreateOrUpdate",
+          "line": 7472,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerConfigurations/default"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerConfigurations_Delete",
+          "line": 7533,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerConfigurations/default"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerConfigurations_Update",
+          "line": 7585,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerConfigurations/default"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerConfigurations_ListByResourceGroup",
+          "line": 7648,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerConfigurations"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerConfigurations_ListBySubscription",
+          "line": 7696,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventGrid/partnerConfigurations"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerConfigurations_AuthorizePartner",
+          "line": 7743,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerConfigurations/default/authorizePartner"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerConfigurations_UnauthorizePartner",
+          "line": 7799,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerConfigurations/default/unauthorizePartner"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerNamespaces_Get",
+          "line": 7855,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerNamespaces/{partnerNamespaceName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerNamespaces_CreateOrUpdate",
+          "line": 7908,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerNamespaces/{partnerNamespaceName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerNamespaces_Delete",
+          "line": 7973,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerNamespaces/{partnerNamespaceName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerNamespaces_Update",
+          "line": 8035,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerNamespaces/{partnerNamespaceName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerNamespaces_ListBySubscription",
+          "line": 8105,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventGrid/partnerNamespaces"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerNamespaces_ListByResourceGroup",
+          "line": 8155,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerNamespaces"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerNamespaces_ListSharedAccessKeys",
+          "line": 8212,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerNamespaces/{partnerNamespaceName}/listKeys"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerNamespaces_RegenerateKey",
+          "line": 8267,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerNamespaces/{partnerNamespaceName}/regenerateKey"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerRegistrations_Get",
+          "line": 8333,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerRegistrations/{partnerRegistrationName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerRegistrations_CreateOrUpdate",
+          "line": 8383,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerRegistrations/{partnerRegistrationName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerRegistrations_Delete",
+          "line": 8451,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerRegistrations/{partnerRegistrationName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerRegistrations_Update",
+          "line": 8510,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerRegistrations/{partnerRegistrationName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerRegistrations_ListBySubscription",
+          "line": 8577,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventGrid/partnerRegistrations"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerRegistrations_ListByResourceGroup",
+          "line": 8624,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerRegistrations"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopics_Get",
+          "line": 8678,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerTopics/{partnerTopicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopics_CreateOrUpdate",
+          "line": 8728,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerTopics/{partnerTopicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopics_Delete",
+          "line": 8795,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerTopics/{partnerTopicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopics_Update",
+          "line": 8854,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerTopics/{partnerTopicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopics_ListBySubscription",
+          "line": 8920,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventGrid/partnerTopics"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopics_ListByResourceGroup",
+          "line": 8967,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerTopics"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopics_Activate",
+          "line": 9021,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerTopics/{partnerTopicName}/activate"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PartnerTopics_Deactivate",
+          "line": 9073,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/partnerTopics/{partnerTopicName}/deactivate"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PermissionBindings_Get",
+          "line": 9125,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/permissionBindings/{permissionBindingName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PermissionBindings_CreateOrUpdate",
+          "line": 9191,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/permissionBindings/{permissionBindingName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PermissionBindings_Delete",
+          "line": 9278,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/permissionBindings/{permissionBindingName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PermissionBindings_ListByNamespace",
+          "line": 9358,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/permissionBindings"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PrivateEndpointConnections_Get",
+          "line": 9425,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/{parentType}/{parentName}/privateEndpointConnections/{privateEndpointConnectionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PrivateEndpointConnections_Update",
+          "line": 9499,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/{parentType}/{parentName}/privateEndpointConnections/{privateEndpointConnectionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PrivateEndpointConnections_Delete",
+          "line": 9591,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/{parentType}/{parentName}/privateEndpointConnections/{privateEndpointConnectionName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PrivateEndpointConnections_ListByResource",
+          "line": 9673,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/{parentType}/{parentName}/privateEndpointConnections"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PrivateLinkResources_Get",
+          "line": 9751,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/{parentType}/{parentName}/privateLinkResources/{privateLinkResourceName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "PrivateLinkResources_ListByResource",
+          "line": 9817,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/{parentType}/{parentName}/privateLinkResources"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "SystemTopics_Get",
+          "line": 9885,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/systemTopics/{systemTopicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "SystemTopics_CreateOrUpdate",
+          "line": 9935,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/systemTopics/{systemTopicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "SystemTopics_Delete",
+          "line": 10003,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/systemTopics/{systemTopicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "SystemTopics_Update",
+          "line": 10062,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/systemTopics/{systemTopicName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "SystemTopics_ListBySubscription",
+          "line": 10132,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.EventGrid/systemTopics"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "SystemTopics_ListByResourceGroup",
+          "line": 10179,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/systemTopics"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Topics_ListEventTypes",
+          "line": 10233,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/{providerNamespace}/{resourceTypeName}/{resourceName}/providers/Microsoft.EventGrid/eventTypes"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "ExtensionTopics_Get",
+          "line": 10302,
+          "method": "GET",
+          "path": "/{scope}/providers/Microsoft.EventGrid/extensionTopics/default"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "TopicSpaces_Get",
+          "line": 10344,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topicSpaces/{topicSpaceName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "TopicSpaces_CreateOrUpdate",
+          "line": 10410,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topicSpaces/{topicSpaceName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "TopicSpaces_Delete",
+          "line": 10497,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topicSpaces/{topicSpaceName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "TopicSpaces_ListByNamespace",
+          "line": 10577,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topicSpaces"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "TopicTypes_List",
+          "line": 10644,
+          "method": "GET",
+          "path": "/providers/Microsoft.EventGrid/topicTypes"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "TopicTypes_Get",
+          "line": 10682,
+          "method": "GET",
+          "path": "/providers/Microsoft.EventGrid/topicTypes/{topicTypeName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "TopicTypes_ListEventTypes",
+          "line": 10724,
+          "method": "GET",
+          "path": "/providers/Microsoft.EventGrid/topicTypes/{topicTypeName}/eventTypes"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "VerifiedPartners_Get",
+          "line": 10769,
+          "method": "GET",
+          "path": "/providers/Microsoft.EventGrid/verifiedPartners/{verifiedPartnerName}"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "VerifiedPartners_List",
+          "line": 10811,
+          "method": "GET",
+          "path": "/providers/Microsoft.EventGrid/verifiedPartners"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "Namespaces_ValidateCustomDomainOwnership",
+          "line": 10855,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/validateCustomDomainOwnership"
+        },
+        {
+          "file": "specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json",
+          "id": "NamespaceTopicEventSubscriptions_GetFullUrl",
+          "line": 10925,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}/getFullUrl"
+        },
+        {
+          "file": "specification/eventgrid/data-plane/EventGrid/stable/2018-01-01/EventGrid.json",
+          "id": "PublishEventGridEvents",
+          "line": 40,
+          "method": "POST",
+          "path": "?overload=EventGridEvent"
+        },
+        {
+          "file": "specification/eventgrid/data-plane/EventGrid/stable/2018-01-01/EventGrid.json",
+          "id": "PublishCloudEventEvents",
+          "line": 82,
+          "method": "POST",
+          "path": "?overload=cloudEvent"
+        },
+        {
+          "file": "specification/eventgrid/data-plane/EventGrid/stable/2018-01-01/EventGrid.json",
+          "id": "PublishCustomEventEvents",
+          "line": 124,
+          "method": "POST",
+          "path": "?overload=customEvent"
+        },
+        {
+          "file": "specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json",
+          "id": "PublishCloudEvent",
+          "line": 58,
+          "method": "POST",
+          "path": "/topics/{topicName}:publish"
+        },
+        {
+          "file": "specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json",
+          "id": "ReceiveCloudEvents",
+          "line": 108,
+          "method": "POST",
+          "path": "/topics/{topicName}/eventsubscriptions/{eventSubscriptionName}:receive"
+        },
+        {
+          "file": "specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json",
+          "id": "AcknowledgeCloudEvents",
+          "line": 177,
+          "method": "POST",
+          "path": "/topics/{topicName}/eventsubscriptions/{eventSubscriptionName}:acknowledge"
+        },
+        {
+          "file": "specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json",
+          "id": "ReleaseCloudEvents",
+          "line": 247,
+          "method": "POST",
+          "path": "/topics/{topicName}/eventsubscriptions/{eventSubscriptionName}:release"
+        },
+        {
+          "file": "specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json",
+          "id": "RejectCloudEvents",
+          "line": 362,
+          "method": "POST",
+          "path": "/topics/{topicName}/eventsubscriptions/{eventSubscriptionName}:reject"
+        },
+        {
+          "file": "specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json",
+          "id": "RenewCloudEventLocks",
+          "line": 432,
+          "method": "POST",
+          "path": "/topics/{topicName}/eventsubscriptions/{eventSubscriptionName}:renewLock"
+        },
+        {
+          "file": "specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json",
+          "id": "PublishCloudEvents",
+          "line": 504,
+          "method": "POST",
+          "path": "/topics/{topicName}:publish?_overload=publishCloudEvents"
+        }
+      ],
+      "short": "event-grid"
+    },
+    {
       "api_version": "2026-01-01",
       "commit": "935d016fdc868bf6137c5c0935e11f88b9956f65",
       "files": [

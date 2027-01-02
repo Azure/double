@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use azure_double_provider::duration::parse_duration;
 use azure_double_provider::http::{HeaderValue, StatusCode};
 use azure_double_provider::namespaces::{
     Neutral, Service, Write, check_name, invalid_content, is_properties, location_and_sku,
@@ -702,25 +703,6 @@ fn queue_document(queue: &Queue) -> Value {
     })
 }
 
-/// Reads an ISO 8601 duration of whole hours, minutes and seconds, such as `PT30S` or `PT1M`.
-pub(crate) fn parse_duration(text: &str) -> Option<Duration> {
-    let mut rest = text.strip_prefix("PT")?;
-    if rest.is_empty() {
-        return None;
-    }
-    let mut seconds = 0u64;
-    for (unit, scale) in [('H', 3600), ('M', 60), ('S', 1)] {
-        if let Some((number, after)) = rest.split_once(unit) {
-            if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-            seconds = seconds.checked_add(number.parse::<u64>().ok()?.checked_mul(scale)?)?;
-            rest = after;
-        }
-    }
-    (rest.is_empty() && seconds > 0).then(|| Duration::from_secs(seconds))
-}
-
 pub(crate) fn format_duration(duration: Duration) -> String {
     let total = duration.as_secs();
     let (hours, minutes, seconds) = (total / 3600, total / 60 % 60, total % 60);
@@ -737,16 +719,10 @@ pub(crate) fn format_duration(duration: Duration) -> String {
 mod tests {
     use std::time::Duration;
 
-    use super::{format_duration, parse_duration};
+    use super::format_duration;
 
     #[test]
-    fn durations_read_and_write_iso_8601() {
-        assert_eq!(parse_duration("PT30S"), Some(Duration::from_secs(30)));
-        assert_eq!(parse_duration("PT1M"), Some(Duration::from_secs(60)));
-        assert_eq!(parse_duration("PT1H2M3S"), Some(Duration::from_secs(3723)));
-        for invalid in ["", "PT", "30S", "PT0S", "PT1.5S", "PTXS", "PT1D"] {
-            assert_eq!(parse_duration(invalid), None, "{invalid}");
-        }
+    fn durations_write_iso_8601() {
         assert_eq!(format_duration(Duration::from_secs(30)), "PT30S");
         assert_eq!(format_duration(Duration::from_secs(3723)), "PT1H2M3S");
     }
