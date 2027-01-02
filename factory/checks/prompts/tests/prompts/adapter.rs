@@ -57,6 +57,64 @@ pub(crate) fn acceptance_runs_on_the_evaluated_package() {
     assert!(ran.stderr.contains("Run ID: stand-in"), "{}", ran.stderr);
 }
 
+/// The build image's provisioning log, which the acceptance check keeps beside its report and
+/// names on standard error before it provisions, stays where the check put it after
+/// `--run-acceptance` and `--replay-demonstrations` return: the path standard error names still
+/// opens, with what the check wrote, and is the one the report names in `provision_log`. When
+/// provisioning fails before any report, that path still opens too.
+pub(crate) fn the_provisioning_log_outlives_the_command() {
+    let tree = Tree::new("adapter-provision-log");
+    let suite = script_acceptance(&tree, 0, &fixture("run-acceptance"));
+    let written = "$ provision.sh system\nreached the configured repository\n";
+    fs::write(suite.with_extension("toml.provision-log"), written).unwrap();
+    let temp = tree.root.join("temp");
+    fs::create_dir_all(&temp).unwrap();
+    let temp_text = temp.to_str().unwrap();
+    let vars = [
+        ("TMPDIR", temp_text),
+        ("TMP", temp_text),
+        ("TEMP", temp_text),
+    ];
+    let evaluation = tree.write("evaluation", &fixture("check-and-repair"));
+    let docs = tree.write("docs", &fixture("write-service-docs"));
+    let accepted = tree.write("acceptance", &fixture("run-acceptance"));
+    let (evaluation, docs, accepted) = (
+        evaluation.to_str().unwrap(),
+        docs.to_str().unwrap(),
+        accepted.to_str().unwrap(),
+    );
+    for fails in [false, true] {
+        if fails {
+            fs::write(suite.with_extension("toml.provision-fails"), "").unwrap();
+        }
+        for args in [
+            vec!["--run-acceptance", "--evaluation", evaluation],
+            vec![
+                "--replay-demonstrations",
+                "--docs",
+                docs,
+                "--evaluation",
+                evaluation,
+                "--acceptance",
+                accepted,
+            ],
+        ] {
+            let ran = tree.prompts_env(&args, &vars);
+            let why = format!("{}, provisioning fails: {fails}", args[0]);
+            let expected = if fails { 2 } else { 0 };
+            assert_eq!(ran.code, Some(expected), "{why}: {}", ran.stderr);
+            let log = stand_in::provisioning_log(&ran.stderr);
+            let kept = fs::read_to_string(log)
+                .unwrap_or_else(|error| panic!("{why}: {log} is gone: {error}"));
+            assert_eq!(kept, written, "{why}");
+            if !fails {
+                let report: Value = serde_json::from_str(&ran.stdout).unwrap();
+                assert_eq!(report["provision_log"], json!(log), "{why}");
+            }
+        }
+    }
+}
+
 /// A rejection reaches the runner as a failed command with the report as its output.
 pub(crate) fn rejected_acceptance_keeps_its_exit_status() {
     let tree = Tree::new("adapter-reject");

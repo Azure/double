@@ -62,7 +62,8 @@ fn acceptance_check(contract: u8) -> Result<Command, String> {
 pub(crate) fn acceptance(evaluation: &Path, contract: u8) -> Result<ExitCode, String> {
     let (image, suite) = package(evaluation)?;
     let image = image.ok_or("the evaluation records no package.image")?;
-    let report = scratch("acceptance");
+    let mut scratch = Scratch::new("acceptance")?;
+    let report = scratch.file("report.json");
     let mut command = acceptance_check(contract)?;
     command
         .args(["--image", &image, "--suite", &suite, "--report"])
@@ -96,22 +97,21 @@ pub(crate) fn replay(
     if image.is_empty() {
         return Err("the acceptance report records no product".to_owned());
     }
-    let plan = scratch("replay-plan");
+    let mut scratch = Scratch::new("replay")?;
+    let plan = scratch.file("plan.json");
     fs::write(
         &plan,
         json!({ "setup": setup, "demonstrations": commands }).to_string(),
     )
     .map_err(|error| format!("cannot write {}: {error}", plan.display()))?;
-    let report = scratch("replay");
+    let report = scratch.file("report.json");
     let mut command = acceptance_check(contract)?;
     command
         .arg("--replay")
         .arg(&plan)
         .args(["--image", &image, "--suite", &suite, "--report"])
         .arg(&report);
-    let finished = finish(command, &report);
-    let _ = fs::remove_file(&plan);
-    finished
+    finish(command, &report)
 }
 
 fn json(path: &Path) -> Result<Value, String> {
@@ -130,13 +130,307 @@ fn package(evaluation: &Path) -> Result<(Option<String>, String), String> {
     Ok((image, suite.to_owned()))
 }
 
-/// A file in the temporary directory for this process, named for `purpose`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tooling reads its configuration from its own command line and environment"
-)]
-fn scratch(purpose: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("factory-{purpose}-{}.json", std::process::id()))
+/// The folder, inside the run's folder, where the client tests keep the report of their run.
+const CLIENT_VIEW: &str = "client-view";
+
+/// The name of the report the client tests keep in [`CLIENT_VIEW`].
+const CLIENT_REPORT: &str = "client-tests.json";
+
+/// Runs the released clients of the suite the controls name against the emulator image the
+/// package selection pinned by digest, through `acceptance` with the control run, offline. Keeps
+/// the report at `client-view/client-tests.json` in the folder of the run that retains the
+/// package selection, prints it, and exits 0 whether or not the scenarios passed: the report is
+/// the evidence a later step classifies. A report counts as a run only with a run ID and a
+/// scenario a client runner reported. When the clients can't run (no `acceptance`, no engine, no
+/// local image, no pinned image, no suite or one outside the repository, no run, a package
+/// selection that resolves outside its run or through a link that leads nowhere, a run or
+/// client-view folder that is a link, a client-view that leads outside the run, `acceptance`
+/// stopped, exited other than 0 or 1, wrote no report, or ran no client) it leaves no report,
+/// prints nothing, says why on standard error, and exits 2.
+pub(crate) fn client_tests(
+    package: &Path,
+    controls: &Path,
+    contract: u8,
+) -> Result<ExitCode, String> {
+    let ran = crate::record::folder(package)
+        .ok_or_else(|| format!("no run retains {}", package.display()))
+        .and_then(|run| {
+            let kept = kept_report(&run)?;
+            selected_in(package, &run)?;
+            match fs::remove_file(&kept) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(format!("cannot remove {}: {error}", kept.display()));
+                }
+                _ => {}
+            }
+            run_clients(package, controls, contract, &run)
+        });
+    match ran {
+        Ok(report) => {
+            io::stdout()
+                .lock()
+                .write_all(&report)
+                .map_err(|error| format!("cannot print the report: {error}"))?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(why) => {
+            let _ = writeln!(
+                io::stderr().lock(),
+                "prompts: the client tests didn't run: {why}"
+            );
+            Ok(ExitCode::from(2))
+        }
+    }
+}
+
+/// Runs the client tests and keeps their report in `run`'s client-view folder; returns the
+/// report.
+fn run_clients(
+    package: &Path,
+    controls: &Path,
+    contract: u8,
+    run: &Path,
+) -> Result<Vec<u8>, String> {
+    let image = pinned(&json(package)?)?;
+    let suite = text(&json(controls)?, "suite").to_owned();
+    if suite.is_empty() {
+        return Err("the controls name no suite".to_owned());
+    }
+    if !repository_path(&suite) {
+        return Err(format!(
+            "the controls' suite isn't a repository path: {suite}"
+        ));
+    }
+    let mut scratch = Scratch::new("client-tests")?;
+    let report = scratch.file("report.json");
+    let mut command = acceptance_check(contract)?;
+    command
+        .args(["--image", &image, "--suite", &suite, "--report"])
+        .arg(&report)
+        .arg("--control")
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit());
+    let status = command
+        .status()
+        .map_err(|error| format!("cannot start `acceptance`: {error}"));
+    let written = fs::read(&report);
+    drop(scratch);
+    match status?.code() {
+        Some(0 | 1) => {}
+        Some(code) => return Err(format!("`acceptance` couldn't run the suite (exit {code})")),
+        None => return Err("`acceptance` was stopped".to_owned()),
+    }
+    let written = written.map_err(|error| format!("`acceptance` wrote no report: {error}"))?;
+    reached(&written)?;
+    let view = run.join(CLIENT_VIEW);
+    fs::create_dir_all(&view)
+        .map_err(|error| format!("cannot create {}: {error}", view.display()))?;
+    let kept = kept_report(run)?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&kept)
+        .and_then(|mut file| file.write_all(&written))
+        .map_err(|error| format!("cannot write {}: {error}", kept.display()))?;
+    Ok(written)
+}
+
+/// The path of the report the client tests keep in `run`'s client-view folder. It refuses a run
+/// folder or a client-view that is a link or isn't a folder, and a client-view that resolves
+/// outside `run`, so the client tests never remove or write another run's report.
+fn kept_report(run: &Path) -> Result<PathBuf, String> {
+    own_folder(run)?;
+    let view = run.join(CLIENT_VIEW);
+    match fs::symlink_metadata(&view) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        _ => {
+            own_folder(&view)?;
+            let inside = match (fs::canonicalize(&view), fs::canonicalize(run)) {
+                (Ok(view), Ok(run)) => view.starts_with(run),
+                _ => false,
+            };
+            if !inside {
+                return Err(format!("{} isn't inside {}", view.display(), run.display()));
+            }
+        }
+    }
+    Ok(view.join(CLIENT_REPORT))
+}
+
+/// Refuses `folder` when it is a link, a junction included, or isn't a folder.
+fn own_folder(folder: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(folder) {
+        Err(error) => Err(format!("cannot read {}: {error}", folder.display())),
+        Ok(found) if found.file_type().is_symlink() => Err(format!(
+            "{} is a link; the client tests keep their report only in the run's own folder",
+            folder.display()
+        )),
+        Ok(found) if !found.is_dir() => Err(format!("{} isn't a folder", folder.display())),
+        Ok(_) => Ok(()),
+    }
+}
+
+/// Refuses a package selection that resolves outside `run`, through a link anywhere on its path,
+/// so the client tests read the selection of the same run that keeps their report. A selection
+/// that doesn't exist is judged by the nearest folder on its path that does, so a missing
+/// selection in the run still lets the client tests clear the run's old report before they fail.
+/// A part of the path that is there but doesn't resolve, a link that leads nowhere, is refused:
+/// where it would lead can't be shown to be inside `run`.
+fn selected_in(package: &Path, run: &Path) -> Result<(), String> {
+    let folder = fs::canonicalize(run)
+        .map_err(|error| format!("cannot resolve {}: {error}", run.display()))?;
+    let mut path = package;
+    let file = loop {
+        match fs::canonicalize(path) {
+            Ok(file) => break file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if fs::symlink_metadata(path).is_ok() {
+                    return Err(format!(
+                        "{} is a link that leads nowhere, so it can't be shown to be inside {}",
+                        path.display(),
+                        run.display()
+                    ));
+                }
+                path = path
+                    .parent()
+                    .ok_or_else(|| format!("cannot resolve {}: {error}", package.display()))?;
+            }
+            Err(error) => return Err(format!("cannot resolve {}: {error}", path.display())),
+        }
+    };
+    if file.starts_with(&folder) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} resolves to {}, outside {}",
+            path.display(),
+            file.display(),
+            run.display()
+        ))
+    }
+}
+
+/// Whether `suite` is a path relative to the repository that stays inside it: not absolute, and
+/// with no `..` part, in either separator.
+fn repository_path(suite: &str) -> bool {
+    !Path::new(suite).is_absolute()
+        && !suite.starts_with(['/', '\\'])
+        && suite.get(1..2).is_none_or(|colon| colon != ":")
+        && suite.split(['/', '\\']).all(|part| part != "..")
+}
+
+/// Checks that the report shows a released client reached the product: a run ID and a scenario a
+/// runner reported. `acceptance` exits 1 both when scenarios fail and when no client ran (a
+/// required scenario doesn't trace, a client version differs, or a boundary probe fails); only
+/// the first is a run.
+fn reached(report: &[u8]) -> Result<(), String> {
+    let report: Value = serde_json::from_slice(report)
+        .map_err(|error| format!("`acceptance` wrote a report that isn't JSON: {error}"))?;
+    let run = report["run"].as_str().is_some_and(|run| !run.is_empty());
+    let ran = report["scenarios"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|scenario| scenario["runner"].is_object());
+    if run && ran {
+        return Ok(());
+    }
+    let reasons: Vec<&str> = report["reasons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    Err(format!(
+        "`acceptance` ran no client: {}",
+        reasons.join("; ")
+    ))
+}
+
+/// The image the package selection pinned, as `NAME@DIGEST`: its `package.location` without a
+/// tag or digest, and its `package.digest`, the pin select-package records. A tag can move to
+/// another image; a digest can't.
+fn pinned(selection: &Value) -> Result<String, String> {
+    if !crate::official::image(selection) {
+        return Err("the package selection pins no container image".to_owned());
+    }
+    let package = &selection["package"];
+    let digest = text(package, "digest");
+    if !digest.starts_with("sha256:") {
+        return Err("the package selection records no image digest".to_owned());
+    }
+    let location = text(package, "location");
+    let name = location.split_once('@').map_or(location, |(name, _)| name);
+    let path_start = name.find('/').map_or(0, |slash| slash + 1);
+    let name = match name[path_start..].rfind(':') {
+        Some(tag) => &name[..path_start + tag],
+        None => name,
+    };
+    Ok(format!("{name}@{digest}"))
+}
+
+/// A folder this invocation creates in the temporary directory for the files it hands
+/// `acceptance`, open only to its user where the platform has permissions. A name already taken,
+/// even by a folder an interrupted run with the same process ID left, is skipped, so a file read
+/// from the folder is one this invocation's command wrote. When dropped, it removes the files it
+/// handed out, and the folder once nothing else is in it: the build image's provisioning log,
+/// which `acceptance` keeps beside its report and names on standard error before it provisions,
+/// stays at the path it was named, whether or not the check wrote a report.
+struct Scratch {
+    folder: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+impl Scratch {
+    /// Creates a new folder named for `purpose` and this process.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tooling reads its configuration from its own command line and environment"
+    )]
+    fn new(purpose: &str) -> Result<Self, String> {
+        let temp = std::env::temp_dir();
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        for attempt in 0..1000_u32 {
+            let folder = temp.join(format!(
+                "factory-{purpose}-{}-{attempt}",
+                std::process::id()
+            ));
+            match builder.create(&folder) {
+                Ok(()) => {
+                    return Ok(Self {
+                        folder,
+                        files: Vec::new(),
+                    });
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => {
+                    return Err(format!("cannot create {}: {error}", folder.display()));
+                }
+            }
+        }
+        Err(format!(
+            "cannot create a scratch folder in {}",
+            temp.display()
+        ))
+    }
+
+    /// The file `name` in the folder, which the folder removes when dropped.
+    fn file(&mut self, name: &str) -> PathBuf {
+        let file = self.folder.join(name);
+        self.files.push(file.clone());
+        file
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        for file in &self.files {
+            let _ = fs::remove_file(file);
+        }
+        let _ = fs::remove_dir(&self.folder);
+    }
 }
 
 /// Runs the `acceptance` command, prints the report it wrote to `report`, or its standard output
