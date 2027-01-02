@@ -139,7 +139,7 @@ Message visibility and expiration follow [service time](../../management.md#serv
 
 ## Blob Storage
 
-The listener serves containers and block blobs at `2026-10-06`, which `Azure.Storage.Blobs` 12.30.2 sends. The [pinned Blob Storage REST specification](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json), version `2026-04-06`, describes the operation shapes. Errors follow the [Blob Storage error codes](https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-error-codes).
+The listener serves containers and block blobs at `2026-10-06`, which `Azure.Storage.Blobs` 12.30.2 sends, and `2026-02-06`, which `@azure/storage-blob` 12.31.0 sends. A request with another `x-ms-version` gets `501`. The [pinned Blob Storage REST specification](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json), version `2026-04-06`, describes the operation shapes. Errors follow the [Blob Storage error codes](https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-error-codes).
 
 ### Resources
 
@@ -175,7 +175,8 @@ Azure Double checks the signature, its times against [service time](../../manage
 | Operation | Permission |
 |---|---|
 | Download a blob or read its properties | `r` |
-| Upload a new blob, or stage or commit its blocks | `c` or `w` |
+| Upload a new blob | `c` or `w` |
+| Stage or commit blocks for a new blob | `c` or `w`<br>Only `w` at `sv=2026-02-06`, because Azure [added `c` in `2026-04-06`](https://learn.microsoft.com/en-us/rest/api/storageservices/version-2026-04-06) |
 | Replace a blob, or stage or commit blocks for one that exists | `w` |
 | Delete a blob | `d` |
 | List a container's blobs | `l`, in a signature for the container |
@@ -183,7 +184,7 @@ Azure Double checks the signature, its times against [service time](../../manage
 
 | Field | Accepted |
 |---|---|
-| `sv` | `2026-10-06` |
+| `sv` | `2026-02-06` or `2026-10-06` |
 | `sr` | `b` for a blob, or `c` for a container |
 | `sp` | Letters of `racwdxltmeop`, each once and [in that order](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-permissions)<br>`l` only for a container, and `t` only for a blob |
 | `st`, `se` | The form `2026-01-02T03:04:05Z`, in 1970 or later; `st` is optional |
@@ -200,7 +201,7 @@ A request without an `x-ms-version` header [uses the version in `sv`](https://le
 | Listing containers, which needs an account signature | `501` |
 | An account or user delegation signature<br>A stored access policy, IP range, protocol, encryption scope, or response header | `501` |
 
-The refusals are as [Azure's recorded answers](../../../tests/acceptance/storage/javascript/azure-exchanges.json) to `@azure/storage-blob` 12.34.0. Azure checks the times before the signature, so an expired signature that a wrong key made is refused as expired.
+The refusals are as [Azure's recorded answers](../../../tests/acceptance/storage/javascript/azure-exchanges.json) to `@azure/storage-blob` 12.34.0 and 12.31.0. Azure checks the times before the signature, so an expired signature that a wrong key made is refused as expired.
 
 ### Blob settings
 

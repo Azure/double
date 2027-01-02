@@ -20,7 +20,10 @@ use super::wire::{
     text_element, valid_name,
 };
 
-pub(super) const API_VERSION: &str = "2026-10-06";
+/// The service versions that released clients send: `Azure.Storage.Blobs` 12.30.2 and
+/// `@azure/storage-blob` 12.34.0 send `2026-10-06`, and `@azure/storage-blob` 12.31.0, which
+/// `@actions/cache` 6.3.0 requires, sends `2026-02-06`.
+pub(super) const API_VERSIONS: [&str; 2] = ["2026-02-06", "2026-10-06"];
 /// The most items a list page holds, which Azure also uses when `maxresults` is absent or larger.
 const PAGE_LIMIT: usize = 5000;
 /// The content type of a blob uploaded without one, as
@@ -317,7 +320,7 @@ impl Blobs {
         };
         let mut response = self.serve(call, route, (action, parameters), &query, Some(&sas));
         if !request.headers().contains_key("x-ms-version") {
-            set_header(&mut response, "x-ms-version", API_VERSION);
+            set_header(&mut response, "x-ms-version", sas.version());
         }
         response
     }
@@ -353,11 +356,16 @@ impl Blobs {
         // A signature's version, which was checked, is the request's when no header names one.
         // https://learn.microsoft.com/en-us/rest/api/storageservices/versioning-for-the-azure-storage-services
         let signed_version = sas.is_some() && !request.headers().contains_key("x-ms-version");
-        if !signed_version && wire::header(request.headers(), "x-ms-version") != API_VERSION {
+        if !signed_version
+            && !API_VERSIONS.contains(&wire::header(request.headers(), "x-ms-version"))
+        {
             return error(
                 StatusCode::NOT_IMPLEMENTED,
                 "NotImplemented",
-                &format!("Azure Double emulates Blob Storage only at x-ms-version {API_VERSION}."),
+                &format!(
+                    "Azure Double emulates Blob Storage only at x-ms-version {}.",
+                    API_VERSIONS.join(" or ")
+                ),
             );
         }
         // `ServiceSas::parse` checked the parameters of a request with a signature.
