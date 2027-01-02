@@ -18,13 +18,30 @@ The [guide to `human-review`](../../../docs/factory/human-review.md) describes t
 
 Stop at the cap, or when the maintainer tells you to, and stop the background command and the sub-agents too. Then list each decision with its answer, or that it was skipped, and the address of what you posted, and say how many are left. If the maintainer names a pull request, start with that one, without waiting.
 
+## Keep the conversation small
+
+Waiting costs nothing, because `human-review wait` calls no model. Every turn of this conversation costs more than the one before, though, because it sends everything before it again. So keep out of it what the maintainer doesn't need:
+
+- Leave the description, the diff, and the discussion of a pull request to the [sub-agents](#research-ahead), and keep only their drafts here.
+- When you need more, for example because the maintainer asks a question, read only the lines or the comment that answers it.
+- After every five decisions, and when the list is done, tell the maintainer that they can say `fresh session` to go on in a new one. Don't put it as a question, because a yes to it could pass for a decision on the next pull request. Then, unless they reached their cap, take that pull request, or start `human-review wait` again. At the cap, stop and list the decisions, as [above](#wait-for-a-pull-request). If you can't tell what a reply answers, ask, and post nothing.
+
+When they say it, finish what is missing from a decision you already posted, stop the background command and the sub-agents, and give them a message to start the new session with. It says to use this skill, how many decisions are left under their cap or that there is none, the state folder if they chose one, anything still missing from a posted decision, and each pull request they talked about but didn't decide, with what they said. The new session researches those again, shows a new draft, and asks again, because what they said before isn't an answer. It doesn't need the rest: the skipped ones are in the state folder, and the decisions are on GitHub.
+
 ## Research ahead
 
-Prepare the next decisions while the maintainer reads the current one, so they don't wait between questions. Start one sub-agent for each pull request, in the order of the list, with at most three running at once, and start the next when one finishes. Never start more than the cap. If you can't start sub-agents, read the pull requests yourself, one at a time.
+Prepare the next decisions while the maintainer reads the current one, so they don't wait between questions. Start one sub-agent for each pull request, in the order of the list, with at most three running at once, and start the next when one finishes. Never start more than the cap. When the maintainer's own instructions allow fewer, follow those. If you can't start sub-agents, read the pull requests yourself, one at a time.
 
-Give each sub-agent the number, `head`, `base`, `mergeBase`, and questions that `wait` printed, and the steps in [Read it](#read-it). It only reads: it doesn't build, run, post, or change anything. It returns the draft that [Explain it and ask](#explain-it-and-ask) describes. When the project already [settled the question](#show-the-settled-ones-together), it returns every column of that table instead, and also whether the checks passed and whether anything else is open.
+Give each sub-agent the number, `head`, `base`, `mergeBase`, and questions that `wait` printed, and the steps in [Read it](#read-it). It only reads: it doesn't build, run, post, or change anything. It returns only the draft that [Explain it and ask](#explain-it-and-ask) describes, or one line that says why nothing is left to decide. When the project already [settled the question](#show-the-settled-ones-together), it returns every column of that table instead, and also whether the checks passed and whether anything else is open. In every case it adds the full head, base branch, and merge base it read, the time it started reading, and the ID of each comment to answer or skip and each review to dismiss.
 
-Before you show a draft, read the pull request again. If its head, base branch, or merge base changed, or it has new comments, bring the draft up to date first. Open what the draft cites, and check that it says what the draft claims.
+Before you show a draft or a row of the table, or act on a result that nothing is left to decide, check that it's still true. Read these again:
+
+- The head, base branch, and merge base.
+- Whether the pull request is open, a draft, or set to merge automatically.
+- The checks, and the state of each review.
+- The description, comments, reviews, and review threads that were added, edited, or resolved since the sub-agent started reading.
+
+If anything changed, check again whether there is something to decide, and bring the draft up to date first. Give a new diff to a sub-agent, or read it yourself when you can't start one. Open the lines that the draft cites, and check that they say what the draft claims.
 
 ## Read it
 
@@ -112,7 +129,7 @@ Post only after the maintainer answers for this pull request and this head, [by 
    ```
 
 5. Give the maintainer the address that the program prints. When it exits with 1, tell them what it said:
-   - If it says that nothing was posted because the pull request changed, read the change and ask again.
+   - If it says that nothing was posted because the pull request changed, have a sub-agent read the change, or read it yourself when you can't start one. Then show the new draft, and ask again.
    - If it says that the decision or answer may be posted, read the pull request's reviews or comments. Post again only when it isn't there. When a review is there, go on as if the program had said that it is posted.
    - If it says that it is posted, don't post it again. Removing the label after an approval, or dismissing a review the maintainer agreed to dismiss, may still be missing. Do the [check before a change](#check-before-a-change), and then make only what is missing.
 
