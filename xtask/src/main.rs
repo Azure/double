@@ -19,6 +19,7 @@ mod coverage;
 mod crate_table;
 mod deny;
 mod dev_container;
+mod disk_space;
 mod engine;
 #[cfg(all(test, unix))]
 #[path = "../tests/support/executable.rs"]
@@ -185,6 +186,13 @@ Tasks:
                  from what its sources give. lint-content does the same for
                  each page except the coverage tables and the management
                  reference
+  podman clean [--all] [--dry-run]
+                 Remove the stopped containers and unused images and volumes
+                 that carry an Azure Double label, or with --all everything
+                 Podman doesn't use. On Windows, then stop the WSL Podman
+                 machine, shut WSL down, which stops every distribution,
+                 compact the machine's virtual disk, and start the machine.
+                 --dry-run prints each command
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way. It also
@@ -218,7 +226,12 @@ Tasks:
   worktrees clean [--dry-run]
                  Remove each linked worktree of this clone, and its branch,
                  whose pull request merged, unless something in it would be
-                 lost. --dry-run prints what it would remove";
+                 lost. --dry-run prints what it would remove
+  wsl clean <distribution> [--dry-run]
+                 On Windows, trim a WSL distribution's file system, shut WSL
+                 down, which stops every distribution, and compact the
+                 distribution's virtual disk, so the space it freed goes back
+                 to Windows. --dry-run changes nothing";
 
 #[expect(
     clippy::disallowed_methods,
@@ -266,6 +279,7 @@ fn main() -> ExitCode {
         Some("notices") => notices::run(args),
         Some("package") => package::run(args),
         Some("pages") => pages::run(args),
+        Some("podman") => disk_space::podman(args),
         Some("portal-assets") => match args.next().as_deref().and_then(|arg| arg.to_str()) {
             None => portal_assets::run(),
             Some("--check") => portal_assets::check(),
@@ -283,6 +297,7 @@ fn main() -> ExitCode {
         Some("verus") => verus::run(args),
         Some("watch") => watch::run(args),
         Some("worktrees") => worktrees::run(args),
+        Some("wsl") => disk_space::wsl(args),
         _ => Err(USAGE.into()),
     };
     match result {

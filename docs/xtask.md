@@ -829,6 +829,20 @@ exit 1
 
 The Azure DevOps provider's unit tests also read [operations.yaml](services/azure-devops/operations.yaml), and fail when a registered route has no operation or an operation names a route that the provider doesn't register.
 
+## cargo xtask podman
+
+```console
+cargo xtask podman clean [--all] [--dry-run]
+```
+
+Frees the disk space that Podman's containers, images, and volumes take. By default, it removes only what carries a label that Azure Double puts on what it makes. It runs `podman container prune` and `podman volume prune` with `--filter label=<label>` for `org.azure.double.acceptance` and `org.azure.double.run`, the labels that tasks and checks put on their containers and volumes. It runs `podman image prune --all` for those two labels and for `org.azure.double.base`, `org.azure.double.test`, and `org.azure.double.toolchain`, which the [dev container](dev-container.md) image and the test images carry. It removes those stopped containers, those images that no container uses, including the dev container image, and those volumes that no container uses, and prints how many of each it removed. A container also carries its image's labels, so the task doesn't prune containers by an image label: a stopped dev container that an editor made from the dev container image stays, and so does its image. An image without such a label, such as one that a pull request's own checks tagged, stays. Rebuild an image the next time a task needs it.
+
+With `--all`, it runs `podman system prune --all --volumes --force` instead, which removes every stopped container, every image and volume that no container uses, and the build cache, whichever program made them, and prints the total space that Podman reports it reclaimed. Use `--all` only when nothing but Azure Double uses this Podman.
+
+On Windows, when the default [Podman machine](https://podman.io/docs/installation#windows) runs on the [Windows Subsystem for Linux (WSL)](https://learn.microsoft.com/en-us/windows/wsl/about), the machine's files are in a virtual disk that doesn't shrink when Podman deletes files. The task then frees that space on the Windows drive as [cargo xtask wsl](#cargo-xtask-wsl) does: it trims the machine's file system, stops the machine, which stops its running containers, shuts WSL down, which stops every WSL distribution and ends the programs running in them, compacts the machine's virtual disk with `wsl --manage <distribution> --compact`, and starts the machine again, even when compaction fails. On other systems, and with a Hyper-V machine, it only prunes.
+
+`--dry-run` prints each command that the task would run and changes nothing. When a prune fails, the task prints `Could not prune:` and the error, and runs the other prunes and the compaction. Podman refuses an image prune when a build container uses one of the images, such as a container that an interrupted build left; `podman ps --all --external` lists those containers. The task exits with status 1 when any step fails, for instance when the Podman machine isn't running, and prints each step's error.
+
 ## cargo xtask portal-assets
 
 This task builds the static [portal](portal.md) into `portal/dist`. It runs the portal's `build.mjs` with Node.js, so install the portal's packages first, as the [portal README](../portal/README.md#build-and-open-the-portal) describes. [`cargo xtask ci`](#cargo-xtask-ci) and `cargo test -p xtask` both need Node.js on `PATH` and `portal/node_modules` installed (run `bash xtask/ci/prepare.sh portal` first); when either is missing, the task and its tests fail with a message naming the missing prerequisite instead of skipping. When the build fails for another reason, the task prints `portal asset build failed:` and the build's exit status, and exits with status 1.
@@ -1048,3 +1062,15 @@ It removes a worktree only when nothing in it would be lost: it has no uncommitt
 An in-progress cherry-pick or revert includes a paused sequence with a clean index. The task keeps that worktree so the sequence can resume.
 
 The task prints one line for each worktree with a merged pull request, such as `Removed <path> (<branch>, #<number> merged).` or `Kept <path> (<branch>, #<number> merged): <reason>.`, and moves on when Git can't remove one, for instance because a program holds a file in it on Windows. `--dry-run` prints `Would remove` for each worktree it would remove and changes nothing. It doesn't write the index or fetch, and it keeps a worktree whose pull request's last head isn't in the clone. The task exits with status 0 when it ran, even when it kept worktrees, and with status 1 when Git or GitHub CLI fails. [cargo xtask watch](#cargo-xtask-watch) runs it while the pull request watcher runs.
+
+## cargo xtask wsl
+
+```console
+cargo xtask wsl clean <distribution> [--dry-run]
+```
+
+Gives the disk space that a [Windows Subsystem for Linux (WSL)](https://learn.microsoft.com/en-us/windows/wsl/about) distribution freed back to Windows. A WSL 2 distribution, such as the Azure Linux distribution that the [build guide](building.md) suggests, keeps its files in a virtual disk, a VHDX file on the Windows drive, that grows as the distribution writes files and doesn't shrink when it deletes them. The task runs on Windows and exits with status 1 elsewhere.
+
+It deletes nothing in the distribution. Delete what you don't need first: [cargo xtask worktrees](#cargo-xtask-worktrees) removes the worktrees whose pull request merged, with their build output, and `cargo clean` removes a checkout's build output. The task then trims the distribution's file system with `fstrim`, so the virtual disk drops the freed blocks, shuts WSL down with `wsl --shutdown`, and compacts the virtual disk with `wsl --manage <distribution> --compact`. WSL keeps a stopped distribution's virtual disk open while its virtual machine runs, so the task stops every distribution, including the Podman machine, and ends every program running in them. The next `wsl` command starts a distribution again, and `podman machine start` starts the Podman machine.
+
+`--dry-run` prints what the task would do and changes nothing. The task stops at the first step that fails, exits with status 1, and prints the command's error. For the Podman machine, run [cargo xtask podman](#cargo-xtask-podman), which also removes the unused containers, images, and volumes that carry an Azure Double label, and stops and starts the machine through Podman.
