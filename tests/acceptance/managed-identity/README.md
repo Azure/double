@@ -13,7 +13,7 @@ They cover two token sources and one resource that accepts the tokens:
 - The App Service endpoint `/MSI/token`, which the client finds through `IDENTITY_ENDPOINT` and authenticates with `X-IDENTITY-HEADER`, using the value in `IDENTITY_HEADER`. Azure Double serves it on the same listener as IMDS, so `IDENTITY_ENDPOINT` is `http://169.254.169.254/MSI/token`.
 - Azure Double's Key Vault, at the vault `managed-identity` under the wildcard origin `https://*.vault.azure-double.localhost:0`, which accepts a token the system-assigned identity gets through IMDS. The Key Vault configuration's `vaultName`, `managed-identity`, takes the place of the `*`.
 
-The suite requires a product that implements `PUT /api/management/managed-identity/configuration` and both token routes. On this revision, setup returns `404` before a client requests a token.
+The suite requires a product that implements `PUT /api/management/managed-identity/configuration` and both token routes.
 
 Each test sets up the product through the portal at `http://localhost:7400`, the port the acceptance check waits on:
 
@@ -76,17 +76,23 @@ Two checks need neither Azure nor Azure Double. `ManagedIdentityAcceptance.dll t
 | --- | --- | --- |
 | IMDS, system-assigned identity | .NET | `test_imds_system_assigned` |
 | IMDS, user-assigned identity by client ID | .NET | `test_imds_user_assigned_client_id` |
+| IMDS, a client ID that names no assigned identity | .NET | `test_imds_unmatched_client_id` |
+| IMDS, a host with no assigned identity | .NET | `test_imds_without_assignment` |
 | App Service, system-assigned identity | .NET | `test_app_service_system_assigned` |
 | App Service, wrong identity header | .NET | `test_app_service_wrong_header` |
 | A token from IMDS is accepted by Key Vault | .NET | `test_imds_token_accepted_by_key_vault` |
 | IMDS, system-assigned identity | Python | `test_python_imds_system_assigned` |
 | IMDS, user-assigned identity by client ID | Python | `test_python_imds_user_assigned_client_id` |
+| IMDS, a client ID that names no assigned identity | Python | `test_python_imds_unmatched_client_id` |
+| IMDS, a host with no assigned identity | Python | `test_python_imds_without_assignment` |
 | App Service, system-assigned identity | Python | `test_python_app_service_system_assigned` |
 | App Service, wrong identity header | Python | `test_python_app_service_wrong_header` |
 
 The Key Vault case keeps the client's default challenge resource verification: the vault host ends with `.vault.azure-double.localhost`, the host of the resource `https://vault.azure-double.localhost:<port>` that Key Vault's challenge names for every vault under the wildcard origin, with the port the product picked. Its transport trusts only the product's installation root and connects `.localhost` names to the loopback address, as the Key Vault acceptance tests do.
 
-`suite.toml` lists the cases this suite leaves out and why: an IMDS request without the `Metadata` header, `az login --identity`, the `Microsoft.ManagedIdentity/userAssignedIdentities` resource type, and selecting a user-assigned identity by object ID or resource ID.
+The cases where no identity matches have not run against Azure. They check for `400` and the client's error, not the body. Azure Double answers `invalid_request` with `Identity not found`, which an [Azure SDK issue](https://github.com/Azure/azure-sdk-for-net/issues/46308) records from IMDS for an identity it didn't find. Neither that report nor Microsoft's documentation establishes what a host with no identity assigned answers; [an open issue](https://github.com/Azure/double/issues/1321) tracks the check. A run against Azure reports the cases for a host with no assigned identity as skipped, because the run's virtual machine has assigned identities.
+
+`suite.toml` lists the cases this suite leaves out and why, such as selecting a user-assigned identity by object ID or resource ID.
 
 ## Sources
 

@@ -8,20 +8,33 @@ ready_seconds = 90
 required = [
     "imds-system-assigned",
     "imds-user-assigned-client-id",
+    "imds-unmatched-client-id",
+    "imds-without-assignment",
     "app-service-system-assigned",
     "app-service-wrong-header",
     "imds-token-accepted-by-key-vault",
     "python-imds-system-assigned",
     "python-imds-user-assigned-client-id",
+    "python-imds-unmatched-client-id",
+    "python-imds-without-assignment",
     "python-app-service-system-assigned",
     "python-app-service-wrong-header",
 ]
 
 [excluded]
-"imds-missing-metadata-header" = "A request without the Metadata: true header is one no released client sends, so no client test can show it. The platform's refusal is covered by its own tests with a raw HTTP call. Source: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token"
-"az-login-identity" = "az login --identity signs in with the host's managed identity, and Azure CLI lists subscriptions through Azure Resource Manager when it signs in (docs/services/arm/README.md). That needs a registered cloud, the Resource Manager HTTPS listener, a tenant with a subscription and a Resource Manager service principal, and an Azure CLI client image, which this suite doesn't run. Source: https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-managed-identity"
-"user-assigned-identity-resource" = "Creating, reading, listing and deleting Microsoft.ManagedIdentity/userAssignedIdentities through Azure Resource Manager needs resource groups, which Azure Double doesn't serve yet. A user-assigned identity is assigned to the host through the management API instead. Source: https://learn.microsoft.com/en-us/rest/api/managedidentity/user-assigned-identities"
-"imds-user-assigned-object-id-and-resource-id" = "Selecting a user-assigned identity by object_id or msi_res_id needs the identity's principal and resource IDs from its Azure Resource Manager resource, which this suite doesn't build. The client_id selector is required. Source: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token"
+"assignment-replacement-validation-and-concurrency" = "The scenario remains open. The fixed client programs do not check assignment readback, invalid documents or stale If-Match rejection, and discovery identifies no selected released-client sender for these management operations."
+"imds-wire-response-and-time-fields" = "The scenario remains open. Discovery leaves the complete wire-field requirements and timing equalities unsettled; the fixed suite does not assert them."
+"app-service-exact-header-rejection" = "The scenario asks for exactly HTTP 401. It doesn't hold: the listener and the fixed clients expect 403, as App Service on Linux answered in West US 3."
+"dotnet-imds-object-id" = "Azure Double refuses this selector until a released-client case covers it."
+"dotnet-imds-resource-id" = "Azure Double refuses this selector until a released-client case covers it."
+"dotnet-app-service-client-id" = "Azure Double refuses this selector until a released-client case covers it."
+"dotnet-app-service-object-id" = "Azure Double refuses this selector until a released-client case covers it."
+"dotnet-app-service-resource-id" = "Azure Double refuses this selector until a released-client case covers it."
+"python-imds-object-id" = "Azure Double refuses this selector until a released-client case covers it."
+"python-imds-resource-id" = "Azure Double refuses this selector until a released-client case covers it."
+"python-app-service-client-id" = "Azure Double refuses this selector until a released-client case covers it."
+"python-app-service-object-id" = "Azure Double refuses this selector until a released-client case covers it."
+"python-app-service-resource-id" = "Azure Double refuses this selector until a released-client case covers it."
 
 [product]
 ready = 7400

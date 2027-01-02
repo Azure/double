@@ -92,9 +92,9 @@ class AzureReportTests(unittest.TestCase):
                     patch.object(run_azure, "ENDPOINT", endpoint):
                 report = run_azure.report()
                 self.assertEqual(
-                    dict.fromkeys(cases, "passed"),
+                    {case_id: "skipped" if case_id in run_azure.SKIPPED else "passed" for case_id in cases},
                     {each["id"]: each["outcome"] for each in report["cases"]})
-                self.assertEqual([expected] * len(cases), seen)
+                self.assertEqual([expected] * len(set(cases) - set(run_azure.SKIPPED)), seen)
 
     def test_a_refused_header_needs_no_request_log(self):
         for status, outcome in {403: "passed", 401: "failed"}.items():

@@ -27,6 +27,7 @@ jobs:
           - { suite: compute }
           - { suite: entra }
           - { suite: key-vault }
+          - { suite: managed-identity }
           - { suite: service-bus }
           - { suite: service-bus/python }
           - { suite: storage }

@@ -162,9 +162,9 @@ Azure Double keeps its tenants in memory, so they last only until it stops. Each
 
 ## Run the managed identity listener
 
-A managed identity lets code on an Azure resource get tokens without a secret of its own: the code asks an endpoint on the resource, and the Azure SDKs' managed identity credentials find that endpoint the way the resource's documentation describes. `--managed-identity-origin <origin>` runs a plain-HTTP listener that checks request headers on both token paths used by the [Azure SDKs](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview).
+A managed identity lets code on an Azure resource get tokens without a secret of its own: the code asks an endpoint on the resource, and the Azure SDKs' managed identity credentials find that endpoint the way the resource's documentation describes. `--managed-identity-origin <origin>` runs a plain-HTTP listener that checks request headers and serves tokens on both token paths used by the [Azure SDKs](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview).
 
-The installed `azure-double` executable includes no provider for either path, so the setup below configures the listener, not a token issuer. [Managed identities](services/managed-identity/README.md) describes what the listener checks, what it answers and how that differs from Azure.
+The installed `azure-double` executable includes the [managed identity provider](services/managed-identity/README.md), which serves both paths. It issues tokens for the managed identities that [`azure-double managed identity configure`](management-reference.md#azure-double-managed-identity-configure) assigns to the host, as [Seed and inspect data](services/managed-identity/README.md#seed-and-inspect-data) shows. Until the host is configured, a token request that passes the listener's header check gets `400`, as for a [host with no identity](services/managed-identity/README.md#differences-from-azure). The setup below configures the listener.
 
 | Endpoint | Path | Where a client finds it |
 |---|---|---|
@@ -175,7 +175,7 @@ The origin is `http://<address>` or `http://<address>:<port>`, with no path. The
 
 #### Serve the IMDS address
 
-Clients that use the fixed IMDS address send requests to `169.254.169.254` port `80`. The listener can bind that address only if a local interface already has it. Azure Double never adds the address, and the shipped executable has no token provider: a valid token request returns `501 Not Implemented`. Keep `AZURE_POD_IDENTITY_AUTHORITY_HOST` unset when testing the fixed address. When no interface has that address, `start` exits with status `1`:
+Clients that use the fixed IMDS address send requests to `169.254.169.254` port `80`. The listener can bind that address only if a local interface already has it. Azure Double never adds the address. Keep `AZURE_POD_IDENTITY_AUTHORITY_HOST` unset when testing the fixed address. When no interface has that address, `start` exits with status `1`:
 
 ```text
 The managed identity listener can't listen on 169.254.169.254, because no network interface here has that address. Add the address first, as 'azure-double start --help' describes, or choose a loopback origin with --managed-identity-origin.
@@ -195,7 +195,7 @@ On an Azure Linux 4 host without containers, an administrator adds the address t
 
 #### Use a loopback IMDS endpoint
 
-For a client that reads `AZURE_POD_IDENTITY_AUTHORITY_HOST`, start Azure Double with `--managed-identity-origin http://127.0.0.1:0 --output json` and set that variable in the client to the `endpoints.managedIdentity` origin from the output, without the trailing slash. Leave the App Service and other managed identity settings below unset so the client selects IMDS. This configures the listener without changing an interface. The shipped executable returns `501 Not Implemented` for a valid token request.
+For a client that reads `AZURE_POD_IDENTITY_AUTHORITY_HOST`, start Azure Double with `--managed-identity-origin http://127.0.0.1:0 --output json` and set that variable in the client to the `endpoints.managedIdentity` origin from the output, without the trailing slash. Leave the App Service and other managed identity settings below unset so the client selects IMDS. This configures the listener without changing an interface.
 
 The [client endpoint probes](client-endpoints.md) obtained tokens from a stand-in using this loopback override with MSAL.NET 4.93.0, Azure.Identity 1.21.0 for .NET, MSAL Python 1.40.0, and azure-identity 1.27.1 for Python. The probes use the managed identity clients directly, not a default credential chain. They show that those versions read the override and accept a token response over loopback HTTP. They don't establish support for other clients or configurations.
 
@@ -216,7 +216,7 @@ Set `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` to those values in the client's en
 | azure-identity 1.27.1 for Python | [`_credentials/managed_identity.py`](https://github.com/Azure/azure-sdk-for-python/blob/azure-identity_1.27.1/sdk/identity/azure-identity/azure/identity/_credentials/managed_identity.py), [`_credentials/imds.py`](https://github.com/Azure/azure-sdk-for-python/blob/azure-identity_1.27.1/sdk/identity/azure-identity/azure/identity/_credentials/imds.py) | The same, through MSAL Python |
 | MSAL Python 1.40.0 (`msal`) | [`managed_identity.py`](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/v1.40.0/msal/managed_identity.py) | `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` for App Service; `AZURE_POD_IDENTITY_AUTHORITY_HOST` for IMDS, in place of `http://169.254.169.254` |
 
-The [client endpoint probes](client-endpoints.md) obtained tokens from stand-ins using the IMDS endpoint override and the App Service settings. The shipped executable checks the request headers, then returns `501 Not Implemented` for a valid token request.
+The [client endpoint probes](client-endpoints.md) obtained tokens from stand-ins using the IMDS endpoint override and the App Service settings. The shipped executable checks the request headers, then the managed identity provider answers a valid token request.
 
 ## Choose the addressing
 

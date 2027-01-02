@@ -25,10 +25,18 @@ static class AzureRun
   [
     ("imds-system-assigned", nameof(Cases.test_imds_system_assigned), Cases.test_imds_system_assigned, false),
     ("imds-user-assigned-client-id", nameof(Cases.test_imds_user_assigned_client_id), Cases.test_imds_user_assigned_client_id, false),
+    ("imds-unmatched-client-id", nameof(Cases.test_imds_unmatched_client_id), Cases.test_imds_unmatched_client_id, false),
+    ("imds-without-assignment", nameof(Cases.test_imds_without_assignment), Cases.test_imds_without_assignment, false),
     ("imds-token-accepted-by-key-vault", nameof(Cases.test_imds_token_accepted_by_key_vault), Cases.test_imds_token_accepted_by_key_vault, false),
     ("app-service-system-assigned", nameof(Cases.test_app_service_system_assigned), Cases.test_app_service_system_assigned, true),
     ("app-service-wrong-header", nameof(Cases.test_app_service_wrong_header), Cases.test_app_service_wrong_header, true),
   ];
+
+  // The cases the run's Azure resources can't set up, and why.
+  static readonly Dictionary<string, string> Skipped = new()
+  {
+    ["imds-without-assignment"] = "The run's virtual machine has assigned identities.",
+  };
 
   static IEnumerable<(string Id, string Test, Func<Task> Run, bool InApp)> HostCases =>
     AzureCases.Where(item => item.InApp == AppServiceEndpoint is not null);
@@ -163,7 +171,9 @@ static class AzureRun
     var cases = new List<object>();
     foreach (var (id, test, run, _) in HostCases)
     {
-      var (outcome, detail, responses) = await Outcome(run);
+      var (outcome, detail, responses) = Skipped.TryGetValue(id, out var reason)
+        ? ("skipped", reason, Array.Empty<string>())
+        : await Outcome(run);
       cases.Add(new
       {
         id, outcome, detail,
@@ -202,7 +212,7 @@ static class AzureRun
     foreach (var name in new[] { "SYSTEM_OBJECT", "SYSTEM_CLIENT", "USER_OBJECT", "USER_CLIENT", "APP_OBJECT", "APP_CLIENT" })
       Environment.SetEnvironmentVariable($"MANAGED_IDENTITY_AZURE_{name}", name);
     Environment.SetEnvironmentVariable("MANAGED_IDENTITY_AZURE_VAULT", "https://vault.example/");
-    foreach (var (endpoint, header, system, prefix, count) in new[] { (null, "", "SYSTEM", "imds-", 3), ("http://app/token", "header", "APP", "app-service-", 2) })
+    foreach (var (endpoint, header, system, prefix, count) in new[] { (null, "", "SYSTEM", "imds-", 5), ("http://app/token", "header", "APP", "app-service-", 2) })
     {
       Environment.SetEnvironmentVariable("IDENTITY_ENDPOINT", endpoint);
       Environment.SetEnvironmentVariable("IDENTITY_HEADER", endpoint is null ? null : header);

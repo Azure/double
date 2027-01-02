@@ -1,6 +1,7 @@
 //! Runs `azure-double start` with `--managed-identity-origin` and checks the managed identity
 //! listener: the address and origin it runs at, the readiness it reports, the App Service secret
-//! it checks, and the problems that stop it before it's ready.
+//! it checks, and the problems that stop it before it's ready. It also checks, over HTTP, the
+//! host configuration the management API accepts and the identity each token request selects.
 //!
 //! Released clients reach the Azure Instance Metadata Service (IMDS) at `http://169.254.169.254`,
 //! the address Microsoft documents:
@@ -12,6 +13,7 @@
 //! loopback addresses, and check that it refuses 169.254.169.254 clearly when the address is
 //! missing.
 
+use crate::support::authority::{decode, encode};
 use crate::support::child;
 use crate::support::instance;
 use std::io::{Read, Write};
@@ -22,7 +24,7 @@ use std::thread;
 use serde_json::{Value, json};
 
 use child::{Child, HANG_LIMIT};
-use instance::{run_start, start_command};
+use instance::{Answer, Instance, run_start, start_command};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 /// An IMDS token request's path and query.
@@ -77,8 +79,6 @@ fn the_listener_runs_at_its_origin_and_readiness_lists_it() {
         assert_ne!(port_of(host, other), port, "{name}: {ready}");
     }
 
-    // This build has no managed identity provider, so a request that passes the listener's
-    // checks gets the standard unrouted answer, the same one every listener but the portal gives.
     let header = identity_header(&ready);
     for path in [IMDS_TOKEN, APP_SERVICE_TOKEN, "/", "/api/status"] {
         let (status, head, body) = request(
@@ -87,9 +87,18 @@ fn the_listener_runs_at_its_origin_and_readiness_lists_it() {
             path,
             &[("Metadata", "true"), ("X-IDENTITY-HEADER", &header)],
         );
-        assert_eq!(status, 501, "{path}: {head}");
         assert!(head.contains("content-type: application/json"), "{head}");
         let body: Value = serde_json::from_slice(&body).expect("a JSON body");
+        if [IMDS_TOKEN, APP_SERVICE_TOKEN].contains(&path) {
+            assert_eq!(status, 400, "{path}: {head}");
+            // Each endpoint names its error in its own field.
+            assert!(
+                body["error"].is_string() || body["message"].is_string(),
+                "{body}"
+            );
+            continue;
+        }
+        assert_eq!(status, 501, "{path}: {head}");
         let named = path.split('?').next().unwrap_or(path);
         assert_eq!(
             body,
@@ -114,7 +123,7 @@ fn the_listener_listens_on_the_address_its_origin_names() {
     assert_eq!(host_entry(&ready)["host"], "127.0.0.2", "{ready}");
 
     let (status, head, _) = request("127.0.0.2", port, IMDS_TOKEN, &[("Metadata", "true")]);
-    assert_eq!(status, 501, "{head}");
+    assert_eq!(status, 400, "{head}");
     assert!(
         !answers_at(&ready, "127.0.0.1", port),
         "the listener doesn't answer at 127.0.0.1:{port}"
@@ -135,7 +144,7 @@ fn another_listener_at_the_same_port_on_another_address_isnt_this_one() {
     assert_eq!(endpoint(&ready), origin, "{ready}");
 
     let (status, head, body) = request("127.0.0.2", port, IMDS_TOKEN, &[("Metadata", "true")]);
-    assert_eq!(status, 501, "{head}");
+    assert_eq!(status, 400, "{head}");
     let mut answer = format!("{head}\r\n\r\n").into_bytes();
     answer.extend(&body);
     // Three connections: the bare connection, the IMDS request, and the probe.
@@ -242,10 +251,10 @@ fn the_listener_checks_the_app_service_secret() {
         APP_SERVICE_TOKEN,
         &[("X-IDENTITY-HEADER", "synthetic-secret")],
     );
-    assert_eq!(status, 501, "{head}");
+    assert_eq!(status, 400, "{head}");
     // The secret guards only the App Service path; IMDS has none.
     let (status, head, _) = request("127.0.0.1", port, IMDS_TOKEN, &[("Metadata", "true")]);
-    assert_eq!(status, 501, "{head}");
+    assert_eq!(status, 400, "{head}");
 }
 
 /// The request log says the secret check answered a refused App Service request, so a person
@@ -372,8 +381,11 @@ fn the_banner_lists_the_listener_and_the_app_service_settings() {
          banner says to leave it unset:\n{text}"
     );
 
-    let (status, head, _) = request("127.0.0.1", port, IMDS_TOKEN, &[("Metadata", "true")]);
-    assert_eq!(status, 501, "{head}");
+    let (status, head, body) = request("127.0.0.1", port, IMDS_TOKEN, &[("Metadata", "true")]);
+    assert_eq!(status, 400, "{head}");
+    let body: Value = serde_json::from_slice(&body).expect("the 400 body is JSON");
+    assert!(body["error"].is_string(), "{body}");
+    assert!(body["error_description"].is_string(), "{body}");
 }
 
 /// The listener answers an IMDS token request whose `Metadata` header isn't `true`, in lowercase,
@@ -403,8 +415,11 @@ fn an_imds_request_without_the_metadata_header_gets_bad_request_102() {
             })
         );
     }
-    let (status, head, _) = request("127.0.0.1", port, IMDS_TOKEN, &[("Metadata", "true")]);
-    assert_eq!(status, 501, "{head}");
+    let (status, head, body) = request("127.0.0.1", port, IMDS_TOKEN, &[("Metadata", "true")]);
+    assert_eq!(status, 400, "{head}");
+    let body: Value = serde_json::from_slice(&body).expect("the 400 body is JSON");
+    assert!(body["error"].is_string(), "{body}");
+    assert!(body["error_description"].is_string(), "{body}");
 
     let portal_port = port_of(
         "127.0.0.1",
@@ -432,7 +447,7 @@ fn an_imds_request_without_the_metadata_header_gets_bad_request_102() {
             "metadata-header",
             "metadata-header",
             "metadata-header",
-            "unrouted"
+            "route:imds-token"
         ]
     );
 }
@@ -610,6 +625,530 @@ fn start_help_describes_the_managed_identity_options() {
     }
     assert!(help.contains("169.254.169.254"), "{help}");
     assert!(!help.contains("--managed-identity-port"), "{help}");
+}
+
+/// The tenant the token tests import: three user-assigned managed identities, two of which the host
+/// is assigned, the host's system-assigned identity, and the Key Vault service principal that the
+/// token requests name as their resource. Every ID is fictional.
+const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+const SYSTEM: &str = "22222222-2222-4222-8222-222222222222";
+const SYSTEM_APP: &str = "33333333-3333-4333-8333-333333333333";
+const USER: &str = "55555555-5555-4555-8555-555555555555";
+const USER_APP: &str = "66666666-6666-4666-8666-666666666666";
+const OTHER: &str = "77777777-7777-4777-8777-777777777777";
+const OTHER_APP: &str = "88888888-8888-4888-8888-888888888888";
+const UNASSIGNED: &str = "99999999-9999-4999-8999-999999999999";
+const UNASSIGNED_APP: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const VAULT: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const VAULT_APP: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
+/// The management API path of the host configuration.
+const CONFIGURATION: &str = "/api/management/managed-identity/configuration";
+
+/// An IMDS `client_id` picks the user-assigned identity it names
+/// (<https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-http>),
+/// whatever its case, and a request with no selector gets the system-assigned identity on both
+/// endpoints.
+// covers: managed-identity Identity_GetToken
+#[test]
+fn a_client_id_picks_the_user_assigned_identity_it_names() {
+    let host = AssignedHost::start();
+    let cases = [
+        (IMDS_TOKEN, String::new(), SYSTEM),
+        (IMDS_TOKEN, format!("client_id={USER_APP}"), USER),
+        (
+            IMDS_TOKEN,
+            format!("client_id={}", OTHER_APP.to_uppercase()),
+            OTHER,
+        ),
+        (APP_SERVICE_TOKEN, String::new(), SYSTEM),
+    ];
+    for (path, selector, expected) in cases {
+        let answer = host.token(path, &selector);
+        assert_eq!(answer.status, 200, "{path} {selector}: {}", answer.text());
+        assert_eq!(object_id(&answer), expected, "{path} {selector}");
+    }
+}
+
+/// An IMDS `client_id` that names no identity assigned to the host gets no token, and never the
+/// system-assigned identity's. The body is the one released clients log for it, such as in
+/// <https://github.com/Azure/azure-sdk-for-net/issues/46308>. MSAL.NET treats any IMDS `400` as an
+/// identity that isn't available
+/// (<https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/main/src/client/Microsoft.Identity.Client/ManagedIdentity/ImdsManagedIdentitySource.cs>).
+#[test]
+fn a_client_id_that_names_no_assigned_identity_gets_no_token() {
+    let host = AssignedHost::start();
+    let answer = host.token(IMDS_TOKEN, &format!("client_id={UNASSIGNED_APP}"));
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    assert_eq!(
+        answer.json(),
+        json!({"error": "invalid_request", "error_description": "Identity not found"})
+    );
+}
+
+/// A host with no assigned identity gets no token, whether it was never configured or its
+/// configuration assigns it none. Each endpoint answers as it does for an identity that isn't
+/// there. The bodies come from public client reports
+/// (<https://github.com/Azure/azure-sdk-for-net/issues/46308>,
+/// <https://github.com/Azure/logicapps/issues/1497>) and aren't verified against Azure
+/// (<https://github.com/Azure/double/issues/1321>).
+#[test]
+fn a_host_with_no_assigned_identity_gets_no_token() {
+    let instance = Instance::start(BIN, &["--managed-identity-origin", "http://127.0.0.1:0"]);
+    let refused_everywhere = || {
+        for path in [
+            IMDS_TOKEN.to_owned(),
+            format!("{IMDS_TOKEN}&client_id={USER_APP}"),
+        ] {
+            let answer = token_request(&instance, &path);
+            assert_eq!(answer.status, 400, "{path}: {}", answer.text());
+            assert_eq!(
+                answer.json(),
+                json!({"error": "invalid_request", "error_description": "Identity not found"}),
+                "{path}"
+            );
+        }
+        let answer = token_request(&instance, APP_SERVICE_TOKEN);
+        assert_eq!(answer.status, 400, "{}", answer.text());
+        assert_eq!(
+            answer.json(),
+            json!({"statusCode": 400, "message": "Unable to load the proper Managed Identity."})
+        );
+    };
+    refused_everywhere();
+
+    import_tenant(&instance);
+    let none = json!({"tenant": TENANT, "systemAssigned": null, "userAssigned": []});
+    let configured = configure(&instance, None, &none);
+    assert_eq!(configured.status, 200, "{}", configured.text());
+    refused_everywhere();
+}
+
+/// Microsoft documents selecting an identity by object ID or resource ID, and by any of these on
+/// App Service
+/// (<https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference>).
+/// Azure Double doesn't serve these yet, so it refuses them by name, even for an assigned identity.
+#[test]
+fn a_selector_not_yet_served_gets_no_token() {
+    let host = AssignedHost::start();
+    let resource = encode(&resource_id("identity-1"));
+    let cases = [
+        (IMDS_TOKEN, "object_id", USER),
+        (IMDS_TOKEN, "msi_res_id", resource.as_str()),
+        (APP_SERVICE_TOKEN, "client_id", USER_APP),
+        (APP_SERVICE_TOKEN, "principal_id", USER),
+        (APP_SERVICE_TOKEN, "object_id", USER),
+        (APP_SERVICE_TOKEN, "mi_res_id", resource.as_str()),
+    ];
+    for (path, name, value) in cases {
+        let selector = format!("{name}={value}");
+        refused(
+            &host.token(path, &selector),
+            &format!("{path}&{selector}"),
+            &[name, "doesn't yet support"],
+        );
+    }
+}
+
+/// A token request names the `api-version` its endpoint documents, once: `2018-02-01` for IMDS,
+/// the version released clients send, and `2019-08-01` for App Service. Any other request gets
+/// `400 invalid_request` naming `api-version` and no token. Microsoft documents `invalid_request`
+/// for a missing parameter, an invalid value, and a parameter sent more than once
+/// (<https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#error-handling>).
+#[test]
+fn a_token_request_names_the_api_version_its_endpoint_documents() {
+    let host = AssignedHost::start();
+    let resource = "resource=https%3A%2F%2Fvault.azure.net";
+    let imds = "/metadata/identity/oauth2/token";
+    for path in [
+        format!("{imds}?{resource}"),
+        format!("{imds}?api-version=2017-09-01&{resource}"),
+        format!("{imds}?api-version=2019-08-01&{resource}"),
+        format!("{imds}?api-version=2018-02-01&api-version=2018-02-01&{resource}"),
+        format!("/MSI/token?{resource}"),
+        format!("/MSI/token?api-version=2017-09-01&{resource}"),
+        format!("/MSI/token?api-version=2018-02-01&{resource}"),
+    ] {
+        refused(&host.send(&path), &path, &["api-version"]);
+    }
+}
+
+/// A token request sends only selectors from the names its own endpoint documents, and each
+/// parameter once. Any other request gets `400 invalid_request` naming the parameter, and no
+/// token, so a client never gets the system-assigned identity's token for a selector Azure Double
+/// didn't apply.
+#[test]
+fn a_token_request_with_a_selector_its_endpoint_does_not_take_gets_no_token() {
+    let host = AssignedHost::start();
+    let resource = encode(&resource_id("identity-1"));
+    let cases: [(&str, String, &[&str]); 5] = [
+        (
+            IMDS_TOKEN,
+            format!("principal_id={USER}"),
+            &["principal_id"],
+        ),
+        (IMDS_TOKEN, format!("mi_res_id={resource}"), &["mi_res_id"]),
+        (
+            APP_SERVICE_TOKEN,
+            format!("msi_res_id={resource}"),
+            &["msi_res_id"],
+        ),
+        (
+            IMDS_TOKEN,
+            format!("client_id={USER_APP}&client_id={USER_APP}"),
+            &["client_id"],
+        ),
+        (
+            APP_SERVICE_TOKEN,
+            "resource=https%3A%2F%2Fvault.azure.net".to_owned(),
+            &["resource"],
+        ),
+    ];
+    for (path, selector, named) in cases {
+        refused(
+            &host.token(path, &selector),
+            &format!("{path}&{selector}"),
+            named,
+        );
+    }
+}
+
+/// A selector sent without a value, such as `?client_id`, is refused by name on both endpoints. It
+/// never counts as no selection, which would give the system-assigned identity's token.
+#[test]
+fn a_selector_without_a_value_gets_no_token() {
+    let host = AssignedHost::start();
+    for path in [IMDS_TOKEN, APP_SERVICE_TOKEN] {
+        for name in [
+            "client_id",
+            "object_id",
+            "principal_id",
+            "msi_res_id",
+            "mi_res_id",
+        ] {
+            for selector in [name.to_owned(), format!("{name}=")] {
+                refused(
+                    &host.token(path, &selector),
+                    &format!("{path}&{selector}"),
+                    &[name, "needs a value"],
+                );
+            }
+        }
+        refused(&host.token(path, "client%5Fid"), path, &["client_id"]);
+    }
+}
+
+/// IMDS answers a `resource` that names no service principal in the tenant with the
+/// `invalid_resource` error its
+/// [HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference)
+/// documents. The App Service reference documents no error for it.
+#[test]
+fn an_unknown_resource_gets_invalid_resource_from_imds() {
+    let host = AssignedHost::start();
+    let query = "resource=https%3A%2F%2Funknown.fictional.example";
+
+    let answer = host.send(&format!(
+        "/metadata/identity/oauth2/token?api-version=2018-02-01&{query}"
+    ));
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    assert_eq!(
+        answer.json(),
+        json!({
+            "error": "invalid_resource",
+            "error_description": format!(
+                "AADSTS50001: The application named https://unknown.fictional.example wasn't \
+                 found in the tenant named {TENANT}. This message shows if the tenant \
+                 administrator hasn't installed the application or no tenant user consented to \
+                 it. You might have sent your authentication request to the wrong tenant."
+            ),
+        })
+    );
+
+    let answer = host.send(&format!("/MSI/token?api-version=2019-08-01&{query}"));
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    assert_eq!(answer.json()["error"], "invalid_request");
+    assert!(
+        answer.json().get("access_token").is_none(),
+        "{}",
+        answer.text()
+    );
+}
+
+/// A token request with no `resource`, or an empty one, gets `400 invalid_request` and no token,
+/// on both endpoints.
+#[test]
+fn a_token_request_without_a_resource_gets_no_token() {
+    let host = AssignedHost::start();
+    for path in [
+        "/metadata/identity/oauth2/token?api-version=2018-02-01",
+        "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=",
+        "/MSI/token?api-version=2019-08-01",
+        "/MSI/token?api-version=2019-08-01&resource=",
+    ] {
+        let answer = host.send(path);
+        assert_eq!(answer.status, 400, "{path}: {}", answer.text());
+        assert_eq!(
+            answer.json(),
+            json!({
+                "error": "invalid_request",
+                "error_description": "The resource query parameter is required.",
+            }),
+            "{path}"
+        );
+    }
+}
+
+/// `managed identity configure` refuses a document it can't serve, with `400 InvalidInput` and the
+/// reason, and keeps nothing: the configuration stays absent, and token requests still find no
+/// host.
+#[test]
+fn configure_refuses_a_document_it_cannot_serve_and_keeps_nothing() {
+    let instance = Instance::start(BIN, &["--managed-identity-origin", "http://127.0.0.1:0"]);
+    import_tenant(&instance);
+    let cases = [
+        (
+            json!({"tenant": TENANT, "systemAssigned": SYSTEM, "userAssigned": [], "extra": true}),
+            "The managed identity configuration contains an unknown field.",
+        ),
+        (
+            json!({"systemAssigned": SYSTEM, "userAssigned": []}),
+            "The tenant is required.",
+        ),
+        (
+            json!({"tenant": TENANT, "userAssigned": []}),
+            "systemAssigned is required.",
+        ),
+        (
+            json!({"tenant": TENANT, "systemAssigned": null, "userAssigned": [USER]}),
+            "systemAssigned can be null only when userAssigned is empty.",
+        ),
+        (
+            json!({"tenant": TENANT, "systemAssigned": SYSTEM}),
+            "userAssigned is required and must be an array.",
+        ),
+        (
+            json!({"tenant": TENANT, "systemAssigned": SYSTEM, "userAssigned": USER}),
+            "userAssigned is required and must be an array.",
+        ),
+        (
+            json!({"tenant": TENANT, "systemAssigned": SYSTEM, "userAssigned": [5]}),
+            "userAssigned must contain object IDs.",
+        ),
+        (
+            json!({
+                "tenant": "12121212-1212-4212-8212-121212121212",
+                "systemAssigned": SYSTEM,
+                "userAssigned": [],
+            }),
+            "The configured tenant does not exist.",
+        ),
+        (
+            json!({
+                "tenant": TENANT,
+                "systemAssigned": "13131313-1313-4313-8313-131313131313",
+                "userAssigned": [],
+            }),
+            "Every assigned identity must be a service principal in the configured tenant.",
+        ),
+        (
+            json!({"tenant": TENANT, "systemAssigned": SYSTEM, "userAssigned": [VAULT]}),
+            "Every assigned identity must be a managed identity service principal.",
+        ),
+    ];
+    for (document, message) in cases {
+        let answer = configure(&instance, None, &document);
+        assert_eq!(answer.status, 400, "{document}: {}", answer.text());
+        assert_eq!(
+            answer.json(),
+            json!({"error": {"code": "InvalidInput", "message": message}}),
+            "{document}"
+        );
+    }
+    let shown = instance.call("GET", CONFIGURATION, None, None);
+    assert_eq!(shown.status, 404, "{}", shown.text());
+    let token = token_request(&instance, IMDS_TOKEN);
+    assert_eq!(token.status, 400, "{}", token.text());
+    assert_eq!(token.json()["error_description"], "Identity not found");
+}
+
+/// `managed identity configure` creates the configuration without `If-Match`, then replaces it only
+/// when `If-Match` names the current version: a missing header gets `428 VersionRequired`, and a
+/// version that isn't current gets `412 PreconditionFailed`. A refused replacement changes nothing,
+/// and token requests follow the replacement once it's made.
+#[test]
+fn configure_replaces_the_assignment_only_at_the_version_it_names() {
+    let instance = Instance::start(BIN, &["--managed-identity-origin", "http://127.0.0.1:0"]);
+    import_tenant(&instance);
+    let first = json!({"tenant": TENANT, "systemAssigned": SYSTEM, "userAssigned": [USER]});
+    let second = json!({"tenant": TENANT, "systemAssigned": SYSTEM, "userAssigned": [USER, OTHER]});
+    let other = format!("{IMDS_TOKEN}&client_id={OTHER_APP}");
+
+    let early = configure(&instance, Some("\"1\""), &first);
+    assert_eq!(error_code(&early), (412, "PreconditionFailed".to_owned()));
+
+    let created = configure(&instance, None, &first);
+    assert_eq!(created.status, 200, "{}", created.text());
+    assert_eq!(created.header("etag"), Some("\"1\""));
+    assert_eq!(created.json(), json!({"document": first, "etag": "\"1\""}));
+    assert_eq!(token_request(&instance, &other).status, 400);
+
+    let missing = configure(&instance, None, &second);
+    assert_eq!(error_code(&missing), (428, "VersionRequired".to_owned()));
+    let mismatched = configure(&instance, Some("\"7\""), &second);
+    assert_eq!(
+        error_code(&mismatched),
+        (412, "PreconditionFailed".to_owned())
+    );
+    let shown = instance.call("GET", CONFIGURATION, None, None);
+    assert_eq!(shown.status, 200, "{}", shown.text());
+    assert_eq!(shown.json(), json!({"document": first, "etag": "\"1\""}));
+    assert_eq!(token_request(&instance, &other).status, 400);
+
+    let replaced = configure(&instance, Some("\"1\""), &second);
+    assert_eq!(replaced.status, 200, "{}", replaced.text());
+    assert_eq!(replaced.header("etag"), Some("\"2\""));
+    assert_eq!(
+        replaced.json(),
+        json!({"document": second, "etag": "\"2\""})
+    );
+    let token = token_request(&instance, &other);
+    assert_eq!(token.status, 200, "{}", token.text());
+    assert_eq!(object_id(&token), OTHER);
+}
+
+/// An instance whose managed identity host is assigned the system-assigned identity and two of the
+/// tenant's user-assigned identities.
+struct AssignedHost {
+    instance: Instance,
+}
+
+impl AssignedHost {
+    fn start() -> Self {
+        let instance = Instance::start(BIN, &["--managed-identity-origin", "http://127.0.0.1:0"]);
+        import_tenant(&instance);
+        let assigned = configure(
+            &instance,
+            None,
+            &json!({"tenant": TENANT, "systemAssigned": SYSTEM, "userAssigned": [USER, OTHER]}),
+        );
+        assert_eq!(assigned.status, 200, "{}", assigned.text());
+        Self { instance }
+    }
+
+    /// Sends the token request `path`, followed by `selector` when there is one.
+    fn token(&self, path: &str, selector: &str) -> Answer {
+        if selector.is_empty() {
+            self.send(path)
+        } else {
+            self.send(&format!("{path}&{selector}"))
+        }
+    }
+
+    fn send(&self, path: &str) -> Answer {
+        token_request(&self.instance, path)
+    }
+}
+
+/// Sends a token request to the managed identity listener with the headers both endpoints check.
+fn token_request(instance: &Instance, path: &str) -> Answer {
+    let header = identity_header(&instance.ready);
+    instance.send(
+        "managedIdentity",
+        "GET",
+        path,
+        &[("Metadata", "true"), ("X-IDENTITY-HEADER", &header)],
+    )
+}
+
+/// Imports the token tests' tenant.
+fn import_tenant(instance: &Instance) {
+    let identity = |id: &str, app: &str, name: &str| {
+        json!({
+            "id": id, "appId": app, "displayName": name,
+            "servicePrincipalType": "ManagedIdentity",
+            "alternativeNames": ["isExplicit=True", resource_id(name)],
+        })
+    };
+    let tenant = json!({"document": {
+        "organization": {
+            "id": TENANT,
+            "displayName": "Synthetic managed identity tenant",
+            "verifiedDomains": [{"name": "synthetic.example", "isDefault": true}],
+        },
+        "servicePrincipals": [
+            {
+                "id": SYSTEM, "appId": SYSTEM_APP, "displayName": "vm-1",
+                "servicePrincipalType": "ManagedIdentity",
+                "alternativeNames": [
+                    "isExplicit=False",
+                    "/subscriptions/44444444-4444-4444-8444-444444444444/resourceGroups/demo/providers/Microsoft.Compute/virtualMachines/vm-1",
+                ],
+            },
+            identity(USER, USER_APP, "identity-1"),
+            identity(OTHER, OTHER_APP, "identity-2"),
+            identity(UNASSIGNED, UNASSIGNED_APP, "unassigned"),
+            {
+                "id": VAULT, "appId": VAULT_APP, "displayName": "Azure Key Vault",
+                "servicePrincipalNames": ["https://vault.azure.net", VAULT_APP],
+            },
+        ],
+    }});
+    let imported = instance.call(
+        "POST",
+        "/api/management/tenants",
+        None,
+        Some(&tenant.to_string()),
+    );
+    assert_eq!(imported.status, 200, "{}", imported.text());
+}
+
+/// The Azure resource ID of the tenant's user-assigned identity `name`.
+fn resource_id(name: &str) -> String {
+    format!(
+        "/subscriptions/44444444-4444-4444-8444-444444444444/resourceGroups/demo/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{name}"
+    )
+}
+
+/// Sends `document` to `managed identity configure`, with `If-Match` when `if_match` is set.
+fn configure(instance: &Instance, if_match: Option<&str>, document: &Value) -> Answer {
+    let body = json!({ "document": document }).to_string();
+    instance.call("PUT", CONFIGURATION, if_match, Some(&body))
+}
+
+/// The status and error code of a management API error.
+fn error_code(answer: &Answer) -> (u16, String) {
+    let code = answer.json()["error"]["code"]
+        .as_str()
+        .unwrap_or_else(|| panic!("an error code in {}", answer.text()))
+        .to_owned();
+    (answer.status, code)
+}
+
+/// The `oid` claim of the access token a `200` token response carries: the object ID of the
+/// identity it was issued to.
+fn object_id(answer: &Answer) -> String {
+    let token = answer.json()["access_token"]
+        .as_str()
+        .unwrap_or_else(|| panic!("an access token in {}", answer.text()))
+        .to_owned();
+    let payload = token.split('.').nth(1).expect("a JWT payload");
+    let claims: Value = serde_json::from_slice(&decode(payload)).expect("JSON claims");
+    claims["oid"]
+        .as_str()
+        .unwrap_or_else(|| panic!("an oid claim in {claims}"))
+        .to_owned()
+}
+
+/// Checks that `answer` refuses the token request `path` with `400 invalid_request`, a description
+/// that names each parameter in `named`, and no token.
+fn refused(answer: &Answer, path: &str, named: &[&str]) {
+    assert_eq!(answer.status, 400, "{path}: {}", answer.text());
+    let body = answer.json();
+    assert_eq!(body["error"], "invalid_request", "{path}: {body}");
+    let description = body["error_description"].as_str().unwrap_or_default();
+    for name in named {
+        assert!(description.contains(name), "{path} names {name}: {body}");
+    }
+    assert_eq!(body.get("access_token"), None, "{path}: {body}");
 }
 
 /// Starts a server with `args` and `--output json`.

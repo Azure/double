@@ -184,6 +184,24 @@ static class Cases
     await host.Validate(right.Token!, host.SystemObject, host.SystemClient, Host.KeyVault);
   }
 
+  // A client ID that names no identity assigned to the host gets no token.
+  public static async Task test_imds_unmatched_client_id()
+  {
+    var host = await Host.Prepare(nameof(test_imds_unmatched_client_id), userAssigned: true);
+    var result = await Child.Run("imds", "client:" + Guid.NewGuid(), Host.KeyVault + "/.default", host.HeaderValue, appService: false);
+    await host.CheckNoToken(result);
+    var entry = await host.LastEntry("/metadata/identity/oauth2/token");
+    Host.Check(entry["query"]!.GetValue<string>().Contains("client_id=REDACTED"), "the request names the identity by client_id");
+  }
+
+  // A host with no assigned identity gets no token.
+  public static async Task test_imds_without_assignment()
+  {
+    var host = await Host.Prepare(nameof(test_imds_without_assignment), userAssigned: false, systemAssigned: false);
+    var result = await Child.Run("imds", "system", Host.KeyVault + "/.default", host.HeaderValue, appService: false);
+    await host.CheckNoToken(result);
+  }
+
   // The token a system-assigned identity gets through IMDS is accepted by the product's Key Vault:
   // the released SecretClient, given the released ManagedIdentityCredential, sets and reads a secret.
   public static async Task test_imds_token_accepted_by_key_vault()
@@ -309,7 +327,7 @@ sealed class Host
   }
 
   // Seeds a tenant through the management API and assigns the host's identities to it.
-  internal static async Task<Host> Prepare(string test, bool userAssigned)
+  internal static async Task<Host> Prepare(string test, bool userAssigned, bool systemAssigned = true)
   {
     if (AzureRun.Active) return AzureRun.Host();
     var seed = Guid.NewGuid().ToString();
@@ -370,7 +388,7 @@ sealed class Host
     await Replace(Portal + "/api/management/managed-identity/configuration", new JsonObject
     {
       ["tenant"] = host.Tenant,
-      ["systemAssigned"] = host.SystemObject,
+      ["systemAssigned"] = systemAssigned ? host.SystemObject : null,
       ["userAssigned"] = userAssigned ? new JsonArray(host.UserObject) : new JsonArray(),
     }, "managed identity configuration");
     return host;
@@ -391,6 +409,16 @@ sealed class Host
       ["grants"] = new JsonObject { [objectId] = new JsonArray(permissions.Select(p => (JsonNode)p!).ToArray()) },
       ["vaultName"] = Cloud.VaultName,
     }, "Key Vault configuration");
+  }
+
+  // The client got no token because the IMDS endpoint answered 400.
+  internal async Task CheckNoToken(Acquired result)
+  {
+    Check(!result.Ok, "the credential returned no token");
+    Check(result.Error is "AuthenticationFailedException" or "CredentialUnavailableException",
+      $"the credential failed with an authentication exception, not {result.Error}");
+    var refused = await LastEntry("/metadata/identity/oauth2/token");
+    Check(refused["status"]!.GetValue<int>() == 400, $"IMDS answered 400, not {refused["status"]}");
   }
 
   // The newest request-log entry for the managed identity listener at this path.

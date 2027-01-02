@@ -22,7 +22,11 @@ LOGIN = "https://login.microsoftonline.com"
 MACHINE_RUNS = {
     "python-imds-system-assigned": "test_python_imds_system_assigned",
     "python-imds-user-assigned-client-id": "test_python_imds_user_assigned_client_id",
+    "python-imds-unmatched-client-id": "test_python_imds_unmatched_client_id",
+    "python-imds-without-assignment": "test_python_imds_without_assignment",
 }
+# The cases the run's Azure resources can't set up, and why.
+SKIPPED = {"python-imds-without-assignment": "The run's virtual machine has assigned identities."}
 APP_RUNS = {
     "python-app-service-system-assigned": "test_python_app_service_system_assigned",
     "python-app-service-wrong-header": "test_python_app_service_wrong_header",
@@ -44,7 +48,7 @@ class AzureHost(run.Host):
     # What the clients of the current case sent. Azure has no request log to read.
     requests = []
 
-    def __init__(self, test, user_assigned):
+    def __init__(self, test, user_assigned, system_assigned=True):
         self.authority = LOGIN
         self.instant = datetime.now(timezone.utc)
         self.tenant = setting("TENANT")
@@ -111,13 +115,15 @@ def run_case(identifier, method):
     AzureHost.requests.clear()
     problem = None
     try:
-        run.TESTS[method]()
+        if identifier not in SKIPPED:
+            run.TESTS[method]()
     except Exception as error:  # noqa: BLE001 - only an assertion's text holds nothing private
         problem = str(error) if isinstance(error, run.AssertionFailure) else type(error).__name__
+    outcome = "skipped" if identifier in SKIPPED else "failed" if problem else "passed"
     return {
         "id": identifier,
-        "outcome": "failed" if problem else "passed",
-        "detail": problem or "The released Python client matched the expected result.",
+        "outcome": outcome,
+        "detail": SKIPPED.get(identifier) or problem or "The released Python client matched the expected result.",
         "tests": [f"tests/acceptance/managed-identity/python/run.py::{method}"],
         "responses": [f"{sent['method']} {sent['status']}" for sent in AzureHost.requests],
     }
