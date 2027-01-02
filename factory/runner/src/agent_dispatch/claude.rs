@@ -11,7 +11,7 @@
 //! the run doesn't change the step. Claude Code prints the call as a stream of JSON events,
 //! kept in `claude-events.jsonl` beside the order. The last `result` event holds the agent's
 //! reply, whether the call failed, and what it cost in dollars at list prices.
-use super::{Backend, Failed, Prepared, Step, brief, read, warn};
+use super::{Backend, Failed, Prepared, Step, brief, call, read, warn};
 use factory_runner::agent;
 use serde_json::Value;
 use std::{
@@ -22,18 +22,9 @@ use std::{
     process::Command,
 };
 
-/// The options every call gets: one reply, printed as a stream of JSON events, from a session
-/// that isn't kept and has none of the operator's customizations, MCP servers, or browser.
-const FIXED: [&str; 8] = [
-    "--print",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--safe-mode",
-    "--strict-mcp-config",
-    "--no-chrome",
-    "--no-session-persistence",
-];
+/// The options every call gets besides [`call::claude`]'s: one reply, printed as a stream of JSON
+/// events.
+const FIXED: [&str; 4] = ["--print", "--output-format", "stream-json", "--verbose"];
 
 /// What starts the name of each variable a Claude Code session sets for the commands it runs.
 const SESSION: &str = "CLAUDE";
@@ -144,9 +135,8 @@ impl Backend for Claude {
             format!("{}\n\n{}\n", step.prompt, step.ending),
         )?;
         let mut args: Vec<OsString> = FIXED.map(OsString::from).to_vec();
+        args.extend(call::claude(step.cents));
         args.extend([
-            "--max-budget-usd".into(),
-            format!("{}.{:02}", step.cents / 100, step.cents % 100).into(),
             "--tools".into(),
             granted.join(",").into(),
             "--append-system-prompt-file".into(),

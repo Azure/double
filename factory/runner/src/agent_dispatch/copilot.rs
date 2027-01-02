@@ -23,6 +23,7 @@ mod stream;
 #[path = "copilot/tally.rs"]
 mod tally;
 
+use super::call::{self, MINIMUM};
 use super::{Backend, Prepared, Recorded, Spending, Step, read};
 use azure_double_ambient::Randomness;
 use serde_json::Value;
@@ -47,10 +48,6 @@ const PICKS: [&str; 4] = ["--session-id", "--resume", "-r", "--continue"];
 /// The Copilot option this program refuses. Copilot 1.0.129 exits without doing any work when
 /// it gets `--trust-folder` with `--session-id` or any other option in `PICKS`.
 const TRUST: &str = "--trust-folder";
-
-/// The smallest `--max-ai-credits` Copilot accepts. Version 1.0.125 refuses a lower limit with
-/// "Use at least 30 AI credits." and does no work.
-const MINIMUM: u64 = 30;
 
 /// The options that keep an agent to viewing and searching files in the directories the call
 /// gives it.
@@ -133,23 +130,17 @@ impl Backend for Copilot {
         let usage = step.dir.join("usage.json");
         let logs = step.dir.join("copilot-logs");
         let (prompt, file) = given(step.prompt, step.ending, step.dir)?;
-        let mut args: Vec<OsString> = vec![
-            "-p".into(),
-            prompt.into(),
+        let mut args = call::copilot(prompt, credits);
+        args.extend([
             "--agent".into(),
             format!("{name}:{}", step.agent.to_lowercase()).into(),
             "--plugin-dir".into(),
             step.plugin.into(),
-            "--no-ask-user".into(),
-            "-s".into(),
-            "--disable-client-telemetry".into(),
-            "--max-ai-credits".into(),
-            credits.to_string().into(),
             "--usage-output-file".into(),
             usage.clone().into(),
             "--log-dir".into(),
             logs.clone().into(),
-        ];
+        ]);
         if step.read_only {
             args.extend(READER.map(OsString::from));
             self.own_home = Some(empty_home(step.dir)?);

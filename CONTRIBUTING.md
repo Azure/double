@@ -53,6 +53,7 @@ The factory reads published Azure specifications, service documentation, and the
 | [Build a missing feature in one run](docs/factory/one-shot.md) | How to have the factory build something Azure Double lacks from one request, with an example |
 | [Find pull requests ready for review](docs/factory/checks/pr-dispatch.md) | How to list review candidates without posting to GitHub |
 | [Review pull requests as they become ready](docs/factory/pr-watch.md) | How to run a watcher that reviews each ready pull request with Copilot or Claude and posts the review, alongside other people's watchers |
+| [Keep your pull requests passing and answered](docs/factory/pr-fix.md) | How to run a fixer that keeps your own pull requests passing CI and answering their reviews, one agent run at a time |
 | [Decide pull requests that need a person](docs/factory/human-review.md) | How a maintainer has an agent wait for pull requests that need them, explain each one, and post the decision |
 | [Factory workflows](docs/factory/workflows/README.md) | How the factory chooses a workflow, and one page for each workflow |
 | [Link-local addresses](docs/factory/checks/link-local-addresses.md) | How an acceptance suite lists the fixed link-local addresses that released clients call by default, how the check adds them with no route off the host, and what the report records about the container that adds them |

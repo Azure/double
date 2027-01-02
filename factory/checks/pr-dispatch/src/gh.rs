@@ -1,11 +1,11 @@
-//! The GitHub CLI calls of the factory's pull request tools. `pr-dispatch`, `pr-watch`,
+//! The GitHub CLI calls of the factory's pull request tools. `pr-dispatch`, `pr-watch`, `pr-fix`,
 //! `human-review`, and `cargo xtask worktrees` include this file, so each runs GitHub CLI one
 //! way: without prompts or telemetry.
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{
     path::Path,
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
 };
 
 /// The repository the tools read and comment on, as `OWNER/NAME`.
@@ -50,14 +50,7 @@ pub(crate) fn run(args: &[&str]) -> Result<Vec<u8>, String> {
 
 /// Runs `program` as GitHub CLI with `args` and returns its output.
 pub(crate) fn call(program: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = Command::new(program)
-        .args(args)
-        .env("GH_PROMPT_DISABLED", "1")
-        .env("GH_TELEMETRY", "0")
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|error| format!("cannot run GitHub CLI: {error}"))?;
+    let out = output(program, args, Stdio::inherit())?;
     if !out.status.success() {
         return Err(match out.status.code() {
             Some(code) => format!("GitHub CLI failed with exit code {code}."),
@@ -65,4 +58,18 @@ pub(crate) fn call(program: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         });
     }
     Ok(out.stdout)
+}
+
+/// Runs `program` as GitHub CLI with `args`, with its standard error going to `stderr`, and
+/// returns how it exited and what it wrote, whatever the exit code, for a caller that reads a
+/// failure's message.
+pub(crate) fn output(program: &Path, args: &[&str], stderr: Stdio) -> Result<Output, String> {
+    Command::new(program)
+        .args(args)
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_TELEMETRY", "0")
+        .stdin(Stdio::null())
+        .stderr(stderr)
+        .output()
+        .map_err(|error| format!("cannot run GitHub CLI: {error}"))
 }

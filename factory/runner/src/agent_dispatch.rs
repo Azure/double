@@ -41,6 +41,8 @@
 //! The second form starts nothing. It prints `read-only` and exits with 0, so a caller can tell
 //! that this program sets the limits of an order with `read_only`. One that doesn't takes
 //! `--supports` for an agent program it doesn't know, and exits with 2.
+#[path = "agent_dispatch/call.rs"]
+mod call;
 #[path = "agent_dispatch/claude.rs"]
 mod claude;
 #[path = "agent_dispatch/copilot.rs"]

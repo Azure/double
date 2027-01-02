@@ -472,7 +472,7 @@ The [workflow directory](workflows/README.md) maps contributor requests, upstrea
 
 ## Checks and required artifacts
 
-The [pull request dispatcher](checks/pr-dispatch.md) lists review candidates for maintainers. It runs separately from the service build workflows. It isn't a check: it exits with 0 whenever it prints the queue, including pull requests whose checks failed. The [pull request watcher](pr-watch.md) reviews each pull request the dispatcher lists with passed checks with the [pr-review workflow](workflows/pr-review.md) and posts the review. [`human-review`](human-review.md) waits for the pull requests whose review needs a maintainer, and posts the decision that the maintainer makes with an agent's help.
+The [pull request dispatcher](checks/pr-dispatch.md) lists review candidates for maintainers. It runs separately from the service build workflows. It isn't a check: it exits with 0 whenever it prints the queue, including pull requests whose checks failed. The [pull request watcher](pr-watch.md) reviews each pull request the dispatcher lists with passed checks with the [pr-review workflow](workflows/pr-review.md) and posts the review. The [pull request fixer](pr-fix.md) keeps an author's own pull requests passing CI and answering their reviews. [`human-review`](human-review.md) waits for the pull requests whose review needs a maintainer, and posts the decision that the maintainer makes with an agent's help.
 
 Each factory check writes machine-readable results, except `runner validate`, which prints one `<file>: <finding>` line per finding to standard error. It returns zero only when all required cases pass. A failure or a missing result gives a nonzero exit code.
 
