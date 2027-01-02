@@ -382,6 +382,43 @@ fn a_removed_subscription_its_groups_and_deleted_objects_are_not_found() {
     );
 }
 
+/// A subscription whose state Directory sets to `Deleted` is still found, since its tenant holds
+/// it, but its resource groups are not, as a Resource Manager read of them is refused. Setting the
+/// state back to `Enabled` finds them again.
+#[test]
+fn a_deleted_state_subscription_is_found_without_its_groups() {
+    let server = Server::start();
+    let path = format!("/api/management/tenants/{TENANT}/subscriptions/{TEST}");
+    let set_state = |state: &str| {
+        let read = server.instance.call("GET", &path, None, None);
+        assert_eq!(read.status, 200, "{}", read.text());
+        let resource = json!({"subscriptionId": TEST, "displayName": "Orion Test", "state": state});
+        let set = server.instance.call(
+            "PUT",
+            &path,
+            Some(read.header("etag").expect("the subscription's version")),
+            Some(&json!({"resource": resource}).to_string()),
+        );
+        assert_eq!(set.status, 200, "{}", set.text());
+    };
+    let query = format!("query={TEST}");
+
+    set_state("Deleted");
+    assert_eq!(
+        server.search(&query),
+        json!([subscription(TEST, "Orion Test", TENANT, "Orion Tenant", 1)])
+    );
+
+    set_state("Enabled");
+    assert_eq!(
+        server.search(&query),
+        json!([
+            resource_group(TEST, "orion", "Orion Test", 1),
+            subscription(TEST, "Orion Test", TENANT, "Orion Tenant", 1),
+        ])
+    );
+}
+
 /// No search result holds a user's password or an application's client secret, whatever the
 /// query, and searching for either finds nothing.
 #[test]
