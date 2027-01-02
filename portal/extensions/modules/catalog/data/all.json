@@ -2826,8 +2826,8 @@
         "tests/acceptance/storage/update/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 104,
-        "passedRecorded": 16,
+        "requiredScenarios": 116,
+        "passedRecorded": 28,
         "clients": [
           "Azure.Storage.Common 12.29.1",
           "Azure.Storage.Queues 12.28.2",
@@ -3055,8 +3055,164 @@
         },
         {
           "service": "storage",
-          "id": "a-blob-storage-test-uses-shared-access-signatures-block-list",
-          "name": "A Blob Storage test uses shared access signatures, block lists, page or append blobs, leases, snapshots, versions, soft delete, tags, access tiers, copy, access policies, public access, Entra ID data-plane authorization, or hierarchical namespace.",
+          "id": "blob-sas-read",
+          "name": "Blob sas read",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-sas-read-without-version",
+          "name": "Blob sas read without version",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/versioning-for-the-azure-storage-services",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-sas-write",
+          "name": "Blob sas write",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-sas-create",
+          "name": "Blob sas create",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-sas-delete",
+          "name": "Blob sas delete",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-sas-container",
+          "name": "Blob sas container",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-signed-resource-field-blob-storage-only",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-sas-expired-refused",
+          "name": "Blob sas expired refused",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-signature-validity-interval",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-sas-not-started-refused",
+          "name": "Blob sas not started refused",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-signature-validity-interval",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-sas-wrong-key-refused",
+          "name": "Blob sas wrong key refused",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-signature",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-sas-other-blob-refused",
+          "name": "Blob sas other blob refused",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-signed-resource-field-blob-storage-only",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-sas-permission-refused",
+          "name": "Blob sas permission refused",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-permissions",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-sas-container-operation-refused",
+          "name": "Blob sas container operation refused",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "a-blob-storage-test-uses-account-or-user-delegation-shared-a",
+          "name": "A Blob Storage test uses account or user delegation shared access signatures, block lists, page or append blobs, leases, snapshots, versions, soft delete, tags, access tiers, copy, access policies, public access, Entra ID data-plane authorization, or hierarchical namespace.",
           "apiVersion": "2026-10-06",
           "surface": "data-plane",
           "state": "discovered",
@@ -5645,8 +5801,8 @@
         "tests/acceptance/compute/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 18,
-        "passedRecorded": 16,
+        "requiredScenarios": 20,
+        "passedRecorded": 18,
         "clients": [
           "azure-mgmt-resource 26.0.0",
           "azure-mgmt-compute 38.2.0",
@@ -5661,7 +5817,7 @@
           "id": "local-arm-sign-in",
           "name": "Local arm sign in",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "cross-cutting",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5676,7 +5832,7 @@
           "id": "local-tenant-endpoints",
           "name": "Local tenant endpoints",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "cross-cutting",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5691,7 +5847,7 @@
           "id": "verify-local-arm-token",
           "name": "Verify local arm token",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "cross-cutting",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5706,7 +5862,7 @@
           "id": "offline-group-first",
           "name": "Offline group first",
           "apiVersion": "2024-11-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5719,7 +5875,7 @@
           "id": "uniform-create-read-replace",
           "name": "Uniform create read replace",
           "apiVersion": "2026-03-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5732,7 +5888,7 @@
           "id": "group-pages",
           "name": "Group pages",
           "apiVersion": "2026-03-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5745,7 +5901,7 @@
           "id": "delete-and-confirm",
           "name": "Delete and confirm",
           "apiVersion": "2026-03-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5758,7 +5914,7 @@
           "id": "flexible-local-boundary",
           "name": "Flexible local boundary",
           "apiVersion": "2026-03-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5872,10 +6028,36 @@
         },
         {
           "service": "compute",
+          "id": "subscription-pages",
+          "name": "Subscription pages",
+          "apiVersion": "2026-03-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute",
+          "id": "update-tags-and-capacity",
+          "name": "Update tags and capacity",
+          "apiVersion": "2026-03-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute",
           "id": "deleted-set-get",
           "name": "Deleted set get",
           "apiVersion": "2026-03-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "Support only proven behavior: GET specifies default CloudError. The SDK maps any 404 to ResourceNotFoundError but cannot establish the post-delete status and service code. DELETE 204 describes another request.",
           "source": null,
@@ -5889,7 +6071,7 @@
           "id": "never-created",
           "name": "Never created",
           "apiVersion": "2026-03-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "Support only proven behavior: generic ARM errors and the SDK's 404 mapping do not settle the VMSS GET pair for a never-created set. Discovery found no matching recording.",
           "source": null,
@@ -5903,7 +6085,7 @@
           "id": "missing-parent",
           "name": "Missing parent",
           "apiVersion": "2026-03-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "Support only proven behavior: the proposed pair was observed for Key Vault. Compute's default CloudError and client mapping do not establish the VMSS PUT response or side effects.",
           "source": null,
@@ -5917,7 +6099,7 @@
           "id": "invalid-uniform-inputs",
           "name": "Invalid uniform inputs",
           "apiVersion": "2026-03-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "Support only proven behavior: required location and https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftcompute establish input restrictions, not the precise rejection or absence of writes for either input.",
           "source": "https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftcompute",
@@ -5931,7 +6113,7 @@
           "id": "version-omitted",
           "name": "Version omitted",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "Support only proven behavior: api-version is required and the generated builder supplies it. Other ARM routes do not establish the VMSS response when it is absent.",
           "source": null,
@@ -5945,7 +6127,7 @@
           "id": "version-not-served",
           "name": "Version not served",
           "apiVersion": "2024-11-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "Support only proven behavior: a version outside local coverage can be valid in Azure. Generic resource errors do not establish a VMSS rejection status and code.",
           "source": null,
@@ -5959,7 +6141,7 @@
           "id": "expired-local-bearer",
           "name": "Expired local bearer",
           "apiVersion": "2026-03-01",
-          "surface": "data-plane",
+          "surface": "cross-cutting",
           "state": "discovered",
           "reason": "Support only proven behavior: the SDK maps 401 to ClientAuthenticationError. The expired-bearer recording concerns another ARM route and missing credentials are a separate condition. Neither establishes the VMSS status and code.",
           "source": null,
@@ -5973,7 +6155,7 @@
           "id": "compute-claims-retry",
           "name": "Compute claims retry",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "cross-cutting",
           "state": "discovered",
           "reason": "Support only proven behavior: no scoped policy or documented trigger produces an insufficient_claims challenge on VMSS PUT, GET, List or DELETE. The client's conditional resend cannot be exercised by an ordinary bearer request.",
           "source": "https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge",
@@ -5987,7 +6169,7 @@
           "id": "references-only",
           "name": "References only",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "Fake only what tests need: acceptance or refusal based on a subnet that doesn't exist or a VM size not offered in the region depends on network inventory or regional availability outside this control plane. The model supports comparing the supplied references, not resolving them.",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
@@ -6001,7 +6183,7 @@
           "id": "run-instances-verify-infrastructure-dependencies-use-flexibl",
           "name": "Run instances, verify infrastructure dependencies, use Flexible orchestration or manage capacity.",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "Fake only what tests need (P8) and Support only proven behavior (P3): retain references and capacity as configuration only. Report dependency-sensitive scenarios as unsupported; reject unsupported modes rather than implying deployment.",
           "source": "https://learn.microsoft.com/en-us/azure/virtual-machine-scale-sets/virtual-machine-scale-sets-orchestration-modes",
@@ -6015,7 +6197,7 @@
           "id": "resourcegroups-createorupdate",
           "name": "ResourceGroups_CreateOrUpdate",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
           "source": null,
@@ -6029,7 +6211,7 @@
           "id": "openid-connect-discovery",
           "name": "OpenID Connect discovery",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "cross-cutting",
           "state": "discovered",
           "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
           "source": null,
@@ -6043,7 +6225,7 @@
           "id": "oauth-2-0-client-credentials-token-request",
           "name": "OAuth 2.0 client credentials token request",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "cross-cutting",
           "state": "discovered",
           "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
           "source": null,
@@ -6057,7 +6239,7 @@
           "id": "openid-connect-v1-0-discovery",
           "name": "OpenID Connect v1.0 discovery",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "cross-cutting",
           "state": "discovered",
           "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
           "source": null,
@@ -6071,7 +6253,7 @@
           "id": "fetch-signing-keys-from-the-discovery-document-s-jwks-uri",
           "name": "Fetch signing keys from the discovery document's jwks_uri",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "cross-cutting",
           "state": "discovered",
           "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
           "source": null,

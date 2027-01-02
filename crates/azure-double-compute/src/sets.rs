@@ -43,25 +43,33 @@ impl Sets {
             .filter(|entry| resources.reachable(id, &entry.value.admission))
     }
 
-    /// Returns whether this PUT created the resource in the current group incarnation. `replace`
-    /// decides, on the very record the write replaces, what the write keeps from it.
+    /// Returns whether this write created the resource in the current group incarnation. With
+    /// [`Precondition::Matches`], it writes nothing and returns `None` once the resource has
+    /// another version or is gone, so an update never undoes a concurrent write or delete.
+    /// `replace` decides, on the very record the write replaces, what the write keeps from it.
     pub(super) fn write(
         &self,
         resources: &Resources,
         id: &str,
         model: &Value,
+        expected: Precondition,
         replace: Replace<'_>,
-    ) -> Result<bool, Response> {
+    ) -> Result<Option<bool>, Response> {
         let key = id.to_ascii_lowercase();
         let document = Arc::new(model.clone());
-        let (created, _) = resources.commit(
+        let (outcome, _) = resources.commit(
             id,
             |admission| loop {
                 let current = self.0.get(&key);
                 let previous = current.as_ref().map(|entry| &entry.value.admission);
                 if previous.is_some_and(|old| admission.predates(old)) {
                     // The gateway refuses this incarnation during confirmation.
-                    return ((Ok(false), None), admission);
+                    return ((Ok(Some(false)), None), admission);
+                }
+                if let Precondition::Matches(seen) = expected
+                    && current.as_ref().is_none_or(|entry| entry.version != seen)
+                {
+                    return ((Ok(None), None), admission);
                 }
                 let created = previous.is_none_or(|old| old.incarnation != admission.incarnation);
                 let replaced = current
@@ -82,17 +90,17 @@ impl Sets {
                     Precondition::Matches(entry.version)
                 });
                 if let Ok(version) = self.0.put(&key, value, condition) {
-                    return ((Ok(created), Some(version)), stored);
+                    return ((Ok(Some(created)), Some(version)), stored);
                 }
             },
-            |(created, version)| {
+            |(outcome, version)| {
                 let sealed = version.and_then(|version| {
                     let current = self.0.get(&key).filter(|entry| entry.version == version)?;
                     let mut value = Saved::clone(&current.value);
                     value.admission.confirmed = true;
                     self.0.put(&key, value, Precondition::Matches(version)).ok()
                 });
-                (created.clone(), sealed)
+                (outcome.clone(), sealed)
             },
             |(_, version)| {
                 if let Some(version) = version {
@@ -100,6 +108,6 @@ impl Sets {
                 }
             },
         )?;
-        created.map_err(|reason| unsupported(&reason))
+        outcome.map_err(|reason| unsupported(&reason))
     }
 }

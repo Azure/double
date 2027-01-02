@@ -159,7 +159,7 @@ A provider uses an enum to choose its code for the route that matched. The `rout
 
 The enum works on every host and with every [path template](#routes) whose captures are named with Rust identifiers, such as `{resourceGroupName}`. The server matches the request once, in the [matching order](#matching-order), and `of` reads the result. Use `of(call)` to learn which route matched. Clippy disallows direct calls to `routes::matched`, the helper that `of` uses, as the [lint policy](architecture.md#lint-policy) explains.
 
-Use the variant for route-specific checks too. For example, the [Azure Compute provider](../crates/azure-double-compute/src/lib.rs) uses `matches!(operation, Operation::List { .. })` to accept the `continuation` query parameter only when listing scale sets.
+Use the variant for route-specific checks too. For example, the [Azure Compute provider](../crates/azure-double-compute/src/lib.rs) uses `matches!(operation, Operation::List { .. } | Operation::ListAll { .. })` to accept the `continuation` query parameter only when listing a group's or a subscription's scale sets.
 
 ### Body limit
 

@@ -163,7 +163,8 @@ For `storage/javascript`:
 | The 18 digits that end each name or text a test makes up, such as a container's name | `{unique}` |
 | The MD5 and the CRC64 of content that holds those digits | `{md5}` and `{crc64}` |
 | A message's pop receipt, in a header, an address, or a body | `{pop-receipt}` |
-| The signature that Azure quotes when it refuses a request | `{signature}` |
+| The signature that Azure quotes when it refuses a request, and a shared access signature in an address | `{signature}` |
+| The times in a shared access signature | `{seconds}` |
 | The sign-in address of the `WWW-Authenticate` challenge | `{authority}` |
 | The clients' `User-Agent` header | `{user-agent}` |
 | The account's name twice at the start of a path, as a path-style address is signed | The name once |

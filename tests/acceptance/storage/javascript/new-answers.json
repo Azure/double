@@ -1,0 +1,5 @@
+{
+  "description": "Text that a new or changed case expects in Azure's answers and that azure-exchanges.json doesn't hold yet, after the patterns of exchange-rules.json. A run against Azure records an answer only when the recording or this file holds each of its values. headers gives a list of values for each header's name in lower case, and bodies is a list of whole bodies. Take the values from Microsoft's documentation or from Azure Double's own answer. Empty both again once the recording holds the values.",
+  "headers": {},
+  "bodies": []
+}

@@ -10,7 +10,7 @@ use super::queue::{create_account, create_accounts};
 use super::{BIN, Instance, send};
 use crate::support::instance::Answer;
 
-const ACCOUNT: &str = "blobfixture";
+pub(super) const ACCOUNT: &str = "blobfixture";
 const VERSION: &str = "2026-10-06";
 const DATE: &str = "Thu, 01 Jan 2026 00:00:00 GMT";
 
@@ -40,7 +40,7 @@ fn start() -> (Instance, hmac::Key) {
 }
 
 /// Sends a Blob Storage request with `headers`, signed with Shared Key as [`ACCOUNT`] with `key`.
-fn request(
+pub(super) fn request(
     server: &Instance,
     key: &hmac::Key,
     (method, path): (&str, &str),
@@ -679,13 +679,9 @@ fn a_timeout_that_is_not_a_positive_integer_is_not_implemented() {
 }
 
 #[test]
-fn shared_access_signatures_and_post_requests_are_not_implemented() {
+fn post_requests_are_not_implemented() {
     let (server, _) = start();
     for (method, path) in [
-        (
-            "GET",
-            "/blobfixture/reports/a.txt?sv=2026-10-06&sig=fixture",
-        ),
         ("POST", "/blobfixture?comp=batch"),
         (
             "POST",

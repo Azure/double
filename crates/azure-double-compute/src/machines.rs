@@ -340,10 +340,12 @@ impl Compute {
             }
             Some(saved) => Ok(saved.power),
         };
-        match self.sets.write(&self.resources, &id, &model, &replace) {
+        match self
+            .sets
+            .write(&self.resources, &id, &model, Precondition::None, &replace)
+        {
             Err(refused) => refused,
-            Ok(false) => response::json(StatusCode::OK, &model),
-            Ok(true) => {
+            Ok(Some(true)) => {
                 let (status, _) = match self.operation(call, subscription, &location) {
                     Ok(links) => links,
                     Err(refused) => return refused,
@@ -355,6 +357,8 @@ impl Compute {
                 answer.headers_mut().insert("azure-asyncoperation", status);
                 answer
             }
+            // A write without a precondition never returns `None`.
+            Ok(_) => response::json(StatusCode::OK, &model),
         }
     }
 

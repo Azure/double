@@ -11,6 +11,7 @@ use instance::{Instance, send};
 
 mod blob;
 mod queue;
+mod sas;
 mod table;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");

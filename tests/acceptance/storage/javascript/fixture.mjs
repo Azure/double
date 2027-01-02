@@ -2,6 +2,8 @@
 // key. In a run against Azure Double, the account is created through Azure Resource Manager as an
 // application does in Azure. A run against Azure gets the account that `cargo xtask` created.
 import assert from "node:assert";
+import * as http from "node:http";
+import * as https from "node:https";
 import { setTimeout } from "node:timers/promises";
 import * as blob from "@azure/storage-blob";
 import * as queue from "@azure/storage-queue";
@@ -95,6 +97,50 @@ export async function blobService({ name = ACCOUNT, secret, credential } = {}) {
   const real = await key();
   credential ??= new blob.StorageSharedKeyCredential(name, secret ?? real);
   return new blob.BlobServiceClient(BLOB_ENDPOINT, blob.newPipeline(credential, options()));
+}
+
+// The signature of each shared access signature this run made. Each is a credential.
+export const signatures = [];
+
+// The address of the container `containerClient`, or of its blob `blobName`, with a shared access
+// signature that the released client makes with the account key or `secret`. It works for an hour
+// unless `values` says otherwise.
+export async function sasUrl(containerClient, { permissions, secret, ...values }) {
+  const credential = new blob.StorageSharedKeyCredential(ACCOUNT, secret ?? (await key()));
+  const kind = values.blobName ? blob.BlobSASPermissions : blob.ContainerSASPermissions;
+  const signature = blob.generateBlobSASQueryParameters(
+    {
+      containerName: containerClient.containerName,
+      expiresOn: new Date(Date.now() + 60 * 60 * 1000),
+      permissions: kind.parse(permissions),
+      ...values,
+    },
+    credential,
+  );
+  signatures.push(signature.signature);
+  const target = values.blobName ? containerClient.getBlobClient(values.blobName) : containerClient;
+  return `${target.url}?${signature}`;
+}
+
+// A client of the container that has no key, only the signature that `sasUrl` makes of `values`.
+export async function signedContainer(containerClient, values) {
+  const { search } = new URL(await sasUrl(containerClient, values));
+  const pipeline = blob.newPipeline(new blob.AnonymousCredential(), options());
+  return new blob.ContainerClient(`${containerClient.url}${search}`, pipeline);
+}
+
+// The answer to a GET of `url` with no header of a Storage client.
+export function get(url) {
+  const { get } = url.startsWith("https:") ? https : http;
+  return new Promise((resolve, reject) => {
+    get(url, { agent: false }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("error", reject);
+      response.on("end", () =>
+        resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks).toString() }));
+    }).on("error", reject);
+  });
 }
 
 export async function queueService({ name = ACCOUNT, secret, credential } = {}) {

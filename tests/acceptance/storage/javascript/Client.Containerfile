@@ -9,6 +9,7 @@ WORKDIR /acceptance
 COPY tests/acceptance/storage/javascript/package.json tests/acceptance/storage/javascript/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY tests/acceptance/storage/javascript/LICENSE tests/acceptance/storage/javascript/*.mjs ./
+COPY tests/acceptance/storage/javascript/azure-exchanges.json tests/acceptance/storage/javascript/exchange-rules.json tests/acceptance/storage/javascript/new-answers.json ./
 COPY --from=product /acceptance/product-root.pem /trust/product-root.pem
 ENV NODE_EXTRA_CA_CERTS=/trust/product-root.pem
 ENTRYPOINT ["node", "/acceptance/run.mjs"]

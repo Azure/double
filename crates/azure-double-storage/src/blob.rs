@@ -13,6 +13,7 @@ use base64::engine::general_purpose::STANDARD;
 use md5::{Digest as _, Md5};
 
 use super::accounts::Accounts;
+use super::sas::ServiceSas;
 use super::wire::{
     self, DECLARATION, Metadata, Query, element, empty, error, set_header, set_metadata,
     text_element, valid_name,
@@ -194,6 +195,8 @@ pub(super) struct Blobs {
 struct BlobRequest<'a> {
     clock: &'a ServiceClock,
     contents: &'a Contents,
+    /// Whether the request may replace a blob.
+    overwrites: bool,
 }
 
 /// The stored containers and blobs.
@@ -256,28 +259,66 @@ impl Blobs {
         let Some((action, parameters)) = operation(route, request.method(), &query) else {
             return not_modeled(request);
         };
-        if wire::shared_access_signature(request, &query) {
-            return not_modeled(request);
+        if !wire::shared_access_signature(request, &query) {
+            return self.serve(call, route, (action, parameters), &query, None);
         }
+        // Only an account signature, which Azure Double doesn't emulate, lists containers.
+        let Some(sas) =
+            ServiceSas::parse(&query, parameters).filter(|_| action != "list-containers")
+        else {
+            return not_modeled(request);
+        };
+        let mut response = self.serve(call, route, (action, parameters), &query, Some(&sas));
+        if !request.headers().contains_key("x-ms-version") {
+            set_header(&mut response, "x-ms-version", API_VERSION);
+        }
+        response
+    }
+
+    /// Authorizes the request with `sas`, or with its `Authorization` header when there is none,
+    /// and answers it.
+    fn serve(
+        &self,
+        call: &Call<'_>,
+        route: BlobRoute<'_>,
+        (action, parameters): (&str, &[&str]),
+        query: &Query,
+        sas: Option<&ServiceSas<'_>>,
+    ) -> Response {
+        let request = call.request;
         let [account, name, blob_name] = captured(route);
-        let incarnation = match self
-            .accounts
-            .authorize(call, Host::Blob, action, &account, &query)
-        {
+        let authorized = match sas {
+            Some(sas) => self.accounts.authorize_signed(
+                call,
+                action,
+                [&account, &name, &blob_name],
+                sas,
+                self.clock.now(),
+            ),
+            None => self
+                .accounts
+                .authorize(call, Host::Blob, action, &account, query),
+        };
+        let incarnation = match authorized {
             Ok(incarnation) => incarnation,
             Err(refused) => return refused,
         };
-        if wire::header(request.headers(), "x-ms-version") != API_VERSION {
+        // A signature's version, which was checked, is the request's when no header names one.
+        // https://learn.microsoft.com/en-us/rest/api/storageservices/versioning-for-the-azure-storage-services
+        let signed_version = sas.is_some() && !request.headers().contains_key("x-ms-version");
+        if !signed_version && wire::header(request.headers(), "x-ms-version") != API_VERSION {
             return error(
                 StatusCode::NOT_IMPLEMENTED,
                 "NotImplemented",
                 &format!("Azure Double emulates Blob Storage only at x-ms-version {API_VERSION}."),
             );
         }
-        if query
-            .keys()
-            .any(|name| name != "timeout" && !parameters.contains(&name.as_str()))
-            || !wire::modeled_timeout(&query)
+        // `ServiceSas::parse` checked the parameters of a request with a signature.
+        if (sas.is_none()
+            && query
+                .keys()
+                .any(|name| name != "timeout" && !parameters.contains(&name.as_str())))
+            || !wire::modeled_timeout(query)
             || request
                 .headers()
                 .iter()
@@ -303,9 +344,10 @@ impl Blobs {
         let blob = BlobRequest {
             clock: &self.clock,
             contents: &incarnation.blobs,
+            overwrites: sas.is_none_or(ServiceSas::overwrites),
         };
         if action == "list-containers" {
-            return blob.list_containers(call, &account, &query);
+            return blob.list_containers(call, &account, query);
         }
         if !valid_name(&name) {
             return error(
@@ -319,7 +361,7 @@ impl Blobs {
         match action {
             "create-container" => blob.create_container(&container),
             "delete-container" => blob.delete_container(&container),
-            "list-blobs" => blob.list_blobs(call, &container, &query),
+            "list-blobs" => blob.list_blobs(call, &container, query),
             _ => blob.blob(call, action, &container, &blob_name),
         }
     }
@@ -478,7 +520,7 @@ impl BlobRequest<'_> {
         if wire::header(headers, "x-ms-blob-type") != "BlockBlob" {
             return not_modeled(request);
         }
-        let overwrite = !headers.contains_key("if-none-match");
+        let overwrite = self.overwrites && !headers.contains_key("if-none-match");
         let Some(metadata) = wire::metadata(headers) else {
             return error(
                 StatusCode::BAD_REQUEST,
@@ -531,6 +573,11 @@ impl BlobRequest<'_> {
                 set_header(&mut response, "x-ms-request-server-encrypted", "false");
                 response
             }
+            Err(_) if !self.overwrites => error(
+                StatusCode::FORBIDDEN,
+                "UnauthorizedBlobOverwrite",
+                "This request is not authorized to perform blob overwrites.",
+            ),
             Err(_) => error(
                 StatusCode::CONFLICT,
                 "BlobAlreadyExists",

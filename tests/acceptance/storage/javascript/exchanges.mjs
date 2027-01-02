@@ -1,7 +1,7 @@
 // Records each exchange of the running test: one request a Storage client sent and the response to
 // it. Node reports each request and response, so the clients run unchanged. It keeps no Authorization
-// value. The acceptance check and the run against Azure replace the other values that a recording
-// mustn't hold.
+// value, and no signature of a shared access signature. The acceptance check and the run against Azure
+// replace the other values that a recording mustn't hold.
 import { createHash } from "node:crypto";
 import { subscribe } from "node:diagnostics_channel";
 
@@ -59,7 +59,7 @@ subscribe("http.client.response.finish", ({ request, response }) => {
   const style = request.host === "127.0.0.1" && account ? account.length + 1 : 0;
   const asked = message(request.getHeaders(), chunks);
   asked.method = request.method;
-  asked.target = request.path.slice(style) || "/";
+  asked.target = request.path.slice(style).replace(/([?&]sig=)[^&]*/g, "$1{signature}") || "/";
   if (asked.target.startsWith("?")) asked.target = `/${asked.target}`;
   const received = [];
   copy(response, "push", received);

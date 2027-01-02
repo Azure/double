@@ -819,6 +819,17 @@ describe("this repository's services", () => {
     }
   });
 
+  test("the emitted Compute catalog puts the claims retry under sign-in and scale set operations on the control plane", async (t) => {
+    const out = await mkdtemp(join(tmpdir(), "catalog-compute-"));
+    t.after(() => rm(out, { recursive: true, force: true }));
+    await generate({ root: repoRoot, out });
+    const entries = JSON.parse(await readFile(join(out, "all.json"), "utf8")).records.compute.entries;
+    const surface = (id) => entries.find((entry) => entry.id === id)?.surface;
+    assert.equal(surface("compute-claims-retry"), "cross-cutting");
+    assert.equal(surface("subscription-pages"), "control-plane");
+    assert.equal(surface("update-tags-and-capacity"), "control-plane");
+  });
+
   test("the Microsoft Graph record is generated from its document and suite, and every record is accepted", async (t) => {
     const out = await mkdtemp(join(tmpdir(), "catalog-real-"));
     t.after(() => rm(out, { recursive: true, force: true }));

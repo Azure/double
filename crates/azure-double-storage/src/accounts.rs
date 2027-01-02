@@ -4,6 +4,7 @@
 //! built in.
 
 use std::sync::{Arc, Weak};
+use std::time::SystemTime;
 
 use azure_double_provider::Access;
 use azure_double_provider::http::{HeaderMap, StatusCode};
@@ -17,6 +18,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 
+use super::sas::ServiceSas;
 use super::wire::{self, Account, Query};
 use super::{blob, queue};
 
@@ -196,26 +198,36 @@ impl Accounts {
                         .and_then(|entry| entry.value.tenant.as_deref());
                     unsigned(call, host, tenant)
                 }
+            })
+            .map_err(|response| (Stage::Authentication, response));
+        decide(call, host, action, account, result)
+    }
+
+    /// Verifies the shared access signature `sas` of a Blob Storage request for `blob` of
+    /// `container` at `now`, and that it permits `action`. Returns what
+    /// [`authorize`](Self::authorize) does.
+    pub(super) fn authorize_signed(
+        &self,
+        call: &Call<'_>,
+        action: &str,
+        [account, container, blob]: [&str; 3],
+        sas: &ServiceSas<'_>,
+        now: SystemTime,
+    ) -> Result<Arc<Incarnation>, Response> {
+        let refused = |detail| (Stage::Authentication, unauthenticated(detail));
+        let result = self
+            .held(account)
+            // Without the account, no signature was compared.
+            .ok_or_else(|| refused(None))
+            .and_then(|entry| {
+                let incarnation = Arc::clone(&entry.value.incarnation);
+                sas.verify(&incarnation.account, container, blob, now)
+                    .map_err(|detail| refused(Some(detail)))?;
+                sas.permit(action)
+                    .map_err(|response| (Stage::Authorization, response))?;
+                Ok(incarnation)
             });
-        let verdict = match &result {
-            Ok(_) => Verdict::Accepted(Principal::verified(account.to_owned(), None)),
-            Err(response) => Verdict::Refused(Refusal {
-                response: response.clone(),
-                stage: Stage::Authentication,
-                accept_all: None,
-            }),
-        };
-        match call.gate.decide(Ask {
-            plane: Plane::Data,
-            host,
-            request: call.request,
-            action,
-            scope: call.request.uri().path(),
-            verdict,
-        }) {
-            Decision::Deny { response, .. } => Err(response),
-            Decision::Allow { .. } => result,
-        }
+        decide(call, Host::Blob, action, account, result)
     }
 
     /// Refuses a request whose `Authorization` header doesn't verify, with the message Azure
@@ -236,11 +248,6 @@ impl Accounts {
                 "Server failed to authenticate the request. Make sure the Authorization header is formed correctly.",
             );
         }
-        let mut response = wire::error(
-            StatusCode::FORBIDDEN,
-            "AuthenticationFailed",
-            "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
-        );
         let claimed = wire::header(headers, "authorization")
             .strip_prefix("SharedKey ")
             .and_then(|value| value.split_once(':'))
@@ -251,10 +258,7 @@ impl Accounts {
             )),
             _ => compared,
         };
-        if let Some(failure) = response.extensions_mut().get_mut::<wire::Failure>() {
-            failure.detail = detail;
-        }
-        response
+        unauthenticated(detail)
     }
 
     /// Answers a request that passed the checks [`access`] declares.
@@ -569,13 +573,57 @@ impl Accounts {
     }
 }
 
+/// Asks the gate about a data request by `account`, and returns `result` unless the gate refuses
+/// the request. An error in `result` has the check that failed.
+fn decide(
+    call: &Call<'_>,
+    host: Host,
+    action: &str,
+    account: &str,
+    result: Result<Arc<Incarnation>, (Stage, Response)>,
+) -> Result<Arc<Incarnation>, Response> {
+    let verdict = match &result {
+        Ok(_) => Verdict::Accepted(Principal::verified(account.to_owned(), None)),
+        Err((stage, response)) => Verdict::Refused(Refusal {
+            response: response.clone(),
+            stage: *stage,
+            accept_all: None,
+        }),
+    };
+    match call.gate.decide(Ask {
+        plane: Plane::Data,
+        host,
+        request: call.request,
+        action,
+        scope: call.request.uri().path(),
+        verdict,
+    }) {
+        Decision::Deny { response, .. } => Err(response),
+        Decision::Allow { .. } => result.map_err(|(_, response)| response),
+    }
+}
+
+/// The answer to a Blob or Queue Storage request whose signature doesn't verify, with the
+/// `AuthenticationErrorDetail` that says why.
+fn unauthenticated(detail: Option<String>) -> Response {
+    let mut response = wire::error(
+        StatusCode::FORBIDDEN,
+        "AuthenticationFailed",
+        "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+    );
+    if let Some(failure) = response.extensions_mut().get_mut::<wire::Failure>() {
+        failure.detail = detail;
+    }
+    response
+}
+
 /// Refuses a request without an `Authorization` header as Azure does, with where a caller
-/// signs in to the account's tenant. Azure Double accepts only Shared Key for Storage, and
+/// signs in to the account's tenant. Azure Double doesn't accept that sign-in for Storage, and
 /// knows the tenant of an account whose creator signed in. For any other account it sends no
 /// `WWW-Authenticate` header, and its message says to use Shared Key instead. Table Storage
 /// always answers so, because no recording holds its answer.
 fn unsigned(call: &Call<'_>, host: Host, tenant: Option<&str>) -> Response {
-    const SHARED_KEY: &str = "Server failed to authenticate the request. Sign it with Shared Key, the only authorization that Azure Double accepts for Storage.";
+    const SHARED_KEY: &str = "Server failed to authenticate the request. Sign it with Shared Key.";
     if host == super::table::HOST {
         return super::table::error(
             StatusCode::UNAUTHORIZED,

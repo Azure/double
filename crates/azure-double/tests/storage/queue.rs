@@ -905,7 +905,7 @@ fn a_queue_request_without_an_authorization_header_is_refused() {
         &headers,
         b"",
     );
-    let message = "Server failed to authenticate the request. Sign it with Shared Key, the only authorization that Azure Double accepts for Storage.";
+    let message = "Server failed to authenticate the request. Sign it with Shared Key.";
     assert_refused(&unknown, 401, "NoAuthenticationInformation", message);
     assert_eq!(unknown.header("www-authenticate"), None);
     assert_eq!(request(&server, &key, "GET", metadata, "").status, 200);

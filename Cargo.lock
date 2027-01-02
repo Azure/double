@@ -224,6 +224,7 @@ dependencies = [
  "azure-double-ambient",
  "azure-double-provider",
  "azure-double-state",
+ "percent-encoding",
 ]
 
 [[package]]

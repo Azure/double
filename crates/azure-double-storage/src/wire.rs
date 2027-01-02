@@ -26,6 +26,18 @@ impl Account {
             signing_keys: keys.map(|key| hmac::Key::new(hmac::HMAC_SHA256, key)),
         }
     }
+
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Whether `signature` is the HMAC-SHA256 of `text` with either key.
+    pub(super) fn signed(&self, text: &str, signature: &[u8]) -> bool {
+        self.signing_keys
+            .iter()
+            .any(|key| hmac::verify(key, text.as_bytes(), signature).is_ok())
+    }
+
     pub(super) fn verifies(
         &self,
         request: &Request,
@@ -50,11 +62,9 @@ impl Account {
         } else {
             canonical(request, &self.name, query, |_| true)
         };
-        STANDARD.decode(signature).is_ok_and(|signature| {
-            self.signing_keys
-                .iter()
-                .any(|key| hmac::verify(key, canonical.as_bytes(), &signature).is_ok())
-        })
+        STANDARD
+            .decode(signature)
+            .is_ok_and(|signature| self.signed(&canonical, &signature))
     }
 }
 
@@ -211,9 +221,9 @@ pub(super) fn query(request: &Request) -> Option<Query> {
     Some(fields)
 }
 
-/// Whether `request` carries a shared access signature instead of an `Authorization` header.
-/// Azure Double doesn't emulate shared access signatures, so such a request is refused as not
-/// emulated rather than as failing to authenticate.
+/// Whether `request` carries a shared access signature instead of an `Authorization` header. A
+/// signature that Azure Double doesn't emulate is refused as not emulated rather than as failing to
+/// authenticate.
 pub(super) fn shared_access_signature(request: &Request, query: &Query) -> bool {
     query.contains_key("sig") && !request.headers().contains_key("authorization")
 }
@@ -401,7 +411,7 @@ const FRONT_END: &str = "Microsoft-HTTPAPI/2.0";
 
 /// Completes an answer as Azure sends it, after the response has its `x-ms-request-id`: the
 /// `Server` header, which is `server` from the service, and an error body with the request's ID and
-/// the service's time. A refused Shared Key signature, the one failure with a detail, names no
+/// the service's time. A refused signature, the one failure with a detail, names no
 /// service version and doesn't return the client's request ID. An error answer to HEAD has no body.
 pub(super) fn finish(call: &Call<'_>, response: &mut Response, server: &str, now: SystemTime) {
     let head = call.request.method() == Method::HEAD;

@@ -23,6 +23,8 @@ required = [
     "machine-unsupported-field",
     "machine-absent-local-boundary",
     "machine-replace-stopped",
+    "subscription-pages",
+    "update-tags-and-capacity",
 ]
 
 [excluded]
