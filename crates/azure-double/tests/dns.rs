@@ -332,8 +332,8 @@ fn a_new_zone_has_its_ns_and_soa_record_sets() {
     );
 }
 
-/// One record set of each type that a caller can create, with its name and its records.
-fn sample_sets() -> [(&'static str, &'static str, Value); 5] {
+/// One record set of each type but SOA, which a caller can't create, with its name and its records.
+fn sample_sets() -> [(&'static str, &'static str, Value); 9] {
     [
         (
             "A",
@@ -346,6 +346,12 @@ fn sample_sets() -> [(&'static str, &'static str, Value); 5] {
             json!({"AAAARecords": [{"ipv6Address": "2001:db8::1"}, {"ipv6Address": "2001:db8::2"}]}),
         ),
         (
+            "CAA",
+            "@",
+            json!({"caaRecords": [{"flags": 0, "tag": "issue", "value": "ca.contoso.example"},
+            {"flags": 1, "tag": "issuewild", "value": "ca.contoso.example"}]}),
+        ),
+        (
             "CNAME",
             "alias",
             json!({"CNAMERecord": {"cname": "www.contoso.example"}}),
@@ -355,6 +361,22 @@ fn sample_sets() -> [(&'static str, &'static str, Value); 5] {
             "@",
             json!({"MXRecords": [{"preference": 10, "exchange": "mail1.contoso.example"},
             {"preference": 20, "exchange": "mail2.contoso.example"}]}),
+        ),
+        (
+            "NS",
+            "child",
+            json!({"NSRecords": [{"nsdname": "ns1.fabrikam.example."}, {"nsdname": "ns2.fabrikam.example."}]}),
+        ),
+        (
+            "PTR",
+            "1",
+            json!({"PTRRecords": [{"ptrdname": "host1.contoso.example"}, {"ptrdname": "host2.contoso.example"}]}),
+        ),
+        (
+            "SRV",
+            "_sip._tcp",
+            json!({"SRVRecords": [{"priority": 0, "weight": 5, "port": 5060, "target": "sip1.contoso.example"},
+            {"priority": 10, "weight": 0, "port": 5061, "target": "sip2.contoso.example"}]}),
         ),
         (
             "TXT",
@@ -433,28 +455,34 @@ fn record_sets_are_listed_by_zone_and_type() {
         [
             "A www",
             "AAAA www",
+            "CAA @",
             "CNAME alias",
             "MX @",
             "NS @",
+            "NS child",
+            "PTR 1",
             "SOA @",
+            "SRV _sip._tcp",
             "TXT txt"
         ]
     );
-    let by_type = arm.send(
-        "GET",
-        &format!("{}/TXT?{VERSION}", zone_path(GROUP, "contoso.example")),
-        &Value::Null,
-        &[],
-    );
-    assert_eq!(by_type.status, 200, "{}", by_type.body);
-    assert_eq!(names(&by_type), ["TXT txt"]);
+    for (kind, expected) in [("TXT", vec!["TXT txt"]), ("NS", vec!["NS @", "NS child"])] {
+        let by_type = arm.send(
+            "GET",
+            &format!("{}/{kind}?{VERSION}", zone_path(GROUP, "contoso.example")),
+            &Value::Null,
+            &[],
+        );
+        assert_eq!(by_type.status, 200, "{}", by_type.body);
+        assert_eq!(names(&by_type), expected);
+    }
     let counted = arm.send(
         "GET",
         &format!("{}?{VERSION}", zone_path(GROUP, "contoso.example")),
         &Value::Null,
         &[],
     );
-    assert_eq!(counted.json()["properties"]["numberOfRecordSets"], 7);
+    assert_eq!(counted.json()["properties"]["numberOfRecordSets"], 11);
 }
 
 /// The names on each page of the list at `path`, following every `nextLink`.
@@ -485,17 +513,18 @@ fn record_sets_are_listed_in_pages() {
         assert_eq!(
             pages(&arm, &format!("{zone}/{list}?{VERSION}&%24top=3")),
             [
-                vec!["A www", "AAAA www", "CNAME alias"],
-                vec!["MX @", "NS @", "SOA @"],
-                vec!["TXT txt"]
+                vec!["A www", "AAAA www", "CAA @"],
+                vec!["CNAME alias", "MX @", "NS @"],
+                vec!["NS child", "PTR 1", "SOA @"],
+                vec!["SRV _sip._tcp", "TXT txt"]
             ],
             "{list}"
         );
         // A page that holds every item left has no link.
-        for top in ["", "&$top=7", "&$top=2147483647"] {
+        for top in ["", "&$top=11", "&$top=2147483647"] {
             let whole = pages(&arm, &format!("{zone}/{list}?{VERSION}{top}"));
             assert_eq!(whole.len(), 1, "{list} {top}");
-            assert_eq!(whole[0].len(), 7, "{list} {top}");
+            assert_eq!(whole[0].len(), 11, "{list} {top}");
         }
     }
     let missing = zone_path(GROUP, "fabrikam.example");
@@ -898,6 +927,130 @@ fn the_apex_ns_and_soa_record_sets_cant_be_deleted() {
     }
 }
 
+/// Reads the record set of `contoso.example` at `path`, and returns its document.
+fn read_set(arm: &Arm, path: &str) -> Value {
+    let read = arm.send("GET", path, &Value::Null, &[]);
+    assert_eq!(read.status, 200, "{}", read.body);
+    read.json()
+}
+
+/// The zone's own NS record set takes a new TTL, metadata and more name servers, and keeps the ones
+/// the zone was given. A write without one of those, by `PUT` or `PATCH`, changes nothing.
+// covers: dns RecordSets_CreateOrUpdate
+// covers: dns RecordSets_Update
+#[test]
+fn the_apex_ns_record_set_keeps_its_name_servers() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    let apex = record_path("contoso.example", "NS", "@");
+    let first = read_set(&arm, &apex);
+    let assigned = first["properties"]["NSRecords"].clone();
+    let etag = format!("\"{}\"", first["etag"].as_str().expect("an etag"));
+    let mut servers = assigned.as_array().expect("the name servers").clone();
+    servers.push(json!({"nsdname": "ns1.fabrikam.example."}));
+    let put = arm.send(
+        "PUT",
+        &apex,
+        &json!({"properties": {"TTL": 3600, "metadata": {"env": "test"}, "NSRecords": servers}}),
+        &[("If-Match", &etag)],
+    );
+    assert_eq!(put.status, 200, "{}", put.body);
+    let changed = put.json();
+    assert_eq!(changed["properties"]["TTL"], 3600);
+    assert_eq!(changed["properties"]["metadata"], json!({"env": "test"}));
+    assert_eq!(changed["properties"]["NSRecords"], json!(servers));
+    assert_ne!(changed["etag"], first["etag"]);
+    assert_eq!(read_set(&arm, &apex), changed);
+
+    for (method, records) in [
+        ("PUT", json!(servers[1..])),
+        ("PUT", json!([])),
+        ("PATCH", json!([{"nsdname": "ns1.fabrikam.example."}])),
+    ] {
+        let body = json!({"properties": {"TTL": 60, "NSRecords": records}});
+        let refused = arm.send(method, &apex, &body, &[]);
+        assert_eq!(refused.status, 501, "{method} {body}: {}", refused.body);
+        assert_eq!(read_set(&arm, &apex), changed);
+    }
+    let without = json!({"properties": {"TTL": 60}});
+    assert_eq!(arm.send("PUT", &apex, &without, &[]).status, 501);
+
+    let patched = arm.send(
+        "PATCH",
+        &apex,
+        &json!({"properties": {"NSRecords": assigned}}),
+        &[],
+    );
+    assert_eq!(patched.status, 200, "{}", patched.body);
+    assert_eq!(patched.json()["properties"]["NSRecords"], assigned);
+    assert_eq!(patched.json()["properties"]["TTL"], 3600);
+}
+
+/// The zone's SOA record takes a new value for every field but its host. A write of another host, or
+/// one that leaves out a field or has a dot in the email's mailbox name, changes nothing.
+// covers: dns RecordSets_CreateOrUpdate
+// covers: dns RecordSets_Update
+#[test]
+fn the_soa_record_changes_and_keeps_its_host() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    let apex = record_path("contoso.example", "SOA", "@");
+    let first = read_set(&arm, &apex);
+    let etag = format!("\"{}\"", first["etag"].as_str().expect("an etag"));
+    let record = json!({"host": first["properties"]["SOARecord"]["host"],
+        "email": "admin.contoso.example", "serialNumber": 7, "refreshTime": 13, "retryTime": 666,
+        "expireTime": 42, "minimumTTL": 321});
+    let put = arm.send(
+        "PUT",
+        &apex,
+        &json!({"properties": {"TTL": 110_901, "SOARecord": record}}),
+        &[("If-Match", &etag)],
+    );
+    assert_eq!(put.status, 200, "{}", put.body);
+    let changed = put.json();
+    assert_eq!(changed["properties"]["TTL"], 110_901);
+    assert_eq!(changed["properties"]["SOARecord"], record);
+    assert_ne!(changed["etag"], first["etag"]);
+    assert_eq!(read_set(&arm, &apex), changed);
+
+    let mut other_host = record.clone();
+    other_host["host"] = json!("ns1.fabrikam.example.");
+    let mut dotted = record.clone();
+    dotted["email"] = json!("john.smith@contoso.example");
+    let mut escaped = record.clone();
+    escaped["email"] = json!("john\\.smith.contoso.example");
+    let mut partial = record.clone();
+    partial["email"] = Value::Null;
+    for (method, body) in [
+        ("PUT", json!({"TTL": 60, "SOARecord": other_host})),
+        ("PATCH", json!({"SOARecord": other_host})),
+        ("PUT", json!({"TTL": 60, "SOARecord": dotted})),
+        ("PATCH", json!({"SOARecord": escaped})),
+        ("PUT", json!({"TTL": 60, "SOARecord": partial})),
+        ("PUT", json!({"TTL": 60})),
+    ] {
+        let refused = arm.send(method, &apex, &json!({"properties": body}), &[]);
+        assert_eq!(refused.status, 501, "{method} {body}: {}", refused.body);
+        assert_eq!(read_set(&arm, &apex), changed);
+    }
+
+    let patched = arm.send(
+        "PATCH",
+        &apex,
+        &json!({"properties": {"metadata": {"env": "test"}}}),
+        &[],
+    );
+    assert_eq!(patched.status, 200, "{}", patched.body);
+    assert_eq!(patched.json()["properties"]["SOARecord"], record);
+    assert_eq!(patched.json()["properties"]["metadata"]["env"], "test");
+
+    let named = record_path("contoso.example", "SOA", "www");
+    let body = json!({"properties": {"TTL": 60, "SOARecord": record}});
+    let refused = arm.send("PUT", &named, &body, &[]);
+    assert_eq!(refused.status, 501, "{}", refused.body);
+    assert_eq!(arm.send("GET", &named, &Value::Null, &[]).status, 404);
+}
+
 /// A body with a field of the wrong type, or without a required one, gets Azure Double's `501` and
 /// changes nothing.
 #[test]
@@ -907,6 +1060,7 @@ fn malformed_bodies_answer_501_and_change_nothing() {
     let other = format!("{}?{VERSION}", zone_path(GROUP, "other.example"));
     let www = record_path("contoso.example", "A", "www");
     let alias = record_path("contoso.example", "CNAME", "alias");
+    let ptr = record_path("contoso.example", "PTR", "1");
     for (path, body) in [
         (&other, json!({})),
         (&other, json!({"location": 5})),
@@ -917,6 +1071,10 @@ fn malformed_bodies_answer_501_and_change_nothing() {
         (&www, json!({"properties": {"ARecords": []}})),
         (&www, json!({"properties": {"TTL": "60"}})),
         (&alias, json!({"properties": {"TTL": 60}})),
+        (
+            &ptr,
+            json!({"properties": {"TTL": 60, "PTRRecords": [{"ptrdname": ""}]}}),
+        ),
     ] {
         let answer = arm.send("PUT", path, &body, &[]);
         assert_eq!(answer.status, 501, "{path} {body}: {}", answer.body);
@@ -949,6 +1107,25 @@ fn partly_served_requests_and_names_outside_the_limits_answer_501() {
             record_path("contoso.example", "MX", "www"),
             json!({"properties": {"TTL": 60,
                 "MXRecords": [{"preference": 70_000, "exchange": "mail.contoso.example"}]}}),
+        ),
+        (
+            record_path("contoso.example", "SRV", "_sip._tcp"),
+            json!({"properties": {"TTL": 60, "SRVRecords": [
+                {"priority": 1, "weight": 1, "port": 65_536, "target": "sip.contoso.example"}]}}),
+        ),
+        (
+            record_path("contoso.example", "CAA", "www"),
+            json!({"properties": {"TTL": 60,
+                "caaRecords": [{"flags": 256, "tag": "issue", "value": "ca.contoso.example"}]}}),
+        ),
+        (
+            record_path("contoso.example", "CAA", "www"),
+            json!({"properties": {"TTL": 60,
+                "caaRecords": [{"flags": 0, "tag": "other", "value": "ca.contoso.example"}]}}),
+        ),
+        (
+            record_path("contoso.example", "NS", "*"),
+            json!({"properties": {"TTL": 60, "NSRecords": [{"nsdname": "ns1.fabrikam.example."}]}}),
         ),
         (
             www.clone(),

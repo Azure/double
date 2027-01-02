@@ -31,6 +31,10 @@ var tests = new Dictionary<string, Action>
     ["dns-zone-update-tags"] = test_dns_zone_update_tags,
     ["dns-zone-delete"] = test_dns_zone_delete,
     ["dns-record-sets-create-read"] = test_dns_record_sets_create_read,
+    ["dns-record-sets-caa-ptr-srv"] = test_dns_record_sets_caa_ptr_srv,
+    ["dns-record-sets-delegation"] = test_dns_record_sets_delegation,
+    ["dns-zone-ns-update"] = test_dns_zone_ns_update,
+    ["dns-zone-soa-update"] = test_dns_zone_soa_update,
     ["dns-record-sets-list"] = test_dns_record_sets_list,
     ["dns-record-sets-list-all"] = test_dns_record_sets_list_all,
     ["dns-lists-paged"] = test_dns_lists_paged,
@@ -409,6 +413,195 @@ static void CheckCreated(string key, Response put, RecordSet created, string zon
     Check(raw.Status == 200, $"The GET of {key} answers 200, not {raw.Status}.");
     CheckSent(read, key, zoneName, "The GET of");
     Check(read.ETag == created.ETag, $"The GET of {key} returns the ETag its PUT returned.");
+}
+
+// Checks that a record set's write answered `status` with the ID, name, fqdn, TTL and records sent,
+// and that the GET `get` sends returns the same record set with the same ETag.
+static void CheckWritten(int status, string type, int ttl, string[] records, string zoneName, Response write,
+    RecordSet written, Func<(Response, RecordSet)> get)
+{
+    Check(write.Status == status, $"The write of {type} answers {status}, not {write.Status}.");
+    Check(written.ETag is { } tag && tag.ToString().Length > 0, $"The write of {type} returns an ETag.");
+    var (raw, read) = get();
+    Check(raw.Status == 200, $"The GET of {type} answers 200, not {raw.Status}.");
+    Check(read.ETag == written.ETag, $"The GET of {type} returns the same ETag as the write.");
+    foreach (var set in new[] { written, read })
+    {
+        Check(set.Id == RecordSetId(zoneName, type, set.Name), $"The {type} record set has its ID, not {set.Id}.");
+        Check(set.Fqdn == (set.Name == "@" ? $"{zoneName}." : $"{set.Name}.{zoneName}."),
+            $"The {type} record set has its fqdn, not {set.Fqdn}.");
+        Check(set.Ttl == ttl, $"The {type} record set has the TTL {ttl}, not {set.Ttl}.");
+        Check(set.Records.Order().SequenceEqual(records.Order()),
+            $"The {type} record set has the records as sent, not {string.Join(", ", set.Records)}.");
+    }
+}
+
+static RecordSet ReadCaa(DnsCaaRecordData data) => new(data.Id, data.Name, data.Fqdn, data.TtlInSeconds, data.ETag,
+    data.DnsCaaRecords.Select(record => $"{record.Flags} {record.Tag} {record.Value}").ToArray());
+static RecordSet ReadNS(DnsNSRecordData data) => new(data.Id, data.Name, data.Fqdn, data.TtlInSeconds, data.ETag,
+    data.DnsNSRecords.Select(record => record.DnsNSDomainName).ToArray());
+static RecordSet ReadPtr(DnsPtrRecordData data) => new(data.Id, data.Name, data.Fqdn, data.TtlInSeconds, data.ETag,
+    data.DnsPtrRecords.Select(record => record.DnsPtrDomainName).ToArray());
+static RecordSet ReadSoa(DnsSoaRecordData data) => new(data.Id, data.Name, data.Fqdn, data.TtlInSeconds, data.ETag,
+    [SoaText(data.DnsSoaRecord)]);
+static RecordSet ReadSrv(DnsSrvRecordData data) => new(data.Id, data.Name, data.Fqdn, data.TtlInSeconds, data.ETag,
+    data.DnsSrvRecords.Select(record => $"{record.Priority} {record.Weight} {record.Port} {record.Target}").ToArray());
+
+static string SoaText(DnsSoaRecordInfo record) =>
+    $"{record.Host} {record.Email} {record.SerialNumber} {record.RefreshTimeInSeconds} " +
+    $"{record.RetryTimeInSeconds} {record.ExpireTimeInSeconds} {record.MinimumTtlInSeconds}";
+
+static void test_dns_record_sets_caa_ptr_srv()
+{
+    var name = ZoneName("caa-ptr-srv");
+    var (zone, _) = CreateZone(name);
+
+    var caa = new DnsCaaRecordData { TtlInSeconds = 3600 };
+    caa.DnsCaaRecords.Add(new DnsCaaRecordInfo { Flags = 0, Tag = "issue", Value = $"ca1.{name}" });
+    caa.DnsCaaRecords.Add(new DnsCaaRecordInfo { Flags = 1, Tag = "issuewild", Value = $"ca2.{name}" });
+    var caaSet = zone.GetDnsCaaRecords().CreateOrUpdate(WaitUntil.Completed, "@", caa);
+    CheckWritten(201, "CAA", 3600, [$"0 issue ca1.{name}", $"1 issuewild ca2.{name}"], name,
+        caaSet.GetRawResponse(), ReadCaa(caaSet.Value.Data), () =>
+        {
+            var read = zone.GetDnsCaaRecord("@");
+            return (read.GetRawResponse(), ReadCaa(read.Value.Data));
+        });
+
+    var ptr = new DnsPtrRecordData { TtlInSeconds = 3600 };
+    ptr.DnsPtrRecords.Add(new DnsPtrRecordInfo { DnsPtrDomainName = $"host1.{name}" });
+    ptr.DnsPtrRecords.Add(new DnsPtrRecordInfo { DnsPtrDomainName = $"host2.{name}" });
+    var ptrSet = zone.GetDnsPtrRecords().CreateOrUpdate(WaitUntil.Completed, "1", ptr);
+    CheckWritten(201, "PTR", 3600, [$"host1.{name}", $"host2.{name}"], name,
+        ptrSet.GetRawResponse(), ReadPtr(ptrSet.Value.Data), () =>
+        {
+            var read = zone.GetDnsPtrRecord("1");
+            return (read.GetRawResponse(), ReadPtr(read.Value.Data));
+        });
+
+    var srv = new DnsSrvRecordData { TtlInSeconds = 3600 };
+    srv.DnsSrvRecords.Add(new DnsSrvRecordInfo { Priority = 0, Weight = 5, Port = 5060, Target = $"sip1.{name}" });
+    srv.DnsSrvRecords.Add(new DnsSrvRecordInfo { Priority = 10, Weight = 0, Port = 5061, Target = $"sip2.{name}" });
+    var srvSet = zone.GetDnsSrvRecords().CreateOrUpdate(WaitUntil.Completed, "_sip._tcp", srv);
+    CheckWritten(201, "SRV", 3600, [$"0 5 5060 sip1.{name}", $"10 0 5061 sip2.{name}"], name,
+        srvSet.GetRawResponse(), ReadSrv(srvSet.Value.Data), () =>
+        {
+            var read = zone.GetDnsSrvRecord("_sip._tcp");
+            return (read.GetRawResponse(), ReadSrv(read.Value.Data));
+        });
+
+    Check(zone.GetDnsCaaRecords().GetAll().Single().Data.Name == "@", "The CAA list holds its record set.");
+    Check(zone.GetDnsPtrRecords().GetAll().Single().Data.Name == "1", "The PTR list holds its record set.");
+    Check(zone.GetDnsSrvRecords().GetAll().Single().Data.Name == "_sip._tcp", "The SRV list holds its record set.");
+
+    var caaPatch = new DnsCaaRecordData { TtlInSeconds = 7200 };
+    caaPatch.DnsCaaRecords.Add(new DnsCaaRecordInfo { Flags = 0, Tag = "issue", Value = $"ca3.{name}" });
+    var caaUpdated = caaSet.Value.Update(caaPatch, ifMatch: caaSet.Value.Data.ETag);
+    CheckWritten(200, "CAA", 7200, [$"0 issue ca3.{name}"], name,
+        caaUpdated.GetRawResponse(), ReadCaa(caaUpdated.Value.Data), () =>
+        {
+            var read = zone.GetDnsCaaRecord("@");
+            return (read.GetRawResponse(), ReadCaa(read.Value.Data));
+        });
+
+    var ptrPatch = new DnsPtrRecordData { TtlInSeconds = 7200 };
+    ptrPatch.DnsPtrRecords.Add(new DnsPtrRecordInfo { DnsPtrDomainName = $"host3.{name}" });
+    var ptrUpdated = ptrSet.Value.Update(ptrPatch, ifMatch: ptrSet.Value.Data.ETag);
+    CheckWritten(200, "PTR", 7200, [$"host3.{name}"], name,
+        ptrUpdated.GetRawResponse(), ReadPtr(ptrUpdated.Value.Data), () =>
+        {
+            var read = zone.GetDnsPtrRecord("1");
+            return (read.GetRawResponse(), ReadPtr(read.Value.Data));
+        });
+
+    var srvPatch = new DnsSrvRecordData { TtlInSeconds = 7200 };
+    srvPatch.DnsSrvRecords.Add(new DnsSrvRecordInfo { Priority = 20, Weight = 10, Port = 5062, Target = $"sip3.{name}" });
+    var srvUpdated = srvSet.Value.Update(srvPatch, ifMatch: srvSet.Value.Data.ETag);
+    CheckWritten(200, "SRV", 7200, [$"20 10 5062 sip3.{name}"], name,
+        srvUpdated.GetRawResponse(), ReadSrv(srvUpdated.Value.Data), () =>
+        {
+            var read = zone.GetDnsSrvRecord("_sip._tcp");
+            return (read.GetRawResponse(), ReadSrv(read.Value.Data));
+        });
+
+    Check(caaUpdated.Value.Delete(WaitUntil.Completed).GetRawResponse().Status == 200, "The CAA DELETE answers 200.");
+    Reject(() => zone.GetDnsCaaRecord("@"), 404, "NotFound");
+    Check(ptrUpdated.Value.Delete(WaitUntil.Completed).GetRawResponse().Status == 200, "The PTR DELETE answers 200.");
+    Reject(() => zone.GetDnsPtrRecord("1"), 404, "NotFound");
+    Check(srvUpdated.Value.Delete(WaitUntil.Completed).GetRawResponse().Status == 200, "The SRV DELETE answers 200.");
+    Reject(() => zone.GetDnsSrvRecord("_sip._tcp"), 404, "NotFound");
+}
+
+static void test_dns_record_sets_delegation()
+{
+    var name = ZoneName("delegation");
+    var (zone, _) = CreateZone(name);
+    var ns = new DnsNSRecordData { TtlInSeconds = 3600 };
+    string[] servers = ["ns1.fabrikam.example.", "ns2.fabrikam.example."];
+    foreach (var server in servers) ns.DnsNSRecords.Add(new DnsNSRecordInfo { DnsNSDomainName = server });
+    var set = zone.GetDnsNSRecords().CreateOrUpdate(WaitUntil.Completed, "child", ns);
+    CheckWritten(201, "NS", 3600, servers, name, set.GetRawResponse(), ReadNS(set.Value.Data), () =>
+    {
+        var read = zone.GetDnsNSRecord("child");
+        return (read.GetRawResponse(), ReadNS(read.Value.Data));
+    });
+    Check(zone.Get().Value.Data.NumberOfRecords == 3, "The zone counts the NS record set of child.");
+    Check(zone.GetDnsNSRecords().GetAll().Select(item => item.Data.Name).Order().SequenceEqual(["@", "child"]),
+        "The NS list holds @ and child.");
+    const string replacement = "ns3.fabrikam.example.";
+    var patch = new DnsNSRecordData { TtlInSeconds = 7200 };
+    patch.DnsNSRecords.Add(new DnsNSRecordInfo { DnsNSDomainName = replacement });
+    var updated = set.Value.Update(patch, ifMatch: set.Value.Data.ETag);
+    CheckWritten(200, "NS", 7200, [replacement], name, updated.GetRawResponse(), ReadNS(updated.Value.Data), () =>
+    {
+        var read = zone.GetDnsNSRecord("child");
+        return (read.GetRawResponse(), ReadNS(read.Value.Data));
+    });
+    Check(updated.Value.Delete(WaitUntil.Completed).GetRawResponse().Status == 200, "The DELETE answers 200.");
+    Reject(() => zone.GetDnsNSRecord("child"), 404, "NotFound");
+}
+
+static void test_dns_zone_ns_update()
+{
+    var name = ZoneName("ns-update");
+    var (zone, _) = CreateZone(name);
+    var apex = zone.GetDnsNSRecord("@").Value.Data;
+    var before = apex.ETag;
+    string[] servers = [.. zone.Data.NameServers, "ns1.fabrikam.example."];
+    apex.TtlInSeconds = 3600;
+    apex.Metadata["env"] = "test";
+    apex.DnsNSRecords.Add(new DnsNSRecordInfo { DnsNSDomainName = servers[^1] });
+    var set = zone.GetDnsNSRecords().CreateOrUpdate(WaitUntil.Completed, "@", apex, ifMatch: before);
+    CheckWritten(200, "NS", 3600, servers, name, set.GetRawResponse(), ReadNS(set.Value.Data), () =>
+    {
+        var read = zone.GetDnsNSRecord("@");
+        return (read.GetRawResponse(), ReadNS(read.Value.Data));
+    });
+    Check(set.Value.Data.ETag != before, "The update gives a new ETag.");
+    Check(set.Value.Data.Metadata["env"] == "test", "The NS record set has the metadata sent.");
+}
+
+static void test_dns_zone_soa_update()
+{
+    var name = ZoneName("soa-update");
+    var (zone, _) = CreateZone(name);
+    var apex = zone.GetDnsSoaRecord("@").Value.Data;
+    var before = apex.ETag;
+    var record = apex.DnsSoaRecord;
+    apex.TtlInSeconds = 110901;
+    record.Email = "admin.contoso.example";
+    record.SerialNumber = 2;
+    record.RefreshTimeInSeconds = 13;
+    record.RetryTimeInSeconds = 666;
+    record.ExpireTimeInSeconds = 42;
+    record.MinimumTtlInSeconds = 321;
+    var expected = $"{zone.Data.NameServers[0]} admin.contoso.example 2 13 666 42 321";
+    var set = zone.GetDnsSoaRecords().CreateOrUpdate(WaitUntil.Completed, "@", apex, ifMatch: before);
+    CheckWritten(200, "SOA", 110901, [expected], name, set.GetRawResponse(), ReadSoa(set.Value.Data), () =>
+    {
+        var read = zone.GetDnsSoaRecord("@");
+        return (read.GetRawResponse(), ReadSoa(read.Value.Data));
+    });
+    Check(set.Value.Data.ETag != before, "The update gives a new ETag.");
 }
 
 static void test_dns_record_sets_list()

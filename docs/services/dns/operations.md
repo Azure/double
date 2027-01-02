@@ -19,6 +19,8 @@ Each write gives the zone or record set a new `etag`. A zone's delete answers wi
 
 A new zone has two record sets named `@`. The NS record set has a TTL of 172800 and the zone's four name servers. The SOA record set has a TTL of 3600, the first name server as its host, and the email `azuredns-hostmaster.microsoft.com`.
 
+Both can change with a `PUT` or `PATCH`, within two limits: the NS record set keeps the zone's four name servers and can add others, and the SOA record keeps its `host`.
+
 A write or delete of a zone or record set takes `If-Match` with the current `etag` or `*`. A create also takes `If-None-Match` with `*`. Azure Double ignores any other `If-None-Match` value, as the [specification](https://github.com/Azure/azure-rest-api-specs/blob/48a49f06399fbdf21f17406b5042f96a5d573bf0/specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json) says.
 
 ### Lists
@@ -40,8 +42,13 @@ The record set lists are `recordsets`, `all`, and the one for a type. They take 
 | Record set | `properties.metadata` | None | An object whose values are strings |
 | A | `ARecords` | Empty | Up to 20 records with an `ipv4Address` |
 | AAAA | `AAAARecords` | Empty | Up to 20 records with an `ipv6Address` |
+| CAA | `caaRecords` | Empty | Up to 20 records with a `value`, `flags` from 0 to 255,<br>and the `tag` `issue`, `issuewild`, or `iodef` |
 | CNAME | `CNAMERecord` | None | One record with a `cname` |
 | MX | `MXRecords` | Empty | Up to 20 records with an `exchange`<br>and a `preference` from 0 to 65535 |
+| NS | `NSRecords` | Empty | Up to 20 records with an `nsdname`<br>Name: `@`, or any without `*` |
+| PTR | `PTRRecords` | Empty | Up to 20 records with a `ptrdname` |
+| SOA | `SOARecord` | None | One record, only in the record set named `@`<br>`host`: the zone's own<br>`email`: text without a backslash or a dot before an `@`<br>`serialNumber`, `refreshTime`, `retryTime`, `expireTime`,<br>and `minimumTTL`: 0 to 4294967295 |
+| SRV | `SRVRecords` | Empty | Up to 20 records with a `target`,<br>and a `priority`, `weight`, and `port` from 0 to 65535 |
 | TXT | `TXTRecords` | Empty | Up to 400 records with a `value` array of strings<br>A string: up to 255 characters<br>The record set: up to 4096 characters |
 
 A subscription holds up to 250 zones, and a zone up to 10,000 record sets.
@@ -72,13 +79,13 @@ Each `501` answer has the error code `NotImplemented`, and changes nothing.
 | A resource group that doesn't exist | `404` `ResourceGroupNotFound` |
 | A read, update, or record set request for a zone that never existed | `404` `ResourceNotFound` |
 | The same request for a deleted zone<br>A read of a record set that doesn't exist | `404` `NotFound`, with no `error` wrapper |
-| A body that isn't JSON<br>A field of the wrong type, or an address that isn't valid<br>A new record set without a `TTL`, or a CNAME without a `cname`<br>A zone `PATCH` without `tags`, or with another field that isn't null | `501` |
+| A body that isn't JSON<br>A field of the wrong type, or an address that isn't valid<br>A new record set without a `TTL`, or a CNAME without a `cname`<br>An SOA record without one of its fields<br>A zone `PATCH` without `tags`, or with another field that isn't null | `501` |
 | A field that Azure Double doesn't model, such as `targetResource` | `501` |
 | A name, location, number, or text outside the [Settings](#settings) | `501` |
 | A `PUT` or delete with a stale `If-Match`<br>A create with `If-None-Match: *` for an existing zone or record set | `412` `PreconditionFailed`, with no `error` wrapper |
 | A `PATCH` with a stale `If-Match`<br>`If-Match` for a zone or record set that doesn't exist<br>`If-None-Match: *` on a `PATCH` or delete | `501` |
 | A create of a zone that another request is creating | `409` `Conflict` |
 | A CNAME record set beside another record set of its name | `501` |
-| A write of an NS, SOA, CAA, PTR, or SRV record set | `501` |
+| A write of the NS record set named `@` without one of the zone's name servers<br>A write of an SOA record with another `host`, or at a name other than `@`<br>An SOA `email` with a backslash, or with a dot before an `@`<br>An NS record set with `*` in its name | `501` |
 | A delete of the SOA record set named `@` | `400` `BadRequest`, with no `error` wrapper |
 | A delete of the NS record set named `@` | `501` |

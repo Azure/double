@@ -33,6 +33,10 @@ The matrix lists each scenario the acceptance suite runs with the released clien
 | `dns-zone-update-tags` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-zone-delete` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-record-sets-create-read` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
+| `dns-record-sets-caa-ptr-srv` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
+| `dns-record-sets-delegation` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
+| `dns-zone-ns-update` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
+| `dns-zone-soa-update` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-record-sets-list` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-record-sets-list-all` | Supported | Required. Acceptance: passed with Microsoft.Azure.Management.Dns 3.0.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-lists-paged` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
@@ -43,6 +47,7 @@ The matrix lists each scenario the acceptance suite runs with the released clien
 | `dns-record-set-delete` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-cname-conflict` | Not implemented | No source gives the status and error code of a CNAME beside another record set of its name, so no scenario asserts it. Azure Double answers 501 and creates nothing. Sources: https://github.com/Azure/double/issues/1350 |
 | `dns-apex-ns-delete-refused` | Not implemented | No source gives the status and error code of a delete of the zone's own NS record set, so no scenario asserts it. Azure Double answers 501 and keeps the record set. Sources: https://github.com/Azure/double/issues/1350 |
+| `dns-zone-records-refused` | Not implemented | Microsoft Learn says that the zone's name servers can't be removed and that the SOA host can't change, and no source gives the status and error code, so no scenario asserts them. Azure Double answers 501 and keeps the record set. Sources: https://learn.microsoft.com/en-us/azure/dns/dns-zones-records; https://github.com/Azure/double/issues/1350 |
 | `dns-apex-soa-delete-refused` | Not implemented | The released client has no method that deletes the SOA record set, so the integration tests cover the refusal: 400 BadRequest. Sources: https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests/TestRecordSetSOA.json |
 | `dns-zone-missing-resource-group` | Not implemented | No source gives Azure's answer to a zone in a resource group that doesn't exist, so no scenario asserts it. Azure Double answers Resource Manager's 404 ResourceGroupNotFound. Sources: https://github.com/Azure/double/issues/1350 |
 | arm-bearer-token-after-cae-challenge | Unsupported | Azure Double never sends a claims challenge, so the client never resends a token after one. Sources: https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge; docs/design/principles.md |
@@ -64,6 +69,10 @@ The matrix lists each scenario the acceptance suite runs with the released clien
 | `dns-zone-update-tags` | Zones_Update<br>Zones_Get | Microsoft Entra token |
 | `dns-zone-delete` | Zones_Delete<br>Zones_Get | Microsoft Entra token |
 | `dns-record-sets-create-read` | RecordSets_CreateOrUpdate<br>RecordSets_Get | Microsoft Entra token |
+| `dns-record-sets-caa-ptr-srv` | RecordSets_CreateOrUpdate<br>RecordSets_Get<br>RecordSets_ListByType<br>RecordSets_Update<br>RecordSets_Delete | Microsoft Entra token |
+| `dns-record-sets-delegation` | RecordSets_CreateOrUpdate<br>RecordSets_Get<br>RecordSets_ListByType<br>RecordSets_Update<br>RecordSets_Delete<br>Zones_Get | Microsoft Entra token |
+| `dns-zone-ns-update` | RecordSets_CreateOrUpdate<br>RecordSets_Get | Microsoft Entra token |
+| `dns-zone-soa-update` | RecordSets_CreateOrUpdate<br>RecordSets_Get | Microsoft Entra token |
 | `dns-record-sets-list` | RecordSets_ListByDnsZone<br>RecordSets_ListByType | Microsoft Entra token |
 | `dns-record-sets-list-all` | RecordSets_ListAllByDnsZone | Microsoft Entra token |
 | `dns-lists-paged` | RecordSets_ListByDnsZone<br>RecordSets_ListByType<br>Zones_ListByResourceGroup<br>Zones_List | Microsoft Entra token |

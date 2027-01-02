@@ -11,46 +11,32 @@ use serde_json::{Map, Value, json};
 pub(crate) enum Kind {
     A,
     Aaaa,
+    Caa,
     Cname,
     Mx,
     Ns,
+    Ptr,
     Soa,
+    Srv,
     Txt,
 }
 
-/// What a `{recordType}` path segment names.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Segment {
-    /// A type the provider serves.
-    Served(Kind),
-    /// A type the specification's `RecordType` enum lists that the provider doesn't serve.
-    Unserved(&'static str),
-    /// Anything else.
-    Unknown,
-}
-
 impl Kind {
-    /// The types in the specification's `RecordType` enum that the provider doesn't serve.
-    const UNSERVED: [&'static str; 3] = ["CAA", "PTR", "SRV"];
-
     /// Reads a `{recordType}` segment in any letter case.
-    pub(crate) fn of(segment: &str) -> Segment {
-        let kind = match segment.to_ascii_uppercase().as_str() {
+    pub(crate) fn of(segment: &str) -> Option<Self> {
+        Some(match segment.to_ascii_uppercase().as_str() {
             "A" => Self::A,
             "AAAA" => Self::Aaaa,
+            "CAA" => Self::Caa,
             "CNAME" => Self::Cname,
             "MX" => Self::Mx,
             "NS" => Self::Ns,
+            "PTR" => Self::Ptr,
             "SOA" => Self::Soa,
+            "SRV" => Self::Srv,
             "TXT" => Self::Txt,
-            other => {
-                return Self::UNSERVED
-                    .into_iter()
-                    .find(|unserved| *unserved == other)
-                    .map_or(Segment::Unknown, Segment::Unserved);
-            }
-        };
-        Segment::Served(kind)
+            _ => return None,
+        })
     }
 
     /// The type as the specification's `RecordType` enum spells it.
@@ -58,23 +44,29 @@ impl Kind {
         match self {
             Self::A => "A",
             Self::Aaaa => "AAAA",
+            Self::Caa => "CAA",
             Self::Cname => "CNAME",
             Self::Mx => "MX",
             Self::Ns => "NS",
+            Self::Ptr => "PTR",
             Self::Soa => "SOA",
+            Self::Srv => "SRV",
             Self::Txt => "TXT",
         }
     }
 
     /// The `RecordSetProperties` property that holds this type's records.
-    fn property(self) -> &'static str {
+    pub(crate) fn property(self) -> &'static str {
         match self {
             Self::A => "ARecords",
             Self::Aaaa => "AAAARecords",
+            Self::Caa => "caaRecords",
             Self::Cname => "CNAMERecord",
             Self::Mx => "MXRecords",
             Self::Ns => "NSRecords",
+            Self::Ptr => "PTRRecords",
             Self::Soa => "SOARecord",
+            Self::Srv => "SRVRecords",
             Self::Txt => "TXTRecords",
         }
     }
@@ -92,6 +84,11 @@ impl Kind {
                 write: "Microsoft.Network/dnszones/AAAA/write",
                 delete: "Microsoft.Network/dnszones/AAAA/delete",
             },
+            Self::Caa => Actions {
+                read: "Microsoft.Network/dnszones/CAA/read",
+                write: "Microsoft.Network/dnszones/CAA/write",
+                delete: "Microsoft.Network/dnszones/CAA/delete",
+            },
             Self::Cname => Actions {
                 read: "Microsoft.Network/dnszones/CNAME/read",
                 write: "Microsoft.Network/dnszones/CNAME/write",
@@ -107,10 +104,20 @@ impl Kind {
                 write: "Microsoft.Network/dnszones/NS/write",
                 delete: "Microsoft.Network/dnszones/NS/delete",
             },
+            Self::Ptr => Actions {
+                read: "Microsoft.Network/dnszones/PTR/read",
+                write: "Microsoft.Network/dnszones/PTR/write",
+                delete: "Microsoft.Network/dnszones/PTR/delete",
+            },
             Self::Soa => Actions {
                 read: "Microsoft.Network/dnszones/SOA/read",
                 write: "Microsoft.Network/dnszones/SOA/write",
                 delete: "Microsoft.Network/dnszones/SOA/delete",
+            },
+            Self::Srv => Actions {
+                read: "Microsoft.Network/dnszones/SRV/read",
+                write: "Microsoft.Network/dnszones/SRV/write",
+                delete: "Microsoft.Network/dnszones/SRV/delete",
             },
             Self::Txt => Actions {
                 read: "Microsoft.Network/dnszones/TXT/read",
@@ -118,12 +125,6 @@ impl Kind {
                 delete: "Microsoft.Network/dnszones/TXT/delete",
             },
         }
-    }
-
-    /// Whether a request may create, replace or update a record set of this type. The apex NS and
-    /// SOA record sets come with the zone, and the use case writes no other NS or SOA record set.
-    pub(crate) fn writable(self) -> bool {
-        !matches!(self, Self::Ns | Self::Soa)
     }
 }
 
@@ -160,6 +161,20 @@ const MAX_TXT_RECORDS: usize = 400;
 /// them.
 const MAX_TXT_STRING: usize = 255;
 const MAX_TXT_TOTAL: usize = 4096;
+
+/// The CAA tags that
+/// [Microsoft Learn](https://learn.microsoft.com/azure/dns/dns-zones-records#caa-records) lists.
+const CAA_TAGS: [&str; 3] = ["issue", "issuewild", "iodef"];
+
+/// The whole numbers of an SOA record, each a 32-bit field in
+/// [RFC 1035](https://www.rfc-editor.org/rfc/rfc1035#section-3.3.13).
+const SOA_NUMBERS: [&str; 5] = [
+    "serialNumber",
+    "refreshTime",
+    "retryTime",
+    "expireTime",
+    "minimumTTL",
+];
 
 /// The record properties of every type in `RecordSetProperties`, which a body for another type
 /// must leave out or send empty.
@@ -306,29 +321,69 @@ fn empty(value: &Value) -> bool {
     }
 }
 
-/// Checks the records of a `kind` record set against the specification's `ARecord`, `AaaaRecord`,
-/// `CnameRecord`, `MxRecord` and `TxtRecord` definitions, and returns them as stored.
+/// The refusal of a body whose records have a value of the wrong type.
+fn malformed(kind: Kind, what: &str) -> Refused {
+    Refused::Malformed(format!("properties.{}: {what}", kind.property()))
+}
+
+/// Refuses a record that isn't an object, or that has a field outside `names`.
+fn only(kind: Kind, record: &Value, names: &[&str]) -> Result<(), Refused> {
+    let fields = record
+        .as_object()
+        .ok_or_else(|| malformed(kind, "a record must be an object."))?;
+    known(
+        fields,
+        names,
+        &format!("{} with the field", kind.property()),
+    )
+}
+
+/// The string a record has in its field `name`, which can't be empty.
+fn text<'a>(kind: Kind, record: &'a Value, name: &str) -> Result<&'a str, Refused> {
+    record[name]
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| {
+            malformed(
+                kind,
+                &format!("a record's {name} must be a string that isn't empty."),
+            )
+        })
+}
+
+/// The whole number from 0 to `most` a record has in its field `name`.
+fn number(kind: Kind, record: &Value, name: &str, most: u32) -> Result<u64, Refused> {
+    let sent = &record[name];
+    if !whole(sent) {
+        return Err(malformed(
+            kind,
+            &format!("a record's {name} must be a whole number."),
+        ));
+    }
+    sent.as_u64()
+        .filter(|number| *number <= u64::from(most))
+        .ok_or_else(|| {
+            Refused::Unsupported(format!(
+                "the {} {name} {sent}, outside 0 to {most}",
+                kind.name()
+            ))
+        })
+}
+
+/// Checks the records of a `kind` record set against the specification's definition of that type's
+/// record, and returns them as stored.
 fn records(kind: Kind, value: &Value) -> Result<Value, Refused> {
-    let malformed =
-        |what: &str| Refused::Malformed(format!("properties.{}: {what}", kind.property()));
-    let place = format!("{} with the field", kind.property());
-    let only = |record: &Value, names: &[&str]| {
-        record
-            .as_object()
-            .ok_or_else(|| malformed("each record must be an object."))
-            .and_then(|record| known(record, names, &place))
-    };
-    if kind == Kind::Cname {
-        only(value, &["cname"])?;
-        let cname = value["cname"]
-            .as_str()
-            .filter(|cname| !cname.is_empty())
-            .ok_or_else(|| malformed("a CNAME record needs a cname."))?;
-        return Ok(json!({ "cname": cname }));
+    match kind {
+        Kind::Cname => {
+            only(kind, value, &["cname"])?;
+            return Ok(json!({ "cname": text(kind, value, "cname")? }));
+        }
+        Kind::Soa => return soa(value),
+        _ => {}
     }
     let items = value
         .as_array()
-        .ok_or_else(|| malformed("the records must be an array."))?;
+        .ok_or_else(|| malformed(kind, "the records must be an array."))?;
     let most = if kind == Kind::Txt {
         MAX_TXT_RECORDS
     } else {
@@ -340,75 +395,171 @@ fn records(kind: Kind, value: &Value) -> Result<Value, Refused> {
             items.len()
         )));
     }
-    let mut text = 0;
-    let mut stored = Vec::with_capacity(items.len());
-    for item in items {
-        stored.push(match kind {
-            Kind::A => {
-                only(item, &["ipv4Address"])?;
-                let address = item["ipv4Address"]
-                    .as_str()
-                    .and_then(|address| address.parse::<Ipv4Addr>().ok())
-                    .ok_or_else(|| malformed("each A record needs an IPv4 ipv4Address."))?;
-                json!({ "ipv4Address": address.to_string() })
-            }
-            Kind::Aaaa => {
-                only(item, &["ipv6Address"])?;
-                let address = item["ipv6Address"]
-                    .as_str()
-                    .and_then(|address| address.parse::<Ipv6Addr>().ok())
-                    .ok_or_else(|| malformed("each AAAA record needs an IPv6 ipv6Address."))?;
-                json!({ "ipv6Address": address.to_string() })
-            }
-            Kind::Mx => {
-                only(item, &["preference", "exchange"])?;
-                let sent = &item["preference"];
-                if !whole(sent) {
-                    return Err(malformed("each MX record needs a whole number preference."));
-                }
-                let preference = sent
-                    .as_u64()
-                    .and_then(|preference| u16::try_from(preference).ok())
-                    .ok_or_else(|| {
-                        Refused::Unsupported(format!(
-                            "the MX preference {sent}, outside 0 to 65535"
-                        ))
-                    })?;
-                let exchange = item["exchange"]
-                    .as_str()
-                    .filter(|exchange| !exchange.is_empty())
-                    .ok_or_else(|| malformed("each MX record needs an exchange."))?;
-                json!({ "preference": preference, "exchange": exchange })
-            }
-            Kind::Txt => {
-                only(item, &["value"])?;
-                let values = item["value"]
-                    .as_array()
-                    .filter(|values| values.iter().all(Value::is_string))
-                    .ok_or_else(|| malformed("each TXT record needs a value array of strings."))?;
-                for length in values
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(|value| value.chars().count())
-                {
-                    text += length;
-                    if length > MAX_TXT_STRING || text > MAX_TXT_TOTAL {
-                        return Err(Refused::Unsupported(format!(
-                            "TXT text longer than the {MAX_TXT_STRING} characters a string or the {MAX_TXT_TOTAL} characters a record set takes in Azure DNS"
-                        )));
-                    }
-                }
-                json!({ "value": values })
-            }
-            Kind::Cname | Kind::Ns | Kind::Soa => {
+    if kind == Kind::Txt {
+        return txt(items);
+    }
+    items.iter().map(|item| record(kind, item)).collect()
+}
+
+/// One record of a type whose record set holds an array of them, TXT aside.
+fn record(kind: Kind, item: &Value) -> Result<Value, Refused> {
+    let port = u32::from(u16::MAX);
+    Ok(match kind {
+        Kind::A => {
+            only(kind, item, &["ipv4Address"])?;
+            let Ok(address) = text(kind, item, "ipv4Address")?.parse::<Ipv4Addr>() else {
+                return Err(malformed(
+                    kind,
+                    "a record's ipv4Address must be an IPv4 address.",
+                ));
+            };
+            json!({ "ipv4Address": address.to_string() })
+        }
+        Kind::Aaaa => {
+            only(kind, item, &["ipv6Address"])?;
+            let Ok(address) = text(kind, item, "ipv6Address")?.parse::<Ipv6Addr>() else {
+                return Err(malformed(
+                    kind,
+                    "a record's ipv6Address must be an IPv6 address.",
+                ));
+            };
+            json!({ "ipv6Address": address.to_string() })
+        }
+        Kind::Caa => {
+            only(kind, item, &["flags", "tag", "value"])?;
+            let tag = text(kind, item, "tag")?;
+            if !CAA_TAGS.contains(&tag) {
                 return Err(Refused::Unsupported(format!(
-                    "writing a {} record set",
-                    kind.name()
+                    "the CAA tag '{tag}', which isn't issue, issuewild or iodef"
                 )));
             }
-        });
+            json!({
+                "flags": number(kind, item, "flags", u32::from(u8::MAX))?,
+                "tag": tag,
+                "value": text(kind, item, "value")?,
+            })
+        }
+        Kind::Mx => {
+            only(kind, item, &["preference", "exchange"])?;
+            json!({
+                "preference": number(kind, item, "preference", port)?,
+                "exchange": text(kind, item, "exchange")?,
+            })
+        }
+        Kind::Ns => {
+            only(kind, item, &["nsdname"])?;
+            json!({ "nsdname": text(kind, item, "nsdname")? })
+        }
+        Kind::Ptr => {
+            only(kind, item, &["ptrdname"])?;
+            json!({ "ptrdname": text(kind, item, "ptrdname")? })
+        }
+        Kind::Srv => {
+            only(kind, item, &["priority", "weight", "port", "target"])?;
+            json!({
+                "priority": number(kind, item, "priority", port)?,
+                "weight": number(kind, item, "weight", port)?,
+                "port": number(kind, item, "port", port)?,
+                "target": text(kind, item, "target")?,
+            })
+        }
+        Kind::Cname | Kind::Soa | Kind::Txt => unreachable!("read by records"),
+    })
+}
+
+/// The records of a TXT record set, whose strings have a length limit each and together.
+fn txt(items: &[Value]) -> Result<Value, Refused> {
+    let mut total = 0;
+    let mut stored = Vec::with_capacity(items.len());
+    for item in items {
+        only(Kind::Txt, item, &["value"])?;
+        let values = item["value"]
+            .as_array()
+            .filter(|values| values.iter().all(Value::is_string))
+            .ok_or_else(|| malformed(Kind::Txt, "a record's value must be an array of strings."))?;
+        for length in values
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|value| value.chars().count())
+        {
+            total += length;
+            if length > MAX_TXT_STRING || total > MAX_TXT_TOTAL {
+                return Err(Refused::Unsupported(format!(
+                    "TXT text longer than the {MAX_TXT_STRING} characters a string or the {MAX_TXT_TOTAL} characters a record set takes in Azure DNS"
+                )));
+            }
+        }
+        stored.push(json!({ "value": values }));
     }
     Ok(Value::Array(stored))
+}
+
+/// The record of an SOA record set.
+///
+/// No source shows what Azure DNS does with a field the body leaves out, so the body sends them
+/// all. [Microsoft Learn](https://learn.microsoft.com/azure/dns/dns-zones-records#soa-records) says
+/// that the mailbox name of `email` can't have a dot, escaped or not.
+fn soa(record: &Value) -> Result<Value, Refused> {
+    let kind = Kind::Soa;
+    let names = ["host", "email"].into_iter().chain(SOA_NUMBERS);
+    only(kind, record, &names.clone().collect::<Vec<_>>())?;
+    if let Some(missing) = names.into_iter().find(|name| record[name].is_null()) {
+        return Err(Refused::Unsupported(format!(
+            "an SOARecord that leaves out {missing}"
+        )));
+    }
+    let email = text(kind, record, "email")?;
+    let dotted = email
+        .split_once('@')
+        .is_some_and(|(mailbox, _)| mailbox.contains('.'));
+    if dotted || email.contains('\\') {
+        return Err(Refused::Unsupported(
+            "an SOARecord whose email has a dot in its mailbox name, which Azure DNS doesn't allow"
+                .to_owned(),
+        ));
+    }
+    let mut stored = Map::new();
+    stored.insert("host".to_owned(), json!(text(kind, record, "host")?));
+    stored.insert("email".to_owned(), json!(email));
+    for name in SOA_NUMBERS {
+        stored.insert(
+            name.to_owned(),
+            json!(number(kind, record, name, u32::MAX)?),
+        );
+    }
+    Ok(Value::Object(stored))
+}
+
+/// Why the provider doesn't store `set` over `existing` in a zone whose assigned name servers are
+/// `name_servers`, if it doesn't.
+///
+/// [Microsoft Learn](https://learn.microsoft.com/azure/dns/dns-zones-records#record-types) says
+/// that the zone's own SOA record set is its only one and keeps its host, that the zone's own NS
+/// record set keeps the assigned name servers, and that an NS record set can't be a wildcard. No
+/// source gives the status and error code of Azure DNS's refusal.
+pub(crate) fn refuse(
+    set: &RecordSet,
+    existing: Option<&RecordSet>,
+    name_servers: &[String],
+) -> Option<&'static str> {
+    match set.kind {
+        Kind::Soa if set.name != "@" => Some("an SOA record set at a name other than @"),
+        Kind::Soa => existing
+            .is_some_and(|existing| existing.records["host"] != set.records["host"])
+            .then_some("a change to the SOA record's host"),
+        Kind::Ns if set.name == "@" => {
+            let kept = |server: &String| {
+                set.records.as_array().is_some_and(|records| {
+                    records.iter().any(|record| record["nsdname"] == *server)
+                })
+            };
+            (!name_servers.iter().all(kept)).then_some(
+                "the zone's NS record set without every name server assigned to the zone",
+            )
+        }
+        Kind::Ns if set.name.split('.').next() == Some("*") => Some("a wildcard NS record set"),
+        _ => None,
+    }
 }
 
 impl RecordSet {
@@ -472,8 +623,7 @@ pub(crate) fn key(kind: Kind, name: &str) -> String {
 /// Whether `text` is a [`key`] that a record set in `zone` may have.
 pub(crate) fn is_key(text: &str, zone: &str) -> bool {
     text.split_once('/').is_some_and(|(kind, name)| {
-        matches!(Kind::of(kind), Segment::Served(served) if key(served, name) == text)
-            && valid_name(name, zone)
+        Kind::of(kind).is_some_and(|kind| key(kind, name) == text) && valid_name(name, zone)
     })
 }
 
@@ -521,15 +671,15 @@ pub(crate) fn apex(name_servers: &[String], etags: [String; 2]) -> [RecordSet; 2
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{Input, Kind, Refused, Segment, input, valid_name};
+    use super::{Input, Kind, RecordSet, Refused, apex, input, refuse, valid_name};
 
     #[test]
-    fn record_types_read_in_any_case_and_name_the_unserved_ones() {
-        assert_eq!(Kind::of("a"), Segment::Served(Kind::A));
-        assert_eq!(Kind::of("Aaaa"), Segment::Served(Kind::Aaaa));
-        assert_eq!(Kind::of("TXT"), Segment::Served(Kind::Txt));
-        assert_eq!(Kind::of("srv"), Segment::Unserved("SRV"));
-        assert_eq!(Kind::of("all"), Segment::Unknown);
+    fn record_types_read_in_any_case() {
+        assert_eq!(Kind::of("a"), Some(Kind::A));
+        assert_eq!(Kind::of("Aaaa"), Some(Kind::Aaaa));
+        assert_eq!(Kind::of("srv"), Some(Kind::Srv));
+        assert_eq!(Kind::of("all"), None);
+        assert_eq!(Kind::of("DS"), None);
     }
 
     #[test]
@@ -669,6 +819,147 @@ mod tests {
                 "{malformed}"
             );
         }
+    }
+
+    /// Checks that `kind` takes `records` and refuses it with its field `name` outside 0 to `most`
+    /// or not a whole number, in the record `at` points to.
+    fn bounded(kind: Kind, records: &Value, at: &str, most: u64) {
+        let with = |value: Value| {
+            let mut records = records.clone();
+            *records.pointer_mut(at).expect("the field") = value;
+            read(kind, json!({ kind.property(): records }))
+        };
+        for taken in [0, most] {
+            with(json!(taken)).expect("accepted");
+        }
+        for refused in [json!(-1), json!(most + 1)] {
+            assert!(
+                matches!(with(refused.clone()), Err(Refused::Unsupported(_))),
+                "{at} {refused}"
+            );
+        }
+        for malformed in [json!("10"), json!(1.5), json!(true)] {
+            assert!(
+                matches!(with(malformed.clone()), Err(Refused::Malformed(_))),
+                "{at} {malformed}"
+            );
+        }
+    }
+
+    #[test]
+    fn numbers_of_caa_srv_and_soa_records_have_ranges() {
+        let caa = json!([{"flags": 0, "tag": "issue", "value": "ca.example"}]);
+        bounded(Kind::Caa, &caa, "/0/flags", 255);
+        let srv = json!([{"priority": 1, "weight": 2, "port": 3, "target": "sip.example"}]);
+        for name in ["priority", "weight", "port"] {
+            bounded(Kind::Srv, &srv, &format!("/0/{name}"), 65_535);
+        }
+        let [_, soa] = zone_sets();
+        for name in super::SOA_NUMBERS {
+            bounded(
+                Kind::Soa,
+                &soa.records,
+                &format!("/{name}"),
+                u64::from(u32::MAX),
+            );
+        }
+    }
+
+    #[test]
+    fn caa_records_take_the_tags_microsoft_learn_lists() {
+        let tag = |tag: &str| {
+            read(
+                Kind::Caa,
+                json!({"caaRecords": [{"flags": 0, "tag": tag, "value": "ca.example"}]}),
+            )
+        };
+        for taken in ["issue", "issuewild", "iodef"] {
+            tag(taken).expect("accepted");
+        }
+        assert!(matches!(tag("contactemail"), Err(Refused::Unsupported(_))));
+        assert!(matches!(tag(""), Err(Refused::Malformed(_))));
+    }
+
+    #[test]
+    fn names_in_records_cannot_be_empty_or_of_another_type() {
+        for (kind, records) in [
+            (Kind::Ns, json!([{"nsdname": ""}])),
+            (Kind::Ptr, json!([{"ptrdname": 1}])),
+            (Kind::Ptr, json!([{}])),
+            (Kind::Ptr, json!(["host.example"])),
+            (
+                Kind::Srv,
+                json!([{"priority": 1, "weight": 2, "port": 3, "target": null}]),
+            ),
+            (Kind::Caa, json!([{"flags": 0, "tag": "issue"}])),
+            (Kind::Soa, json!([])),
+        ] {
+            assert!(
+                matches!(
+                    read(kind, json!({ kind.property(): records })),
+                    Err(Refused::Malformed(_))
+                ),
+                "{records}"
+            );
+        }
+    }
+
+    /// The NS and SOA record sets of a new zone with two name servers.
+    fn zone_sets() -> [RecordSet; 2] {
+        apex(&servers(), ["ns".to_owned(), "soa".to_owned()])
+    }
+
+    fn servers() -> [String; 2] {
+        ["ns1.example.".to_owned(), "ns2.example.".to_owned()]
+    }
+
+    #[test]
+    fn an_soa_record_is_complete_and_keeps_its_host_and_name() {
+        let [_, soa] = zone_sets();
+        for name in ["host", "email", "serialNumber", "minimumTTL"] {
+            let mut records = soa.records.clone();
+            records[name] = Value::Null;
+            assert!(
+                matches!(
+                    read(Kind::Soa, json!({ "SOARecord": records })),
+                    Err(Refused::Unsupported(_))
+                ),
+                "{name}"
+            );
+        }
+        let mut changed = soa.clone();
+        changed.records["serialNumber"] = json!(2);
+        assert_eq!(refuse(&changed, Some(&soa), &servers()), None);
+        changed.records["host"] = json!("ns2.example.");
+        assert!(refuse(&changed, Some(&soa), &servers()).is_some());
+        let named = RecordSet {
+            name: "www".to_owned(),
+            ..soa
+        };
+        assert!(refuse(&named, None, &servers()).is_some());
+    }
+
+    #[test]
+    fn a_zones_ns_record_set_keeps_its_assigned_name_servers() {
+        let [ns, _] = zone_sets();
+        let with = |name: &str, servers: &[&str]| RecordSet {
+            name: name.to_owned(),
+            records: servers
+                .iter()
+                .map(|server| json!({ "nsdname": server }))
+                .collect(),
+            ..ns.clone()
+        };
+        let refused = |set: &RecordSet| refuse(set, Some(&ns), &servers()).is_some();
+        assert!(!refused(&with(
+            "@",
+            &["ns.other.example.", "ns2.example.", "ns1.example."]
+        )));
+        assert!(refused(&with("@", &["ns1.example."])));
+        assert!(refused(&with("@", &[])));
+        assert!(!refused(&with("child", &["ns.other.example."])));
+        assert!(refused(&with("*", &["ns.other.example."])));
+        assert!(refused(&with("*.child", &["ns.other.example."])));
     }
 
     #[test]

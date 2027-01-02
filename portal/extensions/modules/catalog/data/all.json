@@ -6225,8 +6225,8 @@
         "tests/acceptance/dns/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 15,
-        "passedRecorded": 15,
+        "requiredScenarios": 19,
+        "passedRecorded": 19,
         "clients": [
           "Azure.ResourceManager 1.14.0",
           "Azure.ResourceManager.Dns 1.1.1",
@@ -6316,6 +6316,58 @@
           "service": "dns",
           "id": "dns-record-sets-create-read",
           "name": "Dns record sets create read",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-record-sets-caa-ptr-srv",
+          "name": "Dns record sets caa ptr srv",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-record-sets-delegation",
+          "name": "Dns record sets delegation",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-zone-ns-update",
+          "name": "Dns zone ns update",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-zone-soa-update",
+          "name": "Dns zone soa update",
           "apiVersion": "2018-05-01",
           "surface": "control-plane",
           "state": "emulated",
@@ -6452,6 +6504,20 @@
           "state": "discovered",
           "reason": "No source gives the status and error code of a delete of the zone's own NS record set, so no scenario asserts it. Azure Double answers 501 and keeps the record set.",
           "source": "https://github.com/Azure/double/issues/1350",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-zone-records-refused",
+          "name": "Dns zone records refused",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "Microsoft Learn says that the zone's name servers can't be removed and that the SOA host can't change, and no source gives the status and error code, so no scenario asserts them. Azure Double answers 501 and keeps the record set.",
+          "source": "https://learn.microsoft.com/en-us/azure/dns/dns-zones-records",
           "acceptance": {
             "result": "none",
             "clients": []
