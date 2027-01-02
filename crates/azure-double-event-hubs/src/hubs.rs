@@ -40,6 +40,8 @@ pub(crate) struct EventHub {
     pub(crate) id: String,
     /// The name of the event hub's namespace.
     pub(crate) namespace: String,
+    /// The [`Namespace::operation`] of the namespace that holds the event hub.
+    pub(crate) namespace_creation: String,
     pub(crate) name: String,
     /// Which creation of an event hub this is. An event hub that is deleted and created again under
     /// the same name has another number, so nothing of the old one reaches the new one.
@@ -69,7 +71,7 @@ impl EventHub {
     fn key(&self) -> String {
         format!(
             "{}/{}",
-            hub_key(&self.namespace, &self.name),
+            creation_key(&self.namespace, &self.namespace_creation, &self.name),
             self.incarnation
         )
     }
@@ -113,9 +115,9 @@ impl Hubs {
 
     /// The event hub `event_hub` of the namespace `namespace`, when both exist.
     pub(crate) fn event_hub(&self, namespace: &str, event_hub: &str) -> Option<Arc<EventHub>> {
-        self.namespace(namespace)?;
+        let namespace = self.namespace(namespace)?;
         self.entities
-            .get(&hub_key(namespace, event_hub))
+            .get(&hub_key(&namespace, event_hub))
             .map(|entry| entry.value)
     }
 
@@ -133,14 +135,19 @@ impl Hubs {
     /// Removes the event hub, its consumer groups, its events, and its receivers. Returns whether it
     /// existed.
     pub(crate) fn delete_event_hub(&self, namespace: &str, event_hub: &str) -> bool {
-        let key = hub_key(namespace, event_hub);
+        self.namespace(namespace)
+            .is_some_and(|namespace| self.remove_event_hub(&hub_key(&namespace, event_hub)))
+    }
+
+    /// [`Hubs::delete_event_hub`] by store key, which works after the namespace is removed.
+    fn remove_event_hub(&self, key: &str) -> bool {
         loop {
-            let Some(current) = self.entities.get(&key) else {
+            let Some(current) = self.entities.get(key) else {
                 return false;
             };
             if self
                 .entities
-                .delete(&key, Precondition::Matches(current.version))
+                .delete(key, Precondition::Matches(current.version))
                 .is_ok()
             {
                 let prefix = format!("{}/", current.value.key());
@@ -185,10 +192,10 @@ impl Hubs {
 
     /// Removes the event hubs of a namespace that [`Hubs::remove_namespace`] removed.
     pub(crate) fn remove_event_hubs(&self, namespace: &Namespace) {
-        let prefix = hub_key(&namespace.name, "");
-        for (key, entry) in self.entities.snapshot().iter() {
+        let prefix = hub_key(namespace, "");
+        for (key, _) in self.entities.snapshot().iter() {
             if key.starts_with(&prefix) {
-                self.delete_event_hub(&namespace.name, &entry.value.name);
+                self.remove_event_hub(key);
             }
         }
     }
@@ -288,10 +295,15 @@ fn stable_hash(bytes: &[u8]) -> u64 {
     })
 }
 
-/// The store key of an event hub. Azure compares namespace and event hub names without regard to
-/// case.
-pub(crate) fn hub_key(namespace: &str, event_hub: &str) -> String {
-    format!("{namespace}/{event_hub}").to_ascii_lowercase()
+/// The store key of an event hub. It names the creation of the namespace, so a namespace that is
+/// created again never sees or loses the event hubs of the one before it. Azure compares namespace
+/// and event hub names without regard to case.
+pub(crate) fn hub_key(namespace: &Namespace, event_hub: &str) -> String {
+    creation_key(&namespace.name, &namespace.operation, event_hub)
+}
+
+fn creation_key(namespace: &str, creation: &str, event_hub: &str) -> String {
+    format!("{namespace}/{creation}/{event_hub}").to_ascii_lowercase()
 }
 
 /// The store key of a consumer group.
@@ -363,9 +375,11 @@ pub(crate) mod fixture {
 
     /// Creates the event hub `name` with `partitions` partitions in the namespace `orders`.
     pub(crate) fn event_hub(hubs: &Hubs, name: &str, partitions: u32) -> Arc<EventHub> {
+        let namespace = hubs.namespace("orders").expect("the namespace");
         let event_hub = EventHub {
             id: format!("eventhubs/{name}"),
             namespace: "orders".to_owned(),
+            namespace_creation: namespace.operation.clone(),
             name: name.to_owned(),
             incarnation: hubs.next_incarnation(),
             partitions,
@@ -375,7 +389,7 @@ pub(crate) mod fixture {
             updated: UNIX_EPOCH,
         };
         hubs.entities
-            .put(&hub_key("orders", name), event_hub, Precondition::Absent)
+            .put(&hub_key(&namespace, name), event_hub, Precondition::Absent)
             .unwrap();
         hubs.event_hub("orders", name).expect("the event hub")
     }
