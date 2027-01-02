@@ -35,9 +35,12 @@ routes! {
     }
 }
 
+/// The versions the credential routes serve: only the pinned stable one.
+const API_VERSIONS: [&str; 1] = ["2024-11-30"];
+
 /// The checks Resource Manager runs before [`Identities::handle_credential`] answers `route`.
 pub(crate) fn access(route: CredentialRoute<'_>) -> Access {
-    super::checks(match route {
+    let action = match route {
         CredentialRoute::List { .. } | CredentialRoute::Get { .. } => {
             "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials/read"
         }
@@ -47,7 +50,21 @@ pub(crate) fn access(route: CredentialRoute<'_>) -> Access {
         CredentialRoute::Delete { .. } => {
             "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials/delete"
         }
-    })
+    };
+    Access {
+        action,
+        api_versions: &API_VERSIONS,
+        unsupported_version: |_| {
+            error(
+                StatusCode::BAD_REQUEST,
+                "UnsupportedApiVersion",
+                &format!(
+                    "Azure Double requires one api-version, {}, for {TYPE}/federatedIdentityCredentials.",
+                    API_VERSIONS.join(" or ")
+                ),
+            )
+        },
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -194,11 +211,7 @@ impl Identities {
             .put(&key, identity, Precondition::Matches(version))
             .is_err()
         {
-            return error(
-                StatusCode::CONFLICT,
-                "Conflict",
-                "Concurrent write request to federated identity credential resources under the same user-assigned identity has been denied.",
-            );
+            return error(StatusCode::CONFLICT, "Conflict", "Conflict");
         }
         answer(status, &document)
     }
@@ -248,7 +261,7 @@ impl Identities {
         let token = query(call, "$skiptoken");
         let Ok(after) = token.map_or(Ok(0), |token| token.parse::<u64>()) else {
             return not_implemented(
-                "Azure Double doesn't implement a list with a $skiptoken that it didn't return.",
+                "Azure Double doesn't implement a list with a $skiptoken that isn't a whole number.",
             );
         };
         let Some((identity, _)) = self.find(id) else {

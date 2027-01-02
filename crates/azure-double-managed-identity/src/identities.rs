@@ -66,11 +66,6 @@ pub(crate) fn access(route: IdentityRoute<'_>) -> Access {
             "Microsoft.ManagedIdentity/userAssignedIdentities/read"
         }
     };
-    checks(action)
-}
-
-/// The checks for a request that needs `action`, on an identity or on one of its credentials.
-fn checks(action: &'static str) -> Access {
     Access {
         action,
         api_versions: &API_VERSIONS,
@@ -187,7 +182,7 @@ struct Change {
 pub(crate) struct Identities {
     table: Arc<Table>,
     resources: Resources,
-    /// The seed of the generated IDs, and the number of identities created so far.
+    /// The seed of the generated IDs, and the number of identities and credentials created so far.
     seed: u64,
     created: AtomicU64,
 }
@@ -621,8 +616,7 @@ mod tests {
         let lost = identities.put_credential(CREDENTIAL, ID, "first");
 
         assert_eq!(lost.status(), StatusCode::CONFLICT);
-        let refusal: serde_json::Value =
-            serde_json::from_slice(lost.body()).expect("a JSON error");
+        let refusal: Value = serde_json::from_slice(lost.body()).expect("a JSON error");
         assert_eq!(refusal["error"]["message"], "Conflict");
         assert_eq!(
             identities.get_credential(ID, "first").status(),

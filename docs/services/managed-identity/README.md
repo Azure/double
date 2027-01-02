@@ -25,7 +25,7 @@ A `PUT` needs a `location`, the name or display name of a public Azure region wh
 
 ### Manage federated identity credentials
 
-A [federated identity credential](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation) names the outside token that an identity accepts: its `issuer`, `subject` and `audiences`. The Resource Manager listener creates, replaces, reads, lists and deletes the `federatedIdentityCredentials` of a user-assigned identity, as the [REST reference](https://learn.microsoft.com/en-us/rest/api/managedidentity/federated-identity-credentials) describes them, at the same two `api-version` values as identities. Azure Double stores the credentials and doesn't use them to issue a token.
+A [federated identity credential](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation) names the outside token that an identity accepts: its `issuer`, `subject` and `audiences`. The Resource Manager listener creates, replaces, reads, lists and deletes the `federatedIdentityCredentials` of a user-assigned identity, as the [REST reference](https://learn.microsoft.com/en-us/rest/api/managedidentity/federated-identity-credentials) describes them, at `api-version` `2024-11-30` only. Azure Double stores the credentials and doesn't use them to issue a token.
 
 `azure-mgmt-msi` 7.1.0 manages them at `api-version` `2024-11-30`. With a `ManagedServiceIdentityClient` named `client` for Azure Double, as the [acceptance suite](../../../tests/acceptance/managed-identity/arm/run.py) creates it:
 
@@ -42,7 +42,7 @@ client.federated_identity_credentials.create_or_update(
 )
 ```
 
-A `PUT` gets `201` for a new credential and `200` for one it replaces. A name is 3 to 120 letters, digits, hyphens and underscores that start with a letter or a digit, and is matched without regard to case. The refusals below change nothing. Their statuses and messages are from [Microsoft's list of credential errors](https://github.com/MicrosoftDocs/entra-docs/blob/82598d9283407e54e3e7b8b96291863e3ee05dc2/docs/workload-id/workload-identity-federation-considerations.md#L175-L183); the list gives no error codes, so the codes are Azure Double's own.
+A `PUT` gets `201` for a new credential and `200` for one it replaces. A name is 3 to 120 letters, digits, hyphens and underscores that start with a letter or a digit, and is matched without regard to case. The refusals below change nothing. Except for a missing credential, their statuses and messages are from [Microsoft's list of credential errors](https://github.com/MicrosoftDocs/entra-docs/blob/82598d9283407e54e3e7b8b96291863e3ee05dc2/docs/workload-id/workload-identity-federation-considerations.md#L175-L183); the list gives no error codes, so the codes are Azure Double's own.
 
 | Request | Status and code |
 |---|---|
@@ -51,7 +51,8 @@ A `PUT` gets `201` for a new credential and `200` for one it replaces. A name is
 | A number of audiences other than one | `400` `BadRequest` |
 | An `issuer` and `subject` that another credential of the identity has | `400` `BadRequest` |
 | A `PUT` that loses to another write of the same identity | `409` `Conflict` |
-| Any operation under an identity that doesn't exist | `404` `ResourceNotFound` |
+| A `GET` of a credential that doesn't exist | `404` `ResourceNotFound` |
+| An otherwise valid request under an identity that doesn't exist | `404` `ResourceNotFound` |
 
 A `DELETE` gets `200` when the credential existed and `204` when not. A list returns the credentials in the order they were created, up to `$top` of them and at most 100, and its `nextLink` returns the rest. Deleting an identity deletes its credentials.
 
@@ -199,10 +200,10 @@ In the portal, open [Management](../../portal.md#management). Find `azure-double
 
 - Azure Double issues no managed identity tokens, at `/metadata/identity/oauth2/token` or `/MSI/token`.
 - Azure creates a service principal in Microsoft Entra ID for each identity. Azure Double creates none, so Microsoft Graph doesn't list an identity's `principalId` or `clientId`, and no client can sign in as the identity.
-- The user-assigned identity and federated identity credential operations serve only `api-version` `2024-11-30` and `2025-05-31-preview`. Azure CLI 2.94.1 sends [`2025-01-31-preview`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/identity/aaz/latest/identity/federated_credential/_create.py#L28) for `az identity federated-credential`, so those commands get `400` `UnsupportedApiVersion`.
+- The user-assigned identity operations serve only `api-version` `2024-11-30` and `2025-05-31-preview`, and the federated identity credential operations only `2024-11-30`. Azure CLI 2.94.1 sends [`2025-01-31-preview`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/identity/aaz/latest/identity/federated_credential/_create.py#L28) for `az identity federated-credential`, so those commands get `400` `UnsupportedApiVersion` ([issue 1371](https://github.com/Azure/double/issues/1371)).
 - Azure allows an identity [20 federated identity credentials](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-considerations) and limits the length of their values. Azure Double has neither limit, because no published source gives the answer to a write that exceeds one.
-- A credential with `claimsMatchingExpression`, a preview property, gets `501` `NotImplemented`. So does a list with a `$top` that isn't a positive integer, or with a `$skiptoken` that Azure Double didn't return.
-- Azure also refuses credential writes in [some regions](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-considerations), and issuers that it doesn't accept. Azure Double refuses neither.
+- A credential with `claimsMatchingExpression`, a preview property, gets `501` `NotImplemented`. So does a list with a `$top` that isn't a positive integer, or with a `$skiptoken` that isn't a whole number.
+- Azure refuses credentials for identities in [Malaysia South](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-considerations). Azure Double doesn't let you create an identity there. Azure also refuses issuers that it doesn't accept, and Azure Double accepts any issuer.
 - A location must be a public region where Azure offers user-assigned identities, as this [recorded Providers - Get list](https://github.com/Azure/PSRule.Rules.Azure/blob/3a32b8c3ed39aa631d35211dd0943d899e5f14a5/data/providers/microsoft.managedidentity/types.json#L188-L263) has them.
 - `isolationScope` accepts only `None`, and the preview's `assignmentRestrictions` only an empty list of providers. Azure accepts other values of both.
 - A valid `PUT` or `PATCH` that names a different supported region from the identity's gets `501` `NotImplemented`; one that names an unavailable region gets `400` `LocationNotAvailableForResourceType`. The [pinned specification](https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json) lets a client set `location` only when it creates the identity, and no published source gives Azure's answer.
