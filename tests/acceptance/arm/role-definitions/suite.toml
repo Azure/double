@@ -1,0 +1,54 @@
+name = "arm-role-definitions"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["localhost"]
+ready_seconds = 90
+required = [
+    "cli-list-built-in-roles",
+    "cli-find-role-by-name",
+    "cli-find-role-by-id",
+    "cli-show-role",
+    "cli-find-role-at-resource-group",
+    "cli-unknown-role-name",
+    "sdk-get-role",
+    "sdk-get-role-by-resource-id",
+    "sdk-list-role-by-name",
+    "sdk-role-condition-by-version",
+    "sdk-unknown-role",
+    "sdk-role-missing-token",
+]
+
+# The adapter in the product image listens here and starts the product for each test.
+[product]
+ready = 18445
+
+[[client]]
+name = "python-sdk"
+image = "localhost/arm-roles-sdk-client"
+results = "/tmp/results-sdk.json"
+args = ["--client", "sdk", "--results", "/tmp/results-sdk.json"]
+versions = { "azure-mgmt-authorization" = "4.0.0" }
+version_command = ["/locked/bin/python", "-c", '''
+from importlib.metadata import version
+import sys
+
+for name in sys.argv[1:]:
+    print(version(name))
+''']
+
+[[client]]
+name = "azure-cli"
+image = "localhost/arm-roles-cli-client"
+results = "/tmp/results-cli.json"
+args = ["--client", "cli", "--results", "/tmp/results-cli.json"]
+versions = { "azure-cli" = "2.94.1" }
+version_command = ["python3", "-c", '''
+import json
+import subprocess
+import sys
+
+installed = json.loads(subprocess.check_output(["az", "version", "--output", "json"]))
+for name in sys.argv[1:]:
+    print(installed[name])
+''']

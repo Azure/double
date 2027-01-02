@@ -61,6 +61,10 @@ pub(super) const ALLOWED: &[(&str, &str)] = &[
         "xtask/ci/provision.sh",
         "It prepares the isolated run's container before Rust is installed there.",
     ),
+    (
+        "xtask/scripts/export-built-in-roles.ps1",
+        "A person with an Azure subscription runs it, and it drives their Azure CLI, which is itself a shell program on every platform.",
+    ),
 ];
 
 const EXTENSIONS: [&str; 11] = [

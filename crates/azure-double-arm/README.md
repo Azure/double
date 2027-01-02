@@ -21,6 +21,26 @@ The cloud profile lives in [`azure-double-cloud`](../azure-double-cloud/src/lib.
 - The delete's operation ID comes from the shared randomness source, with a seed the provider draws when it starts. No command sets that seed.
 - The list cursor `continuation` is the last group's name as lowercase hexadecimal UTF-8, unsigned. Azure's `$skiptoken` is opaque, so the cursor is Azure Double's own.
 
+## Role definitions
+
+- [built-in-roles.jsonl](src/built-in-roles.jsonl) holds the built-in roles that Azure returned, one role on a line after a header line with the export's date and SHA-256. [cargo xtask built-in-roles](../../docs/xtask.md#cargo-xtask-built-in-roles) writes it. Never edit it by hand.
+- [role_definitions.rs](src/role_definitions.rs) parses the record for each request and keeps no copy, so an instance that reads no role pays nothing at startup.
+- [recorded.json](src/role_definitions/recorded.json) holds Azure's answers to 52 read-only requests on 2 January 2027, without the account's IDs. [The tests](../azure-double/tests/arm_role_definitions.rs) send each request and compare the answers.
+  - `answers` holds 42 whole answers, and `withoutToken` holds 3 answers to requests without a token.
+  - `lists` holds the number of roles in 7 longer lists. Each had every role of the record for its scope, and one more that `notInRecord` counts. Azure gives that role the type `BuiltInRole` too, and its `createdBy` names an account.
+- Azure's answer to the export script held 1,024 roles. The script left out that role, and one that is assignable only at named subscriptions, which the 7 lists don't hold. The export and the record hold the other 1,022.
+- The `api-version` check comes before the token check, and the check of its value comes after it, as recorded.
+
+Azure answered repeated reads from two copies of its roles, whatever the scope or `api-version`. Of the 1,023 roles in both the answer to the export script and a later list of the tenant, these differed. The comparison isn't stored:
+
+| What differed | Roles |
+|---|---|
+| `updatedOn` | 805 of 1,023 |
+| `createdOn` | 698 of 1,023 |
+| Permissions | 1, Azure Connected Machine Onboarding (`b64e21ea-ac4e-4cdf-9dc9-5b892992bee7`) |
+
+The record holds that role as updated on 29 April 2025. The copy updated on 21 December 2026 lacks `Microsoft.Insights/dataCollectionRuleAssociations/write` and `/delete`.
+
 ## Settling a delete
 
 The first request at or after the delete's end settles it: a poll, or a request that reaches the group or a resource in it. Every request applies the same rule: the holdings at the end decide.
@@ -65,6 +85,7 @@ The acceptance scripts run released clients in a container with only the loopbac
 - The [versions test](../../tests/acceptance/arm/resource_group_versions.py) runs `azure-mgmt-resource` 23.1.1, 24.0.0, or 26.0.0 without setting an API version. It manages groups, checks that a delete at `2025-04-01` gets `501`, and checks the request log and the Activity Log. The Azure CLI 2.94.1 image bundles 24.0.0, and the [client probes' image](../../tests/acceptance/client-endpoints/python/Containerfile) installs 26.0.0.
 - The [SDK location tests](../../tests/acceptance/arm/list_locations_sdk.py) and [CLI location tests](../../tests/acceptance/arm/list_locations_cli.py) each start their own instance. Give the name of a test to run only that one. The SDK tests need [requirements.txt](../../tests/acceptance/arm/requirements.txt). They cover the 18 location scenarios with settled expectations, and 3 stay open.
 - The [subscription tests](../azure-double/tests/arm_subscriptions.rs), [audience tests](../azure-double/tests/arm_subscription_audience.rs), [tenant tests](../azure-double/tests/arm_tenants.rs), and [HTTP tests](../azure-double/tests/request.rs) check the exact answers and refusals without a client.
+- The [role definition tests](../../tests/acceptance/arm/role-definitions/suite.toml) run Azure CLI 2.94.1 and `azure-mgmt-authorization` 4.0.0. Run them with `cargo xtask acceptance-suite arm/role-definitions`.
 
 Registration covers 1 of the 33 required Resource Manager scenarios, and 25 more have fixed expectations. Seven required scenarios and one optional scenario have unresolved expectations. No Resource Manager scenario counts the subscription read or list, the tenant list, or the location list as covered.
 ## Sources for the answers
@@ -82,6 +103,7 @@ Registration covers 1 of the 33 required Resource Manager scenarios, and 25 more
 | Cloud list at `2019-05-01` | [Azure CLI air-gapped cloud guide](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/doc/use_cli_in_airgapped_clouds.md#L58-L67)<br>[`AzureCLI@2` cloud selection](https://github.com/microsoft/azure-pipelines-tasks/blob/75ccefade2d3312d2abd84538a9c867dbdd7d204/Tasks/AzureCLIV2/azureclitask.ts#L448-L451) |
 | Resource group answers | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml)<br>[azure-sdk-for-python recording](https://github.com/Azure/azure-sdk-for-python/blob/fd43b8ff67354faf9173ea31576d249e9a40403a/sdk/resources/azure-mgmt-resource/tests/recordings/test_mgmt_resource.test_resource_groups.yaml#L224-L227) for `$top` and `nextLink` |
 | Write into a missing group | [Azure PowerShell recording](https://github.com/Azure/azure-powershell/blob/7681758b0a36f14c54aea2d38cab813304b04923/src/KeyVault/KeyVault.Test/SessionRecords/Microsoft.Azure.Commands.KeyVault.Test.ScenarioTests.KeyVaultManagementTests/TestCreateNewVault.json#L2170-L2240) |
+| Role definition answers | [Recorded answers](src/role_definitions/recorded.json) of read-only requests to Azure on 2 January 2027 |
 | Delete or poll at `2025-04-01` refused | No published response shows which `api-version` its `Location` link carries |
 
 ## Answers not checked against Azure
@@ -93,3 +115,7 @@ No released-client run or recording confirms these answers. Each is a candidate 
 - The resource group list's name order and `continuation` cursor are Azure Double's own.
 - The 10-second delete delay is Azure Double's own; the recording shows a delete still running 1 second in and finished 16 seconds in.
 - The tenant list's `Home` category for every tenant.
+- On a role definition path, an expired token, another tenant's token, and a `Warned` or `Deleted` subscription answer as on a resource group path. So does a missing or expired token for a subscription that no tenant holds, with `501`.
+- The list order of role definitions, by ID, is Azure Double's own.
+- Azure answers a role definition request without a token, for a subscription that doesn't exist, with `404 SubscriptionNotFound`, as it answered on 2 January 2027. The answer isn't stored. Azure Double answers `501`.
+- At the tenant, the challenge of a `401` names `common` at the local authority, where Azure names the authority's root.

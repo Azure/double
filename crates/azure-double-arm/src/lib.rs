@@ -2,8 +2,9 @@
 //! reads before sign-in, the [subscription list](https://github.com/Azure/double/blob/main/docs/services/arm/operations.md#list-subscriptions)
 //! and [read](https://github.com/Azure/double/blob/main/docs/services/arm/operations.md#read-a-subscription), `Subscriptions_List` and
 //! `Subscriptions_Get`, the [regions of a subscription](https://github.com/Azure/double/blob/main/docs/services/arm/operations.md#list-locations),
-//! `Subscriptions_ListLocations`, the tenant list, `Tenants_List`, and the
-//! [creation, reading, existence check, listing and deletion of resource groups](https://github.com/Azure/double/blob/main/docs/services/arm/operations.md#create-and-read-resource-groups).
+//! `Subscriptions_ListLocations`, the tenant list, `Tenants_List`, the
+//! [creation, reading, existence check, listing and deletion of resource groups](https://github.com/Azure/double/blob/main/docs/services/arm/operations.md#create-and-read-resource-groups),
+//! and the [built-in role definitions](https://github.com/Azure/double/blob/main/docs/services/arm/operations.md#read-role-definitions).
 //!
 //! It keeps the groups and their delete operations in versioned stores in memory, created with the
 //! instance and gone when it stops. A deleted group and its operation stay there, as entries that
@@ -12,6 +13,7 @@
 mod admission;
 mod locations;
 mod resource_groups;
+mod role_definitions;
 
 use std::sync::Arc;
 
@@ -39,7 +41,7 @@ use serde_json::{Map, Value, json};
 pub fn declaration() -> Declaration {
     Declaration::new(
         "arm",
-        "Azure Resource Manager cloud metadata, subscription reads, the tenant list and resource groups.",
+        "Azure Resource Manager cloud metadata, subscription reads, the tenant list, resource groups and built-in role definitions.",
         |handles| {
             let directory = handles.require(&DIRECTORY)?;
             let clock = handles.require(&CLOCK)?;
@@ -57,8 +59,9 @@ pub fn declaration() -> Declaration {
     .hosts(&[Host::ResourceManager])
 }
 
-/// Serves the cloud metadata document, the subscription reads, the regions of a subscription and
-/// the tenant list at the Resource Manager listener.
+/// Serves the cloud metadata document, the subscription reads, the regions of a subscription, the
+/// tenant list, the resource groups and the built-in role definitions at the Resource Manager
+/// listener.
 ///
 /// It reads tenants and subscriptions from the shared `directory` and checks token lifetimes on
 /// the instance's service `clock`.
@@ -112,10 +115,14 @@ impl Provider for ResourceManager {
     fn routes(&self) -> Vec<Route> {
         let mut routes = ReadRoute::routes();
         routes.extend(resource_groups::GroupRoute::routes());
+        routes.extend(role_definitions::RoleRoute::routes());
         routes
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
+        if let Some(route) = role_definitions::RoleRoute::of(call) {
+            return role_definitions::handle(call, route, &self.directory, &self.clock);
+        }
         let Some(route) = ReadRoute::of(call) else {
             return self
                 .groups

@@ -9,6 +9,7 @@ mod acceptance_suite;
 mod ai_scan;
 mod artifact_check;
 mod bench;
+mod built_in_roles;
 mod ci;
 mod cli_guide;
 mod client_endpoints;
@@ -83,6 +84,11 @@ Tasks:
                  and the state store's operations, and print a summary.
                  --exe <path> times another build, --samples <count> sets
                  the samples per measurement (default 100)
+  built-in-roles <export> --learn <folder> [--output <file>]
+                 Write the record of Azure's built-in roles from an export
+                 that xtask/scripts/export-built-in-roles.ps1 makes, and
+                 print how it differs from the record it replaces and from
+                 the role pages of a MicrosoftDocs/azure-docs checkout
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails. --groups <names> runs only
                  the steps of the groups that it names, from tests, factory,
@@ -234,6 +240,7 @@ fn main() -> ExitCode {
         Some("ai-scan") => ai_scan::run(),
         Some("artifact-check") => artifact_check::run(args),
         Some("bench") => bench::run(args),
+        Some("built-in-roles") => built_in_roles::run(args),
         Some("ci") => {
             return ci::run(args).unwrap_or_else(|error| fail(&*error));
         }

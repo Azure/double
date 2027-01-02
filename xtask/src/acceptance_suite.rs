@@ -109,6 +109,16 @@ const SUITES: &[Suite] = &[
         azure: None,
     },
     Suite {
+        name: "arm/role-definitions",
+        product: "arm/Product.Containerfile",
+        clients: &[
+            client("localhost/arm-roles-sdk-client", "Sdk.Containerfile"),
+            client("localhost/arm-roles-cli-client", "Cli.Containerfile"),
+        ],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "graph",
         product: "graph/Product.Containerfile",
         clients: &[client("localhost/graph-client", "Client.Containerfile")],

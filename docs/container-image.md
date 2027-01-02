@@ -132,7 +132,7 @@ The response body includes the provider roster:
       {"name": "clock", "reason": "core", "summary": "The instance's one service clock."},
       {"name": "app-configuration", "reason": "asked", "summary": "The Azure App Configuration emulator."},
       {"name": "directory", "reason": "asked", "summary": "The tenant store, and the tenant management operations."},
-      {"name": "arm", "reason": "asked", "summary": "Azure Resource Manager cloud metadata, subscription reads, the tenant list and resource groups."},
+      {"name": "arm", "reason": "asked", "summary": "Azure Resource Manager cloud metadata, subscription reads, the tenant list, resource groups and built-in role definitions."},
       {"name": "authority", "reason": "asked", "summary": "The Microsoft Entra sign-in authority."},
       {"name": "devops", "reason": "asked", "summary": "The Azure DevOps emulator."},
       {"name": "key-vault", "reason": "asked", "summary": "Azure Key Vault secrets."},

@@ -12,6 +12,7 @@ THIRD-PARTY-NOTICES.txt text eol=lf
 .githooks/* text eol=lf
 .devcontainer/* text eol=lf
 xtask/ci/* text eol=lf
+xtask/scripts/* text eol=lf
 *.rs text eol=lf
 *.toml text eol=lf
 Cargo.lock text eol=lf
@@ -32,3 +33,5 @@ factory/fixtures/workflows/official-integration/workdir/* -text
 **/packages.lock.json linguist-generated
 tests/deny-fixtures/vendor/**/.cargo-checksum.json linguist-generated
 .github/workflows/*.lock.yml linguist-generated=true
+# `cargo xtask built-in-roles` writes this record with LF line endings.
+crates/azure-double-arm/src/built-in-roles.jsonl text eol=lf linguist-generated

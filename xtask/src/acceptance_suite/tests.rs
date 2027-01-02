@@ -468,7 +468,7 @@ fn invalid_arguments() {
     ] {
         let error = parse(invalid).err().expect("refused");
         assert!(
-            error.contains("Suites: arm, graph, graph/python"),
+            error.contains("Suites: arm, arm/role-definitions, graph, graph/python"),
             "{error}"
         );
     }
