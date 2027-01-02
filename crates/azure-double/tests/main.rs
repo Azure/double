@@ -66,3 +66,4 @@ mod tenant;
 mod tenant_refusals;
 mod time;
 mod version;
+mod virtual_network;

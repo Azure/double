@@ -262,6 +262,11 @@ pub(super) const ALLOWED: &[Allowed] = &[
         1,
         "Records the conditions of the storage account listing check, which runs the Azure CLI with discovery off.",
     ),
+    test_only(
+        "tests/acceptance/virtual-network/Program.cs",
+        1,
+        "Signs Azure Identity for .NET in at the local authority, which it can't validate, to create the resource groups and virtual networks that the suite uses.",
+    ),
     allow(
         "xtask/src/cli_guide.rs",
         1,

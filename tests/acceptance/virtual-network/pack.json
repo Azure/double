@@ -1,0 +1,151 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "create-network-with-two-subnets",
+        "kind": "positive",
+        "initial_state": "Azure Double runs with an empty state. The test gets a token from the entra double with Azure.Identity 1.21.0, builds an ArmClient whose environment endpoint is the double's https endpoint, reads the subscription (Subscriptions_Get), and creates resource group rg-vnet in location westus (ResourceGroups_CreateOrUpdate). The arm service already answers both operations. No virtual network exists.",
+        "action": "The test and Azure Double run on the same machine, offline, with network egress denied, and No Azure subscription is used. With the released .NET client Azure.ResourceManager.Network 1.18.0, the test creates a virtual network: it calls VirtualNetworkCollection.CreateOrUpdate(WaitUntil.Completed, \"vnet-1\", data). The data has location westus, tags {\"env\": \"test\"}, address space (properties.addressSpace.addressPrefixes) [\"10.0.0.0/16\"], and two subnets: subnet-a with addressPrefix 10.0.0.0/24 and subnet-b with addressPrefix 10.0.1.0/24. The client sends PUT /subscriptions/{subscriptionId}/resourceGroups/rg-vnet/providers/Microsoft.Network/virtualNetworks/vnet-1?api-version=2026-05-01 with Authorization: Bearer <token>. It waits for the operation to complete by polling the Azure-AsyncOperation URL, then sends the final GET of the PUT URI. The test then reads the network back with VirtualNetworkResource.Get (VirtualNetworks_Get).",
+        "expected_result": "The PUT is answered 201 or 200, the two success statuses the specification declares, with the virtual network body and an Azure-AsyncOperation header holding an absolute https status URL. Polling that URL returns a body whose status is InProgress or Succeeded and ends at Succeeded. CreateOrUpdate then returns without an exception. The read back is answered 200 with the network: name vnet-1; type Microsoft.Network/virtualNetworks; id /subscriptions/{subscriptionId}/resourceGroups/rg-vnet/providers/Microsoft.Network/virtualNetworks/vnet-1; location westus; tags {\"env\": \"test\"}; address space properties.addressSpace.addressPrefixes [\"10.0.0.0/16\"]; subnets properties.subnets holding exactly subnet-a (addressPrefix 10.0.0.0/24) and subnet-b (addressPrefix 10.0.1.0/24); provisioning state properties.provisioningState Succeeded; and a non-empty ETag in the etag field. No request leaves the machine.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a2f2af70150be718eb73ddeb82e6ca181acd6722/specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "license": "MIT",
+          "version": "package-2026-05-01 at commit a2f2af70150be718eb73ddeb82e6ca181acd6722"
+        },
+        "comparison_rules": "PUT status is 200 or 201. The Azure-AsyncOperation value is compared only as an absolute https URL the client can GET; its operation GUID isn't compared. Polling may return InProgress any number of times before Succeeded. etag is compared only as a non-empty string. properties.resourceGuid, when present, is compared only as a GUID. subscriptionId in id is the test's own subscription. Subnet order in properties.subnets isn't compared. Each subnet's id is compared as the network id followed by /subnets/{name}. Fields the specification marks optional and the case doesn't name aren't compared. Retry-After, when present, is a non-negative integer number of seconds.",
+        "api_version": "2026-05-01",
+        "conditions": "Offline on one machine with network egress denied. Azure.ResourceManager.Network 1.18.0 on net10.0 with Azure.Core 1.65.0. ArmClient's environment points at Azure Double's https endpoint. The bearer token comes from the entra double for scope https://management.azure.com//.default.",
+        "client": {
+          "name": "Azure.ResourceManager.Network",
+          "version": "1.18.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "list-networks-in-resource-group-and-subscription",
+        "kind": "positive",
+        "initial_state": "Resource groups rg-vnet and rg-other exist in the test's subscription. Virtual network vnet-1 (10.0.0.0/16) exists in rg-vnet and vnet-2 (10.1.0.0/16) in rg-other, both created through VirtualNetworks_CreateOrUpdate and Succeeded.",
+        "action": "With Azure.ResourceManager.Network 1.18.0, the test lists the virtual networks of a resource group: it enumerates ResourceGroupResource.GetVirtualNetworks() for rg-vnet, which sends GET /subscriptions/{subscriptionId}/resourceGroups/rg-vnet/providers/Microsoft.Network/virtualNetworks?api-version=2026-05-01 (VirtualNetworks_List). It then lists the virtual networks of a subscription: it enumerates SubscriptionResource.GetVirtualNetworks(), which sends GET /subscriptions/{subscriptionId}/providers/Microsoft.Network/virtualNetworks?api-version=2026-05-01 (VirtualNetworks_ListAll). The client follows nextLink until it is absent or null.",
+        "expected_result": "Each list request is answered 200 with a body whose value array holds virtual networks and whose nextLink is absent, null, or a URL the client follows to the rest. The list of the virtual networks of a resource group yields exactly vnet-1. The list of a subscription yields exactly vnet-1 and vnet-2. Each item has its name, id, location, and properties.addressSpace.addressPrefixes as created.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a2f2af70150be718eb73ddeb82e6ca181acd6722/specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "license": "MIT",
+          "version": "package-2026-05-01 at commit a2f2af70150be718eb73ddeb82e6ca181acd6722"
+        },
+        "comparison_rules": "Item order isn't compared. Page boundaries aren't compared: the union of all pages is compared. etag and properties.resourceGuid are compared only as present non-empty strings. subscriptionId in each id is the test's own subscription.",
+        "api_version": "2026-05-01",
+        "conditions": "Offline on one machine with network egress denied. Azure.ResourceManager.Network 1.18.0 with Azure.Core 1.65.0. ArmClient points at Azure Double. Bearer token from the entra double.",
+        "client": {
+          "name": "Azure.ResourceManager.Network",
+          "version": "1.18.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "update-network-tags",
+        "kind": "state-transition",
+        "initial_state": "Virtual network vnet-1 exists in resource group rg-vnet with tags {\"env\": \"dev\"} and provisioning state Succeeded.",
+        "action": "With Azure.ResourceManager.Network 1.18.0, the test updates a virtual network's tags: it calls VirtualNetworkResource.Update(new NetworkTagsObject { Tags = { [\"env\"] = \"test\" } }), which sends PATCH /subscriptions/{subscriptionId}/resourceGroups/rg-vnet/providers/Microsoft.Network/virtualNetworks/vnet-1?api-version=2026-05-01 with body {\"tags\": {\"env\": \"test\"}} (VirtualNetworks_UpdateTags). It then reads the change back with VirtualNetworkResource.Get (VirtualNetworks_Get).",
+        "expected_result": "The PATCH is answered 200 with the virtual network whose tags are {\"env\": \"test\"}. The read back is answered 200 with tags {\"env\": \"test\"}. Its name, location, properties.addressSpace, and properties.subnets are unchanged.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a2f2af70150be718eb73ddeb82e6ca181acd6722/specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "license": "MIT",
+          "version": "package-2026-05-01 at commit a2f2af70150be718eb73ddeb82e6ca181acd6722"
+        },
+        "comparison_rules": "etag is compared only as a non-empty string and may change. Subnet order isn't compared. The case sends a value for the one existing key, so it doesn't depend on whether tags merge or replace.",
+        "api_version": "2026-05-01",
+        "conditions": "Offline on one machine with network egress denied. Azure.ResourceManager.Network 1.18.0 with Azure.Core 1.65.0. ArmClient points at Azure Double. Bearer token from the entra double.",
+        "client": {
+          "name": "Azure.ResourceManager.Network",
+          "version": "1.18.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "add-read-and-list-subnet",
+        "kind": "state-transition",
+        "initial_state": "Virtual network vnet-1 exists in resource group rg-vnet with address space 10.0.0.0/16 and subnets subnet-a (10.0.0.0/24) and subnet-b (10.0.1.0/24), provisioning state Succeeded.",
+        "action": "With Azure.ResourceManager.Network 1.18.0, the test adds a subnet to an existing virtual network: it calls SubnetCollection.CreateOrUpdate(WaitUntil.Completed, \"subnet-c\", new SubnetData { AddressPrefix = \"10.0.2.0/24\" }). The client sends PUT .../virtualNetworks/vnet-1/subnets/subnet-c?api-version=2026-05-01 (Subnets_CreateOrUpdate), polls the Azure-AsyncOperation URL, and sends the final GET of the PUT URI. The test reads the subnet back with SubnetResource.Get (Subnets_Get). Then it lists the network's subnets by enumerating SubnetCollection.GetAll(), which sends GET .../virtualNetworks/vnet-1/subnets?api-version=2026-05-01 (Subnets_List) and follows nextLink.",
+        "expected_result": "The PUT is answered 201 or 200, the success statuses the specification declares, with an Azure-AsyncOperation header. Polling ends at status Succeeded, and CreateOrUpdate returns without an exception. The read back is answered 200 with name subnet-c, id .../virtualNetworks/vnet-1/subnets/subnet-c, address prefix properties.addressPrefix 10.0.2.0/24, and provisioning state properties.provisioningState Succeeded. The list of the network's subnets is answered 200 and yields exactly subnet-a, subnet-b, and subnet-c, each with its address prefix.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a2f2af70150be718eb73ddeb82e6ca181acd6722/specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "license": "MIT",
+          "version": "package-2026-05-01 at commit a2f2af70150be718eb73ddeb82e6ca181acd6722"
+        },
+        "comparison_rules": "PUT status is 200 or 201. The Azure-AsyncOperation URL is compared only as an absolute https URL. Polling may return InProgress before Succeeded. etag is compared only as a non-empty string. List order and page boundaries aren't compared. subscriptionId in ids is the test's own subscription.",
+        "api_version": "2026-05-01",
+        "conditions": "Offline on one machine with network egress denied. Azure.ResourceManager.Network 1.18.0 with Azure.Core 1.65.0. ArmClient points at Azure Double. Bearer token from the entra double.",
+        "client": {
+          "name": "Azure.ResourceManager.Network",
+          "version": "1.18.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "delete-subnet-then-network-reads-404",
+        "kind": "state-transition",
+        "initial_state": "Virtual network vnet-1 exists in resource group rg-vnet with address space 10.0.0.0/16 and subnets subnet-a (10.0.0.0/24) and subnet-c (10.0.2.0/24), provisioning state Succeeded.",
+        "action": "With Azure.ResourceManager.Network 1.18.0, the test deletes a subnet: SubnetResource.Delete(WaitUntil.Completed) for subnet-c sends DELETE .../virtualNetworks/vnet-1/subnets/subnet-c?api-version=2026-05-01 (Subnets_Delete) and polls to completion. It calls SubnetCollection.Exists(\"subnet-c\") and SubnetCollection.Get(\"subnet-c\") (Subnets_Get). It then deletes the virtual network: VirtualNetworkResource.Delete(WaitUntil.Completed) sends DELETE .../virtualNetworks/vnet-1?api-version=2026-05-01 (VirtualNetworks_Delete) and polls to completion. Finally it calls VirtualNetworkCollection.Exists(\"vnet-1\") and VirtualNetworkCollection.Get(\"vnet-1\") (VirtualNetworks_Get).",
+        "expected_result": "Each DELETE is answered with a status the specification declares (200, 202, or 204). A 202 carries a Location header, and may carry an Azure-AsyncOperation header, that the client polls until the operation ends at Succeeded, and Delete returns without an exception. After the subnet is deleted, Exists(\"subnet-c\") returns false and Get(\"subnet-c\") throws RequestFailedException with Status 404. After the network is deleted, Exists(\"vnet-1\") returns false and Get(\"vnet-1\") throws RequestFailedException with Status 404. Both 404 responses carry a CloudError body with an error.code and error.message.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/b0ae636a03cdf499abc58001e59a714add8b7e4f/sdk/network/Azure.ResourceManager.Network/src/Generated/SubnetCollection.cs#L367-L390",
+          "license": "MIT",
+          "version": "Azure.ResourceManager.Network 1.18.0 at commit b0ae636a03cdf499abc58001e59a714add8b7e4f"
+        },
+        "comparison_rules": "The DELETE status is 200, 202, or 204. Polling URLs are compared only as absolute https URLs, and the client polls whichever of Operation-Location, Azure-AsyncOperation, or Location is present. The value of error.code and the text of error.message aren't compared here: the scenario read-after-delete-not-found-error-code holds the code open. Only the HTTP status 404 and a non-empty error.code are compared.",
+        "api_version": "2026-05-01",
+        "conditions": "Offline on one machine with network egress denied. Azure.ResourceManager.Network 1.18.0 with Azure.Core 1.65.0. ArmClient points at Azure Double. Bearer token from the entra double.",
+        "client": {
+          "name": "Azure.ResourceManager.Network",
+          "version": "1.18.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "subnet-prefix-outside-address-space",
+        "kind": "negative",
+        "initial_state": "Resource group rg-vnet exists in the test's subscription, and no virtual network exists.",
+        "action": "With Azure.ResourceManager.Network 1.18.0, the test calls VirtualNetworkCollection.CreateOrUpdate(WaitUntil.Completed, \"vnet-1\", data) with address space 10.0.0.0/16 and two subnets: subnet-a at 10.0.0.0/24 and subnet-b at 10.1.0.0/24, which is outside the address space. The client sends PUT .../virtualNetworks/vnet-1?api-version=2026-05-01 (VirtualNetworks_CreateOrUpdate). The test then asks whether vnet-1 exists.",
+        "expected_result": "The PUT is answered 400 with a CloudError whose code is NetcfgSubnetRangeOutsideVnet and whose message is \"Subnet 'subnet-b' is not valid because its IP address range is outside the IP address range of virtual network 'vnet-1'.\" The client throws RequestFailedException with that status and code. No virtual network is saved.",
+        "source": {
+          "location": "https://github.com/Azure/azclips/blob/6a9400d7a08c1770916c2f7f9421efc6144981ce/tests/Scenario.Tests/Compute/Records/VMNetworkScenarioTests/SubnetOutsideAddressPrefixes_IsRejectedByArm.json",
+          "license": "MIT",
+          "version": "recorded 2026-11-13, at commit 6a9400d7a08c1770916c2f7f9421efc6144981ce"
+        },
+        "comparison_rules": "The status, the code, and the message are compared exactly. The details array isn't compared.",
+        "api_version": "2026-05-01",
+        "conditions": "Offline on one machine with network egress denied. Azure.ResourceManager.Network 1.18.0 with Azure.Core 1.65.0. ArmClient points at Azure Double. Bearer token from the entra double. The recorded request used api-version 2025-05-01.",
+        "client": {
+          "name": "Azure.ResourceManager.Network",
+          "version": "1.18.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "subnet-prefix-overlaps-another-subnet",
+        "kind": "negative",
+        "initial_state": "Resource group rg-vnet exists in the test's subscription, and no virtual network exists.",
+        "action": "With Azure.ResourceManager.Network 1.18.0, the test calls VirtualNetworkCollection.CreateOrUpdate(WaitUntil.Completed, \"vnet-1\", data) with address space 10.0.0.0/16 and two subnets: subnet-a at 10.0.0.0/24 and subnet-b at 10.0.0.0/24, which is subnet-a's range. The client sends PUT .../virtualNetworks/vnet-1?api-version=2026-05-01 (VirtualNetworks_CreateOrUpdate). The test then asks whether vnet-1 exists.",
+        "expected_result": "The PUT is answered 400 with a CloudError whose code is NetcfgSubnetRangesOverlap and whose message is \"Subnet 'subnet-b' is not valid because its IP address range overlaps with that of an existing subnet in virtual network 'vnet-1'.\" The client throws RequestFailedException with that status and code. No virtual network is saved.",
+        "source": {
+          "location": "https://github.com/Azure/azure-powershell/blob/3106774b82c859dc6445f7e1dc0f0f99ff6bd69f/src/Network/Network.Test/SessionRecords/Commands.Network.Test.ScenarioTests.NetworkCloudExceptionTests/TestIntersectAddressSpace.json",
+          "license": "Apache-2.0",
+          "version": "at commit 3106774b82c859dc6445f7e1dc0f0f99ff6bd69f"
+        },
+        "comparison_rules": "The status, the code, and the message are compared exactly. The details array isn't compared.",
+        "api_version": "2026-05-01",
+        "conditions": "Offline on one machine with network egress denied. Azure.ResourceManager.Network 1.18.0 with Azure.Core 1.65.0. ArmClient points at Azure Double. Bearer token from the entra double. The recorded request used api-version 2022-11-01.",
+        "client": {
+          "name": "Azure.ResourceManager.Network",
+          "version": "1.18.0"
+        }
+      }
+    }
+  ]
+}

@@ -141,6 +141,7 @@ The table gives each crate's role from the `description` in the crate's `Cargo.t
 | `azure-double-state` | [crates/azure-double-state](../crates/azure-double-state) | The versioned state engine, written under preconditions without locks. |
 | `azure-double-storage` | [crates/azure-double-storage](../crates/azure-double-storage) | The Azure Storage provider, which serves Blob, Queue and Table Storage. |
 | `azure-double-tls` | [crates/azure-double-tls](../crates/azure-double-tls) | Certificates and TLS configuration for HTTPS listeners. |
+| `azure-double-virtual-network` | [crates/azure-double-virtual-network](../crates/azure-double-virtual-network) | The Azure Virtual Network provider: virtual networks and subnets. |
 | `azure-double-windows-security` | [crates/azure-double-windows-security](../crates/azure-double-windows-security) | Reads and sets who can open a file on Windows. |
 | `xtask` | [xtask](../xtask) | Development tasks for the workspace, run with cargo xtask. |
 | `lint-fixtures` | [tests/lint-fixtures](../tests/lint-fixtures) | Deliberately incorrect code that proves each lint in the policy fires. |

@@ -47,6 +47,7 @@ azure-double-service-bus = { version = "0.1.0", path = "../azure-double-service-
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
 azure-double-storage = { version = "0.1.0", path = "../azure-double-storage" }
 azure-double-tls = { version = "0.1.0", path = "../azure-double-tls" }
+azure-double-virtual-network = { version = "0.1.0", path = "../azure-double-virtual-network" }
 base64 = { workspace = true }
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["http1", "server"] }

@@ -46,6 +46,10 @@
       "title": "Azure Compute"
     },
     {
+      "id": "virtual-network",
+      "title": "Azure Virtual Network"
+    },
+    {
       "id": "mail",
       "title": "Mail"
     },
@@ -6200,6 +6204,231 @@
           "name": "Fetch signing keys from the discovery document's jwks_uri",
           "apiVersion": null,
           "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
+    },
+    "virtual-network": {
+      "schema": 1,
+      "service": "virtual-network",
+      "title": "Azure Virtual Network",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/virtual-network/clients.md",
+        "docs/services/virtual-network/operations.md",
+        "tests/acceptance/virtual-network/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 7,
+        "passedRecorded": 7,
+        "clients": [
+          "Azure.ResourceManager.Network 1.18.0",
+          "Azure.ResourceManager 1.14.0",
+          "Azure.Identity 1.21.0"
+        ]
+      },
+      "entries": [
+        {
+          "service": "virtual-network",
+          "id": "create-network-with-two-subnets",
+          "name": "Create network with two subnets",
+          "apiVersion": "2026-05-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "virtual-network",
+          "id": "list-networks-in-resource-group-and-subscription",
+          "name": "List networks in resource group and subscription",
+          "apiVersion": "2026-05-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "virtual-network",
+          "id": "update-network-tags",
+          "name": "Update network tags",
+          "apiVersion": "2026-05-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "virtual-network",
+          "id": "add-read-and-list-subnet",
+          "name": "Add read and list subnet",
+          "apiVersion": "2026-05-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "virtual-network",
+          "id": "delete-subnet-then-network-reads-404",
+          "name": "Delete subnet then network reads 404",
+          "apiVersion": "2026-05-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "virtual-network",
+          "id": "subnet-prefix-outside-address-space",
+          "name": "Subnet prefix outside address space",
+          "apiVersion": "2026-05-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "virtual-network",
+          "id": "subnet-prefix-overlaps-another-subnet",
+          "name": "Subnet prefix overlaps another subnet",
+          "apiVersion": "2026-05-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "virtual-network",
+          "id": "read-after-delete-not-found-error-code",
+          "name": "Read after delete not found error code",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "No source gives the error code for a missing subnet of a network that exists, so no scenario asserts it. Azure Double answers 404 NotFound.",
+          "source": "https://github.com/Azure/azure-powershell/blob/3106774b82c859dc6445f7e1dc0f0f99ff6bd69f/src/Network/Network.Test/SessionRecords/Commands.Network.Test.ScenarioTests.NetworkCloudExceptionTests/TestIntersectAddressSpace.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "virtual-network",
+          "id": "create-network-in-missing-resource-group",
+          "name": "Create network in missing resource group",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "No source gives the answer to a network's create in a missing resource group, so no scenario asserts it. Azure Double answers 404 ResourceGroupNotFound.",
+          "source": "https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/error-not-found",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "virtual-network",
+          "id": "network-security-groups-route-tables-service-endpoints-deleg",
+          "name": "Network security groups, route tables, service endpoints, delegations, and NAT gateways on a subnet.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "A request that sets one gets 501 naming the setting.",
+          "source": "https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-manage-subnet",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "virtual-network",
+          "id": "peerings-dns-servers-ddos-protection-and-encryption",
+          "name": "Peerings, DNS servers, DDoS protection, and encryption.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "A request that sets one gets 501 naming the setting, and no route serves peerings.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/a2f2af70150be718eb73ddeb82e6ca181acd6722/specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "virtual-network",
+          "id": "checking-whether-an-ip-address-is-free-and-reading-a-network",
+          "name": "Checking whether an IP address is free, and reading a network's usage.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The service assigns no addresses, so no route serves them.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/a2f2af70150be718eb73ddeb82e6ca181acd6722/specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "virtual-network",
+          "id": "traffic-between-resources-in-a-network",
+          "name": "Traffic between resources in a network.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The service saves the configuration and carries no traffic.",
+          "source": "https://learn.microsoft.com/en-us/azure/virtual-network/virtual-networks-overview",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "virtual-network",
+          "id": "token",
+          "name": "token",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "virtual-network",
+          "id": "instance-discovery",
+          "name": "instance discovery",
+          "apiVersion": null,
+          "surface": "data-plane",
           "state": "discovered",
           "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
           "source": null,
