@@ -43,7 +43,6 @@ fn patch_during(delete: bool) -> (StatusCode, Option<Value>) {
     let stored = ScaleSet {
         document: Arc::new(json!({"sku":{"capacity":2},"tags":{"phase":"blue"}})),
         admission: Admission::default(),
-        power: Power::default(),
     };
     let _ = sets.0.put(ID, stored, Precondition::None);
     let race = Race {
@@ -102,58 +101,6 @@ fn compute() -> Compute {
         sets: Arc::new(Sets::default()),
         operations: Store::new(),
     }
-}
-
-// No response reports the recorded power state until the set has VM instances.
-#[test]
-fn power_actions_record_a_state_that_writes_keep_and_a_new_set_resets() {
-    let compute = compute();
-    let (origins, gate) = (Origins::default(), Gate::standard());
-    let params = [
-        ("subscriptionId", "sub".to_owned()),
-        ("resourceGroupName", "group".to_owned()),
-        ("vmScaleSetName", "agents".to_owned()),
-    ];
-    let id = format!("{}/agents", collection("sub", "group"));
-    let write = |tags| {
-        let model = json!({"tags":tags});
-        let written = compute
-            .sets
-            .write(&compute.resources, &id, &model, None, Precondition::None);
-        written.expect("a write");
-    };
-    let power = || {
-        compute
-            .sets
-            .get(&compute.resources, &id)
-            .map(|entry| entry.value.power)
-    };
-    let act = |route| {
-        let request = Request::new(Bytes::new());
-        let call = Call::new(route, &params, &request, &origins, &gate);
-        assert_eq!(compute.handle(&call).status(), StatusCode::ACCEPTED);
-    };
-
-    write("first");
-    assert_eq!(power(), Some(Power::Running));
-    for (route, state) in [
-        ("scale-set-power-off", Power::Stopped),
-        ("scale-set-restart", Power::Stopped),
-        ("scale-set-start", Power::Running),
-        ("scale-set-deallocate", Power::Deallocated),
-    ] {
-        act(route);
-        assert_eq!(power(), Some(state), "{route}");
-    }
-    write("replaced");
-    assert_eq!(power(), Some(Power::Deallocated));
-    compute
-        .sets
-        .0
-        .delete(&id.to_ascii_lowercase(), Precondition::None)
-        .expect("a delete");
-    write("again");
-    assert_eq!(power(), Some(Power::Running));
 }
 
 #[test]

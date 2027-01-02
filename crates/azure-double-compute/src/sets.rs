@@ -13,17 +13,7 @@ pub(super) struct Sets(pub(super) Store<ScaleSet>);
 #[derive(Clone)]
 pub(super) struct ScaleSet {
     pub(super) document: Arc<Value>,
-    pub(super) power: Power,
     pub(super) admission: Admission,
-}
-
-/// What the last whole-set power action recorded. No VM runs in any of these states.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) enum Power {
-    #[default]
-    Running,
-    Stopped,
-    Deallocated,
 }
 
 impl Holdings for Sets {
@@ -46,14 +36,12 @@ impl Sets {
 
     /// Returns whether this write created the set in the current group incarnation. With
     /// [`Precondition::Matches`], it writes nothing and returns `None` once the set has another
-    /// version or is gone, so an update never undoes a concurrent write or delete. Without a
-    /// `power`, a set keeps its recorded state and a new set is running.
+    /// version or is gone, so an update never undoes a concurrent write or delete.
     pub(super) fn write(
         &self,
         resources: &Resources,
         id: &str,
         model: &Value,
-        power: Option<Power>,
         expected: Precondition,
     ) -> Result<Option<bool>, Response> {
         let key = id.to_ascii_lowercase();
@@ -74,12 +62,8 @@ impl Sets {
                 }
                 let created = previous.is_none_or(|old| old.incarnation != admission.incarnation);
                 let stored = admission.replacing(previous);
-                let kept = current.as_ref().filter(|_| !created);
                 let value = ScaleSet {
                     document: Arc::clone(&document),
-                    power: power
-                        .or_else(|| kept.map(|entry| entry.value.power))
-                        .unwrap_or_default(),
                     admission: stored,
                 };
                 let condition = current.map_or(Precondition::Absent, |entry| {

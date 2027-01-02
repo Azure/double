@@ -17,7 +17,7 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 #[cfg(test)]
 mod route_tests;
 mod sets;
-use sets::{Power, Sets};
+use sets::Sets;
 
 const NAME: &str = "compute";
 const VERSION: &str = "2026-03-01";
@@ -182,15 +182,8 @@ impl Provider for Compute {
                 resourceGroupName: group,
                 vmScaleSetName: name,
             } => {
-                let power = match operation {
-                    Operation::Start { .. } => Some(Power::Running),
-                    Operation::PowerOff { .. } => Some(Power::Stopped),
-                    Operation::Deallocate { .. } => Some(Power::Deallocated),
-                    // A restart keeps the recorded state.
-                    _ => None,
-                };
                 let id = format!("{}/{}", collection(sub, group), decode(name));
-                self.act(call, sub, &id, power)
+                self.act(call, sub, &id)
             }
             Operation::InstanceView {
                 subscriptionId: sub,
@@ -323,7 +316,7 @@ impl Compute {
         model["properties"]["provisioningState"] = json!("Succeeded");
         match self
             .sets
-            .write(&self.resources, &id, &model, None, Precondition::None)
+            .write(&self.resources, &id, &model, Precondition::None)
         {
             Err(refused) => refused,
             Ok(Some(true)) => {
@@ -357,7 +350,7 @@ impl Compute {
             let mut model = Value::clone(&current.value.document);
             apply_change(&mut model, &changes);
             let seen = Precondition::Matches(current.version);
-            match self.sets.write(&self.resources, id, &model, None, seen) {
+            match self.sets.write(&self.resources, id, &model, seen) {
                 Err(refused) => return refused,
                 Ok(Some(_)) => return response::json(StatusCode::OK, &model),
                 // Another write or delete came first, so read the set again.
@@ -374,9 +367,10 @@ impl Compute {
         )
     }
 
-    /// Records a power action on the whole set. No VM starts or stops, so the action completes
-    /// at once.
-    fn act(&self, call: &Call<'_>, subscription: &str, id: &str, power: Option<Power>) -> Response {
+    /// Accepts a power action on the whole set. No VM starts or stops, so the action completes
+    /// at once. Writing the set unchanged applies the resource group checks of an update and gives
+    /// the next action a new result path.
+    fn act(&self, call: &Call<'_>, subscription: &str, id: &str) -> Response {
         if let Some(field) = unknown_field(call.request.body()) {
             return unsupported(&format!(
                 "Scale set actions don't support the field '{field}'."
@@ -394,7 +388,7 @@ impl Compute {
             };
             let seen = Precondition::Matches(current.version);
             let model = &current.value.document;
-            match self.sets.write(&self.resources, id, model, power, seen) {
+            match self.sets.write(&self.resources, id, model, seen) {
                 Err(refused) => return refused,
                 Ok(Some(_)) => {
                     let _ = self.operations.put(&path, (), Precondition::None);
