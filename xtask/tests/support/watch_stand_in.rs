@@ -5,9 +5,9 @@
 //!   with `STAND_IN_WORKTREES_EXIT`, or 0. Any other `git` prints the branch in `STAND_IN_BRANCH`.
 //! - `cargo build` keeps its arguments in the file `build`, and prints the message in
 //!   `STAND_IN_MESSAGE`.
-//! - Any other start keeps its arguments, its working folder, and the first folder on `PATH`, one
-//!   to a line, in the file `record`, and adds the line `watcher` to `calls`. It exits with
-//!   `STAND_IN_EXIT`, or 0.
+//! - Any other start, of the watcher or the fixer, keeps its arguments, its working folder, and
+//!   the first folder on `PATH`, one to a line, in the file `record`, and adds the line `watcher`
+//!   to `calls`. It exits with `STAND_IN_EXIT`, or 0.
 //!
 //! The files go in the folder that `STAND_IN_DIR` names.
 

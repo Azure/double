@@ -1,5 +1,5 @@
 //! What a watcher reads from its surroundings: the time and random numbers. The pull request
-//! watcher and `human-review` both include this file.
+//! watcher, the pull request fixer, and `human-review` include this file.
 use azure_double_ambient::{Randomness, SystemClock};
 use std::{
     thread,
