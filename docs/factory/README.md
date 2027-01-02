@@ -470,6 +470,8 @@ The [workflow directory](workflows/README.md) maps contributor requests, upstrea
 
 [`factory/workflows/pr-review.yaml`](../../factory/workflows/pr-review.yaml) runs [Review a pull request](workflows/pr-review.md). Its step prompt is in [`factory/prompts/pr-review/`](../../factory/prompts/pr-review/), and the `prompts` check holds the step's output to its schema and to the rules in [`review.rs`](../../factory/checks/prompts/src/review.rs). The workflow passes `--contract 44`.
 
+The [upgrade-dependencies skill](../../factory/skills/upgrade-dependencies/SKILL.md) updates the dependencies of every ecosystem and covers each open pull request from Dependabot.
+
 ## Checks and required artifacts
 
 The [pull request dispatcher](checks/pr-dispatch.md) lists review candidates for maintainers. It runs separately from the service build workflows. It isn't a check: it exits with 0 whenever it prints the queue, including pull requests whose checks failed. The [pull request watcher](pr-watch.md) reviews each pull request the dispatcher lists with passed checks with the [pr-review workflow](workflows/pr-review.md) and posts the review. [`human-review`](human-review.md) waits for the pull requests whose review needs a maintainer, and posts the decision that the maintainer makes with an agent's help.

@@ -10,6 +10,8 @@ To start from an application's code and Bicep, [inventory the application with a
 
 To pick a pull request for review, [find pull requests ready for review](../docs/factory/checks/pr-dispatch.md). To review each one as it becomes ready, [run the pull request watcher](../docs/factory/pr-watch.md). To decide the ones that need a maintainer, [ask an agent to use the human-review skill](../docs/factory/human-review.md).
 
+To update the dependencies and finish the open pull requests from Dependabot, ask an agent to use the [upgrade-dependencies skill](skills/upgrade-dependencies/SKILL.md).
+
 ## Install from a checkout
 
 Use Git, [PowerShell](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-linux) 7.4 or newer, and [GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli). The installation tests use CLI 1.0.124. From the root of your Azure Double checkout, run:
