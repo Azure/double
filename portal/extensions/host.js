@@ -160,6 +160,7 @@ async function start() {
   pages.arrived();
   return {
     registry,
+    loadModule,
     router,
     // Resolves when every header action has mounted or failed. Nothing else waits for it.
     settled: Promise.all(mounted),
@@ -170,15 +171,17 @@ async function start() {
 }
 
 // The host's public surface, for the portal's own scripts and for tests.
-//   `started` resolves once `registry` and `openResource` are published, which is as soon as the
-//   descriptor is read and the router runs. It does not wait for any header action.
+//   `started` resolves once `registry`, `loadModule` and `openResource` are published, which is as
+//   soon as the descriptor is read and the router runs. It does not wait for any header action.
+//   `loadModule(part)` imports a declared module from the portal's own origin, once; the portal's
+//   search box passes it to `runSearch` to load the search providers.
 //   `ready` resolves when every header action has also mounted or failed. A header action whose
 //   `mount` never finishes keeps `ready` pending and leaves its own slot empty; it does not hold
 //   back the other actions, the resource panel, or `started`.
-const surface = { started: undefined, ready: undefined, registry: undefined, openResource: undefined };
+const surface = { started: undefined, ready: undefined, registry: undefined, loadModule: undefined, openResource: undefined };
 window.portalExtensions = surface;
 const starting = start().then((host) => {
-  Object.assign(surface, { registry: host.registry, openResource: host.openResource });
+  Object.assign(surface, { registry: host.registry, loadModule: host.loadModule, openResource: host.openResource });
   return host;
 });
 surface.started = starting.then(() => undefined);

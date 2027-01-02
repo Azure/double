@@ -40,6 +40,7 @@ test("the example provider's header action appears in the executable's portal an
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Example provider");
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.body.textContent.includes("The example provider is installed."));

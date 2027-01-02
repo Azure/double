@@ -53,7 +53,7 @@ async function shoot(name, options, prepare, clip, callouts = []) {
 }
 
 const focusHeaderAction = async (page) => {
-  for (let step = 0; step < 3; step += 1) await page.keyboard.press("Tab");
+  for (let step = 0; step < 4; step += 1) await page.keyboard.press("Tab");
 };
 
 const openPanel = (resource, blade) => async (page) => {
