@@ -76,14 +76,15 @@ pub struct ResourceGroups {
 impl ResourceGroups {
     /// Every resource group that exists now, with the ID of the tenant that holds its
     /// subscription and that subscription's ID, in subscription and name order. It leaves out a
-    /// group a delete deleted and every group of a subscription no tenant holds, as a Resource
-    /// Manager request for it is refused; a group whose delete is in progress is in, as
-    /// `ResourceGroups_Get` still reads it.
+    /// group a delete deleted and every group of a subscription no tenant holds or whose state
+    /// doesn't allow a read, as a Resource Manager read of it is refused; a group whose delete is
+    /// in progress is in, as `ResourceGroups_Get` still reads it.
     #[must_use]
     pub fn list(&self) -> Vec<(String, String, Map<String, Value>)> {
         self.groups
             .existing(&self.clock.progress(), &self.resources, |subscription| {
                 holder(&self.directory, subscription)
+                    .filter(|_| resource_groups::readable(&self.directory, subscription))
                     .map(|tenant| (tenant, subscription.to_owned()))
             })
             .into_iter()

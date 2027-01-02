@@ -317,7 +317,8 @@ impl Services {
     /// matches that rank the same keep the order their listing gives them: `service list`,
     /// `resource list`, Resource Manager's groups in subscription and name order, and the
     /// directory's objects in tenant and ID order. Only what those listings show can match, so a
-    /// group whose subscription no tenant holds, or whose delete has finished, never does. It
+    /// group whose subscription no tenant holds or is in a state that refuses a read, such as
+    /// `Deleted`, or whose delete has finished, never does. It
     /// reads only the names, IDs and details a result shows, never a password or a client secret.
     fn search(
         &self,
