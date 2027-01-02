@@ -25,6 +25,7 @@ const GRAPH_PROOF: &str = "azure-double-graph-proof";
 /// The name Verus reports for [`GRAPH_PAGE`], from the proof package's library.
 const GRAPH_REPORTED: &str = "azure_double_graph_range::page";
 const GUID_PARSE: &str = "azure_double_guid::parse_guid_bytes";
+const GUID_FORMAT: &str = "azure_double_guid::format_guid_bytes";
 const GUID_SOURCE: &str = "crates/azure-double-guid/src/lib.rs";
 const GUID_PROOF: &str = "azure-double-guid-proof";
 const SAMPLE_PROOF: &str = "proof-sample-proof";
@@ -84,7 +85,10 @@ fn listed_targets() -> Vec<(String, Vec<String>)> {
     vec![
         (STATE_PROOF.to_owned(), vec![DECISION.to_owned()]),
         (GRAPH_PROOF.to_owned(), vec![GRAPH_PAGE.to_owned()]),
-        (GUID_PROOF.to_owned(), vec![GUID_PARSE.to_owned()]),
+        (
+            GUID_PROOF.to_owned(),
+            vec![GUID_PARSE.to_owned(), GUID_FORMAT.to_owned()],
+        ),
     ]
 }
 
@@ -209,6 +213,12 @@ fn verus_rejects_each_fault() {
         "postcondition",
     );
     pilot.rejects(
+        GUID_SOURCE,
+        "let shift = 4 * (31 - digit_index);",
+        "let shift = 4 * (if digit_index == 0 { 30 } else { 31 - digit_index });",
+        "precondition not satisfied",
+    );
+    pilot.rejects(
         pilot::SOURCE,
         "feature = \"verus\", vstd::prelude::verus_spec",
         "any(), vstd::prelude::verus_spec",
@@ -272,7 +282,7 @@ fn listed_reports(version: &str) -> Scratch {
     .expect("the Graph report");
     fs::write(
         reports.path("crates_azure-double-guid_verus_Cargo.toml"),
-        report::with(version, &[GUID_PARSE]).to_string(),
+        report::with(version, &[GUID_PARSE, GUID_FORMAT]).to_string(),
     )
     .expect("the GUID report");
     reports
@@ -292,9 +302,13 @@ fn verus_rejects_an_input_change_during_verification() {
         .env_remove("DOUBLE_TEST_VERUS_EDIT");
     let accepted = verified(check.output().unwrap());
     let state = &report::root(&version)["verification-results"]["verified"];
+    let production_targets: usize = listed_targets()
+        .iter()
+        .map(|(_, functions)| functions.len())
+        .sum();
     assert_eq!(
         accepted["verified"],
-        state.as_u64().unwrap() + listed_targets().len() as u64 - 1
+        state.as_u64().unwrap() + production_targets as u64 - 1
     );
 
     let source = pilot.path(pilot::SOURCE);
@@ -342,7 +356,11 @@ fn verus_requires_one_result_for_each_target_in_its_own_root() {
 
     let accepted = verified(check(&[DECISION], &[SAMPLE_TARGET], None));
     assert_eq!(targets(&accepted), pair_targets());
-    assert_eq!(accepted["verified"], 4);
+    let total: u64 = pair_targets()
+        .iter()
+        .map(|(_, functions)| functions.len() as u64)
+        .sum();
+    assert_eq!(accepted["verified"], total);
 
     // A missing result, a duplicate, a result in the other root, and another package's result.
     let failure = format!("{SAMPLE_PROOF} (crates/proof-sample/verus/Cargo.toml)");

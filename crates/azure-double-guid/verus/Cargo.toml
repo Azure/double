@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-guid-proof"
 version = "0.1.0"
-description = "Verify GUID parsing with Verus"
+description = "Verify GUID parsing and formatting with Verus"
 edition = "2024"
 license = "MIT"
 publish = false

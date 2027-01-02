@@ -24,4 +24,4 @@ manifest = "crates/azure-double-guid/verus/Cargo.toml"
 package = "azure-double-guid-proof"
 production = "azure-double-guid"
 source = "crates/azure-double-guid/src/lib.rs"
-functions = ["azure_double_guid::parse_guid_bytes"]
+functions = ["azure_double_guid::parse_guid_bytes", "azure_double_guid::format_guid_bytes"]

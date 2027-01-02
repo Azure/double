@@ -69,9 +69,9 @@ The [repository filter](../../crates/azure-double-devops/src/scenarios.rs#L1646-
 
 ### GUID formatting
 
-For every 128-bit value, the text that [`Guid` displays](../../crates/azure-double-guid/src/lib.rs) uses the same groups, lowercase digits and all leading zeros. Parsing that text recovers the value. Formatting any accepted input after parsing changes only uppercase letters to lowercase.
+For every 128-bit value, the text that [`Guid` displays](../../crates/azure-double-guid/src/lib.rs) uses the same groups, lowercase digits and all leading zeros. Parsing that text recovers the value. Formatting what an accepted input parses to changes only uppercase hexadecimal letters to lowercase. The proof checks these guarantees for `azure_double_guid::format_guid_bytes`, the text conversion that `Guid`'s `Display` uses.
 
-The target covers the text, not identifier generation or writing the text to a stream. For example, Key Vault [formats a request identifier](../../crates/azure-double-keyvault/src/lib.rs#L224-L244) for `x-ms-request-id`. The [client test](../../tests/acceptance/key-vault/dotnet/Scenarios.cs#L90-L99) checks that the header has a value. The [header test](../../crates/azure-double/tests/key_vault_backup.rs#L746-L770) checks the spelling.
+The target covers the text, not identifier generation or writing the text to a stream. For example, Key Vault [formats a request identifier](../../crates/azure-double-keyvault/src/lib.rs#L240-L249) for `x-ms-request-id`. The [client test](../../tests/acceptance/key-vault/dotnet/Scenarios.cs#L90-L99) checks that the header has a value. The [header test](../../crates/azure-double/tests/key_vault_backup.rs#L746-L770) checks the spelling.
 
 ### Bearer token claims
 

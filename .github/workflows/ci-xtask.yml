@@ -23,7 +23,7 @@ jobs:
           - { task: ci, timeout: 9, command: ci, groups: 'tests,portal' }
           - { task: factory, timeout: 13, command: ci --groups factory, groups: 'factory' }
           - { task: lint, timeout: 5, command: lint, groups: 'lint' }
-          - { task: verus, timeout: 16, command: verus, groups: '' }
+          - { task: verus, timeout: 24, command: verus, groups: '' }
     env:
       TASK: ${{ matrix.entry.task }}
       CI_GROUPS: ${{ matrix.entry.groups }}
