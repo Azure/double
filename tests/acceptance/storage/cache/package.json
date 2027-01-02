@@ -1,0 +1,11 @@
+{
+  "name": "azure-double-storage-cache-acceptance",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@actions/cache": "6.3.0",
+    "@azure/storage-blob": "12.31.0",
+    "@azure/storage-queue": "12.32.0"
+  }
+}

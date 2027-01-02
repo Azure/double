@@ -2821,14 +2821,15 @@
         "tests/acceptance/storage/suite.toml",
         "tests/acceptance/storage/artifact/suite.toml",
         "tests/acceptance/storage/blob/suite.toml",
+        "tests/acceptance/storage/cache/suite.toml",
         "tests/acceptance/storage/javascript/suite.toml",
         "tests/acceptance/storage/lifecycle/suite.toml",
         "tests/acceptance/storage/listing/suite.toml",
         "tests/acceptance/storage/update/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 138,
-        "passedRecorded": 47,
+        "requiredScenarios": 142,
+        "passedRecorded": 51,
         "clients": [
           "Azure.Storage.Common 12.29.1",
           "Azure.Storage.Queues 12.28.2",
@@ -2836,6 +2837,8 @@
           "@azure/storage-blob 12.34.0",
           "Azure.ResourceManager.Storage 1.9.0",
           "Azure.Storage.Blobs 12.30.2",
+          "@actions/cache 6.3.0",
+          "@azure/storage-blob 12.31.0",
           "storage-blob-2026-02-06 12.31.0",
           "@azure/storage-queue 12.32.0",
           "@azure/data-tables 13.3.2",
@@ -3451,6 +3454,58 @@
           "id": "artifact-expired-address-refused",
           "name": "Artifact expired address refused",
           "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-access-policy",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "cache-130-mib",
+          "name": "Cache 130 mib",
+          "apiVersion": "2026-02-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "cache-20-mib",
+          "name": "Cache 20 mib",
+          "apiVersion": "2026-02-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "cache-compressed-files",
+          "name": "Cache compressed files",
+          "apiVersion": "2026-02-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "cache-expired-address-refused",
+          "name": "Cache expired address refused",
+          "apiVersion": "2026-02-06",
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-access-policy",

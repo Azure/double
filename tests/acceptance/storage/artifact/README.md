@@ -14,7 +14,7 @@ This suite uploads and downloads artifacts with the released `@actions/artifact`
 
 The client asks a service of GitHub's for a signed address, and then sends the artifact to Blob Storage at that address. Azure Double doesn't emulate that service. [results-service.mjs](results-service.mjs) takes its place in the test: it answers the four calls that the client makes, and returns addresses that `@azure/storage-blob` signed with the key of the test's storage account. It gives the client its address and a made-up token in `ACTIONS_RESULTS_URL` and `ACTIONS_RUNTIME_TOKEN`, as a GitHub runner does. It isn't a test of GitHub's service.
 
-The client prints the signature of each address, as a command that tells a GitHub runner to hide it. [run.mjs](run.mjs) holds the client's output back and shows it only when a test fails, with each signature replaced by `{signature}`.
+The client prints the signature of each address, as a command that tells a GitHub runner to hide it. [actions.mjs](actions.mjs), which the [cache suite](../cache/README.md) shares, holds the client's output back and shows it only when a test fails, without its debug messages and with each signature replaced by `{signature}`.
 
 The suite shares [fixture.mjs](../javascript/fixture.mjs) with the [JavaScript suite](../javascript/README.md). It creates the storage account and signs the addresses. It also imports `@azure/storage-queue`, which is why this suite installs that package.
 
