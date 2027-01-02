@@ -170,17 +170,17 @@ The [hosted command trial](../../../docs/contribution-review-workflows.md#when-i
 
 ### Set the label
 
-The `needs human review` label marks a pull request whose latest review needs a maintainer. The `modifies workflows` label marks one that changes workflows, and the `modifies agent rules` label marks one that changes agent rules. Whoever posts the report sets the labels; the reviewer that writes the report doesn't. Set them after every report you post, first review or re-review:
+The `needs human review` label marks every pull request that a person must review: one that changes workflows or agent rules, and one whose latest review asks a maintainer to review or decide something. It stays until a maintainer other than the author approves the current head and each other maintainer who asked to review it approves that head too, and it goes back on when a new head needs a person again. The `modifies workflows` label marks one that changes workflows, and the `modifies agent rules` label marks one that changes agent rules. Until that approval, a pull request with either `modifies` label has the `needs human review` label too, so whoever adds the one adds the other. Whoever posts the report sets the labels; the reviewer that writes the report doesn't. Set them after every report you post, first review or re-review, and after a GitHub review or a comment without a report that asks a maintainer to review or decide something:
 
-1. Check that the pull request's head is still the one the report names, and that nobody posted a newer report. Otherwise, leave the labels alone: the newer review sets them.
-2. If the report has the maintainer line, add the `needs human review` label, even when the result is `changes needed`. Otherwise, remove it. Adding a label that is already there, or removing one that isn't, changes nothing:
+1. Check that the pull request's head is still the one you reviewed, that no maintainer other than the author approved that head, unless another maintainer asked to review it since and hasn't approved it, and that nobody posted a newer report, or a newer review or comment that asks for a maintainer. Otherwise, leave the labels alone: the approval or the newer review decides them.
+2. Add the `needs human review` label when the report has the maintainer line or the workflow warning, when a review without a report asks for a maintainer, or when the pull request has a `modifies` label. Add it even when the result is `changes needed`. Your latest report settles the earlier ones, so remove the label when you posted a report and none of these holds. A review without a report never removes it. Adding a label that is already there, or removing one that isn't, changes nothing:
 
    ```shell
    gh pr edit NUMBER --repo Azure/double --add-label 'needs human review'
    gh pr edit NUMBER --repo Azure/double --remove-label 'needs human review'
    ```
 
-3. If the report has the workflow warning, also add the label for each kind of change it names, so a warning that names both gets both labels. Only a maintainer removes one, when the pull request no longer changes those files. The warning holds with or without the labels. For workflows:
+3. If the report has the workflow warning, also add the label for each kind of change it names, so a warning that names both gets both labels. Only a maintainer removes one, when the pull request no longer changes those files. The next report then decides whether the `needs human review` label stays. The warning holds with or without the labels. For workflows:
 
    ```shell
    gh pr edit NUMBER --repo Azure/double --add-label 'modifies workflows'

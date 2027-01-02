@@ -173,13 +173,25 @@ impl Comment {
 
     /// The head that a submitted review without a report approved or requested changes on.
     fn decided(&self) -> Option<&str> {
-        let decided = self
-            .state
-            .as_deref()
-            .is_some_and(|state| Self::DECIDED.contains(&state));
         self.commit_id
             .as_deref()
-            .filter(|_| decided && self.reported().is_none())
+            .filter(|_| self.decides() && self.reported().is_none())
+    }
+
+    /// Whether the comment is a submitted review that approved or requested changes.
+    fn decides(&self) -> bool {
+        self.state
+            .as_deref()
+            .is_some_and(|state| Self::DECIDED.contains(&state))
+    }
+
+    /// Whether the comment can ask for a maintainer without a report: any comment or submitted
+    /// review but a watcher's, a report, an approval, or a dismissed review. Only a person can tell
+    /// whether its text does ask.
+    fn may_ask(&self) -> bool {
+        !matches!(self.state.as_deref(), Some("APPROVED" | "DISMISSED"))
+            && Marker::read(&self.body).is_none()
+            && self.reported().is_none()
     }
 
     /// The review in the comment, for a re-review to check: its report and the head it read.
@@ -282,8 +294,21 @@ impl Reading<'_> {
     /// Whether the watcher reads `comment`: a trusted author posted it, who isn't the pull
     /// request's author. A draft review isn't posted yet.
     fn reads(&self, comment: &Comment) -> bool {
+        self.trust.trusts(comment) && self.posted_by_other(comment)
+    }
+
+    /// Whether a maintainer posted `comment`: an owner, member, or collaborator of the repository,
+    /// as GitHub reports it, who isn't the pull request's author. A login that the watcher trusts
+    /// only because it was told to isn't a maintainer.
+    fn by_maintainer(&self, comment: &Comment) -> bool {
+        Trust::ASSOCIATIONS.contains(&comment.author_association.as_str())
+            && self.posted_by_other(comment)
+    }
+
+    /// Whether `comment` is posted, not a draft review, by someone other than the pull request's
+    /// author.
+    fn posted_by_other(&self, comment: &Comment) -> bool {
         comment.state.as_deref() != Some("PENDING")
-            && self.trust.trusts(comment)
             && !comment
                 .user
                 .as_ref()
@@ -375,21 +400,81 @@ pub(crate) fn outranked(
     matches!(decide(&earlier, head, reading), Decision::Skip(_))
 }
 
-/// Whether `comments` hold a contribution review of `head` that is newer than the watcher's own,
-/// comment `mine`, which it posted at `posted`. A review from the same second counts as newer,
-/// because nothing says which came first.
-pub(crate) fn superseded(
+/// Why the label isn't the watcher's to set after its own review of `head`, comment `mine`, which it
+/// posted at `posted`, if `comments` hold such a reason: a maintainer approved the head, or someone
+/// posted a newer contribution review of it. When the review doesn't need a maintainer, as `needed`
+/// says, a newer comment or review without a report is a reason too, because it can ask for one. A
+/// comment from the same second counts as newer, because nothing says which came first.
+pub(crate) fn settled(
     comments: &[Comment],
     head: &str,
     mine: u64,
     posted: &str,
+    needed: bool,
     reading: &Reading<'_>,
-) -> bool {
-    comments.iter().any(|comment| {
-        comment.id != mine
-            && comment.posted() >= posted
-            && reading.reads(comment)
-            && comment.reported().is_some_and(|(read, _)| read == head)
+) -> Option<String> {
+    if approved(comments, head, posted, reading) {
+        return Some(format!("a maintainer approved {head}"));
+    }
+    let newer = || {
+        comments.iter().filter(|comment| {
+            comment.id != mine && comment.posted() >= posted && reading.reads(comment)
+        })
+    };
+    if newer().any(|comment| comment.reported().is_some_and(|(read, _)| read == head)) {
+        return Some(format!("someone posted a newer review of {head}"));
+    }
+    (!needed && newer().any(Comment::may_ask)).then(|| {
+        "someone posted a newer comment or review without a report, which can ask for a maintainer"
+            .to_owned()
+    })
+}
+
+/// Whether a maintainer approved `head`, it's still their latest decision, and every other
+/// maintainer who asked for a review since approved it too. A request counts from the watcher's
+/// review of the head, posted at `posted`, or from the first maintainer approval of the head,
+/// whichever came first, even when a later approval replaced that one. An approval doesn't answer
+/// the request: only the maintainer who asked does.
+fn approved(comments: &[Comment], head: &str, posted: &str, reading: &Reading<'_>) -> bool {
+    let maintainers = || {
+        comments
+            .iter()
+            .filter(|comment| reading.by_maintainer(comment))
+    };
+    let login = |comment: &Comment| {
+        comment
+            .user
+            .as_ref()
+            .map(|user| user.login.to_ascii_lowercase())
+    };
+    let of_head = || {
+        maintainers().filter(|approval| {
+            approval.state.as_deref() == Some("APPROVED")
+                && approval.commit_id.as_deref() == Some(head)
+        })
+    };
+    let Some(first) = of_head().map(|approval| approval.created_at.as_str()).min() else {
+        return false;
+    };
+    let approvals: Vec<&Comment> = of_head()
+        .filter(|approval| {
+            !maintainers().any(|later| {
+                later.decides()
+                    && login(later) == login(approval)
+                    && (&later.created_at, later.id) > (&approval.created_at, approval.id)
+            })
+        })
+        .collect();
+    if approvals.is_empty() {
+        return false;
+    }
+    let since = first.min(posted);
+    !maintainers().any(|request| {
+        request.may_ask()
+            && request.posted() >= since
+            && !approvals
+                .iter()
+                .any(|approval| login(approval) == login(request))
     })
 }
 
@@ -639,7 +724,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_trusted_newer_report_of_the_head_supersedes_mine() {
+    fn only_a_trusted_newer_report_of_the_head_settles_the_label() {
         let trust = Trust { logins: Vec::new() };
         let fits = [BASE.to_owned(), OLDER.to_owned()];
         let reading = Reading {
@@ -681,8 +766,148 @@ mod tests {
         ] {
             let mut comment = by(id, body, login, association);
             at.clone_into(&mut comment.created_at);
-            let found = superseded(std::slice::from_ref(&comment), HEAD, 5, posted, &reading);
-            assert_eq!(found, expected, "{comment:?}");
+            let comments = std::slice::from_ref(&comment);
+            let found = settled(comments, HEAD, 5, posted, true, &reading);
+            assert_eq!(found.is_some(), expected, "{comment:?}");
+        }
+    }
+
+    #[test]
+    fn a_reviewers_latest_decision_says_whether_the_head_is_approved() {
+        let trust = Trust { logins: Vec::new() };
+        let reading = Reading {
+            now: 10,
+            stale: HOUR,
+            trust: &trust,
+            author: "author",
+            decisions: false,
+            bases: &[],
+        };
+        let (yes, no) = ("APPROVED", "CHANGES_REQUESTED");
+        for (reviews, expected) in [
+            (&[(yes, HEAD, "a")][..], true),
+            (&[(yes, OLD, "a")][..], false),
+            (&[(yes, HEAD, "Author")][..], false),
+            (&[("DISMISSED", HEAD, "a")][..], false),
+            (&[(no, HEAD, "a"), (yes, HEAD, "a")][..], true),
+            (&[(yes, HEAD, "a"), (no, HEAD, "a")][..], false),
+            (&[(yes, HEAD, "a"), (no, HEAD, "b")][..], false),
+            (&[(yes, HEAD, "a"), ("COMMENTED", HEAD, "a")][..], true),
+        ] {
+            let comments: Vec<Comment> = (1..)
+                .zip(reviews)
+                .map(|(id, (state, commit, login))| Comment {
+                    user: Some(User {
+                        login: (*login).to_owned(),
+                    }),
+                    ..submitted(id, "", state, commit)
+                })
+                .collect();
+            assert_eq!(
+                approved(&comments, HEAD, "", &reading),
+                expected,
+                "{reviews:?}"
+            );
+        }
+        let outsider = Comment {
+            author_association: "NONE".to_owned(),
+            ..submitted(1, "", yes, HEAD)
+        };
+        assert!(!approved(&[outsider], HEAD, "", &reading));
+    }
+
+    #[test]
+    fn a_login_trusted_only_by_configuration_cannot_approve_the_head() {
+        let trust = Trust {
+            logins: vec!["helper".to_owned()],
+        };
+        let reading = Reading {
+            now: 10,
+            stale: HOUR,
+            trust: &trust,
+            author: "author",
+            decisions: false,
+            bases: &[],
+        };
+        let approval = Comment {
+            created_at: "2026-01-01T00:00:02Z".to_owned(),
+            commit_id: Some(HEAD.to_owned()),
+            state: Some("APPROVED".to_owned()),
+            ..by(6, String::new(), "helper", "NONE")
+        };
+        let posted = "2026-01-01T00:00:01Z";
+        let found = settled(&[approval], HEAD, 5, posted, true, &reading);
+        assert_eq!(found, None);
+    }
+
+    #[test]
+    fn another_maintainers_request_after_an_approval_keeps_the_label() {
+        let trust = Trust { logins: Vec::new() };
+        let reading = Reading {
+            now: 10,
+            stale: HOUR,
+            trust: &trust,
+            author: "author",
+            decisions: false,
+            bases: &[],
+        };
+        let at = |second: u32, comment: Comment| Comment {
+            created_at: format!("2026-01-01T00:00:0{second}Z"),
+            ..comment
+        };
+        let decision = |id, state: &str, login: &str| Comment {
+            commit_id: Some(HEAD.to_owned()),
+            state: Some(state.to_owned()),
+            ..by(id, String::new(), login, "MEMBER")
+        };
+        let ask = |id, login: &str| by(id, "Let me review this first.".to_owned(), login, "MEMBER");
+        let approval = || at(3, decision(6, "APPROVED", "a"));
+        let posted = "2026-01-01T00:00:02Z";
+        for (comments, expected) in [
+            (vec![approval()], true),
+            (vec![approval(), at(4, ask(7, "b"))], false),
+            (
+                vec![approval(), at(4, decision(7, "CHANGES_REQUESTED", "b"))],
+                false,
+            ),
+            (vec![at(2, ask(7, "b")), approval()], false),
+            (vec![at(1, ask(7, "b")), approval()], true),
+            (vec![approval(), at(4, ask(7, "a"))], true),
+            (vec![approval(), at(4, ask(7, "author"))], true),
+            (
+                vec![
+                    approval(),
+                    at(4, ask(7, "b")),
+                    at(5, decision(8, "APPROVED", "b")),
+                ],
+                true,
+            ),
+            (
+                vec![
+                    approval(),
+                    at(4, ask(7, "b")),
+                    at(5, decision(8, "APPROVED", "c")),
+                ],
+                false,
+            ),
+        ] {
+            let found = settled(&comments, HEAD, 5, posted, true, &reading);
+            assert_eq!(found.is_some(), expected, "{comments:?}");
+        }
+        let later = "2026-01-01T00:00:06Z";
+        for (comments, expected) in [
+            (vec![approval(), at(5, decision(8, "APPROVED", "a"))], true),
+            (
+                vec![
+                    approval(),
+                    at(4, ask(7, "b")),
+                    at(5, decision(8, "APPROVED", "a")),
+                ],
+                false,
+            ),
+        ] {
+            let found = settled(&comments, HEAD, 5, later, true, &reading);
+            assert_eq!(found.is_some(), expected, "{comments:?}");
         }
     }
 
@@ -716,8 +941,9 @@ mod tests {
             let body = format!("### Contribution review: changes needed\n\n{read}");
             let mut review = by(6, body, "someone", "MEMBER");
             review.commit_id = commit.map(str::to_owned);
-            let found = superseded(std::slice::from_ref(&review), HEAD, 5, "", &reading);
-            assert_eq!(found, expected, "{review:?}");
+            let reviews = std::slice::from_ref(&review);
+            let found = settled(reviews, HEAD, 5, "", true, &reading);
+            assert_eq!(found.is_some(), expected, "{review:?}");
         }
     }
 

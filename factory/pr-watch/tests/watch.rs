@@ -266,6 +266,10 @@ const TESTS: &[harness::Test] = &[
         a_review_that_needs_no_maintainer_removes_the_label,
     ),
     (
+        "a_change_to_workflows_or_agent_rules_gets_the_label",
+        a_change_to_workflows_or_agent_rules_gets_the_label,
+    ),
+    (
         "a_label_that_is_already_right_isnt_written",
         a_label_that_is_already_right_isnt_written,
     ),
@@ -300,6 +304,14 @@ const TESTS: &[harness::Test] = &[
     (
         "a_newer_review_of_the_same_head_keeps_its_label",
         a_newer_review_of_the_same_head_keeps_its_label,
+    ),
+    (
+        "an_approval_during_the_review_keeps_the_label_off",
+        an_approval_during_the_review_keeps_the_label_off,
+    ),
+    (
+        "a_newer_comment_without_a_report_keeps_the_label_on",
+        a_newer_comment_without_a_report_keeps_the_label_on,
     ),
 ];
 
@@ -578,6 +590,15 @@ impl Case {
         self.answer_times("gh", &answers);
     }
 
+    /// Makes `edit` change the review's report.
+    fn report(&self, edit: impl Fn(&str) -> String) {
+        let output = self.state().join("runner").join(OUTPUT);
+        let mut review: Value =
+            serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();
+        review["report"] = json!(edit(review["report"].as_str().unwrap()));
+        fs::write(output, review.to_string()).unwrap();
+    }
+
     /// Makes GitHub list `labels` on the pull request.
     fn labels(&self, labels: &[&str]) {
         let labels: Vec<Value> = labels.iter().map(|name| json!({ "name": name })).collect();
@@ -758,6 +779,37 @@ fn a_review_that_needs_no_maintainer_removes_the_label() {
     }
 }
 
+/// The workflow warning and the `modifies` labels each call for the label, even when the report
+/// leaves out the maintainer line. A warning that a finding quotes in a table doesn't.
+fn a_change_to_workflows_or_agent_rules_gets_the_label() {
+    let warning = |kind: &str| {
+        format!(
+            "> [!CAUTION]\n> **THIS PULL REQUEST MODIFIES {kind}.** A maintainer other than the author must read and approve it before it merges.\n"
+        )
+    };
+    let quoted = format!("| Problem |\n| --- |\n{}", warning("WORKFLOWS"));
+    for (lines, labels, changes) in [
+        (warning("WORKFLOWS"), &["bug"][..], &[ADDS][..]),
+        (warning("AGENT RULES"), &["bug"][..], &[ADDS][..]),
+        (
+            warning("WORKFLOWS AND AGENT RULES"),
+            &["bug"][..],
+            &[ADDS][..],
+        ),
+        (String::new(), &["modifies workflows"][..], &[ADDS][..]),
+        (String::new(), &["modifies agent rules"][..], &[ADDS][..]),
+        (quoted, &["bug"][..], &[][..]),
+    ] {
+        let case = Case::new("label-modifies");
+        case.reviewed("changes needed", false);
+        case.report(|report| report.replacen("\n\n", &format!("\n\n{lines}\n"), 1));
+        case.labels(labels);
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(case.label_changes(), changes, "{labels:?} {lines}");
+    }
+}
+
 fn a_label_that_is_already_right_isnt_written() {
     for (result, needed, labels) in [
         (
@@ -766,6 +818,11 @@ fn a_label_that_is_already_right_isnt_written() {
             &["needs human review"][..],
         ),
         ("no problems found", false, &["needs human decision"][..]),
+        (
+            "changes needed",
+            false,
+            &["needs human review", "modifies agent rules"][..],
+        ),
     ] {
         let case = Case::new("label-right");
         case.reviewed(result, needed);
@@ -986,6 +1043,7 @@ fn a_label_that_cant_be_set_leaves_the_review_posted() {
     let edit = "api -X PATCH";
     for (call, answer, code, needed) in [
         (labels, "", 1, true),
+        (labels, "", 1, false),
         (COMMENTS, "", 1, true),
         (REVIEWS, "", 1, true),
         (add, "", 1, true),
@@ -1013,8 +1071,13 @@ fn a_label_that_cant_be_set_leaves_the_review_posted() {
         case.answer_times("gh", &answers);
         let out = case.run(&["review", "7"]);
         assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        let missing = if call == labels && !needed {
+            "cannot read the pull request's labels, so check whether it needs the `needs human review` label".to_owned()
+        } else {
+            format!("cannot {missing} the `needs human review` label")
+        };
         assert!(
-            text(&out.stderr).contains(&format!("cannot {missing} the `needs human review` label")),
+            text(&out.stderr).contains(&missing),
             "{}",
             text(&out.stderr)
         );
@@ -1141,6 +1204,82 @@ fn a_newer_review_of_the_same_head_keeps_its_label() {
                 case.head
             )),
             kept,
+            "{}",
+            text(&out.stderr)
+        );
+    }
+}
+
+fn an_approval_during_the_review_keeps_the_label_off() {
+    for (state, changes) in [("APPROVED", &[][..]), ("COMMENTED", &[ADDS][..])] {
+        let case = Case::new("label-approved");
+        case.reviewed("ready for maintainer review", true);
+        // The reads before the claim don't have the approval yet.
+        case.theirs(REVIEWS, "", state, 2);
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(case.bodies().len(), 2);
+        assert_eq!(case.label_changes(), changes, "{state}");
+        assert_eq!(
+            text(&out.stderr).contains(&format!(
+                "left the `needs human review` label alone, a maintainer approved {}",
+                case.head
+            )),
+            changes.is_empty(),
+            "{}",
+            text(&out.stderr)
+        );
+    }
+}
+
+fn a_newer_comment_without_a_report_keeps_the_label_on() {
+    let (before, after) = ("2027-01-15T07:59:59Z", "2027-01-15T08:00:01Z");
+    let asks = "A maintainer needs to decide this.";
+    let claim = "<!-- pr-watch {\"head\":\"HEAD\",\"state\":\"reviewing\",\"at\":1} -->";
+    let old =
+        "### Contribution review: changes needed\n\nReviewed head `BASE` against base `BASE`.";
+    let comment = |at: &str| json!({ "created_at": at, "updated_at": at });
+    let review =
+        |state: &str| json!({ "submitted_at": after, "commit_id": "HEAD", "state": state });
+    let outsider = json!({ "created_at": after, "author_association": "NONE" });
+    for (list, body, fields, needed, changes) in [
+        (COMMENTS, asks, comment(after), false, &[][..]),
+        (REVIEWS, asks, review("CHANGES_REQUESTED"), false, &[][..]),
+        (REVIEWS, asks, review("COMMENTED"), false, &[][..]),
+        (COMMENTS, asks, comment(before), false, &[REMOVES][..]),
+        (COMMENTS, asks, outsider, false, &[REMOVES][..]),
+        (COMMENTS, claim, comment(after), false, &[REMOVES][..]),
+        (COMMENTS, old, comment(after), false, &[REMOVES][..]),
+        (REVIEWS, asks, review("DISMISSED"), false, &[REMOVES][..]),
+        (COMMENTS, asks, comment(after), true, &[ADDS][..]),
+    ] {
+        let case = Case::new("label-asked");
+        case.reviewed("no problems found", needed);
+        if !needed {
+            case.labels(&["needs human review"]);
+        }
+        let mut newer = member(56, body);
+        newer
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let newer = json!([[newer]])
+            .to_string()
+            .replace("HEAD", &case.head)
+            .replace("BASE", &case.base);
+        let mut answers = case.answers_of("gh");
+        // The four reads up to the review don't have the newer one yet.
+        let index = answers.iter().position(|answer| answer.0 == list).unwrap();
+        answers[index].3 = 4;
+        answers.insert(index + 1, (list.to_owned(), newer.clone(), 0, 0));
+        case.answer_times("gh", &answers);
+        let out = case.run(&["review", "7"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(case.bodies().len(), 2);
+        assert_eq!(case.label_changes(), changes, "{newer}");
+        assert_eq!(
+            text(&out.stderr).contains("a newer comment or review without a report"),
+            changes.is_empty(),
             "{}",
             text(&out.stderr)
         );
