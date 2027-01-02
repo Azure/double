@@ -97,7 +97,7 @@ What a row claims comes from its acceptance and nothing else. A row with a recor
 
 Every empty group says why it is empty, from the surface state in the record: not applicable to this service (with the record's reason), discovered and not covered (with the reason), covered but listing no rows, no row for the selected version, or no statement either way.
 
-Rows are always generated from the sources above, never typed by hand. One small input is maintained by hand: `catalog/surfaces.json` classifies rows into surfaces for a service with no coverage record. The default is data plane. Rules move throttling rows to external triggers and sign-in authority rows to cross-cutting. They move every other Azure Resource Manager row to the control plane, and they move a Key Vault coverage row there when it names a Resource Manager operation, such as `Subscriptions_List`.
+Rows are always generated from the sources above, never typed by hand. One small input is maintained by hand: `catalog/surfaces.json` classifies rows into surfaces for a service with no coverage record. The default is data plane. Rules move throttling rows to external triggers and sign-in authority rows to cross-cutting. They move every other Azure Resource Manager row to the control plane, and they move a Key Vault coverage row there when it names a Resource Manager operation, such as `Subscriptions_List`, and an Event Hubs row when its scenario calls Resource Manager, such as `namespace-delete`.
 
 ## Version selection
 
