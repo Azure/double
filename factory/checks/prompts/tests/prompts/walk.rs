@@ -38,13 +38,31 @@ const AGENT_STEPS: &[&str] = &[
     "publish-results",
 ];
 
-/// Resolves the Cargo-built runner without copying it into temporary storage. The build also
-/// puts `agent-dispatch` beside it.
+/// The folder that holds this test process's copy of the runner and `agent-dispatch`.
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
 )]
+fn runner_dir() -> PathBuf {
+    env::temp_dir().join(format!("factory-prompts-runner-{}", std::process::id()))
+}
+
+/// The runner the tests start, with `agent-dispatch` beside it: the copy that
+/// [`copy_runner`] made.
 pub(crate) fn build_runner() -> PathBuf {
+    runner_dir().join(format!("runner{}", env::consts::EXE_SUFFIX))
+}
+
+/// Builds the runner and `agent-dispatch` and copies them to this process's folder. The tests
+/// don't start them from the target directory, because another Cargo command that selects other
+/// features replaces them there, and starting one then can fail. Call this before any test
+/// starts: on Linux, a process that another thread starts during a copy can keep the copy open,
+/// and the system then refuses to run it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+pub(crate) fn copy_runner() {
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let out = Command::new(cargo)
         .args(["build", "--quiet", "--locked", "--offline", "-j", "6"])
@@ -73,7 +91,45 @@ pub(crate) fn build_runner() -> PathBuf {
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .find(|message| message["target"]["name"] == "runner" && message["executable"].is_string())
         .unwrap();
-    PathBuf::from(message["executable"].as_str().unwrap())
+    let built = PathBuf::from(message["executable"].as_str().unwrap());
+    let dir = runner_dir();
+    if dir.exists() {
+        fs::remove_dir_all(&dir).unwrap();
+    }
+    fs::create_dir(&dir).unwrap();
+    for name in ["runner", "agent-dispatch"] {
+        let name = format!("{name}{}", env::consts::EXE_SUFFIX);
+        fs::copy(built.with_file_name(&name), dir.join(&name)).unwrap();
+    }
+}
+
+/// Removes the folder that [`copy_runner`] made.
+pub(crate) fn remove_runner_copy() {
+    let _ = fs::remove_dir_all(runner_dir());
+}
+
+/// Another Cargo command that selects different features replaces the binaries in the target
+/// directory, so the tests must not start them from there.
+pub(crate) fn harness_runner_starts_without_the_build_output() {
+    /// Puts the moved binary back, also when the test fails.
+    struct Moved(PathBuf, PathBuf);
+    impl Drop for Moved {
+        fn drop(&mut self) {
+            let _ = fs::rename(&self.1, &self.0);
+        }
+    }
+    let runner = build_runner();
+    for name in ["runner", "agent-dispatch"] {
+        let name = format!("{name}{}", env::consts::EXE_SUFFIX);
+        let built = Path::new(env!("CARGO_BIN_EXE_prompts")).with_file_name(&name);
+        let aside = built.with_file_name(format!("{name}-{}", std::process::id()));
+        fs::rename(&built, &aside).unwrap();
+        let _moved = Moved(built, aside);
+        Command::new(runner.with_file_name(&name))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap_or_else(|error| panic!("{name} didn't start: {error}"));
+    }
 }
 
 /// The build request every walk sends unless it names an outcome.
