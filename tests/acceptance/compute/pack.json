@@ -254,6 +254,48 @@
     },
     {
       "case": {
+        "id": "power-actions-and-instance-view",
+        "kind": "state-transition",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/vm/tests/latest/recordings/test_vmss_create_and_modify.yaml",
+          "version": "5af7f6b7cc7c74fb9432db9b5f1718882d0b359f",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers contains only pool, a successful Uniform set in westus with capacity 2.",
+        "action": "Call virtual_machine_scale_sets.begin_power_off, begin_start, begin_restart and begin_deallocate (VirtualMachineScaleSets_PowerOff, Start, Restart and Deallocate) on the whole set, with no instance IDs or with instanceIds [\"*\"], and await each result(). After each, call get_instance_view (VirtualMachineScaleSets_GetInstanceView).",
+        "expected_result": "Each action returns 202 with Location, the client polls it to success and result() returns None. Each instance view holds the status ProvisioningState/succeeded and a virtualMachine.statusesSummary that counts the capacity under ProvisioningState/succeeded, with no power state. The model is unchanged. No machine starts or stops.",
+        "comparison_rules": "Require a response-directed local HTTPS poll for each action. Compare the instance view exactly, without the time that Azure reports. Ignore opaque monitor IDs, poll counts, delays and request IDs.",
+        "conditions": "Verified offline HTTPS, valid authorization and no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "power-action-local-boundary",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers contains only pool, a successful Uniform set in westus with capacity 2.",
+        "action": "Call virtual_machine_scale_sets.begin_deallocate for pool with instanceIds [\"0\"] and again with hibernate=True. Call begin_start and get_instance_view for a set that doesn't exist. Then GET pool and exhaust the group list.",
+        "expected_result": "Each call fails with HTTP 501, error.code NotImplemented and a message that names instanceIds, hibernate or existing scale sets. The list and the model are unchanged. This checks the local boundary, not an Azure rejection.",
+        "comparison_rules": "Compare status, parsed code, whether the message names the unsupported part, and list membership by name. Ignore the rest of the message, dates and request IDs.",
+        "conditions": "Verified local ARM HTTPS, valid authorization and no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
         "id": "deleted-set-get",
         "kind": "negative",
         "source": {
