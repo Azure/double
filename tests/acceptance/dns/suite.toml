@@ -23,12 +23,18 @@ required = [
     "dns-record-set-if-match-stale",
     "dns-record-set-if-none-match-conflict",
     "dns-record-set-delete",
+    "dns-record-set-alias",
+    "dns-record-set-alias-clear",
+    "dns-record-set-alias-target-delete",
+    "dns-record-set-alias-references",
+    "dns-record-set-cname-empty",
 ]
 
 [excluded]
 "dns-cname-conflict" = "Open (investigation dns-cname-conflict-error): Microsoft Learn forbids a CNAME record set beside another record set of its name, but no source gives the refusal's status or error code. Source: https://learn.microsoft.com/en-us/azure/dns/dns-zones-records#cname-records"
 "dns-apex-ns-delete-refused" = "Open (investigation dns-apex-delete-error): Microsoft Learn says the apex NS record set can't be deleted on its own, but no source gives the refusal's status or error code. Source: https://learn.microsoft.com/en-us/azure/dns/dns-zones-records#ns-records"
 "dns-apex-soa-delete-refused" = "The released client has no method that deletes the SOA record set, so the integration tests cover the refusal. Source: https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests/TestRecordSetSOA.json"
+"dns-record-set-alias-refused" = "Open (investigation dns-alias-refusal-errors): Azure Double has no public IP address, Traffic Manager profile, CDN endpoint or Front Door to reference, and no source gives the status or error code of an alias that Azure DNS refuses. Source: https://learn.microsoft.com/en-us/azure/dns/dns-alias"
 "dns-zone-missing-resource-group" = "Open (investigation dns-zone-missing-resource-group-error): no source shows the response to a dnsZones PUT in a resource group that doesn't exist. Source: https://github.com/Azure/azure-rest-api-specs/blob/48a49f06399fbdf21f17406b5042f96a5d573bf0/specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json"
 
 # The driver imports its own tenant through the management API, so the product starts with none.

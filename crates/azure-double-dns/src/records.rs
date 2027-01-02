@@ -6,6 +6,8 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use serde_json::{Map, Value, json};
 
+use crate::alias::Alias;
+
 /// A record type in the specification's `RecordType` enum that the provider reads or writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Kind {
@@ -68,6 +70,15 @@ impl Kind {
             Self::Soa => "SOARecord",
             Self::Srv => "SRVRecords",
             Self::Txt => "TXTRecords",
+        }
+    }
+
+    /// The stored records of a record set of this type that has none. A CNAME record set holds one
+    /// record instead of an array.
+    pub(crate) fn no_records(self) -> Value {
+        match self {
+            Self::Cname => Value::Null,
+            _ => json!([]),
         }
     }
 
@@ -178,7 +189,7 @@ const SOA_NUMBERS: [&str; 5] = [
 
 /// The record properties of every type in `RecordSetProperties`, which a body for another type
 /// must leave out or send empty.
-const RECORD_PROPERTIES: [&str; 11] = [
+const RECORD_PROPERTIES: [&str; 10] = [
     "ARecords",
     "AAAARecords",
     "MXRecords",
@@ -189,15 +200,21 @@ const RECORD_PROPERTIES: [&str; 11] = [
     "CNAMERecord",
     "SOARecord",
     "caaRecords",
-    "targetResource",
 ];
 
 /// The writable properties of `RecordSetProperties` a body may send, beside the records of its
 /// type. `fqdn` and `provisioningState` are read-only, and a body that sends them is ignored there.
-const OTHER_PROPERTIES: [&str; 4] = ["metadata", "TTL", "fqdn", "provisioningState"];
+const OTHER_PROPERTIES: [&str; 5] = [
+    "metadata",
+    "TTL",
+    "fqdn",
+    "provisioningState",
+    "targetResource",
+];
 
-/// One record set: its type, its name as the request that created it sent it, its `ETag`, and its
-/// TTL, metadata and records.
+/// One record set: its type, its name as the request that created it sent it, its `ETag`, its TTL
+/// and metadata, and its records or the record set it's an alias of. An alias stores its target's
+/// TTL and no records.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RecordSet {
     pub(crate) kind: Kind,
@@ -206,6 +223,7 @@ pub(crate) struct RecordSet {
     pub(crate) ttl: u64,
     pub(crate) metadata: Option<Value>,
     pub(crate) records: Value,
+    pub(crate) alias: Option<Alias>,
 }
 
 /// The parts of a record set a request body sends: each is `None` when the body leaves it out.
@@ -214,6 +232,15 @@ pub(crate) struct Input {
     pub(crate) ttl: Option<u64>,
     pub(crate) metadata: Option<Value>,
     pub(crate) records: Option<Value>,
+    /// The resource ID in `targetResource`, or an empty string for an empty `targetResource`.
+    pub(crate) target: Option<String>,
+}
+
+impl Input {
+    /// Whether the body sends at least one record.
+    pub(crate) fn has_records(&self) -> bool {
+        self.records.as_ref().is_some_and(|records| !empty(records))
+    }
 }
 
 /// Why a body isn't a record set the provider stores: a body that isn't JSON or has a field of the
@@ -291,12 +318,38 @@ pub(crate) fn input(kind: Kind, body: &[u8]) -> Result<Input, Refused> {
             ));
         }
     }
+    input.target = target(properties.get("targetResource"))?;
     Ok(input)
+}
+
+/// The resource ID in a `targetResource`, an empty string for an empty one, or `None` without one.
+fn target(sent: Option<&Value>) -> Result<Option<String>, Refused> {
+    let fields = match sent {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Object(fields)) => fields,
+        Some(_) => {
+            return Err(Refused::Malformed(
+                "properties.targetResource must be an object.".to_owned(),
+            ));
+        }
+    };
+    known(fields, &["id"], "properties.targetResource with the field")?;
+    match fields.get("id") {
+        None | Some(Value::Null) => Ok(Some(String::new())),
+        Some(Value::String(id)) if !id.is_empty() => Ok(Some(id.clone())),
+        Some(_) => Err(Refused::Malformed(
+            "properties.targetResource.id must be a string that isn't empty.".to_owned(),
+        )),
+    }
 }
 
 /// Refuses a field of `object` that isn't one of `names`, unless it's null. `place` says where the
 /// field is, before its name.
-fn known(object: &Map<String, Value>, names: &[&str], place: &str) -> Result<(), Refused> {
+pub(crate) fn known(
+    object: &Map<String, Value>,
+    names: &[&str],
+    place: &str,
+) -> Result<(), Refused> {
     object
         .iter()
         .find(|(name, value)| !value.is_null() && !names.contains(&name.as_str()))
@@ -372,10 +425,17 @@ fn number(kind: Kind, record: &Value, name: &str, most: u32) -> Result<u64, Refu
 
 /// Checks the records of a `kind` record set against the specification's definition of that type's
 /// record, and returns them as stored.
+///
+/// A CNAME record set whose `cname` is empty has no record, as the
+/// [`TestRecordSetCNAME`](https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests/TestRecordSetCNAME.json)
+/// recording shows.
 fn records(kind: Kind, value: &Value) -> Result<Value, Refused> {
     match kind {
         Kind::Cname => {
             only(kind, value, &["cname"])?;
+            if value["cname"] == "" {
+                return Ok(kind.no_records());
+            }
             return Ok(json!({ "cname": text(kind, value, "cname")? }));
         }
         Kind::Soa => return soa(value),
@@ -514,7 +574,7 @@ fn soa(record: &Value) -> Result<Value, Refused> {
         .is_some_and(|(mailbox, _)| mailbox.contains('.'));
     if dotted || email.contains('\\') {
         return Err(Refused::Unsupported(
-            "an SOARecord whose email has a dot in its mailbox name, which Azure DNS doesn't allow"
+            "an SOARecord whose email has a backslash, or a dot before its @, which Azure DNS doesn't allow"
                 .to_owned(),
         ));
     }
@@ -565,6 +625,11 @@ pub(crate) fn refuse(
 impl RecordSet {
     /// The record set's `RecordSet` document in the zone whose resource ID is `zone_id` and whose
     /// name is `zone`.
+    ///
+    /// Every record set in Azure PowerShell's
+    /// [recordings](https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests)
+    /// has a `targetResource`, which is empty unless the record set is an alias. An alias, and a
+    /// CNAME record set without a record, leave out the property that holds their records.
     pub(crate) fn document(&self, zone_id: &str, zone: &str) -> Value {
         let fqdn = if self.name == "@" {
             format!("{zone}.")
@@ -578,14 +643,26 @@ impl RecordSet {
         properties.insert("TTL".to_owned(), json!(self.ttl));
         properties.insert("fqdn".to_owned(), json!(fqdn));
         properties.insert("provisioningState".to_owned(), json!("Succeeded"));
-        properties.insert(self.kind.property().to_owned(), self.records.clone());
+        let target = self
+            .alias
+            .as_ref()
+            .map_or_else(|| json!({}), |alias| json!({ "id": alias.id }));
+        properties.insert("targetResource".to_owned(), target);
+        if self.alias.is_none() && !self.records.is_null() {
+            properties.insert(self.kind.property().to_owned(), self.records.clone());
+        }
         json!({
-            "id": format!("{zone_id}/{}/{}", self.kind.name(), self.name),
+            "id": self.id(zone_id),
             "name": self.name,
             "type": format!("Microsoft.Network/dnszones/{}", self.kind.name()),
             "etag": self.etag,
             "properties": properties,
         })
+    }
+
+    /// The record set's resource ID in the zone whose resource ID is `zone_id`.
+    pub(crate) fn id(&self, zone_id: &str) -> String {
+        format!("{zone_id}/{}/{}", self.kind.name(), self.name)
     }
 
     /// Whether this record set is named `name`, which DNS compares without regard to ASCII case.
@@ -647,6 +724,7 @@ pub(crate) fn apex(name_servers: &[String], etags: [String; 2]) -> [RecordSet; 2
                     .map(|server| json!({ "nsdname": server }))
                     .collect(),
             ),
+            alias: None,
         },
         RecordSet {
             kind: Kind::Soa,
@@ -663,6 +741,7 @@ pub(crate) fn apex(name_servers: &[String], etags: [String; 2]) -> [RecordSet; 2
                 "expireTime": 2_419_200,
                 "minimumTTL": 300,
             }),
+            alias: None,
         },
     ]
 }
@@ -692,6 +771,7 @@ mod tests {
                 ttl: Some(3600),
                 metadata: Some(json!({"env": "test"})),
                 records: Some(json!([{"ipv4Address": "192.0.2.1"}, {"ipv4Address": "192.0.2.2"}])),
+                target: None,
             })
         );
         let patch = json!({"properties": {"TTL": 7200}});
@@ -709,11 +789,6 @@ mod tests {
         let other = json!({"properties": {"TTL": 60, "TXTRecords": [{"value": ["x"]}]}});
         assert!(matches!(
             input(Kind::A, other.to_string().as_bytes()),
-            Err(Refused::Unsupported(_))
-        ));
-        let alias = json!({"properties": {"TTL": 60, "targetResource": {"id": "/x"}}});
-        assert!(matches!(
-            input(Kind::A, alias.to_string().as_bytes()),
             Err(Refused::Unsupported(_))
         ));
         let bad = json!({"properties": {"TTL": 60, "ARecords": [{"ipv4Address": "2001:db8::1"}]}});
@@ -902,6 +977,28 @@ mod tests {
                 "{records}"
             );
         }
+    }
+
+    #[test]
+    fn a_target_resource_is_empty_or_has_an_id() {
+        let target = |target: Value| {
+            read(Kind::A, json!({ "targetResource": target })).map(|input| input.target)
+        };
+        assert_eq!(target(Value::Null), Ok(None));
+        for empty in [json!({}), json!({"id": null})] {
+            assert_eq!(target(empty), Ok(Some(String::new())));
+        }
+        assert_eq!(target(json!({"id": "/x"})), Ok(Some("/x".to_owned())));
+        for malformed in [json!({"id": ""}), json!({"id": 1}), json!("/x"), json!([])] {
+            assert!(
+                matches!(target(malformed.clone()), Err(Refused::Malformed(_))),
+                "{malformed}"
+            );
+        }
+        assert!(matches!(
+            target(json!({"id": "/x", "name": "y"})),
+            Err(Refused::Unsupported(_))
+        ));
     }
 
     /// The NS and SOA record sets of a new zone with two name servers.
