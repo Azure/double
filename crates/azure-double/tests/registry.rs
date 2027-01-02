@@ -217,6 +217,7 @@ fn with_no_selection_every_service_starts_and_each_is_served_as_before() {
     assert_eq!(
         started,
         [
+            "ai-search",
             "app-configuration",
             "arm",
             "authority",

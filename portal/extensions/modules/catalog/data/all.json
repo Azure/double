@@ -30,6 +30,10 @@
       "title": "Azure Storage"
     },
     {
+      "id": "ai-search",
+      "title": "Azure AI Search"
+    },
+    {
       "id": "app-configuration",
       "title": "Azure App Configuration"
     },
@@ -3291,6 +3295,385 @@
           "surface": "data-plane",
           "state": "discovered",
           "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
+    },
+    "ai-search": {
+      "schema": 1,
+      "service": "ai-search",
+      "title": "Azure AI Search",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/ai-search/clients.md",
+        "docs/services/ai-search/operations.md",
+        "tests/acceptance/ai-search/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 19,
+        "passedRecorded": 19,
+        "clients": [
+          "Azure.Search.Documents 12.1.0"
+        ]
+      },
+      "entries": [
+        {
+          "service": "ai-search",
+          "id": "create-and-read-index",
+          "name": "Create and read index",
+          "apiVersion": "2026-10-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "list-and-delete-index",
+          "name": "List and delete index",
+          "apiVersion": "2026-10-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "document-batch",
+          "name": "Document batch",
+          "apiVersion": "2026-10-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "document-batch-limit",
+          "name": "Document batch limit",
+          "apiVersion": "2026-10-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "date-milliseconds",
+          "name": "Date milliseconds",
+          "apiVersion": "2026-10-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "get-document-and-count",
+          "name": "Get document and count",
+          "apiVersion": "2026-10-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "search-all-paged-ordered",
+          "name": "Search all paged ordered",
+          "apiVersion": "2026-10-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "search-filter",
+          "name": "Search filter",
+          "apiVersion": "2026-10-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "search-simple-term",
+          "name": "Search simple term",
+          "apiVersion": "2026-10-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "search-total-count",
+          "name": "Search total count",
+          "apiVersion": "2026-10-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "search-follows-pages",
+          "name": "Search follows pages",
+          "apiVersion": "2026-10-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "query-key-reads-and-searches",
+          "name": "Query key reads and searches",
+          "apiVersion": "2026-10-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "query-key-create-index-refused",
+          "name": "Query key create index refused",
+          "apiVersion": "2026-10-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "query-key-upload-refused",
+          "name": "Query key upload refused",
+          "apiVersion": "2026-10-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "entra-token-all-operations",
+          "name": "Entra token all operations",
+          "apiVersion": "2026-10-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "entra-reader-only-reads",
+          "name": "Entra reader only reads",
+          "apiVersion": "2026-10-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "entra-no-role-refused",
+          "name": "Entra no role refused",
+          "apiVersion": "2026-10-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "error-document-not-found",
+          "name": "Error document not found",
+          "apiVersion": "2026-10-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "error-index-not-found",
+          "name": "Error index not found",
+          "apiVersion": "2026-10-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "error-unknown-field-document",
+          "name": "Error unknown field document",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "No source gives whether a document with a field the index lacks fails alone or fails the whole request, or with which status and message, so no scenario asserts it. Azure Double answers 400 to the whole request.",
+          "source": "https://github.com/Azure/double/issues/1342",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "error-filter-not-filterable",
+          "name": "Error filter not filterable",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "No source gives the status, code, and message for a filter on a field that isn't filterable, so no scenario asserts it. Azure Double answers 400.",
+          "source": "https://github.com/Azure/double/issues/1342",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "relevance-ranking-analyzers-and-language-processing-full-luc",
+          "name": "Relevance ranking, analyzers and language processing, full Lucene syntax, facets, suggesters and autocomplete, and vector, hybrid, and semantic search.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The listener answers 501 to them and doesn't rank results.",
+          "source": "https://learn.microsoft.com/en-us/azure/search/index-similarity-and-scoring",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "indexers-data-sources-skillsets-and-synonym-maps",
+          "name": "Indexers, data sources, skillsets, and synonym maps.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The listener answers 501 to these operations.",
+          "source": "https://learn.microsoft.com/en-us/azure/search/search-indexer-overview",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "creating-the-search-service-through-azure-resource-manager",
+          "name": "Creating the search service through Azure Resource Manager.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The management API creates the service, and Resource Manager serves no search services.",
+          "source": "https://learn.microsoft.com/en-us/rest/api/searchmanagement/services/create-or-update",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "token",
+          "name": "Token",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "openidconfiguration",
+          "name": "OpenIdConfiguration",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "ai-search",
+          "id": "instancediscovery",
+          "name": "InstanceDiscovery",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
           "source": null,
           "acceptance": {
             "result": "none",

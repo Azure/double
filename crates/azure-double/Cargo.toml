@@ -27,6 +27,7 @@ doctest = false
 
 [dependencies]
 arc-swap = { workspace = true }
+azure-double-ai-search = { version = "0.1.0", path = "../azure-double-ai-search" }
 azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
 azure-double-app-configuration = { version = "0.1.0", path = "../azure-double-app-configuration" }
 azure-double-arm = { version = "0.1.0", path = "../azure-double-arm" }

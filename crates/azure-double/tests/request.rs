@@ -51,6 +51,8 @@ fn host_help_and_management_choices_match_the_listeners_and_optional_filters_wor
     let server = Instance::start(
         BIN,
         &[
+            "--ai-search-port",
+            "0",
             "--devops-port",
             "0",
             "--blob-port",

@@ -22,6 +22,8 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double tenant resource set` | `PUT /api/management/tenants/{tenant}/{collection}/{id}` | yes |
 | `azure-double tenant resource delete` | `DELETE /api/management/tenants/{tenant}/{collection}/{id}` | yes |
 | `azure-double tenant application add-password` | `POST /api/management/tenants/{tenant}/applications/{id}/add-password` | yes |
+| `azure-double ai-search service create` | `POST /api/management/ai-search/service` | yes |
+| `azure-double ai-search service show` | `GET /api/management/ai-search/service` | no |
 | `azure-double app-configuration store create` | `POST /api/management/app-configuration/stores` | yes |
 | `azure-double app-configuration store show` | `GET /api/management/app-configuration/stores/{name}` | no |
 | `azure-double devops scenario import` | `POST /api/management/devops/scenarios/{organization}/{projectId}` | yes |
@@ -246,6 +248,49 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | `keyId` | string | The new credential's id. |
 | `secretText` | string | The client secret. No other response holds it. |
 | `startDateTime` | string | When the secret starts to work, in UTC. |
+
+## `azure-double ai-search service create`
+
+Create the search service with two admin keys and a query key.
+
+- Request: `POST /api/management/ai-search/service`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--tenant <text>` | `tenant` | body | string | no | The ID of the imported tenant whose Microsoft Entra tokens the service accepts. A service without one accepts only its keys. |
+| `--grants <name=value>` | `grants` | body | object | no | The roles of each user, group, or service principal, by object ID. Separate several roles with commas: Search Service Contributor, Search Index Data Contributor, or Search Index Data Reader. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `endpoint` | string | The service's endpoint, which is the AI Search listener's origin. |
+| `primaryKey` | string | The primary admin key, which allows every operation. |
+| `secondaryKey` | string | The secondary admin key, which also allows every operation. |
+| `queryKey` | string | The query key, which only reads, counts, and searches documents. |
+| `tenant` | string | The ID of the imported tenant whose Microsoft Entra tokens the service accepts. A service without one accepts only its keys. |
+| `grants` | object | The roles of each user, group, or service principal, by object ID. Separate several roles with commas: Search Service Contributor, Search Index Data Contributor, or Search Index Data Reader. |
+
+## `azure-double ai-search service show`
+
+Show the search service's endpoint, keys, tenant, and grants.
+
+- Request: `GET /api/management/ai-search/service`
+- Changes state: no
+- Input: none
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `endpoint` | string | The service's endpoint, which is the AI Search listener's origin. |
+| `primaryKey` | string | The primary admin key, which allows every operation. |
+| `secondaryKey` | string | The secondary admin key, which also allows every operation. |
+| `queryKey` | string | The query key, which only reads, counts, and searches documents. |
+| `tenant` | string | The ID of the imported tenant whose Microsoft Entra tokens the service accepts. A service without one accepts only its keys. |
+| `grants` | object | The roles of each user, group, or service principal, by object ID. Separate several roles with commas: Search Service Contributor, Search Index Data Contributor, or Search Index Data Reader. |
 
 ## `azure-double app-configuration store create`
 

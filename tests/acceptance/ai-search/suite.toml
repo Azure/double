@@ -1,0 +1,44 @@
+name = "ai-search"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["127.0.0.1", "localhost", "ai-search.azure-double.localhost"]
+ready_seconds = 60
+required = [
+    "create-and-read-index",
+    "list-and-delete-index",
+    "document-batch",
+    "document-batch-limit",
+    "date-milliseconds",
+    "get-document-and-count",
+    "search-all-paged-ordered",
+    "search-filter",
+    "search-simple-term",
+    "search-total-count",
+    "search-follows-pages",
+    "query-key-reads-and-searches",
+    "query-key-create-index-refused",
+    "query-key-upload-refused",
+    "entra-token-all-operations",
+    "entra-reader-only-reads",
+    "entra-no-role-refused",
+    "error-document-not-found",
+    "error-index-not-found",
+]
+
+[excluded]
+"error-unknown-field-document" = "Open, not locked (investigation search-unknown-field-per-document): no source gives whether uploading a field the index lacks fails that document alone or the whole request, or with which status and message."
+"error-filter-not-filterable" = "Open, not locked (investigation search-filter-not-filterable): no source gives the status, code, and message for a filter on a field that isn't filterable."
+
+[product]
+ready = 7409
+args = ["start", "--portal-port", "7400", "--authority-origin", "https://localhost:7402", "--ai-search-origin", "https://ai-search.azure-double.localhost:7409", "--output", "json"]
+
+[[client]]
+name = "dotnet-ai-search"
+image = "localhost/ai-search-client"
+results = "/tmp/results-ai-search.json"
+args = ["--results", "/tmp/results-ai-search.json"]
+env = { AI_SEARCH_ENDPOINT = "https://ai-search.azure-double.localhost:7409/", AI_SEARCH_PORTAL = "http://127.0.0.1:7400/", AI_SEARCH_AUTHORITY = "https://localhost:7402/" }
+versions = { "Azure.Search.Documents" = "12.1.0" }
+version_command = ["dotnet", "/acceptance/AiSearchAcceptance.dll", "--versions"]
