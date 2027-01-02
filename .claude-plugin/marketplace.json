@@ -1,0 +1,12 @@
+{
+  "name": "azure-double",
+  "owner": {
+    "name": "Azure Double"
+  },
+  "plugins": [
+    {
+      "name": "azure-double",
+      "source": "./factory"
+    }
+  ]
+}

@@ -145,6 +145,7 @@ const CLAUDE: &[harness::Test] = tests!["claude":
     claude::earlier_events_are_removed,
     spending::time_limit_stop_without_a_record_charges_the_reservation,
     claude::agent_without_a_definition_is_refused,
+    claude::tool_groups_become_their_tools,
     claude::definition_with_an_unknown_tool_is_refused,
     claude::step_that_may_spend_nothing_is_refused,
     readers::claude_reads_with_the_tools_that_read,

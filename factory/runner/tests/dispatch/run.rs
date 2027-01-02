@@ -185,6 +185,25 @@ pub(crate) fn a_read_only_step_gets_no_draft_check() {
     assert_eq!(read(&order["prompt"]), "Intro.\n\n## Output\nReturn it.\n");
 }
 
+/// An agent whose definition grants Copilot's `shell` group, as definitions did before they
+/// named tools, can run the draft check, so its prompt keeps the section.
+pub(crate) fn agent_granted_the_shell_group_gets_the_draft_check() {
+    let scratch = Scratch::new("shell-group");
+    one_step(&scratch, SCOPE_CHECK);
+    scratch.prompt("only", SECTIONED);
+    define_agent(
+        &scratch,
+        "sage",
+        "---\ndescription: \"Writes scenarios.\"\ntools: [read, shell]\n---\n\n# Sage\n",
+    );
+    scratch.answers(&json!({ "only": [{ "output": "widgets\n", "spent": 1 }] }));
+    let out = scratch.start("shell-group", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let prompt = read(&scratch.dispatches()[0]["prompt"]);
+    assert!(prompt.contains("## Check your draft\n"), "{prompt}");
+}
+
 /// A step whose agent's definition the agent reader rejects, one that lists its tools as a
 /// block or lists none, fails the run with the reader's error, which names the definition, and
 /// the agent never runs.
@@ -204,7 +223,7 @@ pub(crate) fn rejected_agent_definition_fails_the_dispatch() {
         assert!(!out.status.success(), "{case}: {shown}");
         assert!(
             shown.contains("sage.agent.md")
-                && shown.contains("must list its tools, such as tools: [read, search]"),
+                && shown.contains("must list its tools, such as tools: [Read, Grep]"),
             "{case}: {shown}"
         );
         assert!(scratch.dispatches().is_empty(), "{case}: {shown}");

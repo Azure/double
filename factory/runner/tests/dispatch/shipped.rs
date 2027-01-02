@@ -893,7 +893,7 @@ pub(crate) fn agent_runs_the_step_check_on_its_draft() {
 const COMMITS: &str = "git -c core.hooksPath= commit";
 
 /// Each shipped agent step whose prompt tells its agent to commit dispatches an agent whose
-/// definition grants `shell`, since an agent without it can't run Git and returns no commit.
+/// definition grants `Bash`, since an agent without it can't run Git and returns no commit.
 pub(crate) fn steps_that_commit_go_to_an_agent_with_a_shell() {
     let mut committing = Vec::new();
     let mut unable = Vec::new();
@@ -925,14 +925,14 @@ pub(crate) fn steps_that_commit_go_to_an_agent_with_a_shell() {
     assert!(!committing.is_empty(), "no shipped step prompt commits");
     assert!(
         unable.is_empty(),
-        "these steps tell an agent without `shell` to commit: {unable:?}"
+        "these steps tell an agent without `Bash` to commit: {unable:?}"
     );
 }
 
 /// The heading of the production prompts' draft check section.
 const DRAFT_HEADING: &str = "## Check your draft before you reply\n";
 
-/// An agent whose definition grants `shell` gets the production prompt's draft check section:
+/// An agent whose definition grants `Bash` gets the production prompt's draft check section:
 /// its heading, the draft's path in the worktree's `target/factory-draft` folder, and the step's
 /// check as a command line that starts the shipped check on that draft with `--draft`.
 pub(crate) fn agent_with_a_shell_gets_the_draft_check() {
@@ -990,7 +990,7 @@ fn has_no_draft_check(prompt: &str) {
     }
 }
 
-/// An agent whose definition grants no `shell` gets none of the production prompt's draft check
+/// An agent whose definition grants no `Bash` gets none of the production prompt's draft check
 /// section, since it can't run the command, and the runner makes no draft folder for it.
 pub(crate) fn agent_without_a_shell_gets_no_draft_check() {
     let scratch = Scratch::new("shipped-no-shell");
@@ -1083,7 +1083,7 @@ fn build_prompt(
     (fs::read_to_string(prompt).unwrap(), contract)
 }
 
-/// The production build agent, whose definition grants `shell`, gets the build prompt's draft
+/// The production build agent, whose definition grants `Bash`, gets the build prompt's draft
 /// check section from contract 20: the draft's path in the worktree's `target/factory-draft`
 /// folder, and the build step's check on that draft with `--draft`.
 pub(crate) fn build_agent_gets_the_draft_check() {
@@ -1218,7 +1218,7 @@ pub(crate) fn build_removes_its_not_emulated_entry_from_contract_54() {
     }
 }
 
-/// A build agent whose definition grants no `shell`, and a build run pinned to a contract before
+/// A build agent whose definition grants no `Bash`, and a build run pinned to a contract before
 /// 20, get none of the build prompt's draft check section.
 pub(crate) fn build_without_a_shell_or_before_contract_20_gets_no_draft_check() {
     let scratch = Scratch::new("shipped-build-no-shell");

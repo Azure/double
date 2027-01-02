@@ -1,0 +1,35 @@
+{
+  "name": "azure-double",
+  "version": "0.1.0",
+  "description": "Contributor plugin for the Azure Double emulator factory.",
+  "author": {
+    "name": "Azure Double"
+  },
+  "license": "MIT",
+  "agents": [
+    "./com.github.copilot/agents/avery.agent.md",
+    "./com.github.copilot/agents/dana.agent.md",
+    "./com.github.copilot/agents/ellis.agent.md",
+    "./com.github.copilot/agents/iris.agent.md",
+    "./com.github.copilot/agents/linden.agent.md",
+    "./com.github.copilot/agents/marin.agent.md",
+    "./com.github.copilot/agents/noor.agent.md",
+    "./com.github.copilot/agents/quinn.agent.md",
+    "./com.github.copilot/agents/river.agent.md",
+    "./com.github.copilot/agents/rowan.agent.md",
+    "./com.github.copilot/agents/sage.agent.md"
+  ],
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat \"${CLAUDE_PLUGIN_ROOT}/com.github.copilot/hooks/routing.md\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

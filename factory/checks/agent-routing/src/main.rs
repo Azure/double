@@ -1,10 +1,11 @@
-//! Compare factory agent definitions with the routing table and run the session-start hooks.
+//! Compare factory agent definitions with the routing table and the Claude Code manifest, and run
+//! the session-start hooks.
 //!
 //! The check prints one JSON report and exits nonzero when it finds a problem.
 
 use factory_runner::agent;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -13,6 +14,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 const USAGE: &str = "usage: agent-routing --agents <directory> --table <file> --hooks <directory>";
+
+/// The most characters of a hook's output that Claude Code puts in a session's context. It
+/// replaces longer output with the start of it and a file name.
+const CLAUDE_CONTEXT: usize = 10_000;
 
 #[derive(Debug)]
 struct Problem {
@@ -83,10 +88,25 @@ fn plugin_name(agents: &Path) -> Result<String, String> {
         .ok_or_else(|| format!("{} has no name", manifest.display()))
 }
 
-/// Checks the front matter of one definition with the runner's reader and returns its
-/// description.
-fn definition(name: &str, text: &str, report: &mut Report) -> String {
+/// Checks the front matter of the definition in `STEM.agent.md` with the runner's reader and
+/// returns its description. Claude Code names an agent by its `name` and ignores the names of
+/// Copilot's tool groups, so the definition must set the one and grant none of the others.
+fn definition(name: &str, stem: &str, text: &str, report: &mut Report) -> String {
     let definition = agent::read(name, text);
+    if definition.name != stem {
+        report.problem("name", name, format!("{name} must set name: {stem}"));
+    }
+    if !definition.groups.is_empty() {
+        report.problem(
+            "tools",
+            name,
+            format!(
+                "{name} grants {}, which Claude Code doesn't know; grant tools from {}",
+                definition.groups.join(", "),
+                agent::TOOLS.join(", ")
+            ),
+        );
+    }
     for problem in definition.problems {
         report.problem(problem.kind, name, problem.message);
     }
@@ -111,7 +131,7 @@ fn definitions(agents: &Path, report: &mut Report) -> Result<BTreeMap<String, St
             continue;
         };
         let name = format!("{plugin}:{stem}");
-        let description = definition(&name, &read(&path)?, report);
+        let description = definition(&name, stem, &read(&path)?, report);
         found.insert(name, description);
     }
     Ok(found)
@@ -190,18 +210,19 @@ fn compare(
     }
 }
 
-/// Runs one session-start hook from the plugin root and returns its standard output.
+/// Runs one session-start hook from the plugin directory `root`, with `variable` set as its
+/// agent program sets it, and returns its standard output.
 fn run_hook(
     program: &str,
     arguments: &[OsString],
-    hooks: &Path,
+    root: &Path,
+    variable: (&str, &Path),
     home: &Path,
 ) -> Result<String, String> {
-    let root = hooks.join("../..");
     let mut child = Command::new(program)
         .args(arguments)
-        .current_dir(&root)
-        .env("COPILOT_HOOK_DIR", hooks)
+        .current_dir(root)
+        .env(variable.0, variable.1)
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env("COPILOT_HOME", home.join(".copilot"))
@@ -275,12 +296,8 @@ fn hook_output(shell: &'static str, output: &str, expected: &str, report: &mut R
     }
 }
 
-/// Runs the PowerShell and shell session-start hooks with a temporary home directory.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tooling reads its configuration from its own command line and environment"
-)]
-fn hooks(directory: &Path, table: &Path, report: &mut Report) -> Result<(), String> {
+/// Runs Copilot's PowerShell and shell session-start hooks with the home directory `home`.
+fn hooks(directory: &Path, table: &Path, home: &Path, report: &mut Report) -> Result<(), String> {
     let file = directory.join("hooks.json");
     let entry = parse(&file)?["hooks"]["sessionStart"]
         .as_array()
@@ -290,9 +307,7 @@ fn hooks(directory: &Path, table: &Path, report: &mut Report) -> Result<(), Stri
     let expected = read(table)?;
     let directory = fs::canonicalize(directory)
         .map_err(|error| format!("cannot resolve {}: {error}", directory.display()))?;
-    let home = env::temp_dir().join(format!("agent-routing-home-{}", std::process::id()));
-    fs::create_dir_all(&home)
-        .map_err(|error| format!("cannot create {}: {error}", home.display()))?;
+    let root = directory.join("../..");
     for (shell, program, flags) in [
         (
             "powershell",
@@ -311,21 +326,147 @@ fn hooks(directory: &Path, table: &Path, report: &mut Report) -> Result<(), Stri
         };
         let mut arguments: Vec<OsString> = flags.iter().map(OsString::from).collect();
         arguments.push(command.into());
-        match run_hook(program, &arguments, &directory, &home) {
+        match run_hook(
+            program,
+            &arguments,
+            &root,
+            ("COPILOT_HOOK_DIR", &directory),
+            home,
+        ) {
             Ok(output) => hook_output(shell, &output, &expected, report),
             Err(message) => report.problem("hook", shell, message),
         }
     }
-    fs::remove_dir_all(&home).map_err(|error| format!("cannot remove {}: {error}", home.display()))
+    Ok(())
 }
 
+/// Checks the Claude Code manifest against the plugin's own: the same name and version, a list
+/// of every definition in `defined`, and one session-start hook that prints the table, which
+/// Claude Code adds to the session's context as is. The hook may set only a command and a
+/// timeout, because a field such as `matcher` or `async` can keep the table out of a new session.
+/// The timeout must be a whole number of seconds above zero, the unit Claude Code reads it in.
+fn claude(
+    agents: &Path,
+    defined: &BTreeMap<String, String>,
+    table: &Path,
+    home: &Path,
+    report: &mut Report,
+) -> Result<(), String> {
+    let root = std::path::absolute(agents.join("../.."))
+        .map_err(|error| format!("cannot resolve {}: {error}", agents.display()))?;
+    let plugin = parse(&root.join("plugin.json"))?;
+    let manifest = parse(&root.join(".claude-plugin/plugin.json"))?;
+    for field in ["name", "version"] {
+        if manifest[field] != plugin[field] {
+            report.problem(
+                "claude-manifest",
+                field,
+                format!(
+                    "the Claude Code manifest's {field} is {}, and plugin.json's is {}",
+                    manifest[field], plugin[field]
+                ),
+            );
+        }
+    }
+    let listed: BTreeSet<&str> = manifest["agents"]
+        .as_array()
+        .map(|files| files.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let files: BTreeSet<String> = defined
+        .keys()
+        .filter_map(|name| name.split_once(':'))
+        .map(|(_, stem)| format!("./com.github.copilot/agents/{stem}.agent.md"))
+        .collect();
+    let files: BTreeSet<&str> = files.iter().map(String::as_str).collect();
+    for file in files.symmetric_difference(&listed) {
+        let message = if listed.contains(file) {
+            format!("the Claude Code manifest lists {file}, which is no definition")
+        } else {
+            format!("the Claude Code manifest doesn't list {file}")
+        };
+        report.problem("claude-manifest", file, message);
+    }
+    let groups = &manifest["hooks"]["SessionStart"];
+    let hook = &groups[0]["hooks"][0];
+    let Some(command) = hook["command"].as_str() else {
+        report.problem(
+            "hook",
+            "claude",
+            "the Claude Code manifest has no SessionStart command".to_owned(),
+        );
+        return Ok(());
+    };
+    let timeout = &hook["timeout"];
+    if timeout.as_u64().is_none_or(|seconds| seconds == 0) {
+        let set = hook.get("timeout").map_or_else(
+            || "no timeout".to_owned(),
+            |value| format!("timeout {value}"),
+        );
+        report.problem(
+            "hook",
+            "claude",
+            format!(
+                "the Claude Code SessionStart hook sets {set}; its timeout must be a whole \
+                 number of seconds above zero"
+            ),
+        );
+        return Ok(());
+    }
+    let plain = json!([{
+        "hooks": [{ "type": "command", "command": command, "timeout": timeout }]
+    }]);
+    if *groups != plain {
+        report.problem(
+            "hook",
+            "claude",
+            "the Claude Code manifest's SessionStart must be one command hook that sets only a \
+             command and a timeout, so that every new session waits for the table"
+                .to_owned(),
+        );
+        return Ok(());
+    }
+    let arguments = ["-c".into(), command.into()];
+    let expected = read(table)?;
+    match run_hook(
+        "bash",
+        &arguments,
+        &root,
+        ("CLAUDE_PLUGIN_ROOT", &root),
+        home,
+    ) {
+        Ok(output) if output.replace("\r\n", "\n") != expected => report.problem(
+            "hook-context",
+            "claude",
+            "the Claude Code hook's output differs from the routing table".to_owned(),
+        ),
+        Ok(output) if output.chars().count() > CLAUDE_CONTEXT => report.problem(
+            "hook-context",
+            "claude",
+            format!("Claude Code cuts a hook's output at {CLAUDE_CONTEXT} characters"),
+        ),
+        Ok(_) => report.hooks.push("claude"),
+        Err(message) => report.problem("hook", "claude", message),
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn check([agents, table_file, hook_directory]: &[PathBuf; 3]) -> Result<Report, String> {
     let mut report = Report::default();
     let defined = definitions(agents, &mut report)?;
     let listed = table(table_file, &mut report)?;
     report.agents = defined.keys().cloned().collect();
     compare(&defined, &listed, &mut report);
-    hooks(hook_directory, table_file, &mut report)?;
+    let home = env::temp_dir().join(format!("agent-routing-home-{}", std::process::id()));
+    fs::create_dir_all(&home)
+        .map_err(|error| format!("cannot create {}: {error}", home.display()))?;
+    hooks(hook_directory, table_file, &home, &mut report)?;
+    claude(agents, &defined, table_file, &home, &mut report)?;
+    fs::remove_dir_all(&home)
+        .map_err(|error| format!("cannot remove {}: {error}", home.display()))?;
     Ok(report)
 }
 

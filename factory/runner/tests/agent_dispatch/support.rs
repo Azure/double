@@ -93,7 +93,7 @@ impl Scratch {
             fs::create_dir_all(dir).unwrap();
         }
         let agent = format!(
-            "---\ndescription: \"Plans the work.\"\ntools: [read, search, shell]\n---\n\n\
+            "---\nname: sage\ndescription: \"Plans the work.\"\ntools: [Read, Grep, Bash]\n---\n\n\
              {INSTRUCTIONS}\n"
         );
         for name in ["sage", "rowan"] {

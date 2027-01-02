@@ -1,4 +1,5 @@
-//! Install the plugin into disposable Copilot profiles and check fresh sessions in a scratch clone.
+//! Install the plugin into disposable Copilot and Claude Code profiles and check fresh sessions in
+//! a scratch clone.
 
 #[path = "support/profile.rs"]
 mod profile;
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread;
 
 const AGENTS: [&str; 11] = [
@@ -333,6 +334,63 @@ fn fresh_session_finds_agents() {
         launch_answer(&reply).contains(launch),
         "no launch command in: {reply}"
     );
+}
+
+/// Claude Code loads the plugin and runs its hook before it calls a model, so this session needs
+/// no sign-in. Its model call fails, and so does the command.
+#[test]
+#[ignore = "needs Claude Code; run with --ignored"]
+fn fresh_claude_session_gets_agents_and_table() {
+    let profile = Profile::install_claude("claude");
+    let table = fs::read_to_string(
+        profile
+            .checkout
+            .join("factory/com.github.copilot/hooks/routing.md"),
+    )
+    .expect("missing the routing table");
+    let result = profile
+        .claude()
+        .args(["--print", "--verbose", "--output-format", "stream-json"])
+        .args(["--include-hook-events", "--no-session-persistence", "hello"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("cannot start claude");
+    let transcript = String::from_utf8_lossy(&result.stdout);
+    fs::write(profile.dir.join("claude.events.jsonl"), &*transcript)
+        .expect("cannot save the events");
+    let events: Vec<Value> = transcript
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("an event is not JSON"))
+        .collect();
+
+    let hooks: Vec<&Value> = events
+        .iter()
+        .filter(|event| event["subtype"] == "hook_response")
+        .collect();
+    assert_eq!(
+        hooks.len(),
+        1,
+        "expected one hook result in {}: {}",
+        profile.dir.display(),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(hooks[0]["hook_name"], "SessionStart:startup");
+    assert_eq!(hooks[0]["exit_code"], 0);
+    assert_eq!(
+        normalize(hooks[0]["stdout"].as_str().unwrap_or_default()),
+        normalize(&table)
+    );
+    let start = events
+        .iter()
+        .find(|event| event["subtype"] == "init")
+        .expect("the session did not start");
+    let agents: Vec<&str> = start["agents"]
+        .as_array()
+        .expect("the session lists its agents")
+        .iter()
+        .filter_map(|agent| agent.as_str()?.strip_prefix("azure-double:"))
+        .collect();
+    assert_eq!(agents, AGENTS);
 }
 
 #[test]

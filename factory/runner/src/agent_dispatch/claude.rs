@@ -1,16 +1,17 @@
 //! Claude Code as an agent program: the call that runs a step's agent through the Claude Code
 //! command-line program, and what Claude Code says the call spent.
 //!
-//! Claude Code doesn't load the factory's plugin, so the call builds the agent from its
-//! definition: the tools the definition grants become Claude Code's own tools, and its
-//! instructions go after Claude Code's system prompt, with a sentence that points to the
-//! repository's `AGENTS.md` and one that says no one answers. The prompt goes in on standard
-//! input, so its length doesn't matter. The call limits its spending to the step's reservation
-//! with `--max-budget-usd`. It starts without the operator's own customizations, and without
-//! the variables a Claude Code session sets for the commands it runs, so a session that starts
-//! the run doesn't change the step. Claude Code prints the call as a stream of JSON events,
-//! kept in `claude-events.jsonl` beside the order. The last `result` event holds the agent's
-//! reply, whether the call failed, and what it cost in dollars at list prices.
+//! The call starts without plugins, so it builds the agent from its definition: it gets the
+//! tools the definition grants, and its instructions go after Claude Code's system prompt, with
+//! a sentence that points to the repository's `AGENTS.md` and one that says no one answers. The
+//! prompt goes in on standard input, so its length doesn't matter. The call limits its spending
+//! to the step's reservation with `--max-budget-usd`. It starts without the operator's own
+//! customizations, and without the variables a Claude Code session sets for the commands it
+//! runs, so a session that starts the run doesn't change the step. Claude Code prints the call
+//! as a stream of JSON events, kept in `claude-events.jsonl` beside the order. The last `result`
+//! event holds the agent's reply, whether the call failed, and what it cost in dollars at list
+//! prices.
+
 use super::{Backend, Failed, Prepared, Step, brief, read, warn};
 use factory_runner::agent;
 use serde_json::Value;
@@ -75,23 +76,11 @@ const UNATTENDED_READER: &str = "Nobody watches this session, so don't wait for 
 /// what would need someone's approval.
 const READER: [&str; 3] = ["--restricted", "--permission-mode", "dontAsk"];
 
-/// The kinds of tool an agent that only reads gets, of those its definition grants.
-const READS: [&str; 2] = ["read", "search"];
+/// The tools an agent that only reads gets, of those its definition grants.
+const READS: [&str; 3] = ["Read", "Glob", "Grep"];
 
 /// A dollar in the billionths of a cent that backends report spending in.
 const DOLLAR: f64 = 100_000_000_000.0;
-
-/// Claude Code's tools for `kind`, a kind of tool an agent definition grants.
-fn tools(kind: &str) -> Option<&'static [&'static str]> {
-    match kind {
-        "read" => Some(&["Read"]),
-        "search" => Some(&["Glob", "Grep"]),
-        "edit" => Some(&["Edit", "Write"]),
-        "shell" => Some(&["Bash"]),
-        "web" => Some(&["WebFetch", "WebSearch"]),
-        _ => None,
-    }
-}
 
 /// The Claude Code command-line program, and what one call to it left behind.
 #[derive(Default)]
@@ -252,14 +241,13 @@ impl Backend for Claude {
     }
 }
 
-/// Claude Code's tools for agent `agent` of the plugin in `plugin`, and the agent's
-/// instructions, from its definition. An agent that only reads gets the tools that read and
-/// search, and no others.
+/// The tools for agent `agent` of the plugin in `plugin`, and the agent's instructions, from
+/// its definition. An agent that only reads gets the tools that read and search, and no others.
 fn definition(
     plugin: &Path,
     agent: &str,
     read_only: bool,
-) -> Result<(Vec<&'static str>, String), String> {
+) -> Result<(Vec<String>, String), String> {
     let file = agent::file(plugin, agent);
     let name = file.display().to_string();
     let text = String::from_utf8(read(&file)?)
@@ -276,36 +264,15 @@ fn definition(
             problems.join("; ")
         ));
     }
-    // A definition without problems grants only kinds that `tools` knows.
-    let granted: Vec<&str> = definition
-        .tools
-        .unwrap_or_default()
-        .iter()
-        .filter(|kind| !read_only || READS.contains(&kind.as_str()))
-        .filter_map(|kind| tools(kind))
-        .flatten()
-        .copied()
-        .collect();
-    if read_only && granted.is_empty() {
-        return Err(format!(
-            "the agent definition `{name}` grants neither `read` nor `search`, and its step \
-             allows no other tool"
-        ));
-    }
-    Ok((granted, agent::instructions(&text)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::tools;
-    use factory_runner::agent;
-
-    /// Every kind of tool an agent definition can grant has Claude Code tools, so a kind added
-    /// to the definitions can't reach a run without them.
-    #[test]
-    fn every_kind_of_tool_has_claude_code_tools() {
-        for kind in agent::TOOLS {
-            assert!(tools(kind).is_some_and(|tools| !tools.is_empty()), "{kind}");
+    let mut granted = definition.tools.unwrap_or_default();
+    if read_only {
+        granted.retain(|tool| READS.contains(&tool.as_str()));
+        if granted.is_empty() {
+            return Err(format!(
+                "the agent definition `{name}` grants none of `Read`, `Glob`, and `Grep`, and \
+                 its step allows no other tool"
+            ));
         }
     }
+    Ok((granted, agent::instructions(&text)))
 }
