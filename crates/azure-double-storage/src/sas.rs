@@ -5,7 +5,7 @@
 use std::time::SystemTime;
 
 use azure_double_provider::Response;
-use azure_double_provider::http::StatusCode;
+use azure_double_provider::http::{HeaderValue, StatusCode};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use time::OffsetDateTime;
@@ -16,6 +16,16 @@ use super::wire::{self, Account, Query};
 
 /// The query parameters of an emulated signature.
 const FIELDS: [&str; 6] = ["sv", "st", "se", "sr", "sp", "sig"];
+
+/// The fields that [override a response header](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-query-parameters-to-override-response-headers-blob-storage-and-azure-files-only),
+/// in the order that they are signed, and the header that each overrides.
+const OVERRIDES: [(&str, &str); 5] = [
+    ("rscc", "cache-control"),
+    ("rscd", "content-disposition"),
+    ("rsce", "content-encoding"),
+    ("rscl", "content-language"),
+    ("rsct", "content-type"),
+];
 
 /// Every permission, in the order that
 /// [`sp`](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-permissions)
@@ -34,19 +44,24 @@ pub(super) struct ServiceSas<'a> {
     expiry: SystemTime,
     /// Whether `sr` names the container, and with it every blob in it, instead of one blob.
     container: bool,
+    /// The values of [`OVERRIDES`] as the request has them, each empty when it has none.
+    overrides: [&'a str; 5],
     signature: &'a str,
 }
 
 impl<'a> ServiceSas<'a> {
     /// The signature in `query`, whose request accepts `parameters` and `timeout` besides it.
     /// `None` when Azure Double doesn't emulate the signature: an account or user delegation
-    /// signature, one with a stored access policy, another optional field, or another version, and
-    /// one whose fields Azure refuses in a way that no recording holds.
+    /// signature, one with a stored access policy, another optional field, or another version, one
+    /// whose response header is empty or isn't visible ASCII, and one whose fields Azure refuses in
+    /// a way that no recording holds.
     pub(super) fn parse(query: &'a Query, parameters: &[&str]) -> Option<Self> {
-        let modeled = query
-            .keys()
-            .map(String::as_str)
-            .all(|name| FIELDS.contains(&name) || name == "timeout" || parameters.contains(&name));
+        let modeled = query.keys().map(String::as_str).all(|name| {
+            FIELDS.contains(&name)
+                || OVERRIDES.iter().any(|(field, _)| *field == name)
+                || name == "timeout"
+                || parameters.contains(&name)
+        });
         let field = |name| query.get(name).map(String::as_str);
         if !modeled {
             return None;
@@ -72,6 +87,13 @@ impl<'a> ServiceSas<'a> {
             None => (None, ""),
         };
         let signed_expiry = field("se")?;
+        let refused = |value: &str| value.is_empty() || HeaderValue::from_str(value).is_err();
+        if OVERRIDES
+            .iter()
+            .any(|(name, _)| field(name).is_some_and(refused))
+        {
+            return None;
+        }
         Some(Self {
             version,
             permissions,
@@ -80,6 +102,7 @@ impl<'a> ServiceSas<'a> {
             start,
             expiry: instant(signed_expiry)?,
             container,
+            overrides: OVERRIDES.map(|(name, _)| field(name).unwrap_or_default()),
             signature: field("sig")?,
         })
     }
@@ -148,12 +171,14 @@ impl<'a> ServiceSas<'a> {
             permissions,
             signed_start,
             signed_expiry,
+            overrides,
             ..
         } = self;
+        let overrides = overrides.join("\n");
         // The policy, the addresses, and the protocols come before the version. The snapshot, the
         // encryption scope, and the five response headers come after the kind.
         format!(
-            "{permissions}\n{signed_start}\n{signed_expiry}\n/blob/{account}/{container}{blob}\n\n\n\n{version}\n{kind}\n\n\n\n\n\n\n"
+            "{permissions}\n{signed_start}\n{signed_expiry}\n/blob/{account}/{container}{blob}\n\n\n\n{version}\n{kind}\n\n\n{overrides}"
         )
     }
 
@@ -184,6 +209,16 @@ impl<'a> ServiceSas<'a> {
                 "AuthorizationPermissionMismatch",
                 "This request is not authorized to perform this operation using this permission.",
             ))
+        }
+    }
+
+    /// Replaces the headers of `response`, the answer to a read of a blob, that the signature
+    /// overrides.
+    pub(super) fn override_headers(&self, response: &mut Response) {
+        for ((_, header), value) in OVERRIDES.iter().zip(self.overrides) {
+            if !value.is_empty() {
+                wire::set_header(response, header, value);
+            }
         }
     }
 

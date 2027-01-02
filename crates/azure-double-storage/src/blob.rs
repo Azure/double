@@ -434,6 +434,9 @@ impl Blobs {
         if !request.headers().contains_key("x-ms-version") {
             set_header(&mut response, "x-ms-version", sas.version());
         }
+        if matches!(action, "download" | "properties") && response.status().is_success() {
+            sas.override_headers(&mut response);
+        }
         response
     }
 

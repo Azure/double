@@ -461,7 +461,9 @@ fn a_signature_that_is_not_emulated_is_not_implemented() {
         format!("{valid}&sip=127.0.0.1"),
         format!("{valid}&spr=https"),
         format!("{valid}&ses=scope"),
-        format!("{valid}&rscd=attachment"),
+        format!("{valid}&rscd="),
+        format!("{valid}&rscd=a%0Ab"),
+        format!("{valid}&rsct=caf%C3%A9"),
         format!("{valid}&skoid=fixture"),
         format!("{valid}&snapshot=2026-01-02T03:04:05.0000000Z"),
         format!("{valid}&sp=r"),
@@ -503,6 +505,46 @@ fn a_signature_reads_a_range_whatever_the_host_header_names() {
         assert_eq!(body(&answer), "in");
         assert_eq!(answer.header("content-range"), Some("bytes 1-2/4"));
     }
+}
+
+#[test]
+fn a_signature_overrides_the_headers_of_a_read() {
+    let fixture = Fixture::start();
+    let overrides = "rscc=no-store&rscd=attachment%3B%20filename%3D%22a%20b.txt%22&rsce=identity\
+                     &rscl=en&rsct=text%2Fhtml";
+    let signed = format!("{}&{overrides}", fields("b", "r"));
+    let signature = sas(&fixture.keys[0], BLOB, &signed);
+    for (method, headers, status) in [
+        ("GET", &[][..], 200),
+        ("GET", &[("range", "bytes=1-2")], 206),
+        ("HEAD", &[], 200),
+    ] {
+        let answer = fixture.send(method, &with(BLOB, &signature), headers, b"");
+        assert_eq!(answer.status, status, "{}", answer.text());
+        for (header, value) in [
+            ("cache-control", "no-store"),
+            ("content-disposition", "attachment; filename=\"a b.txt\""),
+            ("content-encoding", "identity"),
+            ("content-language", "en"),
+            ("content-type", "text/html"),
+        ] {
+            assert_eq!(answer.header(header), Some(value), "{method}: {header}");
+        }
+    }
+    // The blob keeps its own headers, and the values are signed.
+    let read = fixture.signed("GET", BLOB, &sas(&fixture.keys[0], BLOB, &fields("b", "r")));
+    assert_eq!(read.header("content-disposition"), None);
+    let changed = signature.replace("a%20b.txt", "c.txt");
+    assert_error(
+        &fixture.signed("GET", BLOB, &changed),
+        403,
+        "AuthenticationFailed",
+    );
+    let refused = fixture.signed("GET", "/blobfixture/reports/none.txt", &{
+        sas(&fixture.keys[0], "/blobfixture/reports/none.txt", &signed)
+    });
+    assert_error(&refused, 404, "BlobNotFound");
+    assert_eq!(refused.header("content-type"), Some("application/xml"));
 }
 
 #[test]
