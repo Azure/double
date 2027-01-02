@@ -1,0 +1,6 @@
+{
+  "service": "arm",
+  "base": "9b2e4d6f80a1c3e5f7092b4d6e8a0c2f4b6d8e1a",
+  "commit": "4c7a1e9d3b5f2a8c6e0d4b9f7a1c3e5d8b2f6a0c",
+  "warnings": [{ "path": "Cargo.lock", "added": 12, "removed": 0 }]
+}

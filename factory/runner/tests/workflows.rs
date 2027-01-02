@@ -109,7 +109,7 @@ fn service_build_validates() {
     assert!(out.status.success(), "validate failed: {stderr}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "workflow `service-build` is valid: 14 steps\n"
+        "workflow `service-build` is valid: 15 steps\n"
     );
 
     // The passing walk follows the numbered steps, replays the page's demonstrations after the
@@ -144,8 +144,32 @@ fn service_build_validates() {
             "run-acceptance",
             "write-service-docs",
             "replay-demonstrations",
+            "check-branch",
             "publish-results",
         ]
+    );
+}
+
+#[test]
+fn a_failed_branch_check_returns_to_the_build() {
+    let walk = Walk::new(
+        "service-build",
+        "service-branch-fail",
+        &["check-branch"],
+        SERVICE_INPUTS,
+    );
+    walk.dispatches(&agent_outputs());
+    walk.next();
+    let transitions = walk.transitions();
+    assert!(
+        transitions.contains(&edge("check-branch", "build-the-fake", false, false)),
+        "{transitions:?}"
+    );
+    assert!(
+        transitions
+            .iter()
+            .all(|(_, to, ..)| to != "publish-results"),
+        "a failed branch check must not publish: {transitions:?}"
     );
 }
 
@@ -641,7 +665,7 @@ fn revalidate_resets_the_call_step_of_a_rejected_called_step() {
 
 /// The steps that build the double after scope selection, or after the official integration
 /// under `both`: the service is registered after its protocol crates and before its build.
-const DOUBLE_BUILD: [&str; 11] = [
+const DOUBLE_BUILD: [&str; 12] = [
     "discover-behavior",
     "write-and-validate-scenarios",
     "build-protocol-crates",
@@ -652,6 +676,7 @@ const DOUBLE_BUILD: [&str; 11] = [
     "run-acceptance",
     "write-service-docs",
     "replay-demonstrations",
+    "check-branch",
     "publish-results",
 ];
 

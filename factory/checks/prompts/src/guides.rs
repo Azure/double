@@ -12,8 +12,9 @@
 //! CRLF, and bare CR each as one line break.
 use crate::{
     Defect, defect,
-    docs::{Link, directory, external, names_client, resolve},
+    docs::{Link, directory, external, links, names_client, read, resolve},
     late::{commit_id, git},
+    lists::in_crate_table,
     registry::Registry,
     scope::{items, text},
 };
@@ -587,7 +588,13 @@ pub(crate) fn check(
             }
         }
     }
-    defects.extend(edits(root, &service, text(build, "commit"), served));
+    defects.extend(edits(
+        root,
+        &service,
+        text(build, "commit"),
+        served,
+        &|_, _, _| false,
+    ));
     defects
 }
 
@@ -598,11 +605,40 @@ fn serves(build: &Value) -> bool {
         .any(|scenario| text(scenario, "status") == "implemented")
 }
 
+/// The guide changes since `commit` outside the guide text about the service of the page `doc`,
+/// as [`check`] reports them. The crate table takes a row for each new crate and isn't judged.
+pub(crate) fn outside(
+    registry: &Registry,
+    root: &Path,
+    doc: &str,
+    scope: &Value,
+    build: &Value,
+    commit: &str,
+) -> Vec<Defect> {
+    let page = read(root, doc).unwrap_or_default();
+    let page_links = links(&page);
+    let served = serves(build);
+    let service = Service::new(registry, scope, doc, &page_links, served);
+    edits(root, &service, commit, served, &|path, old, new| {
+        in_crate_table(root, commit, path, old, new)
+    })
+}
+
+/// Whether a change, given its path and its old and new line ranges, is left unjudged.
+type Exempt<'a> = dyn Fn(&str, (usize, usize), (usize, usize)) -> bool + 'a;
+
 /// From `commit`, each guide change in the working tree, committed or not, outside the
 /// guide text about the service there, by its path and its line at that commit or, for added
 /// lines, in the working tree. A build that serves nothing changes no guide. A commit the
 /// repository doesn't hold has nothing to compare with; the build's own check requires it.
-fn edits(root: &Path, service: &Service, commit: &str, served: bool) -> Vec<Defect> {
+/// A change `exempt` accepts, given its path and its old and new line ranges, isn't reported.
+fn edits(
+    root: &Path,
+    service: &Service,
+    commit: &str,
+    served: bool,
+    exempt: &Exempt<'_>,
+) -> Vec<Defect> {
     if !commit_id(commit)
         || git(root, &["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_err()
     {
@@ -639,9 +675,12 @@ fn edits(root: &Path, service: &Service, commit: &str, served: bool) -> Vec<Defe
             if !is_guide(path) {
                 continue;
             }
-            let Some(((from, removed), (to, _))) = hunk(header) else {
+            let Some(((from, removed), (to, added))) = hunk(header) else {
                 continue;
             };
+            if exempt(path, (from, removed), (to, added)) {
+                continue;
+            }
             let lines = about.entry(old.clone()).or_insert_with(|| {
                 if !served || old == "/dev/null" {
                     return BTreeSet::new();

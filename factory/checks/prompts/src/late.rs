@@ -1010,6 +1010,7 @@ pub(crate) fn owned(
         registry,
         short,
         shared,
+        registered: base,
         granted: &granted,
     };
     let (files, mut defects) = match ownership::not_owned(root, base, commit, &lane) {

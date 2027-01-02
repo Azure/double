@@ -40,6 +40,31 @@ const SUITES: [Suites; 2] = [
     },
 ];
 
+/// Whether a diff hunk of `path`, from `commit` to the worktree, lies between the crate table's
+/// comments on both sides. `old` and `new` are its first line and line count on each side.
+pub(crate) fn in_crate_table(
+    root: &Path,
+    commit: &str,
+    path: &str,
+    old: (usize, usize),
+    new: (usize, usize),
+) -> bool {
+    let inside = |page: &str, (start, length): (usize, usize)| {
+        between(page, TABLE.0, TABLE.1).is_some_and(|[before, block, _]| {
+            let (first, last) = (
+                before.lines().count(),
+                before.lines().count() + block.matches('\n').count(),
+            );
+            // A side with no lines names the line its hunk follows.
+            first + usize::from(length > 0) <= start && start + length.max(1) <= last
+        })
+    };
+    path == CRATES
+        && git(root, &["show", &format!("{commit}:{path}")])
+            .is_ok_and(|page| inside(&String::from_utf8_lossy(&page), old))
+        && std::fs::read_to_string(root.join(path)).is_ok_and(|page| inside(&page, new))
+}
+
 /// `files` without [`CRATES`] when `commit` changes only that page's crate table.
 pub(crate) fn beside_crate_table(
     root: &Path,

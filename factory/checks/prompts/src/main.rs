@@ -22,7 +22,7 @@
 //!   error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 58` to every step, the official-integration
+//!   The service-build workflow passes `--contract 63` to every step, the official-integration
 //!   workflow `--contract 52`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
@@ -388,6 +388,18 @@
 //!   `short-invalid` for a short name whose test module would start with a digit or be a Rust
 //!   keyword, and writes nothing. Exit status 2 is a usage, file, or Git error; a commit that
 //!   fails leaves the working tree as it was.
+//! - `prompts --check-branch --input target-base FILE --input write-and-validate-scenarios FILE
+//!   [--input NAME FILE]...` checks the whole branch of a service build in the repository whose
+//!   root is the working directory: the range from the commit the first line of `target-base`
+//!   names to `HEAD`. It refuses a worktree with uncommitted files, and prints the service,
+//!   `base`, `commit`, and `warnings`: each changed file other services use, with its added and
+//!   removed line counts. From contract 63 the service-build `check-branch` step runs it, and
+//!   the step's check fails each file the branch changes that no step may change, by the rules
+//!   the build-the-fake, build-protocol-crates, and write-service-docs checks apply. A warning
+//!   never fails the step. The optional inputs `select-scope`, `build-protocol-crates`,
+//!   `register-service`, `build-the-fake`, `write-service-docs`, and `integrate-before-double`
+//!   give the files those steps may change. Exit status 2 is a usage, file, or Git error,
+//!   including a worktree with uncommitted files.
 //! - `prompts --xtask-coverage [--check | --refresh]` runs `cargo xtask coverage`, for a
 //!   maintainer rather than an agent's step, in the repository that holds the working directory, inside the pinned build image unless
 //!   `DOUBLE_PROMPTS_HOST_CARGO=1` opts out, prints what it prints, and exits with its status.
@@ -422,6 +434,7 @@
 //!   (`run-not-blocked-on-target-base`), and the update may change any path but must be another
 //!   commit (`update-not-later`). It prints each path the update changes.
 //!   Exit status 2 is a usage, file, or Git error.
+mod branch;
 mod clients;
 mod coverage;
 mod crates;
@@ -497,6 +510,8 @@ const USAGE: &str =
        prompts --draft-flaky-test-issues --input build-the-fake FILE
        prompts --register-service --input select-scope FILE --input build-protocol-crates FILE
                 [--contract N]
+       prompts --check-branch --input target-base FILE
+                --input write-and-validate-scenarios FILE [--input NAME FILE]... [--contract N]
        prompts --service-links DIR
        prompts --target-base-update --from FILE --to FILE
        prompts --target-base-update --before-build --target BRANCH --state DIR --run RUN
@@ -547,7 +562,7 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
     "package-record-missing",
 ];
 
-/// The newest step contract this check knows, [`docs::MATRIX_WORDING`]. Contract 19 adds
+/// The newest step contract this check knows, [`branch::FROM`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
@@ -567,9 +582,10 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// protocol is implemented in the protocol registry, contract 54, [`late::NOT_EMULATED`], lets a
 /// build remove its own service from the services that aren't emulated, contract 56,
 /// [`docs::MATRIX_WORDING`], holds the scope text the coverage matrix copies to the content wording
-/// rules, and contract 58, [`clients::CLIENT_TESTS`], has the build-the-fake check compile the
-/// client test programs.
-const CURRENT: u8 = clients::CLIENT_TESTS;
+/// rules, contract 58, [`clients::CLIENT_TESTS`], has the build-the-fake check compile the
+/// client test programs, and contract 63, [`branch::FROM`], checks the whole branch before it
+/// publishes.
+const CURRENT: u8 = branch::FROM;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
@@ -643,6 +659,9 @@ enum Mode {
     XtaskCoverage {
         flag: Option<String>,
     },
+    Branch {
+        inputs: Vec<(String, PathBuf)>,
+    },
 }
 
 #[expect(
@@ -655,7 +674,7 @@ fn arguments() -> Result<Mode, String> {
     let (mut inputs, mut shared, mut details) = (Vec::new(), Vec::new(), Vec::new());
     let (mut acceptance, mut replay, mut matrix, mut provided) = (false, false, false, false);
     let (mut xtask, mut draft, mut register, mut update) = (false, false, false, false);
-    let (mut copy, mut flaky) = (false, false);
+    let (mut copy, mut flaky, mut branch) = (false, false, false);
     let mut task_flags = Vec::new();
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -666,6 +685,7 @@ fn arguments() -> Result<Mode, String> {
             "--register-service" => register = true,
             "--copy-input" => copy = true,
             "--draft-flaky-test-issues" => flaky = true,
+            "--check-branch" => branch = true,
             "--target-base-update" => update = true,
             "--before-build" | "--blocked-on-target-base" => flags.extend([(flag, String::new())]),
             "--xtask-coverage" => xtask = true,
@@ -685,7 +705,8 @@ fn arguments() -> Result<Mode, String> {
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
-    let command = acceptance || replay || matrix || provided || register || update || copy || flaky;
+    let command =
+        acceptance || replay || matrix || provided || register || update || copy || flaky || branch;
     if xtask || !task_flags.is_empty() {
         let modes = command || draft || !flags.is_empty();
         let other = modes || !inputs.is_empty() || !shared.is_empty() || !details.is_empty();
@@ -720,17 +741,14 @@ fn arguments() -> Result<Mode, String> {
         copy_mode(&inputs)?
     } else if flaky {
         flaky_mode(&inputs)?
+    } else if branch {
+        Mode::Branch { inputs }
     } else if links {
         Mode::ServiceLinks {
             dir: take("--service-links")?.into(),
         }
     } else if replay {
-        Mode::Replay {
-            docs: take("--docs")?.into(),
-            evaluation: take("--evaluation")?.into(),
-            acceptance: take("--acceptance")?.into(),
-            contract,
-        }
+        replay_mode(&mut take, contract)?
     } else if acceptance {
         Mode::Acceptance {
             evaluation: take("--evaluation")?.into(),
@@ -756,6 +774,19 @@ fn shared_argument(args: &mut impl Iterator<Item = String>) -> Result<String, St
     let path = args.next().ok_or("`--shared` needs a path")?;
     registry::pattern(&path)?;
     Ok(path)
+}
+
+/// The `--replay-demonstrations` mode.
+fn replay_mode(
+    take: &mut impl FnMut(&str) -> Result<String, String>,
+    contract: u8,
+) -> Result<Mode, String> {
+    Ok(Mode::Replay {
+        docs: take("--docs")?.into(),
+        evaluation: take("--evaluation")?.into(),
+        acceptance: take("--acceptance")?.into(),
+        contract,
+    })
 }
 
 /// The name and file after `--input`.
@@ -1059,8 +1090,8 @@ fn check_step(
         "build-protocol-crates" => {
             defects = protocol_crates(defects, &output, workflow, contract, &input, draft);
         }
-        "register-service" => {
-            defects.extend(register::check(&output, &workflow::root(workflow), &input));
+        "register-service" | "check-branch" => {
+            defects.extend(command_step(step, &output, workflow, &input)?);
         }
         "build-the-fake" => {
             defects.extend(build_the_fake(
@@ -1102,6 +1133,20 @@ fn check_step(
         _ => {}
     }
     Ok(defects)
+}
+
+/// The check of a step the runner runs as a command: `register-service` or `check-branch`.
+fn command_step<'v>(
+    step: &str,
+    output: &Value,
+    workflow: &Path,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Result<Vec<Defect>, String> {
+    let root = workflow::root(workflow);
+    if step == "register-service" {
+        return Ok(register::check(output, &root, input));
+    }
+    branch::check(output, &root, &Registry::load(workflow)?, input)
 }
 
 /// The `publish-results` rules: the result reports what acceptance and the scenarios show, from
@@ -1673,6 +1718,30 @@ fn draft_flaky_test_issues(build: &Path) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Checks the branch in the working directory's repository and prints the step output, or
+/// prints each reason it can't as `check-branch: CODE: DETAIL` and exits 1.
+fn check_branch(inputs: &[(String, PathBuf)]) -> Result<ExitCode, String> {
+    let mut defects = Vec::new();
+    let read = read_inputs(inputs, &mut defects)?;
+    if !defects.is_empty() {
+        return Ok(report("check-branch", defects, ""));
+    }
+    let input = |name: &str| {
+        read.iter()
+            .find(|(given, _)| given == name)
+            .map(|(_, value)| value)
+    };
+    let registry = Registry::read(Path::new(registry::PATH))?;
+    match branch::run(Path::new("."), &registry, &input)? {
+        Ok(output) => {
+            writeln!(io::stdout().lock(), "{output}")
+                .map_err(|error| format!("cannot write the output: {error}"))?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(refused) => Ok(report("check-branch", refused, "")),
+    }
+}
+
 /// Checks that the target base `to` names may replace the one `from` gives on a run in
 /// progress.
 fn target_base_update(from: &update::From, to: &Path) -> Result<ExitCode, String> {
@@ -1820,6 +1889,7 @@ fn main() -> ExitCode {
         Mode::Register { scope, crates } => register_service(&scope, &crates),
         Mode::Copy { file } => copy_input(&file),
         Mode::DraftFlakyTestIssues { build } => draft_flaky_test_issues(&build),
+        Mode::Branch { inputs } => check_branch(&inputs),
         Mode::XtaskCoverage { flag } => operations::coverage(flag.as_deref()),
         Mode::ServiceLinks { dir } => docs::service_links(&dir).map(|defects| {
             let passed = format!("every link in {} resolves", dir.display());

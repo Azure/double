@@ -545,7 +545,7 @@ pub(crate) struct Link {
 }
 
 /// The inline links and images in `page`, in order.
-fn links(page: &str) -> Vec<Link> {
+pub(crate) fn links(page: &str) -> Vec<Link> {
     let mut found = Vec::new();
     let mut rest = page;
     let mut offset = 0;

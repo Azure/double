@@ -22,7 +22,7 @@ const LINKED: &[&str] = &[
 
 /// A service the registry doesn't serve. The product is made up, so no later registration can make
 /// it a served service.
-const SERVICE: &str = "Azure Contoso Widgets";
+pub(crate) const SERVICE: &str = "Azure Contoso Widgets";
 
 /// The short name registration derives from [`SERVICE`].
 const SHORT: &str = "contoso-widgets";
@@ -44,7 +44,7 @@ const PROTOCOLS: &str = "protocols:
 
 /// A Git repository with the workspace files registration edits, at the commit the protocol
 /// crates step returned.
-fn workspace(test: &str) -> (Tree, String) {
+pub(crate) fn workspace(test: &str) -> (Tree, String) {
     let tree = Tree::new(test);
     let work = tree.work();
     for path in LINKED {
@@ -117,7 +117,7 @@ fn crates(base: &str) -> Value {
 
 /// Runs the workflow's `register-service` command for `service` on the protocol crates' commit
 /// `base`.
-fn register(tree: &Tree, service: &str, base: &str) -> Checked {
+pub(crate) fn register(tree: &Tree, service: &str, base: &str) -> Checked {
     let (scope, crates) = (scope(service), crates(base));
     let inputs = [("select-scope", &scope), ("build-protocol-crates", &crates)];
     run(
@@ -127,7 +127,7 @@ fn register(tree: &Tree, service: &str, base: &str) -> Checked {
 }
 
 /// The command's output, which it printed on success.
-fn registered(checked: &Checked) -> Value {
+pub(crate) fn registered(checked: &Checked) -> Value {
     assert_eq!(checked.code, Some(0), "{}", checked.stderr);
     serde_json::from_str(&checked.stdout).unwrap()
 }

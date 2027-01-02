@@ -3,6 +3,7 @@
 //! output a real Microsoft Graph build returned is replayed against a Git repository whose
 //! commit changes the same paths that build's commit changed.
 use crate::adapter::script_acceptance;
+use crate::branch;
 use crate::support::{CONTRACT, Checked, Tree, WORKFLOW, WRONG_COUNT, fixture, repo};
 use azure_double_service_registry::not_emulated::{END, START};
 use serde_json::{Value, json};
@@ -1678,7 +1679,7 @@ fn documented_with(tree: &Tree, page: &str) -> (String, String) {
     history(tree, &[BUILT]);
     let work = tree.work();
     write(tree, SERVICES, &listed(""));
-    write(tree, GUIDE, "# Guide\n\nbefore\n");
+    write(tree, GUIDE, "# Guide\n\nGraph is planned.\n");
     let base = commit(&work, "Base");
     write(tree, BUILT, "built\n");
     commit(&work, "Build");
@@ -1846,6 +1847,50 @@ pub(crate) fn a_rebuild_may_change_its_own_row_but_not_the_list_around_it() {
     assert!(header != own && note != own);
     assert_eq!(defects(&rebuild(&tree, &base, SERVICES, &note)), refused);
     rebuild(&tree, &base, SERVICES, &own).passes("build-the-fake");
+}
+
+/// A branch check that fails after the docs step returns the run to a build that removes what it
+/// names and keeps the docs step's commit, and both the build's check and the branch check pass.
+pub(crate) fn a_rebuild_after_a_failed_branch_check_passes() {
+    let tree = Tree::new("owned-after-branch");
+    let (base, replayed) = documented(&tree);
+    retain(&tree, &replayed);
+    let stray = "crates/azure-double/src/arm/stray.rs";
+    let work = tree.work();
+    // The stand-in replay's suite files are no part of the branch.
+    fs::remove_dir_all(work.join("tests/acceptance/resource-groups")).unwrap();
+    write(&tree, stray, "stray\n");
+    commit(&work, "Stray file");
+    let inputs = branch::inputs("graph", &base);
+    branch::check_branch(&tree, &inputs)
+        .1
+        .names(&format!("check-branch: path-not-owned: {stray}"));
+
+    git(&work, &["rm", "--quiet", stray]);
+    rebuild(&tree, &base, BUILT, "repaired\n").passes("build-the-fake");
+    branch::check_branch(&tree, &inputs)
+        .1
+        .passes("check-branch");
+}
+
+/// The branch check reports another service's row that the docs step changed, and the rebuild that
+/// restores it passes both checks.
+pub(crate) fn a_rebuild_after_a_failed_branch_check_restores_another_services_row() {
+    let tree = Tree::new("owned-after-branch-row");
+    let changed = listed(GRAPH_ROW).replace("[Other]", "[Another]");
+    let (base, replayed) = documented_with(&tree, &changed);
+    retain(&tree, &replayed);
+    // The stand-in replay's suite files are no part of the branch.
+    fs::remove_dir_all(tree.work().join("tests/acceptance/resource-groups")).unwrap();
+    let inputs = branch::inputs("graph", &base);
+    branch::check_branch(&tree, &inputs)
+        .1
+        .names("check-branch: table-not-owned: ");
+
+    rebuild(&tree, &base, SERVICES, &listed(GRAPH_ROW)).passes("build-the-fake");
+    branch::check_branch(&tree, &inputs)
+        .1
+        .passes("check-branch");
 }
 
 /// The check's defect lines, without the lines that report the build image it provisioned.

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The check of the whole branch of a service build, from the target base to HEAD",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "base", "commit", "warnings"],
+  "properties": {
+    "service": {
+      "description": "The registry's short name for the service.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "base": {
+      "description": "The target base the branch is compared with.",
+      "$ref": "common.schema.json#/$defs/sha"
+    },
+    "commit": {
+      "description": "The commit checked: HEAD.",
+      "$ref": "common.schema.json#/$defs/sha"
+    },
+    "warnings": {
+      "description": "Each changed file other services also use. A warning never fails the step.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "added", "removed"],
+        "properties": {
+          "path": { "$ref": "common.schema.json#/$defs/text" },
+          "added": {
+            "description": "Lines added, or null for a binary file.",
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "removed": {
+            "description": "Lines removed, or null for a binary file.",
+            "type": ["integer", "null"],
+            "minimum": 0
+          }
+        }
+      }
+    }
+  }
+}
