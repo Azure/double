@@ -12,7 +12,8 @@ use azure_double_directory::{Collection, DIRECTORY, Directory, Resource, Tenant}
 use azure_double_provider::http::StatusCode;
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::{
-    Ask, Call, Decision, Host, Plane, Principal, Provider, Refusal, Response, Route, Stage, Verdict,
+    Ask, Call, Decision, Host, Plane, Principal, Provider, Refusal, Response, Route, Stage,
+    Verdict, paging,
 };
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -21,7 +22,6 @@ use serde_json::{Map, Value, json};
 mod auth;
 mod membership;
 mod query;
-mod range;
 mod routes;
 
 use routes::GraphRoute;
@@ -629,7 +629,7 @@ fn page_with_size(
     top: NonZeroUsize,
 ) -> Result<Value, Failure> {
     let count = values.len();
-    let Some(page) = range::page(count, query.offset, top) else {
+    let Some(page) = paging::page(count, query.offset, top) else {
         return Err(unsupported(
             call,
             "The continuation is outside this collection.",

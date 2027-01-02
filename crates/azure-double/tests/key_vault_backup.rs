@@ -1044,6 +1044,15 @@ fn percent_encoded_paging_parameters_are_read_decoded() {
         "continuation=%31 starts after the first item"
     );
 
+    let (status, past) =
+        server.request_with_query("GET", "/secrets", "continuation=99", &json!({}));
+    assert_eq!(status, 200, "{past}");
+    assert_eq!(
+        past,
+        json!({"value": [], "nextLink": null}),
+        "a continuation past the end gives an empty last page"
+    );
+
     let (status, mut page) =
         server.request_with_query("GET", "/secrets", "maxresults=%31", &json!({}));
     let mut listed = Vec::new();

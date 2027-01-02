@@ -950,7 +950,7 @@ A changed tracked file adds `.dirty`, such as `<version>-dev+3f2c9a1b4d5e.dirty`
 
 ## cargo xtask verus
 
-This task checks each listed executable function against its current `ensures` clause. The task cannot tell whether a clause is correct or strong enough to specify the intended behavior. Compare the state store's clause with the [precondition proof](design/state-store.md#precondition-proof), the Graph page range's clause with the [Graph page contract](services/graph/routes.md#routes-and-queries), and the Key Vault page range's clause with the [secret page proof boundary](design/verus-verification.md#key-vault-secret-pages).
+This task checks each listed executable function against its current `ensures` clause. The task cannot tell whether a clause is correct or strong enough to specify the intended behavior. Compare the state store's clause with the [precondition proof](design/state-store.md#precondition-proof), and the page range's clause with the [Graph page contract](services/graph/routes.md#routes-and-queries) and the [secret page proof boundary](design/verus-verification.md#key-vault-secret-pages).
 
 The [CI workflow](continuous-integration.md#verus-proofs) runs it separately from `cargo xtask ci`. Ordinary builds and tests need no Verus installation. [Prepare the pinned tools and run the proofs offline](local-checks.md#verify-the-verus-proofs).
 
@@ -965,27 +965,7 @@ source = "crates/azure-double-state/src/lib.rs"
 functions = ["azure_double_state::Precondition::check"]
 ```
 
-The Graph page range uses the same approach:
-
-```toml
-[[proofs]]
-manifest = "crates/azure-double/verus/Cargo.toml"
-package = "azure-double-graph-proof"
-production = "azure-double"
-source = "crates/azure-double/src/graph/range.rs"
-functions = ["azure_double::graph::range::page"]
-```
-
-The Key Vault page range is listed separately from the service's query and link handling:
-
-```toml
-[[proofs]]
-manifest = "crates/azure-double-keyvault/verus/Cargo.toml"
-package = "azure-double-keyvault-page-proof"
-production = "azure-double-keyvault"
-source = "crates/azure-double-keyvault/src/paging/range.rs"
-functions = ["azure_double_keyvault::paging::range::page_range"]
-```
+The [tool pins](../xtask/ci/verus.toml) list the other proofs.
 
 The listed manifests must be exactly the ones outside `tests/` that set `package.metadata.verus.verify = true`. Each proof package must build its library from the listed source. The production package's library or one of its binaries must compile that source as its crate root or as a module that `mod` declarations reach.
 
@@ -993,11 +973,11 @@ A binary counts only when a default build enables each entry in its `required-fe
 
 When no built crate reaches the source and only an excluded binary reaches it, the task names the binary and its required features if it knows a requirement is missing, regardless of the order of the requirements. If it finds no missing requirement but can't tell which dependency declaration the build enables, it names the competing declarations instead. An excluded binary doesn't prevent the task from using a library that compiles the same source. When the task can't follow the declarations of an excluded binary and no built crate reaches the source, it stops with that binary and the reason.
 
-The task reads module declarations as Rust tokens, as the [cloud name rule](#cargo-xtask-lint-content) does, so comments, doc comments, inline modules and attributes split across lines read as the compiler reads them. A `cfg` condition is evaluated as a production build sets it: `test` is false, and `all`, `any` and `not` combine their conditions. A `cfg_attr` applies its attributes when its condition holds there and none when it is false, so `cfg_attr(not(test), cfg(test))` makes a module test code. A module behind a condition that is false there, such as `cfg(test)` or `cfg(all(test))`, or whose file a `path` attribute on its `mod <name>;` declaration names, doesn't count, and `cfg(not(test))` keeps a module. A `path` attribute on an inline module, written before it or inside it, selects the folder for the files declared in it, as the compiler does, and the task doesn't accept the folder named for the module instead: the outermost inline module's path is relative to the declaring file's folder, even in a file that isn't a crate root or `mod.rs`, and any other to the folder of the inline module around it. The task stops with the file and line of a declaration when it can't follow such a path, because it is absolute or isn't a plain string without escapes, or because the module has more than one. A declaration on the way to the source behind any other condition, such as a feature or a target, stops the task with its file, line and condition, because the task can't settle whether a production build compiles it. So does a `cfg_attr` whose condition is unsettled and whose attributes include `cfg`, `cfg_attr` or `path`, and a `cfg_attr` that applies a `path`. Each function must be in that source, named by the crate that compiles it: a binary's crate name is its target name with `-` replaced by `_`. The Graph page range, for example, is `azure_double::graph::range::page` because the `azure-double` binary declares `mod graph;` and `graph.rs` declares `mod range;`. A manifest, package or source listed twice, or a function listed twice in one proof, stops the task.
+The task reads module declarations as Rust tokens, as the [cloud name rule](#cargo-xtask-lint-content) does, so comments, doc comments, inline modules and attributes split across lines read as the compiler reads them. A `cfg` condition is evaluated as a production build sets it: `test` is false, and `all`, `any` and `not` combine their conditions. A `cfg_attr` applies its attributes when its condition holds there and none when it is false, so `cfg_attr(not(test), cfg(test))` makes a module test code. A module behind a condition that is false there, such as `cfg(test)` or `cfg(all(test))`, or whose file a `path` attribute on its `mod <name>;` declaration names, doesn't count, and `cfg(not(test))` keeps a module. A `path` attribute on an inline module, written before it or inside it, selects the folder for the files declared in it, as the compiler does, and the task doesn't accept the folder named for the module instead: the outermost inline module's path is relative to the declaring file's folder, even in a file that isn't a crate root or `mod.rs`, and any other to the folder of the inline module around it. The task stops with the file and line of a declaration when it can't follow such a path, because it is absolute or isn't a plain string without escapes, or because the module has more than one. A declaration on the way to the source behind any other condition, such as a feature or a target, stops the task with its file, line and condition, because the task can't settle whether a production build compiles it. So does a `cfg_attr` whose condition is unsettled and whose attributes include `cfg`, `cfg_attr` or `path`, and a `cfg_attr` that applies a `path`. Each function must be in that source, named by the crate that compiles it: a binary's crate name is its target name with `-` replaced by `_`. The page range, for example, is `azure_double_provider::paging::page` because the `azure-double-provider` library declares `pub mod paging;`. A manifest, package or source listed twice, or a function listed twice in one proof, stops the task.
 
 `cargo xtask verus --list-manifests` prints each listed proof's manifest, one per line, read with the same parser as the check, and verifies nothing. Because the list is one path per line, the parser rejects a manifest path that contains a line feed or carriage return, and both the listing and the check stop with an error that names the proof's package. [Preparation](continuous-integration.md#verus-proofs) fetches the proofs' locked crates from that list.
 
-The task checks each proof's own locked dependencies with [cargo xtask deny](#cargo-xtask-deny), then runs Verus on each proof package, the **root**, in turn. The roots share one fresh build folder, so the first one compiles and verifies `vstd` and the others reuse that build: in one local run the state store root took 110,863 milliseconds, the Graph root 1,875, and the Key Vault root 2,075. No root reuses a result from an earlier run. The task rejects a root's partial or empty result or a verifier error. Each listed function needs exactly one successful result in executable mode in its own root's report. A missing, duplicate or failed result, or a result from another root, fails the task even when every other function passes. The separate `vstd` result and generated methods cannot establish a proof.
+The task checks each proof's own locked dependencies with [cargo xtask deny](#cargo-xtask-deny), then runs Verus on each proof package, the **root**, in turn. The roots share one fresh build folder, so the first one compiles and verifies `vstd` and the others reuse that build: in one local run the state store root took 77,250 milliseconds and the page range root 1,851. No root reuses a result from an earlier run. The task rejects a root's partial or empty result or a verifier error. Each listed function needs exactly one successful result in executable mode in its own root's report. A missing, duplicate or failed result, or a result from another root, fails the task even when every other function passes. The separate `vstd` result and generated methods cannot establish a proof.
 
 Keep the checkout unchanged during verification. The task reads the manifests, the listed sources and the module files that reach them, the proof lockfiles, the tool pins and the dependency policy before and after the check. It fails if those reads differ. It cannot detect an edit that another process undoes between the two reads.
 
@@ -1005,11 +985,11 @@ On success the task exits with status 0. After the dependency reports, the last 
 
 ```json
 {
-  "duration_ms": 114819,
+  "duration_ms": 79104,
   "errors": 0,
   "roots": [
     {
-      "duration_ms": 110863,
+      "duration_ms": 77250,
       "manifest": "crates/azure-double-state/verus/Cargo.toml",
       "package": "azure-double-state-proof",
       "source": "crates/azure-double-state/src/lib.rs",
@@ -1019,27 +999,17 @@ On success the task exits with status 0. After the dependency reports, the last 
       "verified": 15
     },
     {
-      "duration_ms": 1875,
-      "manifest": "crates/azure-double/verus/Cargo.toml",
-      "package": "azure-double-graph-proof",
-      "source": "crates/azure-double/src/graph/range.rs",
+      "duration_ms": 1851,
+      "manifest": "crates/azure-double-provider/verus/Cargo.toml",
+      "package": "azure-double-paging-proof",
+      "source": "crates/azure-double-provider/src/paging.rs",
       "targets": [
-        {"function": "azure_double::graph::range::page", "mode": "exec", "success": true}
-      ],
-      "verified": 8
-    },
-    {
-      "duration_ms": 2075,
-      "manifest": "crates/azure-double-keyvault/verus/Cargo.toml",
-      "package": "azure-double-keyvault-page-proof",
-      "source": "crates/azure-double-keyvault/src/paging/range.rs",
-      "targets": [
-        {"function": "azure_double_keyvault::paging::range::page_range", "mode": "exec", "success": true}
+        {"function": "azure_double_provider::paging::page", "mode": "exec", "success": true}
       ],
       "verified": 8
     }
   ],
-  "verified": 31,
+  "verified": 23,
   "verus": "0.2026.12.13.c2ee748"
 }
 ```
