@@ -400,7 +400,12 @@ fn power_actions_refuse_instances_hibernation_and_missing_sets() {
         ("start?", r#"{"instanceIds":["0"]}"#, "instanceIds"),
         ("poweroff?", r#"{"instanceIds":["*","1"]}"#, "instanceIds"),
         ("deallocate?", r#"{"instanceIds":[]}"#, "instanceIds"),
-        ("restart?", r#"{"instances":["*"]}"#, "instanceIds"),
+        ("restart?", r#"{"instances":["*"]}"#, "instances"),
+        (
+            "start?",
+            r#"{"instanceIds":["*"],"hardware":{}}"#,
+            "hardware",
+        ),
         ("restart?", "not JSON", "instanceIds"),
         ("deallocate?hibernate=true&", "", "hibernate"),
         ("deallocate?hibernate=True&", "", "hibernate"),

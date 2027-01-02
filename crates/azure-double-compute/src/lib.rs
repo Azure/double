@@ -1,6 +1,7 @@
 //! Uniform scale sets from [ComputeRP](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json).
 //! Capacity and the VM profile are configuration. They never start a VM.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use azure_double_provider::http::{HeaderValue, StatusCode};
@@ -16,7 +17,7 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 #[cfg(test)]
 mod route_tests;
 mod sets;
-use sets::Sets;
+use sets::{Power, Sets};
 
 const NAME: &str = "compute";
 const VERSION: &str = "2026-03-01";
@@ -36,6 +37,16 @@ routes! {
         Patch { subscriptionId, resourceGroupName, vmScaleSetName } = "scale-set-patch",
         #[route(GET, "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/virtualMachineScaleSets", operation = "VirtualMachineScaleSets_ListAll")]
         ListAll { subscriptionId } = "scale-set-list-all",
+        #[route(POST, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/start", operation = "VirtualMachineScaleSets_Start")]
+        Start { subscriptionId, resourceGroupName, vmScaleSetName } = "scale-set-start",
+        #[route(POST, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/poweroff", operation = "VirtualMachineScaleSets_PowerOff")]
+        PowerOff { subscriptionId, resourceGroupName, vmScaleSetName } = "scale-set-power-off",
+        #[route(POST, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/deallocate", operation = "VirtualMachineScaleSets_Deallocate")]
+        Deallocate { subscriptionId, resourceGroupName, vmScaleSetName } = "scale-set-deallocate",
+        #[route(POST, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/restart", operation = "VirtualMachineScaleSets_Restart")]
+        Restart { subscriptionId, resourceGroupName, vmScaleSetName } = "scale-set-restart",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}/instanceView", operation = "VirtualMachineScaleSets_GetInstanceView")]
+        InstanceView { subscriptionId, resourceGroupName, vmScaleSetName } = "scale-set-instance-view",
         #[route(GET, "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/operationResults/{operationId}")]
         Result { subscriptionId, operationId } = "scale-set-result",
     }
@@ -51,7 +62,7 @@ pub fn declaration() -> Declaration {
         Ok(Built::new().provider(Box::new(Compute {
             resources,
             sets,
-            deletions: Store::new(),
+            operations: Store::new(),
         })))
     })
     .hosts(&[Host::ResourceManager])
@@ -62,7 +73,8 @@ pub fn declaration() -> Declaration {
 struct Compute {
     resources: Resources,
     sets: Arc<Sets>,
-    deletions: Store<()>,
+    /// The result paths of accepted deletes and power actions, which have already completed.
+    operations: Store<()>,
 }
 
 impl Provider for Compute {
@@ -79,6 +91,17 @@ impl Provider for Compute {
                 "Microsoft.Compute/virtualMachineScaleSets/read"
             }
             Operation::Delete { .. } => "Microsoft.Compute/virtualMachineScaleSets/delete",
+            Operation::Start { .. } => "Microsoft.Compute/virtualMachineScaleSets/start/action",
+            Operation::PowerOff { .. } => {
+                "Microsoft.Compute/virtualMachineScaleSets/powerOff/action"
+            }
+            Operation::Deallocate { .. } => {
+                "Microsoft.Compute/virtualMachineScaleSets/deallocate/action"
+            }
+            Operation::Restart { .. } => "Microsoft.Compute/virtualMachineScaleSets/restart/action",
+            Operation::InstanceView { .. } => {
+                "Microsoft.Compute/virtualMachineScaleSets/instanceView/read"
+            }
             Operation::Result { .. } => "Microsoft.Compute/operationResults/read",
         };
         Some(Access {
@@ -93,16 +116,8 @@ impl Provider for Compute {
             return unsupported("Unknown scale set operation.");
         };
         let query = form::fields(call.request.uri().query().unwrap_or_default());
-        if let Some(field) = query.keys().find(|field| {
-            !(field.eq_ignore_ascii_case("api-version")
-                || (matches!(
-                    operation,
-                    Operation::List { .. } | Operation::ListAll { .. }
-                ) && *field == "continuation"))
-        }) {
-            return unsupported(&format!(
-                "Scale sets don't support the query parameter '{field}'."
-            ));
+        if let Some(refused) = refused_query(&operation, &query) {
+            return refused;
         }
         match operation {
             Operation::Put {
@@ -116,10 +131,7 @@ impl Provider for Compute {
                 vmScaleSetName: name,
             } => {
                 let id = format!("{}/{}", collection(sub, group), decode(name));
-                self.sets.get(&self.resources, &id).map_or_else(
-                    || unsupported("Azure Double only reads existing scale sets."),
-                    |entry| response::json(StatusCode::OK, &entry.value.document),
-                )
+                self.read(&id, |set| response::json(StatusCode::OK, set))
             }
             Operation::List {
                 subscriptionId: sub,
@@ -150,18 +162,92 @@ impl Provider for Compute {
                 let id = format!("{}/{}", collection(sub, group), decode(name));
                 self.delete(call, sub, &id)
             }
+            Operation::Start {
+                subscriptionId: sub,
+                resourceGroupName: group,
+                vmScaleSetName: name,
+            }
+            | Operation::PowerOff {
+                subscriptionId: sub,
+                resourceGroupName: group,
+                vmScaleSetName: name,
+            }
+            | Operation::Deallocate {
+                subscriptionId: sub,
+                resourceGroupName: group,
+                vmScaleSetName: name,
+            }
+            | Operation::Restart {
+                subscriptionId: sub,
+                resourceGroupName: group,
+                vmScaleSetName: name,
+            } => {
+                let power = match operation {
+                    Operation::Start { .. } => Some(Power::Running),
+                    Operation::PowerOff { .. } => Some(Power::Stopped),
+                    Operation::Deallocate { .. } => Some(Power::Deallocated),
+                    // A restart keeps the recorded state.
+                    _ => None,
+                };
+                let id = format!("{}/{}", collection(sub, group), decode(name));
+                self.act(call, sub, &id, power)
+            }
+            Operation::InstanceView {
+                subscriptionId: sub,
+                resourceGroupName: group,
+                vmScaleSetName: name,
+            } => {
+                let id = format!("{}/{}", collection(sub, group), decode(name));
+                self.read(&id, |set| {
+                    response::json(StatusCode::OK, &instance_view(set))
+                })
+            }
             Operation::Result {
                 subscriptionId: sub,
                 operationId: number,
             } => {
-                if self.deletions.get(&operation_path(sub, number)).is_some() {
+                if self.operations.get(&operation_path(sub, number)).is_some() {
                     empty(StatusCode::NO_CONTENT)
                 } else {
-                    unsupported("Unknown scale set delete operation.")
+                    unsupported("Unknown scale set long-running operation.")
                 }
             }
         }
     }
+}
+
+/// Refuses a query parameter, or a value of one, that the operation doesn't take.
+fn refused_query(operation: &Operation<'_>, query: &HashMap<String, String>) -> Option<Response> {
+    let unknown = query.keys().find(|field| {
+        !(field.eq_ignore_ascii_case("api-version")
+            || matches!(
+                (operation, field.as_str()),
+                (
+                    Operation::List { .. } | Operation::ListAll { .. },
+                    "continuation"
+                ) | (Operation::PowerOff { .. }, "skipShutdown")
+                    | (Operation::Deallocate { .. }, "hibernate")
+            ))
+    });
+    if let Some(field) = unknown {
+        return Some(unsupported(&format!(
+            "Scale sets don't support the query parameter '{field}'."
+        )));
+    }
+    let is = |value: &str, name: &str| value.eq_ignore_ascii_case(name);
+    // With no VM, a graceful shutdown and a forced one are the same.
+    if query
+        .get("skipShutdown")
+        .is_some_and(|value| !is(value, "true") && !is(value, "false"))
+    {
+        return Some(unsupported(
+            "Azure Double reads skipShutdown only as true or false.",
+        ));
+    }
+    query
+        .get("hibernate")
+        .is_some_and(|value| !is(value, "false"))
+        .then(|| unsupported("Azure Double doesn't support hibernate."))
 }
 
 fn collection(subscription: &str, group: &str) -> String {
@@ -237,7 +323,7 @@ impl Compute {
         model["properties"]["provisioningState"] = json!("Succeeded");
         match self
             .sets
-            .write(&self.resources, &id, &model, Precondition::None)
+            .write(&self.resources, &id, &model, None, Precondition::None)
         {
             Err(refused) => refused,
             Ok(Some(true)) => {
@@ -271,7 +357,7 @@ impl Compute {
             let mut model = Value::clone(&current.value.document);
             apply_change(&mut model, &changes);
             let seen = Precondition::Matches(current.version);
-            match self.sets.write(&self.resources, id, &model, seen) {
+            match self.sets.write(&self.resources, id, &model, None, seen) {
                 Err(refused) => return refused,
                 Ok(Some(_)) => return response::json(StatusCode::OK, &model),
                 // Another write or delete came first, so read the set again.
@@ -279,6 +365,46 @@ impl Compute {
             }
         }
         unsupported("Azure Double only updates existing scale sets.")
+    }
+
+    fn read(&self, id: &str, respond: impl FnOnce(&Value) -> Response) -> Response {
+        self.sets.get(&self.resources, id).map_or_else(
+            || unsupported("Azure Double only reads existing scale sets."),
+            |entry| respond(&entry.value.document),
+        )
+    }
+
+    /// Records a power action on the whole set. No VM starts or stops, so the action completes
+    /// at once.
+    fn act(&self, call: &Call<'_>, subscription: &str, id: &str, power: Option<Power>) -> Response {
+        if let Some(field) = unknown_field(call.request.body()) {
+            return unsupported(&format!(
+                "Scale set actions don't support the field '{field}'."
+            ));
+        }
+        if !whole_set(call.request.body()) {
+            return unsupported(
+                "Azure Double has no VM instances. Omit instanceIds or send [\"*\"] to act on the whole set.",
+            );
+        }
+        while let Some(current) = self.sets.get(&self.resources, id) {
+            let path = operation_path(subscription, &current.version.to_string());
+            let Ok(location) = HeaderValue::from_str(&link(call, &path)) else {
+                return unsupported("The action URL can't be a Location header.");
+            };
+            let seen = Precondition::Matches(current.version);
+            let model = &current.value.document;
+            match self.sets.write(&self.resources, id, model, power, seen) {
+                Err(refused) => return refused,
+                Ok(Some(_)) => {
+                    let _ = self.operations.put(&path, (), Precondition::None);
+                    return polling(empty(StatusCode::ACCEPTED), location);
+                }
+                // Another write or delete came first, so read the set again.
+                Ok(None) => {}
+            }
+        }
+        unsupported("Azure Double only starts, stops and restarts existing scale sets.")
     }
 
     /// One set per page, from the sets whose lowercase ID starts with `prefix`. The cursor is the
@@ -321,11 +447,43 @@ impl Compute {
             {
                 continue;
             }
-            let _ = self.deletions.put(&path, (), Precondition::None);
+            let _ = self.operations.put(&path, (), Precondition::None);
             return polling(empty(StatusCode::ACCEPTED), location);
         }
         empty(StatusCode::NO_CONTENT)
     }
+}
+
+/// A body field other than `instanceIds`, even one that holds nothing.
+fn unknown_field(body: &[u8]) -> Option<String> {
+    let Ok(Value::Object(fields)) = serde_json::from_slice(body) else {
+        return None;
+    };
+    fields
+        .into_iter()
+        .map(|(name, _)| name)
+        .find(|name| name != "instanceIds")
+}
+
+/// No body, `{}` or `instanceIds` of `["*"]`, which the Azure CLI sends for every instance.
+fn whole_set(body: &[u8]) -> bool {
+    body.is_empty()
+        || serde_json::from_slice::<Value>(body)
+            .is_ok_and(|ids| ids == json!({}) || ids == json!({"instanceIds":["*"]}))
+}
+
+/// The set's own status and a count of its capacity by provisioning state. Azure reports power
+/// states in each VM's instance view, not here.
+fn instance_view(model: &Value) -> Value {
+    let succeeded = "ProvisioningState/succeeded";
+    json!({
+        "virtualMachine":{"statusesSummary":[
+            {"code":succeeded,"count":model["sku"]["capacity"]}
+        ]},
+        "statuses":[
+            {"code":succeeded,"level":"Info","displayStatus":"Provisioning succeeded"}
+        ]
+    })
 }
 
 fn supported(model: &Value, name: &str) -> bool {
