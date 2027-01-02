@@ -9,7 +9,7 @@ Each value's row states the invariants it implies and names the principle that e
 | Value | Invariants it implies | Principle |
 |---|---|---|
 | Hermetic and safe | No outbound calls at runtime. No real credentials. Every returned URL is local. | [Stay on the machine](principles.md#p1-stay-on-the-machine) |
-| Privacy | No telemetry, usage data, or crash report leaves the machine from Azure Double's own code, by default or through any setting. Logs, traces, and metrics stay local and show in the CLI and portal. Azure Double uses a started tool's documented telemetry switch where one exists, and makes no statement about other software. | [No telemetry leaves the machine](principles.md#p2-no-telemetry-leaves-the-machine) |
+| Privacy | No telemetry, usage data, or crash report leaves the machine from Azure Double's own code, by default or through any setting. Logs, traces, and metrics stay local and show in the CLI and portal. Azure Double uses a started tool's documented telemetry switch where one exists, and makes no statement about other software. Published examples, tests, screenshots and recordings use made-up names and values, and keep Azure's public contract data as Azure returns it. | [No telemetry leaves the machine](principles.md#p2-no-telemetry-leaves-the-machine), [Safe to share](principles.md#p20-safe-to-share) |
 | Fidelity | Supported operations reproduce client-observable behavior across valid inputs and state changes. Unsupported operations fail with a named error. Imports report every dropped or changed field. Each coverage entry cites evidence. | [Support only proven behavior](principles.md#p3-support-only-proven-behavior) |
 | Unmodified official Azure SDKs | No patched SDK or wrapped credential. No change to application code. Only documented client options. The authentication flow under test runs for real. | [Work with the clients customers ship](principles.md#p4-work-with-the-clients-customers-ship) |
 | Security | The factory never stores or manages real credentials, including in code, configuration, prompts, or results. Application code keeps production security checks enabled, including HTTPS enforcement and token and certificate validation. | [Stay on the machine](principles.md#p1-stay-on-the-machine), [Work with the clients customers ship](principles.md#p4-work-with-the-clients-customers-ship) |
@@ -29,12 +29,15 @@ Each value's row states the invariants it implies and names the principle that e
 | Root-cause fixes | A failure is traced to its cause, and the cause is changed. A safeguard that only stops the failure from showing doesn't fix it. | [Fix causes, not symptoms](principles.md#p18-fix-causes-not-symptoms) |
 | Cost efficiency | The cheaper way to reach the same verified result wins, counting compute, CI minutes, AI credits, and people's attention. Work done once is reused, not repeated. A saving never drops a check, weakens evidence, or trades away correctness. | [Fast](principles.md#p10-fast), [Maintainable code](principles.md#p11-maintainable-code), [Evidence decides](principles.md#p13-evidence-decides) |
 | Consistency | One way to do each thing across the project: one browser for every browser check, one table format for every provider, one naming pattern. A change that adds a second way replaces the first everywhere, or uses the first. | [Don't repeat yourself (DRY)](principles.md#p14-dont-repeat-yourself-dry), [Least astonishment](principles.md#p15-least-astonishment) |
+| Pit of success | The easy way is the right way. A check enforces every rule whose breaking matters. | [Pit of success](principles.md#p19-pit-of-success) |
+| Welcome | No contributor waits, redoes work, or is blamed needlessly, or finds something posted in their name that they didn't choose. The evidence required stays the same. | [Contributing feels welcome](principles.md#p21-contributing-feels-welcome) |
+| Safe defaults | The default works with no options, behaves like Azure, and keeps its safety on. Anything else is a named option. | [Easy things easy, hard things possible](principles.md#p22-easy-things-easy-hard-things-possible) |
 
 [^1]: Changing the machine's settings or configuration, or asking a person to lift a control, policy, or budget, which only a person can do.
 
 ## Values without their own principle
 
-Most values take their test question from the principle that enforces them. Cost efficiency and consistency have no principle of their own, so their test questions are here, and each has a worked example in the [example conflicts](#example-conflicts-with-resolution).
+Most values take their test question from the principle that enforces them. Cost efficiency and consistency have no principle of their own, so their test questions are here, and each has a worked example in the [example conflicts](#example-conflicts-with-resolution). Discretion has neither a principle nor a test question.
 
 **Cost efficiency** is about what it costs to build, check, and review Azure Double. **Ease and speed** is about how fast Azure Double runs for the people who use it, and **Human attention** is about how a person is asked to act. Cost efficiency weighs attention as one cost among compute, CI minutes, and AI credits.
 
@@ -43,6 +46,10 @@ Most values take their test question from the principle that enforces them. Cost
 **Consistency** is about using one way to do each thing. **Don't repeat yourself (DRY)** gives each fact, rule, and behavior one home, and **Least astonishment** matches what a person who knows Azure expects. Consistency holds even where each use is written separately and no Azure behavior applies, such as which browser a check runs. The [building blocks catalog](../architecture.md#building-blocks) names the home of each recurring job, and [Do each job one way](../../CONTRIBUTING.md#do-each-job-one-way) says how a change uses or extends it.
 
 **Test:** Does the project already have a way to do this, and does the change use it? If the change adds a second way, does it replace the first everywhere?
+
+**Discretion**: An agent says what's needed to the people who need it, and doesn't repeat what it has access to unless the person it works for has explicitly requested it. Such a request never overrides Privacy or [Safe to share](principles.md#p20-safe-to-share).
+
+Discretion guides agents. It has no test question and isn't a review criterion.
 
 ## Example conflicts with resolution
 
