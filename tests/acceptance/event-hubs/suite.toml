@@ -44,6 +44,11 @@ required = [
     "basic-consumer-group-refused",
     "consumer-group-limit",
     "event-hub-limit",
+    "namespace-delete",
+    "namespace-list-by-subscription",
+    "namespace-list-by-resource-group",
+    "consumer-group-get",
+    "consumer-group-delete",
 ]
 
 [excluded]

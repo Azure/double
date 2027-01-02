@@ -59,6 +59,9 @@ impl Tokens {
     /// The namespace of the connection's tokens, when one of them covers `path` now.
     pub(crate) fn covering(&self, path: &str) -> Result<&str, String> {
         let namespace = self.claims.namespace()?;
+        if let Some(found) = self.hubs.namespace(namespace) {
+            self.claims.check_namespace(&found.operation)?;
+        }
         let wanted = path.to_ascii_lowercase();
         let now = self
             .hubs

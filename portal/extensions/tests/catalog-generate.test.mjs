@@ -819,6 +819,20 @@ describe("this repository's services", () => {
     }
   });
 
+  test("the emitted Event Hubs catalog lists Resource Manager scenarios on the control plane and AMQP scenarios on the data plane", async (t) => {
+    const out = await mkdtemp(join(tmpdir(), "catalog-event-hubs-"));
+    t.after(() => rm(out, { recursive: true, force: true }));
+    await generate({ root: repoRoot, out });
+    const entries = JSON.parse(await readFile(join(out, "all.json"), "utf8")).records["event-hubs"].entries;
+    const surface = (id) => entries.find((entry) => entry.id === id)?.surface;
+    for (const id of ["namespace-delete", "namespace-list-by-subscription", "namespace-list-by-resource-group", "consumer-group-get", "consumer-group-delete", "eventhub-get", "basic-consumer-group-refused", "event-hub-limit"]) {
+      assert.equal(surface(id), "control-plane", id);
+    }
+    for (const id of ["eventhub-properties-read", "consumer-missing-consumer-group", "signature-for-another-event-hub-refused"]) {
+      assert.equal(surface(id), "data-plane", id);
+    }
+  });
+
   test("the Microsoft Graph record is generated from its document and suite, and every record is accepted", async (t) => {
     const out = await mkdtemp(join(tmpdir(), "catalog-real-"));
     t.after(() => rm(out, { recursive: true, force: true }));

@@ -60,7 +60,7 @@ Set up the subscription once:
 
    | Suite | Clients | Creates in Azure |
    |---|---|---|
-   | `event-hubs` | `Azure.Messaging.EventHubs` and `Azure.ResourceManager.EventHubs` for .NET | A resource group with three Event Hubs namespaces, and an app registration with a service principal |
+   | `event-hubs` | `Azure.Messaging.EventHubs` and `Azure.ResourceManager.EventHubs` for .NET | A resource group with three Event Hubs namespaces plus one temporary namespace for each of the three cases that delete one, and an app registration with a service principal |
    | `graph` | `Microsoft.Graph` for .NET | 2 users, 20 security groups, 2 Microsoft 365 groups, and 2 app registrations with service principals |
    | `graph/python` | `msgraph-sdk` for Python | The same objects as `graph` |
    | `key-vault` | `Azure.Security.KeyVault.Secrets` for .NET and `azure-keyvault-secrets` for Python | A resource group with one key vault, and an app registration with a service principal |
@@ -237,7 +237,7 @@ A Graph suite needs no resource group. All it creates is in the tenant. For the 
 
 For the `key-vault` suite, the group holds a key vault instead of a storage account. The task also creates an app registration with the group's name, with a client secret, and its service principal. The service principal gets one role, `Key Vault Secrets Officer`, on that vault only. Azure keeps a deleted vault and a deleted app registration for a time, so the task deletes both permanently after it deletes the group.
 
-For the `event-hubs` suite, the task creates an empty resource group, and an app registration with the group's name, with a client secret, and its service principal. The service principal gets one role, `Azure Event Hubs Data Owner`, on that group only. The test program creates the suite's three namespaces and their event hubs in the group. The task deletes the app registration permanently after it deletes the group.
+For the `event-hubs` suite, the task creates an empty resource group, and an app registration with the group's name, with a client secret, and its service principal. The service principal gets one role, `Azure Event Hubs Data Owner`, on that group only. The test program creates the suite's three namespaces, plus one temporary namespace for each of the three cases that delete one, and their event hubs in the group. The task deletes the app registration permanently after it deletes the group.
 
 For the `managed-identity` suite, the group holds a Linux virtual machine and an App Service app, because only a program inside Azure can reach the endpoints that give out a managed identity's tokens. The machine has a system-assigned and a user-assigned identity. It has no public IP address, so nothing on the internet can connect to it. The group also holds a key vault, and only the system-assigned identity gets a role on it, `Key Vault Secrets Officer`. The task deletes the vault permanently after it deletes the group. Azure deletes the identities' service principals with the identities.
 

@@ -67,6 +67,11 @@ var tests = new Dictionary<string, Func<Task>>
     ["basic-consumer-group-refused"] = test_basic_consumer_group_refused,
     ["consumer-group-limit"] = test_consumer_group_limit,
     ["event-hub-limit"] = test_event_hub_limit,
+    ["namespace-delete"] = test_namespace_delete,
+    ["namespace-list-by-subscription"] = test_namespace_list_by_subscription,
+    ["namespace-list-by-resource-group"] = test_namespace_list_by_resource_group,
+    ["consumer-group-get"] = test_consumer_group_get,
+    ["consumer-group-delete"] = test_consumer_group_delete,
 };
 if (args is ["--results", var results])
 {
@@ -913,6 +918,77 @@ static async Task test_event_hub_limit()
     }
 }
 
+static async Task test_namespace_delete()
+{
+    var group = await Fixture.Group();
+    var space = await Fixture.NewNamespace();
+    await space.GetEventHubs().CreateOrUpdateAsync(WaitUntil.Completed, "telemetry", new EventHubData { PartitionCount = 1 });
+    Recorder.Seen.Clear();
+    await space.DeleteAsync(WaitUntil.Completed);
+    var delete = Recorder.Seen.FirstOrDefault(seen => seen.Method == "DELETE");
+    Check(delete?.Status is 200 or 202 or 204, $"The namespace DELETE answered {delete?.Status}.");
+    Check(!(await group.GetEventHubsNamespaces().ExistsAsync(space.Data.Name)).Value, "The namespace exists after its delete.");
+}
+
+// Lists the namespaces before and after a second namespace is deleted.
+static async Task CheckNamespaceList(Func<IAsyncEnumerable<EventHubsNamespaceResource>> list)
+{
+    var kept = (await Fixture.Namespace()).Data.Name;
+    var other = await Fixture.NewNamespace();
+    async Task<List<string>> Names()
+    {
+        var names = new List<string>();
+        await foreach (var space in list()) names.Add(space.Data.Name);
+        return names;
+    }
+    var before = await Names();
+    await other.DeleteAsync(WaitUntil.Completed);
+    var after = await Names();
+    Check(before.Count(name => name == kept) == 1 && before.Count(name => name == other.Data.Name) == 1,
+        $"The list of {before.Count} namespaces lacks one of the two, or repeats it.");
+    Check(after.Count(name => name == kept) == 1 && !after.Contains(other.Data.Name),
+        "The list after the delete lacks the kept namespace or includes the deleted one.");
+}
+
+static async Task test_namespace_list_by_subscription()
+{
+    var subscription = await Fixture.Subscription();
+    await CheckNamespaceList(() => subscription.GetEventHubsNamespacesAsync());
+}
+
+static async Task test_namespace_list_by_resource_group()
+{
+    var group = await Fixture.Group();
+    await CheckNamespaceList(() => group.GetEventHubsNamespaces().GetAllAsync());
+}
+
+static async Task test_consumer_group_get()
+{
+    var hub = (await (await Fixture.Namespace()).GetEventHubAsync(await Fixture.EventHub(1))).Value;
+    var name = Fixture.Unique("group-");
+    await hub.GetEventHubsConsumerGroups().CreateOrUpdateAsync(WaitUntil.Completed, name, new EventHubsConsumerGroupData());
+    foreach (var wanted in new[] { name, "$Default" })
+    {
+        var read = (await hub.GetEventHubsConsumerGroupAsync(wanted)).Value;
+        Check(read.Data.Name == wanted, $"The consumer group read is named {read.Data.Name}.");
+    }
+}
+
+static async Task test_consumer_group_delete()
+{
+    var hub = (await (await Fixture.Namespace()).GetEventHubAsync(await Fixture.EventHub(1))).Value;
+    var name = Fixture.Unique("group-");
+    var groups = hub.GetEventHubsConsumerGroups();
+    var group = (await groups.CreateOrUpdateAsync(WaitUntil.Completed, name, new EventHubsConsumerGroupData())).Value;
+    Recorder.Seen.Clear();
+    await group.DeleteAsync(WaitUntil.Completed);
+    var delete = Recorder.Seen.FirstOrDefault(seen => seen.Method == "DELETE");
+    Check(delete?.Status is 200 or 204, $"The consumer group DELETE answered {delete?.Status}.");
+    Check(!(await groups.ExistsAsync(name)).Value, "The consumer group exists after its delete.");
+    await foreach (var listed in groups.GetAllAsync())
+        Check(listed.Data.Name != name, "The list after the delete includes the consumer group.");
+}
+
 static async Task test_event_too_large_refused()
 {
     var hub = await Fixture.EventHub(1);
@@ -963,6 +1039,7 @@ static class Fixture
     public static string Unique(string prefix) => prefix + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
     static Task<SyntheticTenant>? tenant;
     static Task<ResourceGroupResource>? group;
+    static ArmClient? client;
     static Task<EventHubsNamespaceResource>? space;
     static Task<EventHubsNamespaceResource>? basicSpace;
     static Task<string>? connection;
@@ -1058,7 +1135,11 @@ static class Fixture
 
     static async Task<ResourceGroupResource> CreateGroup()
     {
-        if (AzureTarget.Current is { } azure) return AzureGroup(azure, azure.Group);
+        if (AzureTarget.Current is { } azure)
+        {
+            client = AzureClient(azure);
+            return client.GetResourceGroupResource(ResourceGroupResource.CreateResourceIdentifier(azure.Subscription, azure.Group));
+        }
         var created = await Tenant();
         var credentialOptions = new ClientSecretCredentialOptions
         {
@@ -1078,7 +1159,7 @@ static class Fixture
         // The Resource Manager double serves resource groups at 2024-11-01.
         options.SetApiVersion(ResourceGroupResource.ResourceType, "2024-11-01");
         options.AddPolicy(new Recorder(), HttpPipelinePosition.PerRetry);
-        var arm = new ArmClient(credential, created.Subscription, options);
+        var arm = client = new ArmClient(credential, created.Subscription, options);
         var subscription = arm.GetSubscriptionResource(SubscriptionResource.CreateResourceIdentifier(created.Subscription));
         return (await subscription.GetResourceGroups().CreateOrUpdateAsync(WaitUntil.Completed, "eh-acceptance",
             new ResourceGroupData(Location))).Value;
@@ -1087,6 +1168,16 @@ static class Fixture
     public static Task<EventHubsNamespaceResource> Namespace(bool basic = false) => basic
         ? basicSpace ??= CreateNamespace(BasicNamespaceName, EventHubsSkuName.Basic)
         : space ??= CreateNamespace(NamespaceName, EventHubsSkuName.Standard);
+
+    public static async Task<SubscriptionResource> Subscription()
+    {
+        var id = (await Group()).Id.SubscriptionId!;
+        return client!.GetSubscriptionResource(SubscriptionResource.CreateResourceIdentifier(id));
+    }
+
+    // A namespace of its own, for a case that deletes it.
+    public static Task<EventHubsNamespaceResource> NewNamespace() =>
+        CreateNamespace(Unique(NamespaceName + "-"), EventHubsSkuName.Standard);
 
     static async Task<EventHubsNamespaceResource> CreateNamespace(string name, EventHubsSkuName sku) =>
         (await (await Group()).GetEventHubsNamespaces().CreateOrUpdateAsync(WaitUntil.Completed, name,

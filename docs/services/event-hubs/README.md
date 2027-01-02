@@ -4,12 +4,16 @@ Use the Azure Double [Azure Event Hubs](https://learn.microsoft.com/azure/event-
 
 ## What it emulates
 
-Azure Resource Manager creates a namespace, its event hubs and consumer groups, and the keys of its `RootManageSharedAccessKey` rule at `api-version=2026-01-01`, the version that `Azure.ResourceManager.EventHubs` 1.3.0 sends, as the pinned specification in the [operations table](#full-event-hubs-operation-reference) defines them:
+Azure Resource Manager creates, reads, lists, and deletes namespaces, event hubs, and consumer groups, and lists the keys of a namespace's `RootManageSharedAccessKey` rule at `api-version=2026-01-01`, the version that `Azure.ResourceManager.EventHubs` 1.3.0 sends, as the pinned specification in the [operations table](#full-event-hubs-operation-reference) defines them:
 
 - Creating a namespace answers `200`, one of the statuses the specification declares, with `provisioningState` `Succeeded`, so the client's long-running operation ends with the first answer. Each namespace gets two keys of 32 random bytes, and nothing creates a namespace or a key at startup. `serviceBusEndpoint` is the namespace's HTTPS address on port 443, such as `https://orders.event-hubs.azure-double.localhost:443/`, and `listKeys` returns connection strings whose `Endpoint` names that host.
 - An event hub has 1 to 32 partitions, the range of the Basic and Standard tiers in the [Event Hubs quotas](https://learn.microsoft.com/azure/event-hubs/event-hubs-quotas), and 4 when the request has no `partitionCount`. Its partitions are `0` up to the count. A count outside the range, and a request that changes the count, get `400`. An update without a count asks for 4 partitions. A namespace holds 10 event hubs, the limit of the Basic and Standard tiers.
 - An event hub returns its retention as `messageRetentionInDays` and as `retentionDescription` with the `cleanupPolicy` `Delete` and `retentionTimeInHours`. A request sets it in days or in hours, and the hours win when it has both. Days are the hours divided by 24 and rounded up. A create or an update without a retention sets 7 days. The Standard tier takes 1 to 168 hours, and the Basic tier 1 to 24, so a request in the Basic tier must name its retention. Another value gets `400`. Azure Double stores the retention and removes no event when it ends.
 - Every event hub has the consumer group `$Default`, as [Event Hubs features](https://learn.microsoft.com/azure/event-hubs/event-hubs-features#consumer-groups) describes, and the list of consumer groups returns it with each group a request created. Deleting an event hub deletes its consumer groups and events, and answers `200`, or `204` when it didn't exist. An event hub that is created again with the same name starts empty. An event hub has at most 20 consumer groups besides `$Default` in the Standard tier, and only `$Default` in the Basic tier.
+- `Namespaces_List` returns the namespaces of a subscription, and `Namespaces_ListByResourceGroup` those of a resource group, in name order, 100 to a page, with a `nextLink` while more remain. A list of a resource group that doesn't exist gets `404`.
+- `Namespaces_Delete` removes the namespace with its event hubs, consumer groups, rule, keys, and events, and answers `200` at once, one of the statuses the specification declares, so the client's long-running operation ends with the first answer. A namespace that doesn't exist, or that is in another resource group, gets `204`. A resource group that holds a namespace can't be deleted until its namespaces are.
+- Open links to a deleted namespace end with `amqp:not-found`, and new links are refused the same way. A signature made with a key of a deleted namespace opens no link in a namespace created again with the same name, which refuses it with `amqp:unauthorized-access`.
+- `ConsumerGroups_Get` reads a consumer group, including `$Default`, and `ConsumerGroups_Delete` removes one, answering `200`, or `204` when it didn't exist. The receivers that read in a deleted consumer group end with `amqp:not-found`. A new receiver of its name reads as one of a consumer group that doesn't exist does.
 - A namespace SKU other than `Basic` or `Standard`, and a namespace, event hub, or consumer group property that Azure Double has no behavior for, such as `captureDescription`, a `cleanupPolicy` other than `Delete`, or a `kafkaEnabled` or `zoneRedundant` that is `true`, get `501` with an error message that names it. A property outside `properties` that has no behavior, such as `identity`, gets the same answer. A property that the specification marks as read-only is ignored. A body that isn't a JSON object, or `tags` with a value that isn't a string, gets `400`.
 - Names ignore case. A write with another case updates the resource and keeps the name and ID of the first write.
 
@@ -33,6 +37,9 @@ The test's requests use these operations. Each name links to Microsoft's documen
 | [`ResourceGroups_CreateOrUpdate`](https://learn.microsoft.com/rest/api/resources/resource-groups/create-or-update?view=rest-resources-2022-09-01) | `PUT /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}` | [Azure Resource Manager](../arm/README.md) |
 | [`Namespaces_CreateOrUpdate`](https://learn.microsoft.com/rest/api/eventhub/namespaces/create-or-update) | `PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}` | Event Hubs |
 | [`Namespaces_Get`](https://learn.microsoft.com/rest/api/eventhub/namespaces/get) | `GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}` | Event Hubs |
+| [`Namespaces_Delete`](https://learn.microsoft.com/rest/api/eventhub/namespaces/delete) | `DELETE /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}` | Event Hubs |
+| [`Namespaces_List`](https://learn.microsoft.com/rest/api/eventhub/namespaces/list) | `GET /subscriptions/{subscriptionId}/providers/Microsoft.EventHub/namespaces` | Event Hubs |
+| [`Namespaces_ListByResourceGroup`](https://learn.microsoft.com/rest/api/eventhub/namespaces/list-by-resource-group) | `GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces` | Event Hubs |
 | [`Namespaces_GetAuthorizationRule`](https://learn.microsoft.com/rest/api/eventhub/namespaces/get-authorization-rule) | `GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}` | Event Hubs |
 | [`Namespaces_ListKeys`](https://learn.microsoft.com/rest/api/eventhub/namespaces/list-keys) | `POST /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}/listKeys` | Event Hubs |
 | [`EventHubs_CreateOrUpdate`](https://learn.microsoft.com/rest/api/eventhub/event-hubs/create-or-update) | `PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}` | Event Hubs |
@@ -41,6 +48,8 @@ The test's requests use these operations. Each name links to Microsoft's documen
 | [`EventHubs_Delete`](https://learn.microsoft.com/rest/api/eventhub/event-hubs/delete) | `DELETE /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}` | Event Hubs |
 | [`ConsumerGroups_CreateOrUpdate`](https://learn.microsoft.com/rest/api/eventhub/consumer-groups/create-or-update) | `PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups/{consumerGroupName}` | Event Hubs |
 | [`ConsumerGroups_ListByEventHub`](https://learn.microsoft.com/rest/api/eventhub/consumer-groups/list-by-event-hub) | `GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups` | Event Hubs |
+| [`ConsumerGroups_Get`](https://learn.microsoft.com/rest/api/eventhub/consumer-groups/get) | `GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups/{consumerGroupName}` | Event Hubs |
+| [`ConsumerGroups_Delete`](https://learn.microsoft.com/rest/api/eventhub/consumer-groups/delete) | `DELETE /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups/{consumerGroupName}` | Event Hubs |
 | [`sasl`](https://learn.microsoft.com/azure/event-hubs/event-hubs-amqp-support) | AMQP 1.0 | Event Hubs |
 | [`open`](https://learn.microsoft.com/azure/event-hubs/event-hubs-amqp-support) | AMQP 1.0 | Event Hubs |
 | [`begin`](https://learn.microsoft.com/azure/event-hubs/event-hubs-amqp-support) | AMQP 1.0 | Event Hubs |
@@ -58,13 +67,13 @@ The test's requests use these operations. Each name links to Microsoft's documen
 ## Full Event Hubs Operation Reference
 
 <!-- operations:start -->
-Azure Double implements 10 of 68 operations of Microsoft.EventHub 2026-01-01, from [azure-rest-api-specs at 935d016](https://github.com/Azure/azure-rest-api-specs/tree/935d016fdc868bf6137c5c0935e11f88b9956f65). More APIs have no pinned specification and aren't counted: Event Hubs data plane, Schema Registry.
+Azure Double implements 15 of 68 operations of Microsoft.EventHub 2026-01-01, from [azure-rest-api-specs at 935d016](https://github.com/Azure/azure-rest-api-specs/tree/935d016fdc868bf6137c5c0935e11f88b9956f65). More APIs have no pinned specification and aren't counted: Event Hubs data plane, Schema Registry.
 
 ✅ Implemented; the icon links to a test. ❌ Not implemented.
 
 ### In a Resource Group
 
-10 of 63 implemented. In these routes, `...` stands for:
+14 of 63 implemented. In these routes, `...` stands for:
 
 ```text
 /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub
@@ -72,8 +81,10 @@ Azure Double implements 10 of 68 operations of Microsoft.EventHub 2026-01-01, fr
 
 |  | Operation |
 |---|---|
+| [✅](../../../crates/azure-double/tests/event_hubs.rs "namespace_lists_page_across_resource_groups_and_leave_out_deleted_ones") | [Namespaces_ListByResourceGroup](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L765)<br>`GET .../namespaces` |
 | [✅](../../../crates/azure-double/tests/event_hubs.rs "a_namespace_has_a_root_rule_with_generated_keys") | [Namespaces_Get](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L807)<br>`GET .../namespaces/{namespaceName}` |
 | [✅](../../../crates/azure-double/tests/event_hubs.rs "a_namespace_has_a_root_rule_with_generated_keys") | [Namespaces_CreateOrUpdate](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L854)<br>`PUT .../namespaces/{namespaceName}` |
+| [✅](../../../crates/azure-double/tests/event_hubs.rs "a_namespace_delete_removes_its_event_hubs_and_lets_its_group_be_deleted") | [Namespaces_Delete](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L1027)<br>`DELETE .../namespaces/{namespaceName}` |
 | [✅](../../../crates/azure-double/tests/event_hubs.rs "a_namespace_has_a_root_rule_with_generated_keys") | [Namespaces_GetAuthorizationRule](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L1377)<br>`GET .../namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}` |
 | [✅](../../../crates/azure-double/tests/event_hubs.rs "a_namespace_has_a_root_rule_with_generated_keys") | [Namespaces_ListKeys](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L1553)<br>`POST .../namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}`<br>`/listKeys` |
 | [✅](../../../crates/azure-double/tests/event_hubs.rs "event_hubs_and_consumer_groups_are_created_read_listed_and_deleted") | [EventHubs_ListByNamespace](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L2274)<br>`GET .../namespaces/{namespaceName}/eventhubs` |
@@ -81,7 +92,9 @@ Azure Double implements 10 of 68 operations of Microsoft.EventHub 2026-01-01, fr
 | [✅](../../../crates/azure-double/tests/event_hubs.rs "event_hubs_and_consumer_groups_are_created_read_listed_and_deleted") | [EventHubs_CreateOrUpdate](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L2402)<br>`PUT .../namespaces/{namespaceName}/eventhubs/{eventHubName}` |
 | [✅](../../../crates/azure-double/tests/event_hubs.rs "event_hubs_and_consumer_groups_are_created_read_listed_and_deleted") | [EventHubs_Delete](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L2476)<br>`DELETE .../namespaces/{namespaceName}/eventhubs/{eventHubName}` |
 | [✅](../../../crates/azure-double/tests/event_hubs.rs "event_hubs_and_consumer_groups_are_created_read_listed_and_deleted") | [ConsumerGroups_ListByEventHub](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L2939)<br>`GET .../namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups` |
+| [✅](../../../crates/azure-double/tests/event_hubs.rs "a_consumer_group_is_read_and_deleted_and_the_default_one_stays") | [ConsumerGroups_Get](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L3020)<br>`GET .../namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups`<br>`/{consumerGroupName}` |
 | [✅](../../../crates/azure-double/tests/event_hubs.rs "event_hubs_and_consumer_groups_are_created_read_listed_and_deleted") | [ConsumerGroups_CreateOrUpdate](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L3085)<br>`PUT .../namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups`<br>`/{consumerGroupName}` |
+| [✅](../../../crates/azure-double/tests/event_hubs.rs "a_consumer_group_is_read_and_deleted_and_the_default_one_stays") | [ConsumerGroups_Delete](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L3159)<br>`DELETE .../namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups`<br>`/{consumerGroupName}` |
 | ❌ | [Clusters_ListByResourceGroup](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L277)<br>`GET .../clusters` |
 | ❌ | [Clusters_Get](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L319)<br>`GET .../clusters/{clusterName}` |
 | ❌ | [Clusters_CreateOrUpdate](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L365)<br>`PUT .../clusters/{clusterName}` |
@@ -90,9 +103,7 @@ Azure Double implements 10 of 68 operations of Microsoft.EventHub 2026-01-01, fr
 | ❌ | [Clusters_ListNamespaces](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L605)<br>`GET .../clusters/{clusterName}/namespaces` |
 | ❌ | [Configuration_Get](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L653)<br>`GET .../clusters/{clusterName}/quotaConfiguration/default` |
 | ❌ | [Configuration_Patch](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L699)<br>`PATCH .../clusters/{clusterName}/quotaConfiguration/default` |
-| ❌ | [Namespaces_ListByResourceGroup](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L765)<br>`GET .../namespaces` |
 | ❌ | [Namespaces_Update](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L947)<br>`PATCH .../namespaces/{namespaceName}` |
-| ❌ | [Namespaces_Delete](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L1027)<br>`DELETE .../namespaces/{namespaceName}` |
 | ❌ | [ApplicationGroup_ListByNamespace](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L1094)<br>`GET .../namespaces/{namespaceName}/applicationGroups` |
 | ❌ | [ApplicationGroup_Get](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L1146)<br>`GET .../namespaces/{namespaceName}/applicationGroups/{applicationGroupName}` |
 | ❌ | [ApplicationGroup_CreateOrUpdateApplicationGroup](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L1202)<br>`PUT .../namespaces/{namespaceName}/applicationGroups/{applicationGroupName}` |
@@ -117,8 +128,6 @@ Azure Double implements 10 of 68 operations of Microsoft.EventHub 2026-01-01, fr
 | ❌ | [EventHubs_DeleteAuthorizationRule](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L2732)<br>`DELETE .../namespaces/{namespaceName}/eventhubs/{eventHubName}/authorizationRules`<br>`/{authorizationRuleName}` |
 | ❌ | [EventHubs_ListKeys](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L2798)<br>`POST .../namespaces/{namespaceName}/eventhubs/{eventHubName}/authorizationRules`<br>`/{authorizationRuleName}/listKeys` |
 | ❌ | [EventHubs_RegenerateKeys](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L2864)<br>`POST .../namespaces/{namespaceName}/eventhubs/{eventHubName}/authorizationRules`<br>`/{authorizationRuleName}/regenerateKeys` |
-| ❌ | [ConsumerGroups_Get](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L3020)<br>`GET .../namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups`<br>`/{consumerGroupName}` |
-| ❌ | [ConsumerGroups_Delete](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L3159)<br>`DELETE .../namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups`<br>`/{consumerGroupName}` |
 | ❌ | [Namespaces_Failover](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L3226)<br>`POST .../namespaces/{namespaceName}/failover` |
 | ❌ | [Namespaces_ListNetworkRuleSet](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L3302)<br>`GET .../namespaces/{namespaceName}/networkRuleSets` |
 | ❌ | [Namespaces_GetNetworkRuleSet](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L3351)<br>`GET .../namespaces/{namespaceName}/networkRuleSets/default` |
@@ -138,7 +147,7 @@ Azure Double implements 10 of 68 operations of Microsoft.EventHub 2026-01-01, fr
 
 ### In a Subscription
 
-0 of 4 implemented. In these routes, `...` stands for:
+1 of 4 implemented. In these routes, `...` stands for:
 
 ```text
 /subscriptions/{subscriptionId}/providers/Microsoft.EventHub
@@ -146,10 +155,10 @@ Azure Double implements 10 of 68 operations of Microsoft.EventHub 2026-01-01, fr
 
 |  | Operation |
 |---|---|
+| [✅](../../../crates/azure-double/tests/event_hubs.rs "namespace_lists_page_across_resource_groups_and_leave_out_deleted_ones") | [Namespaces_List](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L238)<br>`GET .../namespaces` |
 | ❌ | [Clusters_ListAvailableClusterRegion](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L124)<br>`GET .../availableClusterRegions` |
 | ❌ | [Namespaces_CheckNameAvailability](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L157)<br>`POST .../checkNameAvailability` |
 | ❌ | [Clusters_ListBySubscription](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L199)<br>`GET .../clusters` |
-| ❌ | [Namespaces_List](https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json#L238)<br>`GET .../namespaces` |
 
 ### Other Resource Manager Operations
 
@@ -225,6 +234,11 @@ Over `http`:
 | `basic-consumer-group-refused` | Supported | Required. Acceptance: passed with Azure.ResourceManager.EventHubs 1.3.0 on runner dotnet-event-hubs; suite dependencies: Azure.Identity 1.21.0, Azure.Messaging.EventHubs 5.12.2, Azure.ResourceManager 1.14.0. [Details](#coverage-details) |
 | `consumer-group-limit` | Supported | Required. Acceptance: passed with Azure.ResourceManager.EventHubs 1.3.0 on runner dotnet-event-hubs; suite dependencies: Azure.Identity 1.21.0, Azure.Messaging.EventHubs 5.12.2, Azure.ResourceManager 1.14.0. [Details](#coverage-details) |
 | `event-hub-limit` | Supported | Required. Acceptance: passed with Azure.ResourceManager.EventHubs 1.3.0 on runner dotnet-event-hubs; suite dependencies: Azure.Identity 1.21.0, Azure.Messaging.EventHubs 5.12.2, Azure.ResourceManager 1.14.0. [Details](#coverage-details) |
+| `namespace-delete` | Supported | Required. Acceptance: passed with Azure.ResourceManager.EventHubs 1.3.0 on runner dotnet-event-hubs; suite dependencies: Azure.Identity 1.21.0, Azure.Messaging.EventHubs 5.12.2, Azure.ResourceManager 1.14.0. [Details](#coverage-details) |
+| `namespace-list-by-subscription` | Supported | Required. Acceptance: passed with Azure.ResourceManager.EventHubs 1.3.0 on runner dotnet-event-hubs; suite dependencies: Azure.Identity 1.21.0, Azure.Messaging.EventHubs 5.12.2, Azure.ResourceManager 1.14.0. [Details](#coverage-details) |
+| `namespace-list-by-resource-group` | Supported | Required. Acceptance: passed with Azure.ResourceManager.EventHubs 1.3.0 on runner dotnet-event-hubs; suite dependencies: Azure.Identity 1.21.0, Azure.Messaging.EventHubs 5.12.2, Azure.ResourceManager 1.14.0. [Details](#coverage-details) |
+| `consumer-group-get` | Supported | Required. Acceptance: passed with Azure.ResourceManager.EventHubs 1.3.0 on runner dotnet-event-hubs; suite dependencies: Azure.Identity 1.21.0, Azure.Messaging.EventHubs 5.12.2, Azure.ResourceManager 1.14.0. [Details](#coverage-details) |
+| `consumer-group-delete` | Supported | Required. Acceptance: passed with Azure.ResourceManager.EventHubs 1.3.0 on runner dotnet-event-hubs; suite dependencies: Azure.Identity 1.21.0, Azure.Messaging.EventHubs 5.12.2, Azure.ResourceManager 1.14.0. [Details](#coverage-details) |
 | `token` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |
 | `openid-configuration` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |
 | `Subscriptions_List` | Provided by [Azure Resource Manager](../arm/README.md) | Azure Resource Manager serves this operation; this service's build doesn't implement it. |
@@ -282,6 +296,11 @@ The acceptance driver in [Program.cs](../../../tests/acceptance/event-hubs/Progr
 | `basic-consumer-group-refused` | `test_basic_consumer_group_refused` |
 | `consumer-group-limit` | `test_consumer_group_limit` |
 | `event-hub-limit` | `test_event_hub_limit` |
+| `namespace-delete` | `test_namespace_delete` |
+| `namespace-list-by-subscription` | `test_namespace_list_by_subscription` |
+| `namespace-list-by-resource-group` | `test_namespace_list_by_resource_group` |
+| `consumer-group-get` | `test_consumer_group_get` |
+| `consumer-group-delete` | `test_consumer_group_delete` |
 
 ### Python client
 
@@ -339,13 +358,24 @@ $ curl -s --cacert /acceptance/product-root.pem -X GET "$ARM/subscriptions/aaaaa
 
 The namespace's keys and connection strings come from `Namespaces_ListKeys`. A test passes the connection string to `EventHubProducerClient` and `EventHubConsumerClient` and keeps it out of logs and pages.
 
+List the subscription's namespaces, delete `contoso-telemetry` with its event hub and consumer groups, and list again. The delete answers `200` with no body:
+
+```console
+$ curl -s --cacert /acceptance/product-root.pem -X GET "$ARM/subscriptions/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/providers/Microsoft.EventHub/namespaces?api-version=2026-01-01" -H "Authorization: Bearer $TOKEN" -w '\n'
+{"value":[{"id":"/subscriptions/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/resourceGroups/telemetry/providers/Microsoft.EventHub/namespaces/contoso-telemetry","location":"westus","name":"contoso-telemetry","properties":{"createdAt":"[..]","metricId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:contoso-telemetry","provisioningState":"Succeeded","serviceBusEndpoint":"https://contoso-telemetry.event-hubs.azure-double.localhost:443/","status":"Active","updatedAt":"[..]"},"sku":{"name":"Standard","tier":"Standard"},"type":"Microsoft.EventHub/Namespaces"}]}
+$ curl -s --cacert /acceptance/product-root.pem -X DELETE "$ARM/subscriptions/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/resourceGroups/telemetry/providers/Microsoft.EventHub/namespaces/contoso-telemetry?api-version=2026-01-01" -H "Authorization: Bearer $TOKEN" -w '%{http_code}\n'
+200
+$ curl -s --cacert /acceptance/product-root.pem -X GET "$ARM/subscriptions/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/providers/Microsoft.EventHub/namespaces?api-version=2026-01-01" -H "Authorization: Bearer $TOKEN" -w '\n'
+{"value":[]}
+```
+
 ## Differences from Azure
 
 "Measured" in this list refers to requests to Azure on 2026-12-26 with `Azure.Messaging.EventHubs` 5.12.2 and requests to Resource Manager at `api-version=2024-01-01`, in Basic and Standard namespaces.
 
 - "EventProcessorClient with Blob checkpoints, PartitionReceiver, idempotent and buffered publishing, retention expiry, Capture, schema registry, Kafka, HTTP data API, WebSockets, Entra ID data authorization, geo-replication, throttling, dedicated clusters, and other languages." Azure Double doesn't emulate them, and no scenario covers them. The listener speaks only AMQP over TCP and authorizes only shared access signatures, and Resource Manager answers `501` to a property it has no behavior for, such as `captureDescription`.
 - `operation-outside-slice-refused`: Azure supports idempotent publishing, which [`EnableIdempotentRetries`](https://learn.microsoft.com/dotnet/api/azure.messaging.eventhubs.producer.eventhubbufferedproducerclientoptions.enableidempotentretries) turns on in the released client. Azure Double refuses a sender that asks for `com.microsoft:idempotent-producer` with `amqp:not-implemented`. The [request tests](../../../crates/azure-double/tests/event_hubs.rs) check the refusal, and no acceptance case does.
-- Events stay until their event hub is deleted or Azure Double stops, whatever retention the event hub has, and they use memory until then. In Azure, [events become unavailable when the retention period expires](https://learn.microsoft.com/azure/event-hubs/event-hubs-features#event-retention).
+- Events stay until their event hub or its namespace is deleted or Azure Double stops, whatever retention the event hub has, and they use memory until then. In Azure, [events become unavailable when the retention period expires](https://learn.microsoft.com/azure/event-hubs/event-hubs-features#event-retention).
 - Refused writes have the status and code measured in Azure, with messages of Azure Double's own: `409` `MessagingGatewayForbidden` for the eleventh event hub and the consumer group after the twentieth, and `400` `MessagingGatewayBadRequest` for a consumer group in the Basic tier, a changed partition count, and a retention outside the tier.
 - Azure answers `201` to the request that creates a namespace, and Azure Double answers `200`. Azure's answers for a namespace had `zoneRedundant` and `kafkaEnabled` set to `true` when measured, and settings such as `minimumTlsVersion` and `sku.capacity`. Azure Double leaves them out. Azure's answers for event hubs and consumer groups have a `location` and the types `Microsoft.EventHub/namespaces/eventhubs` and `Microsoft.EventHub/namespaces/eventhubs/consumergroups`. Azure Double leaves out the `location` and writes the types as `Microsoft.EventHub/Namespaces/EventHubs` and `Microsoft.EventHub/Namespaces/EventHubs/ConsumerGroups`. Azure's answer to an update of an event hub has no partition IDs and a `createdAt` of 0001-01-01, and Azure Double's has the event hub's own values.
 - Azure takes `messageRetentionInDays` as text, such as `"3"`. Azure Double answers `501` to a retention that isn't a whole number, and to `messageRetentionInDays` together with a `retentionDescription` that has no hours.
@@ -366,4 +396,8 @@ The namespace's keys and connection strings come from `Namespaces_ListKeys`. A t
 - A receiver that starts after the partition's last event waits for the events past that position. Azure does the same for the sequence number of the last event. It refused a sequence number or an offset further on when measured, and the client reported `ArgumentException`.
 - When a signature expires and the client puts no newer one, Azure Double ends its links at once. Azure still took events on open links 557 seconds after the expiry when measured, and refused them at about 570 seconds. Azure Double also refuses an expired signature at once. Azure accepted one for new links up to 290 seconds after its expiry when measured, and refused it at 310 seconds.
 - A partition key on a link to `{event hub}/Partitions/{id}` is stored with the event and doesn't change its partition, and a key has no length limit.
-- Azure Double serves neither `Namespaces_Delete` nor `ConsumerGroups_Delete`, so a namespace stays until Azure Double stops, and a consumer group stays until its event hub is deleted.
+- The specification declares `Namespaces_Delete` as a long-running operation. Azure Double deletes the namespace before it answers `200`, and how Azure treats open links and later signatures isn't measured, so what [What it emulates](#what-it-emulates) says about them is Azure Double's own choice.
+- `Namespaces_Delete` of a namespace that is in another resource group than the request names gets `204` and deletes nothing, and this answer is Azure Double's own choice.
+- How Azure treats open receivers of a deleted consumer group isn't measured, so ending them with `amqp:not-found` is Azure Double's own choice.
+- Azure Double returns 100 namespaces to a page of a list, and the page size is its own choice.
+- `ConsumerGroups_Delete` of `$Default` gets `501`. The [Resource Manager reference](https://learn.microsoft.com/rest/api/eventhub/consumer-groups/delete) doesn't say whether Azure deletes it. A [legacy data plane reference](https://learn.microsoft.com/rest/api/eventhub/delete-consumer-group) shows a `200` for a delete of `$default`, which isn't the Resource Manager operation, so the answer is Azure Double's own choice.

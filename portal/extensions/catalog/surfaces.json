@@ -10,6 +10,14 @@
       { "pattern": ".", "surface": "control-plane" }
     ]
   },
+  "event-hubs": {
+    "rules": [
+      {
+        "pattern": "^(namespace-|eventhub-(create|get|list-by-namespace|delete) |(basic-)?consumer-group-|event-hub-limit |subscriptions-list |resourcegroups-)",
+        "surface": "control-plane"
+      }
+    ]
+  },
   "graph": {
     "rules": [
       { "pattern": "throttl", "surface": "external-trigger" },

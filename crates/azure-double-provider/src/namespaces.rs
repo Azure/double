@@ -62,8 +62,7 @@ pub struct Namespace {
     pub tags: Value,
     /// The primary and the secondary key.
     pub keys: [String; 2],
-    /// The ID of the operation that created the namespace, or an empty string when the service's
-    /// first answer ends the operation.
+    /// An ID of the namespace's creation, which tells it from a later one of the same name.
     pub operation: String,
     /// When the namespace was created.
     pub created: SystemTime,

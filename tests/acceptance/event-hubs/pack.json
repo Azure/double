@@ -833,6 +833,111 @@
           "version": "1.3.0"
         }
       }
+    },
+    {
+      "case": {
+        "id": "namespace-delete",
+        "kind": "state-transition",
+        "initial_state": "The test has a new Standard namespace with one event hub.",
+        "action": "EventHubsNamespaceResource.DeleteAsync waits until the delete completes, and EventHubsNamespaceCollection.ExistsAsync reads the namespace.",
+        "expected_result": "The DELETE answers 200, 202 or 204, the delete completes, and the namespace doesn't exist.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "license": "MIT",
+          "version": "935d016fdc868bf6137c5c0935e11f88b9956f65"
+        },
+        "comparison_rules": "Compare the status of the first DELETE with the ones Namespaces_Delete declares, and whether the namespace exists.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-list-by-subscription",
+        "kind": "state-transition",
+        "initial_state": "The test has a Standard namespace and a second new namespace.",
+        "action": "GetEventHubsNamespacesAsync lists the subscription's namespaces, the second namespace is deleted, and the subscription's namespaces are listed again.",
+        "expected_result": "The first list has each of the two namespaces once. The second list has the first namespace once and not the deleted one.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "license": "MIT",
+          "version": "935d016fdc868bf6137c5c0935e11f88b9956f65"
+        },
+        "comparison_rules": "Compare how often each name occurs. Other namespaces and the order are not compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-list-by-resource-group",
+        "kind": "state-transition",
+        "initial_state": "The test has a Standard namespace and a second new namespace in one resource group.",
+        "action": "EventHubsNamespaceCollection.GetAllAsync lists the group's namespaces, the second namespace is deleted, and the group's namespaces are listed again.",
+        "expected_result": "The first list has each of the two namespaces once. The second list has the first namespace once and not the deleted one.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "license": "MIT",
+          "version": "935d016fdc868bf6137c5c0935e11f88b9956f65"
+        },
+        "comparison_rules": "Compare how often each name occurs. Other namespaces and the order are not compared.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "consumer-group-get",
+        "kind": "positive",
+        "initial_state": "The test has a new event hub with one consumer group besides $Default.",
+        "action": "EventHubResource.GetEventHubsConsumerGroupAsync reads the consumer group and $Default.",
+        "expected_result": "Each read returns the consumer group with that name.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "license": "MIT",
+          "version": "935d016fdc868bf6137c5c0935e11f88b9956f65"
+        },
+        "comparison_rules": "Compare each name exactly.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "consumer-group-delete",
+        "kind": "state-transition",
+        "initial_state": "The test has a new event hub with one consumer group besides $Default.",
+        "action": "EventHubsConsumerGroupResource.DeleteAsync deletes the consumer group, EventHubsConsumerGroupCollection.ExistsAsync reads it, and GetAllAsync lists the groups.",
+        "expected_result": "The DELETE answers 200 or 204, and neither the read nor the list finds the consumer group.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/935d016fdc868bf6137c5c0935e11f88b9956f65/specification/eventhub/resource-manager/Microsoft.EventHub/Eventhub/stable/2026-01-01/openapi.json",
+          "license": "MIT",
+          "version": "935d016fdc868bf6137c5c0935e11f88b9956f65"
+        },
+        "comparison_rules": "Compare the status of the DELETE with the ones ConsumerGroups_Delete declares, and whether the group exists.",
+        "api_version": "2026-01-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.EventHubs",
+          "version": "1.3.0"
+        }
+      }
     }
   ]
 }

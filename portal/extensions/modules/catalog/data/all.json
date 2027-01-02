@@ -4977,8 +4977,8 @@
         "tests/acceptance/event-hubs/python/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 45,
-        "passedRecorded": 39,
+        "requiredScenarios": 50,
+        "passedRecorded": 44,
         "clients": [
           "Azure.Identity 1.21.0",
           "Azure.ResourceManager 1.14.0",
@@ -5425,7 +5425,7 @@
           "id": "namespace-create-and-get",
           "name": "Namespace create and get",
           "apiVersion": "2026-01-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5438,7 +5438,7 @@
           "id": "namespace-root-authorization-rule",
           "name": "Namespace root authorization rule",
           "apiVersion": "2026-01-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5451,7 +5451,7 @@
           "id": "namespace-list-keys",
           "name": "Namespace list keys",
           "apiVersion": "2026-01-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5464,7 +5464,7 @@
           "id": "eventhub-create",
           "name": "Eventhub create",
           "apiVersion": "2026-01-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5477,7 +5477,7 @@
           "id": "eventhub-get",
           "name": "Eventhub get",
           "apiVersion": "2026-01-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5490,7 +5490,7 @@
           "id": "eventhub-list-by-namespace",
           "name": "Eventhub list by namespace",
           "apiVersion": "2026-01-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5503,7 +5503,7 @@
           "id": "eventhub-delete",
           "name": "Eventhub delete",
           "apiVersion": "2026-01-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5516,7 +5516,7 @@
           "id": "consumer-group-create-and-list",
           "name": "Consumer group create and list",
           "apiVersion": "2026-01-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5529,7 +5529,7 @@
           "id": "basic-consumer-group-refused",
           "name": "Basic consumer group refused",
           "apiVersion": "2026-01-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5542,7 +5542,7 @@
           "id": "consumer-group-limit",
           "name": "Consumer group limit",
           "apiVersion": "2026-01-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5555,7 +5555,72 @@
           "id": "event-hub-limit",
           "name": "Event hub limit",
           "apiVersion": "2026-01-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "namespace-delete",
+          "name": "Namespace delete",
+          "apiVersion": "2026-01-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "namespace-list-by-subscription",
+          "name": "Namespace list by subscription",
+          "apiVersion": "2026-01-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "namespace-list-by-resource-group",
+          "name": "Namespace list by resource group",
+          "apiVersion": "2026-01-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "consumer-group-get",
+          "name": "Consumer group get",
+          "apiVersion": "2026-01-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "consumer-group-delete",
+          "name": "Consumer group delete",
+          "apiVersion": "2026-01-01",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5596,7 +5661,7 @@
           "id": "subscriptions-list",
           "name": "Subscriptions_List over http",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
           "source": null,
@@ -5610,7 +5675,7 @@
           "id": "resourcegroups-createorupdate",
           "name": "ResourceGroups_CreateOrUpdate over http",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
           "source": null,
