@@ -80,7 +80,7 @@ impl Repository {
                  \"script\":\"portal/scripts/shots.mjs\"}}\n"
             ),
         );
-        repository.record();
+        repository.record(RECORD);
         repository.git(&["add", "--all"]);
         repository.git(&["commit", "--quiet", "--message", "Start"]);
         repository.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
@@ -106,11 +106,11 @@ impl Repository {
     }
 
     /// Writes the picture's current fingerprint into its record.
-    fn record(&self) {
+    fn record(&self, path: &str) {
         let mut files = Files::new(self.root(), Source::Tree).expect("the files are listed");
-        let mut record = files.records().expect("the records are read")[RECORD].clone();
+        let mut record = files.records().expect("the records are read")[path].clone();
         record.fingerprint = Some(files.fingerprint(&record).expect("a fingerprint"));
-        self.write(RECORD, &record.render().expect("the record is written"));
+        self.write(path, &record.render().expect("the record is written"));
     }
 
     fn fake(&self, missing: bool) -> Fake {
@@ -261,8 +261,71 @@ fn the_command_takes_what_the_change_affects() {
     assert!(again.contains("affects no picture"), "{again}");
 }
 
+/// The fingerprint that the record on disk holds, and the one its current inputs give.
+fn fingerprints(repository: &Repository) -> (Option<String>, String) {
+    let mut files = Files::new(repository.root(), Source::Tree).expect("the files are listed");
+    let record = files.records().expect("the records are read")[RECORD].clone();
+    let now = files.fingerprint(&record).expect("a fingerprint");
+    (record.fingerprint, now)
+}
+
+fn remove_origin_main(repository: &Repository) {
+    repository.git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+    let resolved = git(
+        repository.root(),
+        &["rev-parse", "--verify", "--quiet", "origin/main"],
+    );
+    resolved.unwrap_err();
+}
+
 #[test]
-fn the_command_takes_an_affected_picture_whose_record_has_no_fingerprint() {
+fn retakes_fingerprinted_picture_without_origin_main() {
+    let repository = Repository::new();
+    let other_picture = "docs/images/portal-other.png";
+    let other_record = "portal/screenshots/portal-other.json";
+    repository.write(
+        other_record,
+        &format!(
+            "{{\"file\":\"{other_picture}\",\"doc\":\"docs/other.md\",\
+             \"script\":\"portal/scripts/shots.mjs\"}}\n"
+        ),
+    );
+    repository.record(other_record);
+    repository.git(&["add", other_record]);
+    repository.git(&["commit", "--quiet", "--message", "Record the other picture"]);
+    let (original, _) = fingerprints(&repository);
+    let original = original.expect("the record has a fingerprint");
+    repository.write(PAGE_SCRIPT, "draw(2);\n");
+    remove_origin_main(&repository);
+    let mut fake = repository.fake(false);
+    let picture_path = repository.root().join(other_picture);
+    let record_path = repository.root().join(other_record);
+    let picture_before = fs::read(&picture_path).expect("the picture is readable");
+    let record_before = fs::read(&record_path).expect("the record is readable");
+
+    let taken = repository
+        .command(&mut fake)
+        .expect("the command retakes the picture without origin/main");
+
+    assert_eq!(fake.ran, ["portal/scripts/shots.mjs"]);
+    assert!(taken.contains(&format!("Wrote {PICTURE}")), "{taken}");
+    assert_eq!(repository.read(PICTURE), "retaken");
+    assert_eq!(
+        fs::read(&picture_path).expect("the picture is readable"),
+        picture_before
+    );
+    assert_eq!(
+        fs::read(&record_path).expect("the record is readable"),
+        record_before
+    );
+    let (recorded, now) = fingerprints(&repository);
+    let recorded = recorded.expect("the record has a fingerprint");
+    assert_ne!(recorded, original);
+    assert_eq!(recorded, now);
+}
+
+#[test]
+fn unfingerprinted_picture_uses_origin_main_merge_base() {
     let repository = Repository::new();
     let mut files = Files::new(repository.root(), Source::Tree).expect("the files are listed");
     let mut record = files.records().expect("the records are read")[RECORD].clone();
@@ -270,14 +333,42 @@ fn the_command_takes_an_affected_picture_whose_record_has_no_fingerprint() {
     repository.write(RECORD, &record.render().expect("the record is written"));
     repository.git(&["commit", "--all", "--quiet", "--message", "Unrecorded"]);
     repository.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let saved = repository.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    let unrecorded = repository.read(RECORD);
+
     let mut fake = repository.fake(false);
     let unchanged = repository.command(&mut fake).expect("nothing to take");
     assert!(unchanged.contains("affects no picture"), "{unchanged}");
+    assert_eq!(fake.ran, [] as [String; 0]);
+    assert_eq!(repository.read(PICTURE), "committed");
+    assert_eq!(repository.read(RECORD), unrecorded);
 
     repository.write(PAGE_SCRIPT, "draw(2);\n");
-    let taken = repository.command(&mut fake).expect("the picture is taken");
+    repository.git(&["commit", "--all", "--quiet", "--message", "Page"]);
+    remove_origin_main(&repository);
+    let mut fake = repository.fake(false);
+    let missing = repository
+        .command(&mut fake)
+        .expect_err("origin/main is missing")
+        .to_string();
+    assert!(
+        missing.contains("can't compare with origin/main; fetch it, or pass --all."),
+        "{missing}"
+    );
+    assert_eq!(fake.ran, [] as [String; 0]);
+    assert_eq!(repository.read(PICTURE), "committed");
+    assert_eq!(repository.read(RECORD), unrecorded);
+    assert_eq!(fingerprints(&repository).0, None);
 
+    let side = repository.git(&["commit-tree", "HEAD^{tree}", "-p", &saved, "-m", "Side"]);
+    repository.git(&["update-ref", "refs/remotes/origin/main", side.trim()]);
+    let mut fake = repository.fake(false);
+    let taken = repository.command(&mut fake).expect("the picture is taken");
+    assert_eq!(fake.ran, ["portal/scripts/shots.mjs"]);
     assert!(taken.contains(&format!("Wrote {PICTURE}")), "{taken}");
+    assert_eq!(repository.read(PICTURE), "retaken");
+    let (recorded, now) = fingerprints(&repository);
+    assert_eq!(recorded, Some(now));
 }
 
 #[test]

@@ -133,29 +133,49 @@ fn list<'a>(records: impl Iterator<Item = &'a Record>) -> String {
 }
 
 /// The pictures that differ from what was last taken. One without a recorded fingerprint is
-/// affected when it also differs from what the merge base with `origin/main` shows.
+/// affected when it also differs from what the merge base with `origin/main` shows, which the task
+/// reads only when such a record needs it.
 fn affected(
     root: &Path,
     files: &mut Files<'_>,
     records: BTreeMap<String, Record>,
 ) -> Result<BTreeMap<String, Record>, Box<dyn Error>> {
-    let base = git(root, &["merge-base", "HEAD", "origin/main"]).map_err(|error| {
-        format!("can't compare with origin/main; fetch it, or pass --all.\n{error}")
-    })?;
-    let base = String::from_utf8(base)?.trim().to_owned();
-    let mut base = Files::new(root, Source::Commit(&base))?;
-    let before = base.records()?;
     let mut selected = BTreeMap::new();
+    let mut candidates = Vec::new();
     for (path, record) in records {
         if !taken(&record) {
             continue;
         }
-        let changed = record.conflicted || !root.join(&record.file).is_file() || {
-            let now = files.fingerprint(&record)?;
-            match &record.fingerprint {
-                Some(recorded) => *recorded != now,
-                None => base_fingerprint(&mut base, &before, &path, &record)? != Some(now),
-            }
+        if record.conflicted || !root.join(&record.file).is_file() {
+            selected.insert(path, record);
+        } else {
+            candidates.push((path, record));
+        }
+    }
+    let base_commit;
+    let mut comparison = if candidates
+        .iter()
+        .any(|(_, record)| record.fingerprint.is_none())
+    {
+        let base = git(root, &["merge-base", "HEAD", "origin/main"]).map_err(|error| {
+            format!("can't compare with origin/main; fetch it, or pass --all.\n{error}")
+        })?;
+        base_commit = String::from_utf8(base)?.trim().to_owned();
+        let mut base = Files::new(root, Source::Commit(&base_commit))?;
+        let before = base.records()?;
+        Some((base, before))
+    } else {
+        None
+    };
+    for (path, record) in candidates {
+        let now = files.fingerprint(&record)?;
+        let changed = if let Some(recorded) = &record.fingerprint {
+            *recorded != now
+        } else {
+            let (base, before) = comparison
+                .as_mut()
+                .expect("a candidate without a fingerprint needs a merge base");
+            base_fingerprint(base, before, &path, &record)? != Some(now)
         };
         if changed {
             selected.insert(path, record);
