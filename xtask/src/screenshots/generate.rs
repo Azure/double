@@ -10,6 +10,7 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
+use super::records::PICTURE_EXTENSIONS;
 use crate::run::{LABEL, Run};
 
 /// Takes pictures with the scripts.
@@ -167,9 +168,9 @@ pub(super) struct Container {
     scripts: u32,
 }
 
-/// The container's program. The script's path is its argument `$1`, never a part of its source.
-/// The image has no `diff`, so Node compares the builds.
-const STEPS: &str = "\
+/// The part of the container's program before it clears the pictures: it checks that the
+/// committed build is current. The image has no `diff`, so Node compares the builds.
+const BUILD_CHECK: &str = "\
 digest() {
   node -e 'const fs = require(\"fs\"), hash = require(\"crypto\");
 for (const name of fs.readdirSync(\"dist\", { recursive: true }).sort()) {
@@ -182,16 +183,29 @@ committed=$(digest)
 npm run build
 [ \"$(digest)\" = \"$committed\" ] || \
   { echo 'portal/dist is stale: run npm run build in portal' >&2; exit 1; }
-rm -f ../docs/images/*.png ../docs/images/*.gif ../docs/services/*/images/*
+";
+
+/// The part of the container's program after it clears the pictures: it runs the script and
+/// checks that the script started the portal's launcher.
+const CAPTURE: &str = "\
 AZURE_DOUBLE_STARTS=\"$HOME/starts\" node \"$1\"
 grep -qxF \"$AZURE_DOUBLE\" \"$HOME/starts\" || \
   { echo \"$1 didn't start azure-double with the portal's launcher\" >&2; exit 1; }
 ";
 
+/// The container's program. The script's path is its argument `$1`, never a part of its source.
+fn steps() -> String {
+    let pictures = PICTURE_EXTENSIONS
+        .map(|extension| format!("../docs/images/*.{extension}"))
+        .join(" ");
+    format!("{BUILD_CHECK}rm -f {pictures} ../docs/services/*/images/*\n{CAPTURE}")
+}
+
 /// The `podman run` arguments that run one script in the container `name` of the run `id`.
 pub(super) fn run_args(id: &str, name: &str, image: &str, script: &str) -> Vec<String> {
     let label = format!("{LABEL}={id}");
     let script = from_portal(script);
+    let steps = steps();
     [
         "run",
         "--label",
@@ -206,7 +220,7 @@ pub(super) fn run_args(id: &str, name: &str, image: &str, script: &str) -> Vec<S
         image,
         "sh",
         "-ec",
-        STEPS,
+        &steps,
         "sh",
         &script,
     ]
@@ -328,3 +342,6 @@ impl Generator for Container {
         Ok(())
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests;

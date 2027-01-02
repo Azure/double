@@ -365,11 +365,14 @@ impl<'a> Files<'a> {
     }
 }
 
+/// The extensions, in lowercase, of the pictures that a record can name.
+pub(super) const PICTURE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+
 pub(crate) fn is_picture(path: &str) -> bool {
     Path::new(path)
         .extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| matches!(extension, "png" | "jpg" | "jpeg" | "gif" | "webp"))
+        .is_some_and(|extension| PICTURE_EXTENSIONS.contains(&extension))
 }
 
 /// Whether each part of `path` is a plain name, so that it stays under the folders it names.
