@@ -370,7 +370,7 @@ fn unsupported_change(changes: &Value) -> Option<String> {
         Value::Object(sku) if field == "sku" => sku
             .iter()
             .find(|(name, value)| match name.as_str() {
-                "name" => !value.as_str().is_some_and(|text| !text.is_empty()),
+                "name" => value.as_str().is_none_or(str::is_empty),
                 "capacity" => !value.is_u64(),
                 _ => true,
             })
