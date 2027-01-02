@@ -1469,15 +1469,22 @@ pub(crate) fn build_may_change_only_the_coverage_table() {
         .names(&format!("build-the-fake: table-not-owned: {markers}"));
 }
 
+/// The services page with a list of emulated services and `rows` under Not Emulated.
+fn not_emulated_page(rows: &str) -> String {
+    let page = content(SERVICES, "count").replace(
+        "# Services\n",
+        "# Services\n\n## Emulated Services\n\n- Key Vault\n",
+    );
+    format!("{page}\n{START}\n| Area | Services |\n|---|---|\n{rows}{END}\n")
+}
+
 /// A build removes its own service from the table of services that aren't emulated, alone in its
-/// row or not. It can't remove or change another service's entry, reword its own, or change
-/// other text with the removal. A run pinned to contract 53 or earlier can't remove any entry.
+/// row or not, also while it updates the coverage table. It can't remove or change another
+/// service's entry, reword its own, or change other text with the removal. A run pinned to
+/// contract 53 or earlier can't remove any entry.
 pub(crate) fn build_may_remove_only_itself_from_not_emulated() {
     let graph = "[Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview)";
-    let table = |rows: &str| {
-        let page = content(SERVICES, "count");
-        format!("{page}\n{START}\n| Area | Services |\n|---|---|\n{rows}{END}\n")
-    };
+    let table = not_emulated_page;
     let outside = "docs/services.md: the build changes more than the coverage table and its own service's entry under Not Emulated";
     let shared = table(&format!(
         "| Identity | Azure Files, {graph}, Azure Batch |\n"
@@ -1489,7 +1496,21 @@ pub(crate) fn build_may_remove_only_itself_from_not_emulated() {
     tree.install_engine();
     history(&tree, &["crates/azure-double/src/graph.rs", SERVICES]);
     let mut build = recorded();
+    let recounted =
+        table("| Identity | Azure Files, Azure Batch |\n").replace("\ncount\n", "\nrecount\n");
     for (change, before, after, accepted) in [
+        (
+            "own entry with the coverage table",
+            &shared,
+            recounted.clone(),
+            true,
+        ),
+        (
+            "emulated list edited with the removal and the coverage table",
+            &shared,
+            recounted.replace("- Key Vault\n", "- Key Vault\n- Microsoft Graph\n"),
+            false,
+        ),
         (
             "own entry among others",
             &shared,

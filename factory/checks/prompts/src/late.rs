@@ -1,16 +1,15 @@
 //! Rules for the build, evaluation, acceptance, and published outputs against the locked scenarios.
 use crate::docs::SERVICES;
-use crate::lists::{beside_catalog, beside_crate_table, beside_suites};
 use crate::operations::Place;
+use crate::ownership::{self, Lane};
 use crate::pins;
 use crate::record::Attempt;
-use crate::registry::{self, Registry};
+use crate::registry::Registry;
 use crate::{
     Defect, defect,
     scope::{items, text},
     sources::{self, normalize},
 };
-use azure_double_service_registry::not_emulated::without;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -731,6 +730,27 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(output.stdout)
 }
 
+/// Whether `from` is an ancestor of `to`, or the same commit: Git's `merge-base --is-ancestor`
+/// exits 1 for a commit that isn't, and any other failure is an error.
+pub(crate) fn descends(root: &Path, from: &str, to: &str) -> Result<bool, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["merge-base", "--is-ancestor", from, to])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(format!(
+            "git merge-base --is-ancestor {from} {to} exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )),
+    }
+}
+
 /// From contract 10, `scenarios-unlisted` when the build's only defects come from an empty
 /// `scenarios` list: its commit is the `HEAD` of the repository that holds `workflow` and its
 /// package passed, so the work stands and only the list that describes it is missing. The check
@@ -886,52 +906,6 @@ pub(crate) fn declared_crate(root: &Path, base: &str, directory: &str) -> Result
     Ok(declared)
 }
 
-/// A defect for each change to the registry or the operations snapshot beyond the service's
-/// own `spec` pin and snapshot entry, for a changed entry of an unchanged pin, for an empty
-/// `unpinned` list that the build adds to the pin or keeps with other specification files, and
-/// for a wrong `complete_as_of`.
-fn pin_changes(
-    root: &Path,
-    base: &str,
-    commit: &str,
-    short: &str,
-    files: &[String],
-) -> Vec<Defect> {
-    let mut defects = Vec::new();
-    for path in [pins::REGISTRY, pins::SNAPSHOT] {
-        if !files.iter().any(|file| file == path) {
-            continue;
-        }
-        let at_both = |path| {
-            text_at(root, base, path).and_then(|before| Ok((before, text_at(root, commit, path)?)))
-        };
-        let detail = match at_both(path) {
-            Err(error) => Some(error),
-            Ok((before, after)) if path == pins::REGISTRY => match text_at(root, base, SERVICES) {
-                Err(error) => Some(error),
-                Ok(page) => pins::registry_change(
-                    short,
-                    page.as_deref().unwrap_or_default(),
-                    before.as_deref().unwrap_or_default(),
-                    after.as_deref().unwrap_or_default(),
-                ),
-            },
-            Ok((before, after)) => match at_both(pins::REGISTRY) {
-                Err(error) => Some(error),
-                Ok((registry_before, registry_after)) => pins::snapshot_change(
-                    short,
-                    registry_before.as_deref().unwrap_or_default(),
-                    registry_after.as_deref().unwrap_or_default(),
-                    before.as_deref(),
-                    after.as_deref(),
-                ),
-            },
-        };
-        defects.extend(detail.map(|detail| defect("pin-not-owned", detail)));
-    }
-    defects
-}
-
 /// The step contract from which a build removes its own service from the services page's table of
 /// services that aren't emulated.
 pub(crate) const NOT_EMULATED: u8 = 54;
@@ -950,14 +924,8 @@ pub(crate) fn services_page(
 ) -> Vec<Defect> {
     let base = text(build, "base");
     let commit = text(build, "commit");
-    // `owned` reports a missing commit and a comparison that fails.
+    // `owned` leaves a missing or malformed commit ID to the schema.
     if !commit_id(base) || !commit_id(commit) {
-        return Vec::new();
-    }
-    let Ok(files) = changed(root, base, commit) else {
-        return Vec::new();
-    };
-    if !files.iter().any(|file| file == SERVICES) {
         return Vec::new();
     }
     // `owned` reports missing scenarios and an unregistered service.
@@ -966,47 +934,15 @@ pub(crate) fn services_page(
         .filter(|_| removes)
         .and_then(|scenarios| registry.serving(text(scenarios, "service")))
         .and_then(|short| registry.name(short));
-    let texts = text_at(root, base, SERVICES)
-        .and_then(|before| Ok((before, text_at(root, commit, SERVICES)?)));
-    let detail = match texts {
-        Err(error) => error,
-        Ok((before, after)) => {
-            let around = |page: &Option<String>| {
-                page.as_deref()
-                    .and_then(crate::docs::around_counts)
-                    .map(|(before, after)| (before.to_owned(), after.to_owned()))
-            };
-            match (around(&before), around(&after)) {
-                (Some(before), Some(after))
-                    if before == after
-                        || own.is_some_and(|own| emulates(&before, own) == after) =>
-                {
-                    return Vec::new();
-                }
-                (_, None) => {
-                    format!("{SERVICES} doesn't hold one coverage table between its markers")
-                }
-                _ if removes => format!(
-                    "{SERVICES}: the build changes more than the coverage table and its own service's entry under Not Emulated"
-                ),
-                _ => format!("{SERVICES}: the build changes more than the coverage table"),
-            }
-        }
-    };
-    vec![defect("table-not-owned", detail)]
+    ownership::services_page(root, base, commit, removes, own)
+        .into_iter()
+        .collect()
 }
 
-/// The services page around its coverage table once `service` isn't listed as not emulated.
-fn emulates((before, after): &(String, String), service: &str) -> (String, String) {
-    (without(before, service), without(after, service))
-}
-
-/// The build changes only the files of the service the scenarios describe, its registered
-/// and declared crate, the `shared` files every service build may change, the crate table of the
-/// architecture page, its own suites' entries in the lists of suites, and its own entry and
-/// record in the portal's service catalog. With `package`, the target base's commit, the check
-/// also builds the package and runs its tests at the build commit, in `place`, and with `clients`
-/// it compiles the service's client test programs there.
+/// The build changes only what [`ownership::not_owned`] lets the service the scenarios describe
+/// change. With `package`, the target base's commit, the check also builds the package and runs
+/// its tests at the build commit, in `place`, and with `clients` it compiles the service's client
+/// test programs there.
 #[expect(
     clippy::too_many_arguments,
     reason = "each is an input of its own rule"
@@ -1037,50 +973,16 @@ pub(crate) fn owned(
     let Some(short) = registry.serving(service) else {
         return vec![defect("service-unregistered", service)];
     };
-    let occupied = registry.paths(short);
-    let files = match changed(root, base, commit)
-        .and_then(|files| beside_crate_table(root, base, commit, files))
-        .and_then(|files| beside_catalog(root, base, commit, files, short))
-        .and_then(|files| {
-            beside_suites(root, base, commit, files, |file| {
-                occupied
-                    .iter()
-                    .any(|pattern| registry::matches(pattern, file))
-            })
-        }) {
-        Ok(files) => files,
-        Err(error) => return vec![defect("diff-failed", format!("{base}...{commit}: {error}"))],
+    let lane = Lane {
+        registry,
+        short,
+        shared,
     };
-    let mut defects = pin_changes(root, base, commit, short, &files);
+    let (files, mut defects) = match ownership::not_owned(root, base, commit, &lane) {
+        Ok(found) => found,
+        Err(found) => return vec![found],
+    };
     let page = files.iter().any(|file| file == SERVICES);
-    let provider = registry.provider_crate(short).and_then(|directory| {
-        let pattern = format!("crates/{directory}/**");
-        if !files.iter().any(|file| registry::matches(&pattern, file)) {
-            return None;
-        }
-        match declared_crate(root, base, directory) {
-            Ok(true) => Some(pattern),
-            Ok(false) => None,
-            Err(error) => {
-                defects.push(defect("provider-manifest", error));
-                // The manifest defect already explains why this crate cannot pass.
-                Some(pattern)
-            }
-        }
-    });
-    defects.extend(
-        files
-            .into_iter()
-            .filter(|file| {
-                !matches!(file.as_str(), pins::REGISTRY | pins::SNAPSHOT)
-                    && !occupied
-                        .iter()
-                        .chain(provider.iter())
-                        .chain(shared)
-                        .any(|pattern| registry::matches(pattern, file))
-            })
-            .map(|file| defect("path-not-owned", file)),
-    );
     if let Some(place) = place {
         let waiting: Vec<(String, String)> = waiting_operations(build, scenarios)
             .iter()
@@ -1093,7 +995,7 @@ pub(crate) fn owned(
             &waiting,
             place,
             package,
-            clients.then_some(occupied),
+            clients.then(|| registry.paths(short)),
         ));
     }
     defects
