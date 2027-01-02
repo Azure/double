@@ -11,6 +11,7 @@ use crate::operations::{UNPROVISIONED, both};
 use crate::{Defect, defect};
 use std::{
     collections::BTreeMap,
+    net::SocketAddr,
     path::Path,
     process::{Output, Stdio},
 };
@@ -127,6 +128,7 @@ const PODMAN_ENGINE_ERROR: i32 = 125;
 
 /// Podman's own error status is also used for failures unrelated to pulling the image. Require
 /// its registry connection diagnostic on standard error and no output from the SDK container.
+/// Go's `net.OpError` puts the destination before `: ` when a TCP dial reaches an address.
 fn sdk_pull_failed(output: &Output, sdk: &str) -> bool {
     if output.status.code() != Some(PODMAN_ENGINE_ERROR) || !output.stdout.is_empty() {
         return false;
@@ -137,7 +139,12 @@ fn sdk_pull_failed(output: &Output, sdk: &str) -> bool {
         line.starts_with("Error: ")
             && line.contains("initializing source docker://")
             && line.split_once(&ping).is_some_and(|(_, cause)| {
-                cause.contains(": dial tcp:") || cause.contains(": TLS handshake timeout")
+                cause.contains(": dial tcp:")
+                    || cause.contains(": TLS handshake timeout")
+                    || cause
+                        .split_once(": dial tcp ")
+                        .and_then(|(_, dial)| dial.split_once(": "))
+                        .is_some_and(|(address, _)| address.parse::<SocketAddr>().is_ok())
             })
     })
 }

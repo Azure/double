@@ -331,13 +331,18 @@ pub(crate) const SDK_PULL_FAILS: &str = "BUILD_IMAGE_TEST_SDK_PULL_FAILS";
 /// Set, the SDK container starts and its `dotnet restore` fails before anything compiles: it
 /// prints the value on standard output, as `dotnet` prints its errors, and exits with 1.
 pub(crate) const RESTORE_FAILS: &str = "BUILD_IMAGE_TEST_RESTORE_FAILS";
+/// Set, the SDK container's restore succeeds and its `dotnet build` fails: it prints the value
+/// on standard output, after what the script's `printf` commands print, and exits with 1.
+pub(crate) const BUILD_FAILS: &str = "BUILD_IMAGE_TEST_BUILD_FAILS";
 
 /// Plays the SDK container that restores and compiles a .NET program of the tree mounted at
 /// `/source`: it fails when a C# source in the program's folder holds [`CSHARP_ERROR`]. It reads
 /// its script and arguments as `bash` would. As the engine and `dotnet` do, it prints pull
 /// progress to standard error and compile errors to standard output, needs a project named in a
 /// folder with several, and compiles what `#if AZURE_DOUBLE_TEST` holds only in the `Test`
-/// configuration. [`SDK_PULL_FAILS`] fails the pull, and [`RESTORE_FAILS`] the restore.
+/// configuration. After a restore that succeeds, it prints to standard output what each of the
+/// script's `printf` commands prints, in the script's order. [`SDK_PULL_FAILS`] fails the pull,
+/// [`RESTORE_FAILS`] the restore, and [`BUILD_FAILS`] the build.
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
@@ -421,6 +426,11 @@ fn sdk_container(args: &[String]) -> ExitCode {
         say(&mut io::stdout(), &said);
         return ExitCode::from(1);
     }
+    print_commands(&commands);
+    if let Ok(said) = env::var(BUILD_FAILS) {
+        say(&mut io::stdout(), &said);
+        return ExitCode::from(1);
+    }
     let test = build.windows(2).any(|pair| pair == ["-c", "Test"]);
     for file in files.iter().filter(|file| has(file, "cs")) {
         let mut source = fs::read_to_string(file).unwrap();
@@ -436,6 +446,32 @@ fn sdk_container(args: &[String]) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+fn print_commands(commands: &[Vec<String>]) {
+    for words in commands.iter().filter(|words| words[0] == "printf") {
+        io::stdout()
+            .write_all(printf(&words[1..]).as_bytes())
+            .unwrap();
+    }
+}
+
+/// What `printf` prints for the format and arguments in `words`, as `bash` reads the format:
+/// `\n` is a newline, and each `%s` is the next argument, or nothing once none is left.
+fn printf(words: &[String]) -> String {
+    let mut arguments = words[1..].iter();
+    let mut chars = words[0].chars().peekable();
+    let mut out = String::new();
+    while let Some(next) = chars.next() {
+        if next == '\\' && chars.next_if_eq(&'n').is_some() {
+            out.push('\n');
+        } else if next == '%' && chars.next_if_eq(&'s').is_some() {
+            out.push_str(arguments.next().map_or("", String::as_str));
+        } else {
+            out.push(next);
+        }
+    }
+    out
 }
 
 /// The words of each `&&` command of `script`, with the quotes and the parameters `$1` and

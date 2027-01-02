@@ -5,8 +5,8 @@
 //! records each host cargo run and fails. A small workspace whose `xtask` prints given findings
 //! stands in for the task.
 use crate::engine::{
-    BREAK, CHECKED, CRATES_FAIL, CSHARP_ERROR, FAIL_CREATED, MOVE, NO_CARGO, NOT_FOUND,
-    PROVISIONED, RESTORE_FAILS, SDK_PULL_FAILS, STAND_IN_IMAGE, committed_pins, options,
+    BREAK, BUILD_FAILS, CHECKED, CRATES_FAIL, CSHARP_ERROR, FAIL_CREATED, MOVE, NO_CARGO,
+    NOT_FOUND, PROVISIONED, RESTORE_FAILS, SDK_PULL_FAILS, STAND_IN_IMAGE, committed_pins, options,
 };
 use crate::owned::{
     check_claim, check_claim_from, check_claim_integrated, check_claim_under, check_claim_with,
@@ -1857,6 +1857,104 @@ pub(crate) fn a_client_build_defect_under_the_runner_counts_an_attempt() {
         }
         assert_eq!(flow.dispatched(), 2, "{name}");
     }
+}
+
+/// What Podman prints when it can't pull the SDK image because the registry's address refuses
+/// the connection.
+const PULL_REFUSED: &str = "Error: initializing source docker://mcr.microsoft.com/dotnet/sdk:10.0.405: pinging container registry mcr.microsoft.com: Get \"https://mcr.microsoft.com/v2/\": dial tcp 10.0.0.1:443: connect: connection refused";
+
+/// What Podman prints when it can't pull the SDK image because the registry's TLS handshake
+/// times out.
+const PULL_TIMED_OUT: &str = "Error: initializing source docker://mcr.microsoft.com/dotnet/sdk:10.0.405: pinging container registry mcr.microsoft.com: Get \"https://mcr.microsoft.com/v2/\": net/http: TLS handshake timeout";
+
+/// What a locked `dotnet restore` prints when it can't load the service index of a feed other
+/// than `NuGet`'s public one.
+const PRIVATE_FEED: &str = "/build/tests/acceptance/graph/dotnet/Client.csproj : error NU1301: Unable to load the service index for source https://packages.example.com/v3/index.json.";
+
+/// An SDK image the engine can't pull because the registry's address refuses the connection
+/// makes the check exit 6 with `environment-unprovisioned` and the engine's words, not
+/// `client-tests-build-failed`.
+pub(crate) fn a_client_sdk_pull_refused_at_an_address_is_not_the_builds_failure() {
+    client_setup_fails("client-pull-refused", (SDK_PULL_FAILS, PULL_REFUSED), 6);
+}
+
+/// A `dotnet build` that prints a `NuGet` feed error after the script's build marker stays the
+/// build's failure: the check exits 1 with `client-tests-build-failed`, not
+/// `environment-unprovisioned`, and the marker the script prints comes before the error.
+pub(crate) fn a_client_build_error_after_the_marker_stays_the_builds_failure() {
+    let tree = Tree::new("client-build-marker");
+    tree.install_engine();
+    let from = format!("FROM {SDK}");
+    let (base, own) = client_project(&tree, "graph", &from, "dotnet/Client.csproj", COMPILING);
+    let result = check_under(
+        &tree,
+        &base,
+        &own,
+        "graph",
+        "58",
+        &[(BUILD_FAILS, FEED_FAILED)],
+    );
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    let failed = "build-the-fake: client-tests-build-failed: ";
+    assert!(result.stderr.contains(failed), "{}", result.stderr);
+    let unprovisioned = "environment-unprovisioned";
+    assert!(!result.stderr.contains(unprovisioned), "{}", result.stderr);
+    let started = ".NET client build started.";
+    let lines: Vec<_> = result.stderr.lines().collect();
+    let marker = lines.iter().position(|line| line.trim_start() == started);
+    let error = lines.iter().position(|line| line.contains(FEED_FAILED));
+    assert!(
+        marker.is_some_and(|marker| error.is_some_and(|error| marker < error)),
+        "{}",
+        result.stderr
+    );
+}
+
+/// An SDK image the engine can't pull because the registry's TLS handshake times out makes the
+/// check exit 6 with `environment-unprovisioned` and the engine's words.
+pub(crate) fn a_client_sdk_pull_tls_timeout_is_not_the_builds_failure() {
+    client_setup_fails("client-pull-tls", (SDK_PULL_FAILS, PULL_TIMED_OUT), 6);
+}
+
+/// Under the real runner, a client test program that would compile, with `vars` set for the
+/// stand-in engine, fails the build's check as an ordinary counted attempt: the run isn't
+/// blocked on its environment, and the build is dispatched again.
+fn client_setup_counts(name: &str, vars: &[(&str, &str)]) {
+    let flow = ClientFlow::new(name, COMPILING);
+    let out = flow.start(vars);
+    assert!(!out.status.success(), "{name}: {}", shown(&out));
+    let record = flow.status();
+    assert_ne!(
+        record["blocked"]["cause"], "environment",
+        "{name}: {record}"
+    );
+    let results = record["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2, "{name}: {record}");
+    for (at, result) in results.iter().enumerate() {
+        assert_eq!(result["attempt"], at + 1, "{name}: {record}");
+        assert_eq!(result["passed"], false, "{name}: {record}");
+    }
+    assert_eq!(flow.dispatched(), 2, "{name}");
+}
+
+/// Under the real runner, a `dotnet build` that prints a `NuGet` feed error after the script's
+/// build marker fails the build's check as an ordinary counted attempt.
+pub(crate) fn a_client_build_feed_error_under_the_runner_counts_an_attempt() {
+    client_setup_counts("client-build-feed", &[(BUILD_FAILS, FEED_FAILED)]);
+}
+
+/// Under the real runner, a restore that reports the public feed's service index unavailable
+/// and, after it, a lock file that doesn't match the project fails the build's check as an
+/// ordinary counted attempt.
+pub(crate) fn a_public_feed_error_beside_a_lock_error_counts_an_attempt() {
+    let said = format!("{FEED_FAILED}\n{LOCK_STALE}");
+    client_setup_counts("client-feed-lock", &[(RESTORE_FAILS, said.as_str())]);
+}
+
+/// Under the real runner, a restore that can't load the service index of a feed other than
+/// `NuGet`'s public one fails the build's check as an ordinary counted attempt.
+pub(crate) fn a_private_feed_error_counts_an_attempt() {
+    client_setup_counts("client-private-feed", &[(RESTORE_FAILS, PRIVATE_FEED)]);
 }
 
 /// Package builds of two fixtures whose packages share a name, run with a shared target folder,
