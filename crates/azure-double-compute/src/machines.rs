@@ -71,9 +71,8 @@ pub(super) fn collection(subscription: &str, group: &str) -> String {
 }
 
 /// Resource Manager's `404 ResourceNotFound` for a virtual machine that doesn't exist, with the
-/// message of the `Exists` recording. The [Resource Manager contract](https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/proxy-api-reference.md)
-/// gives `404` for an action on a missing resource too; the code and message for actions and the
-/// instance view are inferred from the `GET` recording.
+/// message of the `Exists` recording. The answers for actions and the instance view are inferred
+/// from the `GET` recording.
 fn not_found(group: &str, name: &str) -> Response {
     response::error(
         StatusCode::NOT_FOUND,
@@ -473,9 +472,8 @@ impl Compute {
     }
 }
 
-/// `answer` with the operation's `Azure-AsyncOperation` and `Location` links. `Retry-After: 1`
-/// isn't recorded for these actions; like the scale set links, it keeps clients from waiting
-/// their default interval for an operation that has already finished.
+/// `answer` with the operation links. Use the same one-second polling interval as scale sets.
+/// Azure's recorded delete uses ten seconds, and its recorded power off sends no `Retry-After`.
 fn accepted(mut answer: Response, status: HeaderValue, result: HeaderValue) -> Response {
     let headers = answer.headers_mut();
     headers.insert("azure-asyncoperation", status);

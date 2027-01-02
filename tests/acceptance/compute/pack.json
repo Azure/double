@@ -284,7 +284,7 @@
         },
         "initial_state": "Offline workers group with no virtual machine named absent.",
         "action": "Call get, instance_view and begin_power_off(...).result() for 'absent'.",
-        "expected_result": "Each raises ResourceNotFoundError with status 404 and code ResourceNotFound. A recording shows this answer for the GET of a virtual machine that does not exist, and the Resource Manager contract gives 404 for an action on a missing resource; the code for the instance view and power off is inferred from the GET recording.",
+        "expected_result": "Each raises ResourceNotFoundError with status 404 and code ResourceNotFound. The GET answer is recorded; the instance view and power off answers are inferred.",
         "comparison_rules": "Match status and error code. Ignore the message and request IDs.",
         "conditions": "Verified offline HTTPS, default synchronous polling, no competing writes.",
         "api_version": "2026-03-01",
