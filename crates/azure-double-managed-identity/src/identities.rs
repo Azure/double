@@ -21,6 +21,11 @@ use azure_double_provider::serde_json::{self, Value, json};
 use azure_double_provider::{Access, Call, Host, Response, api_versions, routes};
 use azure_double_state::{Precondition, Store, Version};
 
+mod federated;
+
+use federated::Credential;
+pub(crate) use federated::{CredentialRoute, access as credential_access};
+
 /// The pinned stable version, and the one that `az identity` sends.
 const API_VERSIONS: [&str; 2] = ["2024-11-30", PREVIEW];
 const PREVIEW: &str = "2025-05-31-preview";
@@ -61,6 +66,11 @@ pub(crate) fn access(route: IdentityRoute<'_>) -> Access {
             "Microsoft.ManagedIdentity/userAssignedIdentities/read"
         }
     };
+    checks(action)
+}
+
+/// The checks for a request that needs `action`, on an identity or on one of its credentials.
+fn checks(action: &'static str) -> Access {
     Access {
         action,
         api_versions: &API_VERSIONS,
@@ -89,6 +99,8 @@ struct Identity {
     /// The order of creation, which lists follow.
     sequence: u64,
     admission: Admission,
+    /// The federated identity credentials, in the order they were created.
+    credentials: Vec<Credential>,
 }
 
 impl Identity {
@@ -341,6 +353,7 @@ impl Identities {
                     client: guid(2 * sequence + 1),
                     sequence,
                     admission: stored,
+                    credentials: Vec::new(),
                 }
             }
             None => {

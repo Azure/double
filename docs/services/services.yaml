@@ -245,6 +245,7 @@ services:
       - crates/azure-double/src/managed_identity/**
       - crates/azure-double/src/cli/start/managed_identity.rs
       - crates/azure-double/tests/managed_identity.rs
+      - crates/azure-double/tests/managed_identity_federated_credentials.rs
       - crates/azure-double/tests/managed_identity_identities.rs
       - docs/services/managed-identity/**
       - tests/acceptance/managed-identity/**

@@ -2,7 +2,8 @@
 //! token endpoints that code running in Azure calls to get a token for its identity.
 //!
 //! Resource Manager creates, reads, updates, lists and deletes
-//! `Microsoft.ManagedIdentity/userAssignedIdentities`.
+//! `Microsoft.ManagedIdentity/userAssignedIdentities` and their
+//! `federatedIdentityCredentials`.
 //!
 //! Released clients reach the Azure Instance Metadata Service token endpoint at
 //! `http://169.254.169.254/metadata/identity/oauth2/token`, and the App Service token endpoint at
@@ -19,7 +20,7 @@ use azure_double_provider::{ADMISSION, Access, Call, Host, Provider, Response, R
 
 mod identities;
 
-use identities::{Identities, IdentityRoute};
+use identities::{CredentialRoute, Identities, IdentityRoute};
 
 /// The public regions, by display name, where an identity can be created, as `Providers - List`
 /// returned them for `userAssignedIdentities`. The source is
@@ -114,19 +115,22 @@ struct ManagedIdentity {
 
 impl Provider for ManagedIdentity {
     fn routes(&self) -> Vec<Route> {
-        IdentityRoute::routes()
+        [IdentityRoute::routes(), CredentialRoute::routes()].concat()
     }
 
     fn access(&self, call: &Call<'_>) -> Option<Access> {
-        IdentityRoute::of(call).map(identities::access)
+        IdentityRoute::of(call)
+            .map(identities::access)
+            .or_else(|| CredentialRoute::of(call).map(identities::credential_access))
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        match IdentityRoute::of(call) {
-            Some(route) => self.identities.handle(call, route),
-            None => azure_double_provider::namespaces::not_implemented(
-                "Unknown Managed identities route.",
-            ),
+        if let Some(route) = IdentityRoute::of(call) {
+            self.identities.handle(call, route)
+        } else if let Some(route) = CredentialRoute::of(call) {
+            self.identities.handle_credential(call, route)
+        } else {
+            azure_double_provider::namespaces::not_implemented("Unknown Managed identities route.")
         }
     }
 }
