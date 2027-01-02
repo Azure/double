@@ -222,6 +222,10 @@ const TESTS: &[harness::Test] = &[
         a_pull_request_that_moves_while_preparing_isnt_claimed,
     ),
     (
+        "a_pull_request_retargeted_while_preparing_isnt_claimed",
+        a_pull_request_retargeted_while_preparing_isnt_claimed,
+    ),
+    (
         "a_claim_that_cant_be_posted_removes_the_run_and_counts_the_failure",
         a_claim_that_cant_be_posted_removes_the_run_and_counts_the_failure,
     ),
@@ -1169,6 +1173,53 @@ fn a_pull_request_that_moves_while_preparing_isnt_claimed() {
     assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
     assert!(!case.called("runner run"));
     assert_eq!(case.bodies(), Vec::<String>::new());
+}
+
+fn a_pull_request_retargeted_while_preparing_isnt_claimed() {
+    let case = Case::new("retargeted");
+    let mut answers = case.answers_of("gh");
+    let view = answers
+        .iter()
+        .position(|answer| answer.0 == "pr view 7")
+        .unwrap();
+    answers[view].3 = 1;
+    let retargeted = answers[view]
+        .1
+        .replace(r#""baseRefName":"main""#, r#""baseRefName":"feature""#);
+    answers.insert(view + 1, ("pr view 7".to_owned(), retargeted, 0, 0));
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    let dispatch = "pr-dispatch ";
+    let view = "gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 pr view 7 ";
+    let isolate = "runner isolate ";
+    let rechecks: Vec<_> = calls
+        .iter()
+        .filter_map(|call| {
+            [dispatch, view, isolate]
+                .into_iter()
+                .find(|prefix| call.starts_with(*prefix))
+        })
+        .collect();
+    assert_eq!(
+        rechecks,
+        [dispatch, view, isolate, dispatch, view],
+        "{calls:?}"
+    );
+    assert!(!case.called("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X"));
+    assert!(!case.called("runner run"));
+    assert!(!case.called("runner status"));
+    assert_eq!(case.bodies(), Vec::<String>::new());
+    assert!(!case.state().join("failed").exists());
+    let log = text(&out.stderr);
+    let skipped = format!("#7: skipped {}", case.head);
+    assert!(
+        log.lines()
+            .any(|line| line.contains(&skipped) && line.contains("feature")),
+        "{log}"
+    );
 }
 
 fn a_claim_that_cant_be_posted_removes_the_run_and_counts_the_failure() {
