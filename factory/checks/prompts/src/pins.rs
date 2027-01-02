@@ -107,11 +107,18 @@ fn spec_pin(short: &str, registry: &str) -> Option<Yaml> {
 
 /// The fields of the `spec` pin of the service `short` in the registry text `registry` that fix
 /// what its snapshot entry holds.
-fn snapshot_pin(short: &str, registry: &str) -> Option<[Yaml; 5]> {
+fn snapshot_pin(short: &str, registry: &str) -> Option<[Yaml; 6]> {
     let pin = spec_pin(short, registry)?;
     Some(
-        ["repository", "commit", "api_version", "files", "only_paths"]
-            .map(|field| pin[field].clone()),
+        [
+            "repository",
+            "commit",
+            "api_version",
+            "files",
+            "only_paths",
+            "areas",
+        ]
+        .map(|field| pin[field].clone()),
     )
 }
 
@@ -135,8 +142,8 @@ fn entry_is(entry: &yaml_rust2::yaml::Hash, short: &str) -> bool {
 
 /// Why the build may not change the snapshot from `before` to `after`, or `None` when it may. It
 /// may change only the entry of the service `short`, and an entry the base holds only when the
-/// `repository`, `commit`, `api_version`, `files`, or `only_paths` of the service's `spec` pin
-/// differ between the registry texts `registry_before` and `registry_after`. A missing snapshot
+/// `repository`, `commit`, `api_version`, `files`, `only_paths`, or `areas` of the service's `spec`
+/// pin differ between the registry texts `registry_before` and `registry_after`. A missing snapshot
 /// holds no entry.
 pub(crate) fn snapshot_change(
     short: &str,
@@ -177,7 +184,7 @@ pub(crate) fn snapshot_change(
         && earlier.is_some()
         && earlier == pin(registry_after))
     .then(|| {
-        format!("{SNAPSHOT}: the build changes the entry of {short} but not the `repository`, `commit`, `api_version`, `files`, or `only_paths` of its `spec` pin; restore the entry the base has")
+        format!("{SNAPSHOT}: the build changes the entry of {short} but not the `repository`, `commit`, `api_version`, `files`, `only_paths`, or `areas` of its `spec` pin; restore the entry the base has")
     })
 }
 
