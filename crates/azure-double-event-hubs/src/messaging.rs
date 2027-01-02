@@ -77,6 +77,9 @@ struct Receiver {
     event_hub: Arc<EventHub>,
     partition: u32,
     cursor: Cursor,
+    /// The consumer group, and the latest deletion of it before the link attached.
+    group: String,
+    group_deletion: Option<u64>,
     /// The store key of the partition's receivers, and this one's number among them.
     readers: String,
     reader: u64,
@@ -190,12 +193,15 @@ impl Session {
         let position = position_of(link)?;
         let level = owner_level(link)?;
         let cursor = Cursor::new(position, &self.hubs.log(&event_hub, partition));
+        let group_deletion = self.hubs.group_deletion(&event_hub, group);
         let readers = readers_key(&event_hub, group, partition);
         let reader = readers::open(&self.hubs.readers, &readers, level)
             .map_err(|refused| not_admitted(&refused, path))?;
         Ok(Role::Receive(Receiver {
             partition,
             cursor,
+            group: group.to_owned(),
+            group_deletion,
             readers,
             reader,
             path: path.to_owned(),
@@ -221,7 +227,15 @@ impl Session {
         let Role::Receive(receiver) = role else {
             return Ok(());
         };
-        if readers::holds(&self.hubs.readers, &receiver.readers, receiver.reader) {
+        // Read before the group's deletion, which a delete records before it removes receivers.
+        let holds = readers::holds(&self.hubs.readers, &receiver.readers, receiver.reader);
+        if self.hubs.group_deletion(event_hub, &receiver.group) != receiver.group_deletion {
+            return Err(missing(&format!(
+                "{}/{}/ConsumerGroups/{}",
+                event_hub.namespace, event_hub.name, receiver.group
+            )));
+        }
+        if holds {
             Ok(())
         } else {
             Err(error(

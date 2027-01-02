@@ -1280,6 +1280,12 @@ fn a_namespace_delete_removes_its_event_hubs_and_lets_its_group_be_deleted() {
     let (status, _) = arm.send("DELETE", &group_path(GROUP), &Value::Null);
     assert_eq!(status, 501, "a group that holds a namespace isn't deleted");
     // The path of another resource group names no namespace, and deletes none.
+    let (status, _) = arm.send(
+        "PUT",
+        &group_path("other-group"),
+        &json!({"location": "westus"}),
+    );
+    assert_eq!(status, 201);
     let elsewhere = namespace_in("other-group", NAMESPACE);
     assert_eq!(arm.send("DELETE", &elsewhere, &Value::Null).0, 204);
     assert_eq!(arm.send("GET", &path(""), &Value::Null).0, 200);
@@ -1305,11 +1311,12 @@ fn namespace_lists_page_across_resource_groups_and_leave_out_deleted_ones() {
     let subscription = format!("/subscriptions/{SUBSCRIPTION}");
     let first = format!("{subscription}/resourceGroups/{GROUP}");
     let second = format!("{subscription}/resourceGroups/other-group");
-    assert_eq!(
-        namespace_pages(&arm, &subscription),
-        (Vec::new(), vec![0])
+    assert_eq!(namespace_pages(&arm, &subscription), (Vec::new(), vec![0]));
+    let (status, answer) = arm.send(
+        "PUT",
+        &group_path("other-group"),
+        &json!({"location": "westus"}),
     );
-    let (status, answer) = arm.send("PUT", &group_path("other-group"), &json!({"location": "westus"}));
     assert_eq!(status, 201, "{answer}");
     let mut expected: Vec<String> = (0..101).map(|n| format!("listed-{n:03}")).collect();
     for name in expected.iter().rev() {
@@ -1337,7 +1344,8 @@ fn namespace_lists_page_across_resource_groups_and_leave_out_deleted_ones() {
         namespace_pages(&arm, &subscription),
         (expected, vec![100, 1])
     );
-    assert_eq!(namespace_pages(&arm, &second), (Vec::new(), vec![0]));
+    let list = format!("{second}/providers/Microsoft.EventHub/namespaces?api-version={VERSION}");
+    assert_eq!(arm.send("GET", &list, &Value::Null).0, 404);
 }
 
 // covers: event-hubs ConsumerGroups_Get

@@ -14,8 +14,9 @@ use azure_double_provider::namespaces::{
     is_properties, location_and_sku, not_found, not_implemented, publish, served_sku, unserved,
     unserved_settings,
 };
+use azure_double_provider::resources::is_under;
 use azure_double_provider::response::{self, error};
-use azure_double_provider::{Access, Call, Origins, Response, routes};
+use azure_double_provider::{Access, Call, Host, Origins, Response, form, routes};
 use azure_double_state::{Precondition, PutRefused, Snapshot};
 use serde_json::{Value, json};
 
@@ -41,6 +42,8 @@ const DEFAULT_PARTITIONS: u32 = 4;
 pub(crate) const BAD_REQUEST: &str = "MessagingGatewayBadRequest";
 /// The most event hubs a Basic or Standard namespace has, from the same quotas.
 const MAX_EVENT_HUBS: usize = 10;
+/// The most namespaces in one page of a list.
+const PAGE: usize = 100;
 /// The writable properties of a namespace that Azure Double has no behavior for, each with the one
 /// value that asks for none.
 const NAMESPACE_DEFAULTS: [(&str, Neutral); 6] = [
@@ -90,6 +93,12 @@ routes! {
         PutNamespace { subscriptionId, resourceGroupName, namespaceName } = "event-hubs-namespace-put",
         #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}", operation = "Namespaces_Get")]
         GetNamespace { subscriptionId, resourceGroupName, namespaceName } = "event-hubs-namespace-get",
+        #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}", operation = "Namespaces_Delete")]
+        DeleteNamespace { subscriptionId, resourceGroupName, namespaceName } = "event-hubs-namespace-delete",
+        #[route(GET, "/subscriptions/{subscriptionId}/providers/Microsoft.EventHub/namespaces", operation = "Namespaces_List")]
+        ListNamespaces { subscriptionId } = "event-hubs-namespace-list",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces", operation = "Namespaces_ListByResourceGroup")]
+        ListNamespacesByGroup { subscriptionId, resourceGroupName } = "event-hubs-namespace-list-by-group",
         #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}", operation = "Namespaces_GetAuthorizationRule")]
         GetAuthorizationRule { subscriptionId, resourceGroupName, namespaceName, authorizationRuleName } = "event-hubs-rule-get",
         #[route(POST, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/authorizationRules/{authorizationRuleName}/listKeys", operation = "Namespaces_ListKeys")]
@@ -106,6 +115,10 @@ routes! {
         PutGroup { subscriptionId, resourceGroupName, namespaceName, eventHubName, consumerGroupName } = "event-hubs-consumer-group-put",
         #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups", operation = "ConsumerGroups_ListByEventHub")]
         ListGroups { subscriptionId, resourceGroupName, namespaceName, eventHubName } = "event-hubs-consumer-group-list",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups/{consumerGroupName}", operation = "ConsumerGroups_Get")]
+        GetGroup { subscriptionId, resourceGroupName, namespaceName, eventHubName, consumerGroupName } = "event-hubs-consumer-group-get",
+        #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventHub/namespaces/{namespaceName}/eventhubs/{eventHubName}/consumergroups/{consumerGroupName}", operation = "ConsumerGroups_Delete")]
+        DeleteGroup { subscriptionId, resourceGroupName, namespaceName, eventHubName, consumerGroupName } = "event-hubs-consumer-group-delete",
     }
 }
 
@@ -113,7 +126,10 @@ routes! {
 pub(crate) fn access(route: NamespaceRoute<'_>) -> Access {
     let action = match route {
         NamespaceRoute::PutNamespace { .. } => "Microsoft.EventHub/namespaces/write",
-        NamespaceRoute::GetNamespace { .. } => "Microsoft.EventHub/namespaces/read",
+        NamespaceRoute::GetNamespace { .. }
+        | NamespaceRoute::ListNamespaces { .. }
+        | NamespaceRoute::ListNamespacesByGroup { .. } => "Microsoft.EventHub/namespaces/read",
+        NamespaceRoute::DeleteNamespace { .. } => "Microsoft.EventHub/namespaces/delete",
         NamespaceRoute::GetAuthorizationRule { .. } => {
             "Microsoft.EventHub/namespaces/authorizationRules/read"
         }
@@ -128,8 +144,11 @@ pub(crate) fn access(route: NamespaceRoute<'_>) -> Access {
         NamespaceRoute::PutGroup { .. } => {
             "Microsoft.EventHub/namespaces/eventhubs/consumergroups/write"
         }
-        NamespaceRoute::ListGroups { .. } => {
+        NamespaceRoute::GetGroup { .. } | NamespaceRoute::ListGroups { .. } => {
             "Microsoft.EventHub/namespaces/eventhubs/consumergroups/read"
+        }
+        NamespaceRoute::DeleteGroup { .. } => {
+            "Microsoft.EventHub/namespaces/eventhubs/consumergroups/delete"
         }
     };
     Access {
@@ -149,6 +168,19 @@ pub(crate) fn access(route: NamespaceRoute<'_>) -> Access {
 
 /// Answers a request that passed the checks [`access`] declares.
 pub(crate) fn handle(hubs: &Hubs, call: &Call<'_>, route: NamespaceRoute<'_>) -> Response {
+    match route {
+        NamespaceRoute::ListNamespaces {
+            subscriptionId: subscription,
+        } => return list_namespaces(hubs, call, &format!("/subscriptions/{subscription}")),
+        NamespaceRoute::ListNamespacesByGroup {
+            subscriptionId: subscription,
+            resourceGroupName: group,
+        } => {
+            let scope = format!("/subscriptions/{subscription}/resourceGroups/{group}");
+            return list_namespaces(hubs, call, &scope);
+        }
+        _ => {}
+    }
     let id = SERVICE.id(call);
     let name = call
         .param("namespaceName")
@@ -160,12 +192,19 @@ pub(crate) fn handle(hubs: &Hubs, call: &Call<'_>, route: NamespaceRoute<'_>) ->
         .namespace(name)
         .filter(|namespace| namespace.id.eq_ignore_ascii_case(&id))
     else {
+        // The specification declares `204` for a delete of a resource that doesn't exist.
+        if matches!(route, NamespaceRoute::DeleteNamespace { .. }) {
+            return empty(StatusCode::NO_CONTENT);
+        }
         return not_found(&format!("{NAMESPACE_TYPE}/{name}"));
     };
     match route {
-        NamespaceRoute::PutNamespace { .. } => {
-            unreachable!("creation precedes the namespace lookup")
+        NamespaceRoute::PutNamespace { .. }
+        | NamespaceRoute::ListNamespaces { .. }
+        | NamespaceRoute::ListNamespacesByGroup { .. } => {
+            unreachable!("these precede the namespace lookup")
         }
+        NamespaceRoute::DeleteNamespace { .. } => deleted(hubs.delete_namespace(&namespace)),
         NamespaceRoute::GetNamespace { .. } => {
             response::json(StatusCode::OK, &SERVICE.document(&namespace, call.origins))
         }
@@ -195,15 +234,7 @@ pub(crate) fn handle(hubs: &Hubs, call: &Call<'_>, route: NamespaceRoute<'_>) ->
         NamespaceRoute::ListHubs { .. } => list_event_hubs(hubs, &namespace),
         NamespaceRoute::DeleteHub {
             eventHubName: hub, ..
-        } => {
-            let mut answer = Response::default();
-            *answer.status_mut() = if hubs.delete_event_hub(&namespace.name, hub) {
-                StatusCode::OK
-            } else {
-                StatusCode::NO_CONTENT
-            };
-            answer
-        }
+        } => deleted(hubs.delete_event_hub(&namespace.name, hub)),
         NamespaceRoute::GetHub {
             eventHubName: hub, ..
         } => with_hub(hubs, &namespace, hub, |event_hub| {
@@ -221,7 +252,82 @@ pub(crate) fn handle(hubs: &Hubs, call: &Call<'_>, route: NamespaceRoute<'_>) ->
         } => with_hub(hubs, &namespace, hub, |event_hub| {
             list_groups(hubs, event_hub)
         }),
+        NamespaceRoute::GetGroup {
+            eventHubName: hub,
+            consumerGroupName: group,
+            ..
+        } => with_hub(hubs, &namespace, hub, |event_hub| {
+            get_group(hubs, event_hub, group)
+        }),
+        NamespaceRoute::DeleteGroup {
+            eventHubName: hub,
+            consumerGroupName: group,
+            ..
+        } => with_hub(hubs, &namespace, hub, |event_hub| {
+            delete_group(hubs, event_hub, group)
+        }),
     }
+}
+
+/// Deletes a consumer group, except the [`DEFAULT_GROUP`] of the event hub.
+fn delete_group(hubs: &Hubs, event_hub: &EventHub, group: &str) -> Response {
+    if group.eq_ignore_ascii_case(DEFAULT_GROUP) {
+        return not_implemented(&format!(
+            "Azure Double doesn't implement ConsumerGroups_Delete of {DEFAULT_GROUP}."
+        ));
+    }
+    deleted(hubs.delete_group(event_hub, group))
+}
+
+/// An answer with no body.
+fn empty(status: StatusCode) -> Response {
+    let mut answer = Response::default();
+    *answer.status_mut() = status;
+    answer
+}
+
+/// The answer to a delete: `200` when it removed the resource, and `204` when there was none.
+fn deleted(existed: bool) -> Response {
+    empty(if existed {
+        StatusCode::OK
+    } else {
+        StatusCode::NO_CONTENT
+    })
+}
+
+/// One page of the namespaces under `scope`, in name order, from the one after the
+/// `continuation` of the request's `nextLink`.
+fn list_namespaces(hubs: &Hubs, call: &Call<'_>, scope: &str) -> Response {
+    let query = form::fields(call.request.uri().query().unwrap_or_default());
+    let after = query.get("continuation");
+    let snapshot = hubs.namespaces.snapshot();
+    let mut found = snapshot.iter().filter(|(key, entry)| {
+        let namespace = &entry.value;
+        after.is_none_or(|last| *key > last.as_str())
+            && is_under(&namespace.id, scope)
+            && hubs
+                .resources
+                .reachable(&namespace.id, &namespace.admission)
+    });
+    let mut last = "";
+    let value: Vec<_> = found
+        .by_ref()
+        .take(PAGE)
+        .map(|(key, entry)| {
+            last = key;
+            SERVICE.document(&entry.value, call.origins)
+        })
+        .collect();
+    let mut page = json!({ "value": value });
+    if found.next().is_some() {
+        let origin = call.origins.get(Host::ResourceManager).unwrap_or_default();
+        page["nextLink"] = json!(format!(
+            "{}{}?api-version={API_VERSION}&continuation={last}",
+            origin.trim_end_matches('/'),
+            call.request.uri().path()
+        ));
+    }
+    response::json(StatusCode::OK, &page)
 }
 
 fn with_hub(
@@ -308,7 +414,7 @@ fn create_namespace(hubs: &Hubs, id: &str, name: &str, body: &[u8], origins: &Or
         location: body["location"].as_str().unwrap_or_default(),
         sku,
         tags: &body["tags"],
-        operation: "",
+        operation: &hubs.next_incarnation().to_string(),
         now: hubs.clock.now(),
     };
     match publish(&hubs.namespaces, &hubs.resources, &write) {
@@ -417,7 +523,18 @@ fn put_event_hub(hubs: &Hubs, namespace: &Namespace, name: &str, body: &[u8]) ->
         .entities
         .put_checked(&key, event_hub.clone(), precondition, within)
     {
-        Ok(_) => response::json(StatusCode::OK, &hub_document(&event_hub)),
+        Ok(version) => {
+            // A delete removes the namespace before its event hubs, so an event hub stored after
+            // that removal is still there now.
+            if hubs
+                .namespace(&namespace.name)
+                .is_none_or(|current| current.operation != namespace.operation)
+            {
+                let _ = hubs.entities.delete(&key, Precondition::Matches(version));
+                return not_found(&format!("{NAMESPACE_TYPE}/{}", namespace.name));
+            }
+            response::json(StatusCode::OK, &hub_document(&event_hub))
+        }
         Err(PutRefused::Check(refused)) => refused,
         Err(PutRefused::Precondition(_)) => error(
             StatusCode::CONFLICT,
@@ -545,6 +662,18 @@ fn put_group(
         return not_found(&format!("{NAMESPACE_TYPE}/EventHubs/{}", event_hub.name));
     }
     response::json(StatusCode::OK, &group_document(&group))
+}
+
+/// The consumer group `name` of the event hub.
+fn get_group(hubs: &Hubs, event_hub: &EventHub, name: &str) -> Response {
+    let stored = hubs.groups.get(&group_key(event_hub, name));
+    match stored {
+        Some(entry) => response::json(StatusCode::OK, &group_document(&entry.value)),
+        None if name.eq_ignore_ascii_case(DEFAULT_GROUP) => {
+            response::json(StatusCode::OK, &group_document(&default_group(event_hub)))
+        }
+        None => not_found(&format!("{NAMESPACE_TYPE}/EventHubs/ConsumerGroups/{name}")),
+    }
 }
 
 /// The consumer group `$Default`, which the event hub has from its creation.

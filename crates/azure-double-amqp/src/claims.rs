@@ -32,7 +32,7 @@ pub struct SigningRule {
     /// The primary and the secondary key, either of which signs.
     pub keys: [String; 2],
     /// The ID of the operation that created the namespace, which tells it from a later one of the
-    /// same name. It is empty for a service whose namespaces can't be deleted.
+    /// same name.
     pub created_by: String,
 }
 
