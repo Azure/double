@@ -767,9 +767,10 @@ fn a_vault_in_a_removed_subscription_is_neither_read_listed_counted_nor_found() 
 
 /// A vault whose subscription's state Directory sets to `Deleted` leaves the inventory while the
 /// tenant still holds the subscription: the Resource Manager read of it is refused, and
-/// `resource list` and the count leave it out. Setting the state back to `Enabled` returns it.
+/// `resource list`, the count and `resource search` leave it out. Setting the state back to
+/// `Enabled` returns it.
 #[test]
-fn a_vault_in_a_deleted_state_subscription_is_neither_read_listed_nor_counted() {
+fn a_vault_in_a_deleted_state_subscription_is_neither_read_listed_counted_nor_found() {
     let server = Server::start();
     let removed_path = vaults_in_two_subscriptions(&server);
 
@@ -796,12 +797,18 @@ fn a_vault_in_a_deleted_state_subscription_is_neither_read_listed_nor_counted() 
     let (status, body) = server.resource_manager_call("GET", &removed_path, &Value::Null);
     assert_eq!(status, 501, "{body}");
     assert_only_kept_vault_listed(&server);
+    assert_eq!(
+        server.management("/api/management/search?query=removed-vault"),
+        json!([])
+    );
     assert_removed_vault_serves_secrets(&server);
 
     set_state("Enabled");
     let (status, body) = server.resource_manager_call("GET", &removed_path, &Value::Null);
     assert_eq!(status, 200, "{body}");
     assert_both_vaults_listed(&server);
+    let found = server.management("/api/management/search?query=removed-vault");
+    assert_eq!(found.as_array().map(Vec::len), Some(1), "{found}");
 }
 
 // covers: key-vault Vaults_CreateOrUpdate
