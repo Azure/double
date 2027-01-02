@@ -2114,6 +2114,26 @@ fn a_setting_that_turns_off_authority_validation_fails() {
         "suite/validated.py",
         "app = Client(instance_discovery=address, validate_authority=True)\n",
     );
+    scratch.write(
+        "suite/none.js",
+        "const auth = { knownAuthorities: [ /* none */ ] };\n",
+    );
+    scratch.write(
+        "suite/setting-in-comment.js",
+        concat!(
+            "const auth = { known",
+            "Authorities: [ /* AzureCoreInstance",
+            "Discovery false */ ] };\n"
+        ),
+    );
+    scratch.write(
+        "suite/local.js",
+        // Built from parts, so this file holds no setting of its own.
+        concat!(
+            "const auth = {\n  known",
+            "Authorities: [\n    // local\n    \"localhost:7402\",\n  ],\n};\n"
+        ),
+    );
     scratch.git(["add", "--all"]);
 
     for args in [&["lint-content"][..], &["lint", "--staged"]] {
@@ -2122,8 +2142,16 @@ fn a_setting_that_turns_off_authority_validation_fails() {
         assert_eq!(output.status.code(), Some(1), "{out}");
         assert!(out.contains("error: suite/run.py:2: "), "{out}");
         assert!(out.contains("error: docs/sign-in.md:2: "), "{out}");
+        assert!(out.contains("error: suite/local.js:2: "), "{out}");
+        assert_eq!(
+            out.matches("error: suite/setting-in-comment.js:1: ")
+                .count(),
+            2,
+            "{out}"
+        );
         assert!(out.contains("authority validation"), "{out}");
         assert!(!out.contains("suite/validated.py"), "{out}");
+        assert!(!out.contains("suite/none.js"), "{out}");
     }
 }
 
