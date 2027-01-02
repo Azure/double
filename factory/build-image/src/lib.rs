@@ -64,7 +64,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
@@ -121,22 +121,21 @@ pub fn output(command: &mut Command) -> Result<String, String> {
 ///
 /// As [`output`], or why the log couldn't be written.
 pub fn logged(command: &mut Command, log: Option<&mut dyn Write>) -> Result<String, String> {
-    run(command, log, None).map_err(|failure| failure.to_string())
+    run(command, log, None, None).map_err(|failure| failure.to_string())
 }
 
-/// Runs a command as [`logged`] does. It failed for want of something this machine provides when
-/// it couldn't connect to the engine, or ended with the status `lacking`.
+/// Runs a command as [`logged`] does, with `input`, when given, on its standard input, which
+/// each attempt writes again in full. It failed for want of something this machine provides
+/// when it couldn't connect to the engine, or ended with the status `lacking`.
 fn run(
     command: &mut Command,
     mut log: Option<&mut dyn Write>,
     lacking: Option<i32>,
+    input: Option<&[u8]>,
 ) -> Result<String, Failure> {
     let mut attempt = 1;
     loop {
-        let out = command
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("{command:?}: {e}"))?;
+        let out = complete(command, input).map_err(|e| format!("{command:?}: {e}"))?;
         if let Some(log) = log.as_mut() {
             let written = writeln!(log, "$ {command:?}")
                 .and_then(|()| log.write_all(&out.stdout))
@@ -166,6 +165,35 @@ fn run(
         thread::sleep(Duration::from_secs(attempt));
         attempt += 1;
     }
+}
+
+/// Runs `command` to its end and collects its output, with `input` on its standard input, or
+/// with none. A thread of its own writes the input while the output is read, so neither pipe
+/// can fill and stall the other, and closes the input once it's written. A command that ends
+/// before it reads all its input closes the pipe, and its exit status then says why, unless it
+/// succeeded, which makes the unread input a failure.
+fn complete(command: &mut Command, input: Option<&[u8]>) -> io::Result<Output> {
+    let Some(input) = input else {
+        return command.stdin(Stdio::null()).output();
+    };
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdin = child.stdin.take();
+    thread::scope(|scope| {
+        let writer = scope.spawn(move || stdin.map_or(Ok(()), |mut pipe| pipe.write_all(input)));
+        let out = child.wait_with_output();
+        let written = writer
+            .join()
+            .unwrap_or_else(|_| Err(io::Error::other("the input writer panicked")));
+        let out = out?;
+        match written {
+            Err(e) if out.status.success() => Err(e),
+            _ => Ok(out),
+        }
+    })
 }
 
 /// Runs `podman` with the given arguments.
@@ -353,21 +381,33 @@ impl Build {
     /// Runs `podman` with `args`, and appends the command, its output, and its exit status to
     /// the provisioning log.
     fn step(&self, args: &[&str]) -> Result<String, Failure> {
-        self.recorded(args, None)
+        self.recorded(args, None, None)
     }
 
     /// Runs, as [`Self::step`] does, an `exec` of `xtask/ci/provision.sh`, whose status says
     /// whether the machine lacks what the script needs.
     fn script(&self, args: &[&str]) -> Result<String, Failure> {
-        self.recorded(args, Some(UNAVAILABLE))
+        self.recorded(args, Some(UNAVAILABLE), None)
     }
 
-    fn recorded(&self, args: &[&str], lacking: Option<i32>) -> Result<String, Failure> {
+    /// Runs, as [`Self::script`] does, a command that reads `input` on its standard input and
+    /// ends with the same status when the machine lacks what it checks.
+    fn fed(&self, args: &[&str], input: &[u8]) -> Result<String, Failure> {
+        self.recorded(args, Some(UNAVAILABLE), Some(input))
+    }
+
+    fn recorded(
+        &self,
+        args: &[&str],
+        lacking: Option<i32>,
+        input: Option<&[u8]>,
+    ) -> Result<String, Failure> {
         let mut record = Vec::new();
         let out = run(
             Command::new("podman").args(args),
             Some(&mut record),
             lacking,
+            input,
         );
         let kept = self.append(&record);
         let out = out?;
@@ -1166,10 +1206,13 @@ fn layers(data: &Value) -> Vec<String> {
 /// because any image can carry one. The `rustc` container carries the run's label, and `build`
 /// records it for cleanup before it starts. The provisioning log records the probe's command,
 /// output, and exit status, and a line for each fact the check read.
+/// With an input cache in `sources`, it first runs [`preflight`] in the image,
+/// so a cache that lacks a committed input stops the check before the probe.
 fn toolchain_image(
     toolchain: &str,
     checkout: &Path,
     commit: &str,
+    sources: &Sources,
     build: &mut Build,
 ) -> Result<(String, String), Failure> {
     let id = build.id.clone();
@@ -1207,6 +1250,9 @@ fn toolchain_image(
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| format!("the engine reports no ID for {toolchain}"))?;
+    if let Some(cache) = sources.cache.as_deref() {
+        preflight(&image, cache, checkout, commit, build)?;
+    }
     let name = ownership::resource_name(&id, "container", "acceptance-rustc")?;
     let label = format!("{LABEL}={id}");
     let rustup = format!("RUSTUP_TOOLCHAIN={channel}");
@@ -1249,6 +1295,167 @@ fn toolchain_image(
         "Toolchain: {version}, the Rust {channel} that commit {commit} pins"
     ));
     Ok((image, channel))
+}
+
+/// The input cache preflight's script, which `bash -s` reads on its standard input in a container
+/// whose working folder is the cache. It first copies the rest of its input, the fields that
+/// [`preflight_input`] gives, to a file and reads each field from there, so bash never reads a
+/// field as script. It sources the committed `provision.sh`, so the system package key comes from
+/// the committed scripts and image pin and the engine's machine, with `PORTAL=true` and no
+/// `CI_TASK`, as the system step runs from a cache. It checks only that each file is in the
+/// cache: the system package list under that key, each package the list names, the remote engine
+/// client included, and the archive of each locked crate. The provisioning steps check each
+/// file's content. It names every missing item with the message and status of `provision.sh`'s
+/// `missing`, after a line of its own that keeps the names off the line of the failed command.
+/// It passes when the committed script lacks a function it calls, so provisioning checks the
+/// cache as before.
+const PREFLIGHT: &str = r#"{
+set -euo pipefail
+input=$(mktemp -d)
+trap 'rm -rf "$input"' EXIT
+cat > "$input/fields"
+exec 3< "$input/fields"
+for file in provision.sh prepare.sh azure-linux-image; do
+    IFS= read -r -d '' -u 3 text
+    printf '%s' "$text" > "$input/$file"
+done
+PORTAL=true
+unset CI_TASK
+source "$input/provision.sh"
+cache=$PWD
+if ! declare -F missing system_key held_system_keys > /dev/null; then
+    exit 0
+fi
+status=0
+preflight_report() {
+    ((status != 0)) || echo "Before provisioning, the check found gaps in the input cache on the engine's host:" >&2
+    (missing "$@") || status=$?
+}
+preflight_gaps() {
+    local part=$1 text
+    shift
+    (($# > 0)) || return 0
+    text=$(printf '%s, ' "$@")
+    preflight_report "${text%, }" "$part"
+}
+gaps=()
+key=$(system_key)
+if [[ -f $cache/system/$key ]]; then
+    while read -r sum file; do
+        [[ $file != *.rpm || $file == */* || $file == .* ]] && continue
+        [[ -f $cache/sha256/$sum ]] || gaps+=("system package $file")
+    done < "$cache/system/$key"
+    preflight_gaps system ${gaps[@]+"${gaps[@]}"}
+else
+    preflight_report "the system packages of this image under key $key. The cache holds: $(held_system_keys)" system
+fi
+gaps=()
+while IFS= read -r -d '' -u 3 name && IFS= read -r -d '' -u 3 version \
+    && IFS= read -r -d '' -u 3 sum; do
+    [[ -f $cache/sha256/$sum ]] || gaps+=("crate $name $version")
+done
+preflight_gaps crates ${gaps[@]+"${gaps[@]}"}
+exit "$status"
+}
+"#;
+
+/// Runs the input cache preflight, [`PREFLIGHT`], in a container of the toolchain image `image`
+/// with no network, the input cache mounted read-only from `cache` as its only mount, and the
+/// input [`preflight_input`] reads from the clone at `checkout`, of `commit`, on its standard
+/// input, so no committed input reaches its arguments, whatever its size. The container runs as
+/// root, as the system step that first reads the cache does, carries the run's label, and removes
+/// itself, and `build` records it for cleanup before it starts. The provisioning log records its
+/// command, output, and exit status. It fails as [`Failure::Environment`] when the cache lacks an
+/// input.
+fn preflight(
+    image: &str,
+    cache: &str,
+    checkout: &Path,
+    commit: &str,
+    build: &mut Build,
+) -> Result<(), Failure> {
+    let Some(input) = preflight_input(checkout, commit)? else {
+        return Ok(());
+    };
+    let name = ownership::resource_name(&build.id, "container", "acceptance-preflight")?;
+    let label = format!("{LABEL}={}", build.id);
+    let mut run = vec![
+        "run",
+        "--pull=never",
+        "--rm",
+        "--network=none",
+        "--interactive",
+        "--name",
+        &name,
+        "--label",
+        &label,
+        "--user",
+        "root",
+    ];
+    run.extend(dropped());
+    run.extend([
+        "--volume",
+        cache,
+        "--workdir",
+        "/input-cache",
+        image,
+        "bash",
+        "-s",
+    ]);
+    build.track("container", &name);
+    build.fed(&run, &input)?;
+    Ok(())
+}
+
+/// The input cache preflight's standard input: [`PREFLIGHT`], then, each ending with a NUL byte,
+/// the committed `xtask/ci/provision.sh`, `xtask/ci/prepare.sh`, and `xtask/ci/azure-linux-image`
+/// of the clone at `checkout`, of `commit`, then the name, version, and checksum of each crate
+/// that its `Cargo.lock` locks with a checksum, once each, in the lock file's order, as the crates
+/// step reads them. Nothing when the commit has no `provision.sh` to check the cache with. A lock
+/// file that is missing or isn't TOML adds no crate, so the crates step fails on it as before.
+fn preflight_input(checkout: &Path, commit: &str) -> Result<Option<Vec<u8>>, String> {
+    let read = |file: &str| match fs::read(checkout.join(file)) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{commit}:{file}: {e}")),
+    };
+    let Some(provision) = read("xtask/ci/provision.sh")? else {
+        return Ok(None);
+    };
+    let mut fields = vec![provision];
+    for file in ["xtask/ci/prepare.sh", "xtask/ci/azure-linux-image"] {
+        fields.push(read(file)?.ok_or_else(|| format!("{commit}:{file} is missing"))?);
+    }
+    let lock = read("Cargo.lock")?.unwrap_or_default();
+    let lock = std::str::from_utf8(&lock)
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .unwrap_or_default();
+    let mut seen = BTreeSet::new();
+    let packages = lock.get("package").and_then(toml::Value::as_array);
+    for package in packages.into_iter().flatten() {
+        let field = |key: &str| package.get(key).and_then(toml::Value::as_str);
+        let (Some(name), Some(version), Some(sum)) =
+            (field("name"), field("version"), field("checksum"))
+        else {
+            continue;
+        };
+        if seen.insert((name, version, sum)) {
+            fields.extend([name, version, sum].map(|text| text.as_bytes().to_vec()));
+        }
+    }
+    if fields.iter().any(|field| field.contains(&0)) {
+        return Err(format!(
+            "commit {commit}'s provisioning scripts, image pin, or Cargo.lock hold a NUL byte, \
+             which the input cache preflight can't pass on"
+        ));
+    }
+    let mut input = PREFLIGHT.as_bytes().to_vec();
+    for field in fields {
+        input.extend(field);
+        input.push(0);
+    }
+    Ok(Some(input))
 }
 
 /// A key of what the artifacts of a reuse scope's build cache are compiled with that Cargo's
@@ -1311,7 +1518,7 @@ fn provision(
     build: &mut Build,
 ) -> Result<Provisioned, Failure> {
     let (checkout, commit, tree) = checkout(root, scratch)?;
-    let (verified, channel) = toolchain_image(toolchain, &checkout, &commit, build)?;
+    let (verified, channel) = toolchain_image(toolchain, &checkout, &commit, sources, build)?;
     let inputs = [
         verified.clone().into_bytes(),
         tree.clone().into_bytes(),
@@ -1429,6 +1636,7 @@ fn socket(scratch: &Path, build: &mut Build) -> Result<(String, &'static str), F
     let format = "{{.Host.ServiceIsRemote}} {{.Host.RemoteSocket.Path}}";
     let info = run(
         Command::new("podman").args(["info", "--format", format]),
+        None,
         None,
         None,
     )?;

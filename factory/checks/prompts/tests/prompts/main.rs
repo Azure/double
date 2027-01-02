@@ -318,6 +318,10 @@ const TESTS: &[harness::Test] = &[
         image::a_missing_locked_input_is_not_the_builds_failure,
     ),
     (
+        "an_incomplete_input_cache_is_unprovisioned_before_the_package_build",
+        image::an_incomplete_input_cache_is_unprovisioned_before_the_package_build,
+    ),
+    (
         "package_builds_keep_out_of_a_shared_target_folder",
         image::package_builds_keep_out_of_a_shared_target_folder,
     ),
