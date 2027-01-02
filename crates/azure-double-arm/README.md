@@ -55,6 +55,13 @@ A provider publishes a resource in a group through the instance's resource index
 
 The `PUT` refusal is decided at the [gate](../../docs/providers.md#ask-the-authorization-point) that every provider's call goes through, after the authorization point allows the request. A resource ID's `resourceGroups` segment is decoded and compared without regard to ASCII case in every check. A `PATCH` or `DELETE` of a resource isn't refused, because neither can make a new resource.
 
+## Template deployments
+
+- [deployments.rs](src/deployments.rs) serves the routes, runs a deployment, and keeps its record. A deployment runs inside its `PUT`, with no background worker. It sends up to eight independent resources at a time through [`dispatch`](../../docs/providers.md#call-a-resource-manager-route), as the caller of the `PUT`.
+- [template.rs](src/template.rs) reads a template into a plan before anything is sent. It parses and evaluates expressions, and orders the resources by `dependsOn` and `reference()`. Its limits bound the memory and the depth that one template can use.
+- [relaxed.rs](src/relaxed.rs) reads the JSON that the Azure CLI sends, with comments, unquoted names, and line breaks in strings. It also finds the line and column of a parameter for an error.
+- [unique.rs](src/unique.rs) computes `uniqueString`.
+
 ## Tests
 
 The acceptance scripts run released clients in a container with only the loopback interface and `azure-double` on `PATH`.
@@ -65,8 +72,10 @@ The acceptance scripts run released clients in a container with only the loopbac
 - The [versions test](../../tests/acceptance/arm/resource_group_versions.py) runs `azure-mgmt-resource` 23.1.1, 24.0.0, or 26.0.0 without setting an API version. It manages groups, checks that a delete at `2025-04-01` gets `501`, and checks the request log and the Activity Log. The Azure CLI 2.94.1 image bundles 24.0.0, and the [client probes' image](../../tests/acceptance/client-endpoints/python/Containerfile) installs 26.0.0.
 - The [SDK location tests](../../tests/acceptance/arm/list_locations_sdk.py) and [CLI location tests](../../tests/acceptance/arm/list_locations_cli.py) each start their own instance. Give the name of a test to run only that one. The SDK tests need [requirements.txt](../../tests/acceptance/arm/requirements.txt). They cover the 18 location scenarios with settled expectations, and 3 stay open.
 - The [subscription tests](../azure-double/tests/arm_subscriptions.rs), [audience tests](../azure-double/tests/arm_subscription_audience.rs), [tenant tests](../azure-double/tests/arm_tenants.rs), and [HTTP tests](../azure-double/tests/request.rs) check the exact answers and refusals without a client.
+- The [deployment suite](../../tests/acceptance/arm/deployments/Program.cs) runs the .NET deployment client against its 20 cases, with `cargo xtask acceptance-suite arm/deployments`. The [deployment tests](../azure-double/tests/arm_deployments.rs) check the exact answers and refusals without a client.
 
 Registration covers 1 of the 33 required Resource Manager scenarios, and 25 more have fixed expectations. Seven required scenarios and one optional scenario have unresolved expectations. No Resource Manager scenario counts the subscription read or list, the tenant list, or the location list as covered.
+
 ## Sources for the answers
 
 [operations.yaml](../../docs/services/arm/operations.yaml) cites the sources of each answer row. These sources back the page's other choices.
@@ -82,7 +91,11 @@ Registration covers 1 of the 33 required Resource Manager scenarios, and 25 more
 | Cloud list at `2019-05-01` | [Azure CLI air-gapped cloud guide](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/doc/use_cli_in_airgapped_clouds.md#L58-L67)<br>[`AzureCLI@2` cloud selection](https://github.com/microsoft/azure-pipelines-tasks/blob/75ccefade2d3312d2abd84538a9c867dbdd7d204/Tasks/AzureCLIV2/azureclitask.ts#L448-L451) |
 | Resource group answers | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml)<br>[azure-sdk-for-python recording](https://github.com/Azure/azure-sdk-for-python/blob/fd43b8ff67354faf9173ea31576d249e9a40403a/sdk/resources/azure-mgmt-resource/tests/recordings/test_mgmt_resource.test_resource_groups.yaml#L224-L227) for `$top` and `nextLink` |
 | Write into a missing group | [Azure PowerShell recording](https://github.com/Azure/azure-powershell/blob/7681758b0a36f14c54aea2d38cab813304b04923/src/KeyVault/KeyVault.Test/SessionRecords/Microsoft.Azure.Commands.KeyVault.Test.ScenarioTests.KeyVaultManagementTests/TestCreateNewVault.json#L2170-L2240) |
-| Delete or poll at `2025-04-01` refused | No published response shows which `api-version` its `Location` link carries |
+| Group delete or poll at `2025-04-01` refused | No published response shows which `api-version` its `Location` link carries |
+| Deployment answers | [Azure CLI recording of `az deployment group`](https://github.com/Azure/azure-cli/blob/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_group_deployment.yaml)<br>[Azure CLI recording with `InvalidTemplate`](https://github.com/Azure/azure-cli/blob/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group_deployment.yaml)<br>[Specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json) |
+| `DeploymentNotFound` | [Microsoft Q&A](https://learn.microsoft.com/en-us/answers/questions/2184053/deploymentnotfound) |
+| `DeploymentFailed` | [Microsoft Q&A](https://learn.microsoft.com/en-us/answers/questions/5457555/deploymentfailed-for-az-deployment-group-create-re) |
+| `uniqueString` | [String functions](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/template-functions-string#uniquestring)<br>Values from [Bicep CLI 0.50.24](https://github.com/Azure/bicep/releases/tag/v0.50.24)<br>[MurmurHash3](https://github.com/aappleby/smhasher/blob/master/src/MurmurHash3.cpp) |
 
 ## Answers not checked against Azure
 
@@ -93,3 +106,10 @@ No released-client run or recording confirms these answers. Each is a candidate 
 - The resource group list's name order and `continuation` cursor are Azure Double's own.
 - The 10-second delete delay is Azure Double's own; the recording shows a delete still running 1 second in and finished 16 seconds in.
 - The tenant list's `Home` category for every tenant.
+- The `401` answers on deployment paths follow the subscription read's, as on group paths.
+- The text of a template syntax error is Azure Double's own.
+- The first word of the `DeploymentNotFound` message is inferred, because the published text leaves it out.
+- A validate that succeeds for a resource its service would refuse is Azure Double's own choice.
+- A deployment with an existing name answers `200` and replaces the record.
+- A deployment list in name order, in one page, is Azure Double's own.
+- Each `501` of a template is Azure Double's own. [Not supported in a template](../../docs/services/arm/operations.md#not-supported-in-a-template) lists them.

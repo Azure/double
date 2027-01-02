@@ -171,7 +171,7 @@ A test needs the same few steps for any app that signs in against Azure Double, 
 
 Use Bicep CLI v0.50.24, the version the [samples workflow](../../.github/workflows/samples.yml) pins. The check fails on any compiler warning, so another version can fail it on this file. Download the file for your system from the [v0.50.24 release](https://github.com/Azure/bicep/releases/tag/v0.50.24), such as `bicep-linux-x64` or `bicep-win-x64.exe`, make it executable if your system needs that, and set `BICEP` to its path or put it on the `PATH` as `bicep`. With the Azure CLI, `az bicep install --version v0.50.24` installs it at `.azure/bin` in your home folder, which isn't on the `PATH`, so set `BICEP` to that file.
 
-Azure Double serves no deployments, so `az deployment sub create` can't send this file to it. [#556](https://github.com/Azure/double/issues/556) tracks that, and the check keeps the file ready for it. It compares types and API versions, and doesn't check locations: Azure Double accepts `westus` and `westindia` for a resource group, and the file uses `westus`.
+Azure Double serves no deployments at subscription scope, so `az deployment sub create` can't send this file to it. [#556](https://github.com/Azure/double/issues/556) tracks that, and the check keeps the file ready for it. It compares types and API versions, and doesn't check locations: Azure Double accepts `westus` and `westindia` for a resource group, and the file uses `westus`.
 
 ## Stop the sample
 

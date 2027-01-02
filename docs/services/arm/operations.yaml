@@ -743,9 +743,9 @@ behaviors:
         implementation: Implemented and tested. The answers follow the specification and aren't checked against a recording from Azure. The specification doesn't say which `api-version` a list's `nextLink` carries. Azure Double's carries the request's version, as the recording at `2019-10-01` shows
         source: '[resources.json 2025-04-01](https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2025-04-01/resources.json)'
         released_client: 'azure-mgmt-resource 24.0.0 and 26.0.0, with no version set: create and update with `PUT`, read, check and list by pages, and the Activity Log event of each `PUT`, checked by the [versions test](../../../tests/acceptance/arm/resource_group_versions.py)'
-      - behavior: '⚠️ A delete or delete poll at `2025-04-01`: `501`'
+      - behavior: '⚠️ A group delete or its poll at `2025-04-01`: `501`'
         summary: Unresolved. No published response shows the delete's `Location` link.
-        in_full: '⚠️ A delete at `2025-04-01` returns `501` without starting a delete. A poll at that version returns `501` without changing a delete already in progress. Follow the original `Location` link to check its outcome. Unresolved: the specification declares a `Location` and doesn''t say which `api-version` the link carries, and its force-delete example shows `2018-08-01`'
+        in_full: '⚠️ A group delete at `2025-04-01` returns `501` without starting a delete. A poll at that version returns `501` without changing a delete already in progress. Follow the original `Location` link to check its outcome. Unresolved: the specification declares a `Location` and doesn''t say which `api-version` the link carries, and its force-delete example shows `2018-08-01`'
         status: ❌
         note: not supported
         implementation: 'Not supported: Azure Double''s `501`, naming the version. Tested over HTTP in [`a_delete_at_a_version_without_a_known_link_leaves_the_group`](../../../crates/azure-double/tests/arm_resource_groups.rs)'
@@ -853,3 +853,154 @@ behaviors:
         implementation: 'Implemented and tested in-process in [`the_authorization_point_receives_the_resource_id_not_the_path_as_sent`](../../../crates/azure-double/src/server/resource_manager/tests.rs)'
         source: '[Understand scope for Azure RBAC](https://learn.microsoft.com/en-us/azure/role-based-access-control/scope-overview#scope-format)'
         released_client: 'None can observe it: the standard authorization point decides on the token''s verdict alone and doesn''t read the scope'
+  coverage-5:
+    heading: Behavior
+    items:
+      - behavior: 'Create a deployment: `201`, then `200` for the same name'
+        summary: 'The answer carries an `Azure-AsyncOperation` link.'
+        in_full: 'A `PUT` of a deployment: `201` for a new name and `200` for an existing one, with `provisioningState` `Accepted` and an `Azure-AsyncOperation` link. The resources are deployed before the answer is sent'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`a_create_deploys_the_template`](../../../crates/azure-double/tests/arm_deployments.rs) and [`a_deployment_can_run_again_and_leaves_other_resources`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[deployments.json 2025-04-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json), [Azure CLI recording](https://github.com/Azure/azure-cli/blob/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_group_deployment.yaml), [Asynchronous operations](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/async-operations)'
+        released_client: 'Azure.ResourceManager.Resources.Deployments 1.1.0 `CreateOrUpdateAsync`, checked by `deployment-create-succeeds`, `deployment-redeploy-same-template` in the [deployment suite](../../../tests/acceptance/arm/deployments/Program.cs)'
+      - behavior: 'Poll the `Azure-AsyncOperation` link: `200`'
+        summary: '`Succeeded`, or `Failed` with the error.'
+        in_full: 'A `GET` of the link: `200` with `status` `Succeeded`, or `Failed` with the deployment''s `error`. The first poll gives the final state'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`a_create_deploys_the_template`](../../../crates/azure-double/tests/arm_deployments.rs) and [`a_refused_resource_fails_the_deployment`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[Azure CLI recording](https://github.com/Azure/azure-cli/blob/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_group_deployment.yaml), [Asynchronous operations](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/async-operations)'
+        released_client: 'Azure.ResourceManager.Resources.Deployments 1.1.0 `CreateOrUpdateAsync` with `WaitUntil.Completed`, checked by `deployment-create-succeeds` in the [deployment suite](../../../tests/acceptance/arm/deployments/Program.cs)'
+      - behavior: 'Read a deployment: `200`'
+        summary: 'It has the parameters, outputs, and state.'
+        in_full: 'A `GET` of a deployment: `200` with its parameters, outputs, output resources, providers, dependencies, mode, state, timestamp, duration, and correlation ID. It leaves out `templateHash`'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`a_create_deploys_the_template`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[deployments.json 2025-04-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json), [Azure CLI recording](https://github.com/Azure/azure-cli/blob/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_group_deployment.yaml)'
+        released_client: 'Azure.ResourceManager.Resources.Deployments 1.1.0 `GetAsync`, checked by `deployment-get-by-name` in the [deployment suite](../../../tests/acceptance/arm/deployments/Program.cs)'
+      - behavior: 'Read the operations of a deployment: `200`'
+        summary: 'One per resource, and one for the outputs.'
+        in_full: 'A `GET` of `/operations` or of one operation: `200` with a `Create` operation for each resource sent to its provider, and an `EvaluateDeploymentOutput` operation for the outputs. It leaves out `serviceRequestId`'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`a_create_deploys_the_template`](../../../crates/azure-double/tests/arm_deployments.rs) and [`a_refused_resource_fails_the_deployment`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[deployments.json 2025-04-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json), [Azure CLI recording](https://github.com/Azure/azure-cli/blob/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_group_deployment.yaml)'
+        released_client: 'None'
+      - behavior: 'Incremental mode keeps other resources'
+        summary: 'A resource outside the template stays as it was.'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`a_deployment_can_run_again_and_leaves_other_resources`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[Deployment modes](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/deployment-modes)'
+        released_client: 'Azure.ResourceManager.Resources.Deployments 1.1.0 `CreateOrUpdateAsync`, checked by `incremental-keeps-other-vault` in the [deployment suite](../../../tests/acceptance/arm/deployments/Program.cs)'
+      - behavior: '`uniqueString` gives Azure''s value'
+        summary: 'It matches 32 values from the Bicep CLI.'
+        in_full: '`uniqueString` gives the same 13 characters as Azure for the same strings. The crate''s unit tests compare 32 values that Bicep CLI 0.50.24 computed'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`a_name_can_be_a_unique_string`](../../../crates/azure-double/tests/arm_deployments.rs), and in the unit tests of [unique.rs](../../../crates/azure-double-arm/src/unique.rs)'
+        source: '[String functions](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/template-functions-string#uniquestring), [Bicep CLI 0.50.24](https://github.com/Azure/bicep/releases/tag/v0.50.24)'
+        released_client: 'Azure.ResourceManager.Resources.Deployments 1.1.0 `CreateOrUpdateAsync`, checked by `uniquestring-matches-azure` in the [deployment suite](../../../tests/acceptance/arm/deployments/Program.cs)'
+      - behavior: 'A resource waits for the ones it depends on'
+        summary: '`dependsOn` and `reference()` both set the order.'
+        in_full: 'A resource is sent to its provider after each resource that its `dependsOn` names or its `reference()` reads. `reference()` gives the `properties` that the provider returned'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`a_resource_reads_another_one`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[Define the order for deploying resources](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/resource-dependency), [Resource functions](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/template-functions-resource#reference)'
+        released_client: 'None'
+      - behavior: 'Validate a template: `200`'
+        summary: 'It creates nothing.'
+        in_full: 'A `POST` of `/validate`: `200` with the deployment document, `validatedResources`, and `provisioningState` `Succeeded`. It makes the same checks as a create, sends nothing to a provider, and stores nothing'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`a_validate_creates_nothing`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[deployments.json 2025-04-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json), [Azure CLI recording](https://github.com/Azure/azure-cli/blob/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_group_deployment.yaml)'
+        released_client: 'Azure.ResourceManager.Resources.Deployments 1.1.0 `ValidateAsync`, checked by `deployment-validate-succeeds`, `validate-creates-no-vault` in the [deployment suite](../../../tests/acceptance/arm/deployments/Program.cs)'
+      - behavior: 'Syntax error: `400 InvalidTemplate`'
+        summary: 'The message names the place in the template.'
+        in_full: 'A create or validate of a template whose expression can''t be read: `400 InvalidTemplate` with `x-ms-failure-cause: gateway`. The message names the place in the template, in Azure Double''s own words'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`an_invalid_template_creates_nothing`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[Invalid template errors](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/error-invalid-template)'
+        released_client: 'Azure.ResourceManager.Resources.Deployments 1.1.0 `CreateOrUpdateAsync` and `ValidateAsync`, checked by `deployment-template-syntax-error`, `deployment-validate-syntax-error` in the [deployment suite](../../../tests/acceptance/arm/deployments/Program.cs)'
+      - behavior: 'Missing parameter: `400 InvalidTemplate`'
+        summary: 'The message names the parameter.'
+        in_full: 'A create or validate without a value for a parameter that has no default: `400 InvalidTemplate`, with a `TemplateViolation` in `additionalInfo`'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`an_invalid_template_creates_nothing`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[Microsoft Q&A](https://learn.microsoft.com/en-us/answers/questions/5781954/deployment-template-validation-failed)'
+        released_client: 'Azure.ResourceManager.Resources.Deployments 1.1.0 `CreateOrUpdateAsync`, checked by `deployment-missing-required-parameter` in the [deployment suite](../../../tests/acceptance/arm/deployments/Program.cs)'
+      - behavior: 'Circular dependency: `400 InvalidTemplate`'
+        summary: 'The message names one resource of the circle.'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`an_invalid_template_creates_nothing`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[Microsoft Q&A](https://learn.microsoft.com/en-us/answers/questions/715152/deployment-template-validation-failed-circular-dep)'
+        released_client: 'None'
+      - behavior: 'Refused resource: the deployment is `Failed`'
+        summary: 'Its error holds each provider''s error.'
+        in_full: 'When a provider refuses a resource, the create still answers `201` or `200`, and the deployment ends `Failed` with `DeploymentFailed`. `details` holds the error of each refused resource. Resources already written stay, and a resource that depends on a refused one isn''t sent'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`a_refused_resource_fails_the_deployment`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[Microsoft Q&A](https://learn.microsoft.com/en-us/answers/questions/5457555/deploymentfailed-for-az-deployment-group-create-re), [Asynchronous operations](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/async-operations)'
+        released_client: 'None'
+      - behavior: 'List the deployments of a group: `200`'
+        summary: 'Sorted by name, and filtered by state.'
+        in_full: 'A `GET` of the list: `200` with the deployments in name order. `$filter` takes `provisioningState eq ''<state>''`. Both the path with a slash at its end, which the Azure CLI sends, and the one without are served'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`a_group_lists_its_deployments`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[deployments.json 2025-04-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json), [Azure CLI recording](https://github.com/Azure/azure-cli/blob/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_group_deployment.yaml)'
+        released_client: 'Azure.ResourceManager.Resources.Deployments 1.1.0 `GetAllAsync`, checked by `deployment-list-by-resource-group` in the [deployment suite](../../../tests/acceptance/arm/deployments/Program.cs)'
+      - behavior: 'Delete a deployment: `202`, or `204` for a missing one'
+        summary: 'The deployed resources stay.'
+        in_full: 'A `DELETE`: `202` with a `Location` link whose poll answers `204`, or `204` for a missing deployment. The deployment is gone at once, and the resources it deployed stay'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`a_delete_keeps_the_resources`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[deployments.json 2025-04-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json), [Deployment history](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/deployment-history-deletions)'
+        released_client: 'None'
+      - behavior: 'Missing deployment: `404 DeploymentNotFound`'
+        summary: 'The message names the deployment.'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`a_missing_deployment_or_group_is_not_found`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[Microsoft Q&A](https://learn.microsoft.com/en-us/answers/questions/2184053/deploymentnotfound)'
+        released_client: 'Azure.ResourceManager.Resources.Deployments 1.1.0 `GetAsync`, checked by `deployment-get-not-found` in the [deployment suite](../../../tests/acceptance/arm/deployments/Program.cs)'
+      - behavior: 'Missing group: `404 ResourceGroupNotFound`'
+        summary: 'A group created again has no earlier deployment.'
+        in_full: 'A request for a deployment in a missing group: `404 ResourceGroupNotFound`. A group that was deleted and created again has no earlier deployment'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`a_missing_deployment_or_group_is_not_found`](../../../crates/azure-double/tests/arm_deployments.rs) and [`a_new_group_has_no_earlier_deployment`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: '[Common deployment errors](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/common-deployment-errors)'
+        released_client: 'Azure.ResourceManager.Resources.Deployments 1.1.0 `CreateOrUpdateAsync`, checked by `deployment-missing-resource-group` in the [deployment suite](../../../tests/acceptance/arm/deployments/Program.cs)'
+      - behavior: '⚠️ Token, subscription, and version checks'
+        summary: 'As for a resource group.'
+        in_full: '⚠️ The token, `api-version`, and subscription checks give the answers of the [check order](operations.md#check-order). Inferred, as for a group path: no recording shows a `401` on a deployment path'
+        status: ✅
+        implementation: 'Implemented and tested over HTTP in [`resource_manager_checks_answer_first`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: 'None'
+        released_client: 'Azure.ResourceManager.Resources.Deployments 1.1.0 `CreateOrUpdateAsync` with a refused token, checked by `deployment-bearer-token`, `deployment-bearer-token-no-vault` in the [deployment suite](../../../tests/acceptance/arm/deployments/Program.cs)'
+      - behavior: '⚠️ Unsupported template feature or resource type: `501`'
+        summary: 'The message names it, and nothing is created.'
+        in_full: '⚠️ A create or validate that uses a case under [Not supported in a template](operations.md#not-supported-in-a-template): `501 NotImplemented`. The message names the function, setting, or resource type, and no resource is created'
+        status: ❌
+        note: not supported
+        implementation: 'Not supported: Azure Double''s `501`. Tested over HTTP in [`an_unsupported_case_is_named_and_creates_nothing`](../../../crates/azure-double/tests/arm_deployments.rs)'
+        source: 'None'
+        released_client: 'Azure.ResourceManager.Resources.Deployments 1.1.0 `CreateOrUpdateAsync`, checked by `deployment-unsupported-type`, `deployment-unsupported-function`, `refused-templates-create-no-vault` in the [deployment suite](../../../tests/acceptance/arm/deployments/Program.cs)'
+      - behavior: 'Cancel, what-if, and template export'
+        summary: 'Azure Double''s `501`.'
+        in_full: 'A `POST` of `/cancel`, `/whatIf`, or `/exportTemplate`: `501`'
+        status: ❌
+        note: not supported
+        implementation: 'Not supported: Azure Double''s `501`'
+        source: '[deployments.json 2025-04-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json)'
+        released_client: 'None'
+      - behavior: '`HEAD` of a deployment'
+        summary: '`405`.'
+        in_full: 'A `HEAD` of a deployment, which the specification declares as an existence check: `405`'
+        status: ❌
+        note: not supported
+        implementation: 'Not supported: `405`'
+        source: '[deployments.json 2025-04-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json)'
+        released_client: 'None'
+      - behavior: 'Deployments at other scopes'
+        summary: 'Azure Double''s `501`.'
+        in_full: 'A deployment at the scope of a subscription, management group, or tenant: `501`'
+        status: ❌
+        note: not supported
+        implementation: 'Not supported: Azure Double''s `501`'
+        source: '[deployments.json 2025-04-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json)'
+        released_client: 'None'

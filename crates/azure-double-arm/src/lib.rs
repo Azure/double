@@ -4,14 +4,22 @@
 //! `Subscriptions_Get`, the [regions of a subscription](https://github.com/Azure/double/blob/main/docs/services/arm/operations.md#list-locations),
 //! `Subscriptions_ListLocations`, the tenant list, `Tenants_List`, and the
 //! [creation, reading, existence check, listing and deletion of resource groups](https://github.com/Azure/double/blob/main/docs/services/arm/operations.md#create-and-read-resource-groups).
+//! It also runs, validates, reads, lists and deletes
+//! [template deployments](https://github.com/Azure/double/blob/main/docs/services/arm/operations.md#deploy-a-template)
+//! in a resource group.
 //!
-//! It keeps the groups and their delete operations in versioned stores in memory, created with the
-//! instance and gone when it stops. A deleted group and its operation stay there, as entries that
-//! read as gone, until then. The provider doesn't implement other resource operations.
+//! It keeps the groups, their delete operations and their deployments in versioned stores in
+//! memory, created with the instance and gone when it stops. A deleted group and its operation
+//! stay there, as entries that read as gone, until then. The provider doesn't implement other
+//! resource operations.
 
 mod admission;
+mod deployments;
 mod locations;
+mod relaxed;
 mod resource_groups;
+mod template;
+mod unique;
 
 use std::sync::Arc;
 
@@ -20,10 +28,10 @@ use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, DIRECTORY, Directory, Tenant};
 use azure_double_provider::cloud::PIPELINE_CLOUD_NAME;
 use azure_double_provider::http::{self, StatusCode};
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, MANIFESTS, Manifests};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{
-    ADMISSION, Admission, Call, Host, Origins, Provider, Response, Route, routes,
+    ADMISSION, Access, Admission, Call, Host, Origins, Provider, Response, Route, routes,
 };
 use serde_json::{Map, Value, json};
 
@@ -39,12 +47,14 @@ use serde_json::{Map, Value, json};
 pub fn declaration() -> Declaration {
     Declaration::new(
         "arm",
-        "Azure Resource Manager cloud metadata, subscription reads, the tenant list and resource groups.",
+        "Azure Resource Manager cloud metadata, subscription reads, the tenant list, resource groups and template deployments.",
         |handles| {
             let directory = handles.require(&DIRECTORY)?;
             let clock = handles.require(&CLOCK)?;
             let resources = handles.require(&RESOURCES)?;
-            let manager = ResourceManager::new(directory, clock).with_resources(resources);
+            let manager = ResourceManager::new(directory, clock)
+                .with_resources(resources)
+                .with_manifests(handles.require(&MANIFESTS)?);
             Ok(Built::new()
                 .offer(&ADMISSION, manager.admission())
                 .provider(Box::new(manager)))
@@ -53,6 +63,7 @@ pub fn declaration() -> Declaration {
     .needs(&DIRECTORY)
     .needs(&CLOCK)
     .needs(&RESOURCES)
+    .needs(&MANIFESTS)
     .offers(&ADMISSION)
     .hosts(&[Host::ResourceManager])
 }
@@ -69,6 +80,8 @@ pub struct ResourceManager {
     groups: Arc<resource_groups::Groups>,
     resources: Resources,
     locations: locations::Locations,
+    deployments: deployments::Deployments,
+    manifests: Manifests,
 }
 
 impl ResourceManager {
@@ -81,6 +94,8 @@ impl ResourceManager {
             groups: Arc::default(),
             resources: Resources::default(),
             locations: locations::Locations::recorded(),
+            deployments: deployments::Deployments::default(),
+            manifests: Manifests::default(),
         }
     }
 
@@ -92,6 +107,13 @@ impl ResourceManager {
     pub fn with_resources(self, resources: Resources) -> Self {
         resources.govern("resourceGroups", self.groups.scopes(self.clock.clone()));
         Self { resources, ..self }
+    }
+
+    /// Reads which resource types the running services serve from `manifests`, so a template
+    /// deploys those. Without it, a template deploys no resource.
+    #[must_use]
+    pub fn with_manifests(self, manifests: Manifests) -> Self {
+        Self { manifests, ..self }
     }
 
     /// Resource Manager's checks for a route that declares access, over this service's tenant
@@ -112,10 +134,18 @@ impl Provider for ResourceManager {
     fn routes(&self) -> Vec<Route> {
         let mut routes = ReadRoute::routes();
         routes.extend(resource_groups::GroupRoute::routes());
+        routes.extend(deployments::DeploymentRoute::routes());
         routes
     }
 
+    fn access(&self, call: &Call<'_>) -> Option<Access> {
+        deployments::DeploymentRoute::of(call).map(deployments::access)
+    }
+
     fn handle(&self, call: &Call<'_>) -> Response {
+        if let Some(route) = deployments::DeploymentRoute::of(call) {
+            return deployments::handle(self, call, route);
+        }
         let Some(route) = ReadRoute::of(call) else {
             return self
                 .groups

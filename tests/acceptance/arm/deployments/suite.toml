@@ -1,0 +1,39 @@
+name = "arm-deployments"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["127.0.0.1", "localhost"]
+required = [
+    "rg-create-at-override-version",
+    "deployment-create-succeeds",
+    "vault-read-back-after-deployment",
+    "deployment-get-by-name",
+    "deployment-get-not-found",
+    "deployment-list-by-resource-group",
+    "deployment-validate-succeeds",
+    "validate-creates-no-vault",
+    "deployment-redeploy-same-template",
+    "incremental-keeps-other-vault",
+    "deployment-template-syntax-error",
+    "deployment-validate-syntax-error",
+    "deployment-missing-required-parameter",
+    "deployment-missing-resource-group",
+    "deployment-unsupported-type",
+    "deployment-unsupported-function",
+    "refused-templates-create-no-vault",
+    "deployment-bearer-token",
+    "deployment-bearer-token-no-vault",
+    "uniquestring-matches-azure",
+]
+
+[product]
+ready = 7401
+args = ["start", "--output", "json"]
+
+[[client]]
+name = "dotnet-deployments"
+image = "localhost/arm-deployments-client"
+results = "/tmp/results-arm-deployments.json"
+args = ["--results", "/tmp/results-arm-deployments.json"]
+versions = { "Azure.ResourceManager.Resources.Deployments" = "1.1.0", "Azure.ResourceManager.KeyVault" = "1.5.0", "Azure.ResourceManager" = "1.14.0", "Azure.Identity" = "1.21.0" }
+version_command = ["dotnet", "/acceptance/DeploymentAcceptance.dll", "--versions"]

@@ -510,13 +510,401 @@
       "short": "graph"
     },
     {
-      "api_version": "2022-12-01",
+      "api_version": "2025-04-01",
       "commit": "fa06e2af4f58983b56fcafb486e902eb36601b8d",
       "files": [
+        "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
         "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json"
       ],
-      "newer_stable": [],
+      "newer_stable": [
+        "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2026-06-01/deployments.json"
+      ],
       "operations": [
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_ListAtScope",
+          "line": 52,
+          "method": "GET",
+          "path": "/{scope}/providers/Microsoft.Resources/deployments"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_GetAtScope",
+          "line": 106,
+          "method": "GET",
+          "path": "/{scope}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CreateOrUpdateAtScope",
+          "line": 150,
+          "method": "PUT",
+          "path": "/{scope}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_DeleteAtScope",
+          "line": 231,
+          "method": "DELETE",
+          "path": "/{scope}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CheckExistenceAtScope",
+          "line": 291,
+          "method": "HEAD",
+          "path": "/{scope}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CancelAtScope",
+          "line": 337,
+          "method": "POST",
+          "path": "/{scope}/providers/Microsoft.Resources/deployments/{deploymentName}/cancel"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_ExportTemplateAtScope",
+          "line": 381,
+          "method": "POST",
+          "path": "/{scope}/providers/Microsoft.Resources/deployments/{deploymentName}/exportTemplate"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "DeploymentOperations_ListAtScope",
+          "line": 427,
+          "method": "GET",
+          "path": "/{scope}/providers/Microsoft.Resources/deployments/{deploymentName}/operations"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "DeploymentOperations_GetAtScope",
+          "line": 484,
+          "method": "GET",
+          "path": "/{scope}/providers/Microsoft.Resources/deployments/{deploymentName}/operations/{operationId}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_ValidateAtScope",
+          "line": 537,
+          "method": "POST",
+          "path": "/{scope}/providers/Microsoft.Resources/deployments/{deploymentName}/validate"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_ListAtManagementGroupScope",
+          "line": 622,
+          "method": "GET",
+          "path": "/providers/Microsoft.Management/managementGroups/{groupId}/providers/Microsoft.Resources/deployments"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_GetAtManagementGroupScope",
+          "line": 677,
+          "method": "GET",
+          "path": "/providers/Microsoft.Management/managementGroups/{groupId}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CreateOrUpdateAtManagementGroupScope",
+          "line": 722,
+          "method": "PUT",
+          "path": "/providers/Microsoft.Management/managementGroups/{groupId}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_DeleteAtManagementGroupScope",
+          "line": 804,
+          "method": "DELETE",
+          "path": "/providers/Microsoft.Management/managementGroups/{groupId}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CheckExistenceAtManagementGroupScope",
+          "line": 865,
+          "method": "HEAD",
+          "path": "/providers/Microsoft.Management/managementGroups/{groupId}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CancelAtManagementGroupScope",
+          "line": 912,
+          "method": "POST",
+          "path": "/providers/Microsoft.Management/managementGroups/{groupId}/providers/Microsoft.Resources/deployments/{deploymentName}/cancel"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_ExportTemplateAtManagementGroupScope",
+          "line": 957,
+          "method": "POST",
+          "path": "/providers/Microsoft.Management/managementGroups/{groupId}/providers/Microsoft.Resources/deployments/{deploymentName}/exportTemplate"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "DeploymentOperations_ListAtManagementGroupScope",
+          "line": 1004,
+          "method": "GET",
+          "path": "/providers/Microsoft.Management/managementGroups/{groupId}/providers/Microsoft.Resources/deployments/{deploymentName}/operations"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "DeploymentOperations_GetAtManagementGroupScope",
+          "line": 1062,
+          "method": "GET",
+          "path": "/providers/Microsoft.Management/managementGroups/{groupId}/providers/Microsoft.Resources/deployments/{deploymentName}/operations/{operationId}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_ValidateAtManagementGroupScope",
+          "line": 1116,
+          "method": "POST",
+          "path": "/providers/Microsoft.Management/managementGroups/{groupId}/providers/Microsoft.Resources/deployments/{deploymentName}/validate"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_WhatIfAtManagementGroupScope",
+          "line": 1202,
+          "method": "POST",
+          "path": "/providers/Microsoft.Management/managementGroups/{groupId}/providers/Microsoft.Resources/deployments/{deploymentName}/whatIf"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CalculateTemplateHash",
+          "line": 1282,
+          "method": "POST",
+          "path": "/providers/Microsoft.Resources/calculateTemplateHash"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_ListAtTenantScope",
+          "line": 1322,
+          "method": "GET",
+          "path": "/providers/Microsoft.Resources/deployments"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_GetAtTenantScope",
+          "line": 1368,
+          "method": "GET",
+          "path": "/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CreateOrUpdateAtTenantScope",
+          "line": 1404,
+          "method": "PUT",
+          "path": "/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_DeleteAtTenantScope",
+          "line": 1477,
+          "method": "DELETE",
+          "path": "/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CheckExistenceAtTenantScope",
+          "line": 1529,
+          "method": "HEAD",
+          "path": "/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CancelAtTenantScope",
+          "line": 1567,
+          "method": "POST",
+          "path": "/providers/Microsoft.Resources/deployments/{deploymentName}/cancel"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_ExportTemplateAtTenantScope",
+          "line": 1603,
+          "method": "POST",
+          "path": "/providers/Microsoft.Resources/deployments/{deploymentName}/exportTemplate"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "DeploymentOperations_ListAtTenantScope",
+          "line": 1641,
+          "method": "GET",
+          "path": "/providers/Microsoft.Resources/deployments/{deploymentName}/operations"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "DeploymentOperations_GetAtTenantScope",
+          "line": 1690,
+          "method": "GET",
+          "path": "/providers/Microsoft.Resources/deployments/{deploymentName}/operations/{operationId}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_ValidateAtTenantScope",
+          "line": 1735,
+          "method": "POST",
+          "path": "/providers/Microsoft.Resources/deployments/{deploymentName}/validate"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_WhatIfAtTenantScope",
+          "line": 1812,
+          "method": "POST",
+          "path": "/providers/Microsoft.Resources/deployments/{deploymentName}/whatIf"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_ListAtSubscriptionScope",
+          "line": 1883,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Resources/deployments"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_GetAtSubscriptionScope",
+          "line": 1932,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CreateOrUpdateAtSubscriptionScope",
+          "line": 1971,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_DeleteAtSubscriptionScope",
+          "line": 2047,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CheckExistenceAtSubscriptionScope",
+          "line": 2102,
+          "method": "HEAD",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CancelAtSubscriptionScope",
+          "line": 2143,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Resources/deployments/{deploymentName}/cancel"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_ExportTemplateAtSubscriptionScope",
+          "line": 2182,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Resources/deployments/{deploymentName}/exportTemplate"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "DeploymentOperations_ListAtSubscriptionScope",
+          "line": 2223,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Resources/deployments/{deploymentName}/operations"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "DeploymentOperations_GetAtSubscriptionScope",
+          "line": 2275,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Resources/deployments/{deploymentName}/operations/{operationId}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_ValidateAtSubscriptionScope",
+          "line": 2323,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Resources/deployments/{deploymentName}/validate"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_WhatIfAtSubscriptionScope",
+          "line": 2403,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Resources/deployments/{deploymentName}/whatIf"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "DeploymentOperations_List",
+          "line": 2477,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/deployments/{deploymentName}/operations"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "DeploymentOperations_Get",
+          "line": 2532,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/deployments/{deploymentName}/operations/{operationId}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_ListByResourceGroup",
+          "line": 2583,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/providers/Microsoft.Resources/deployments"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_Get",
+          "line": 2639,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CreateOrUpdate",
+          "line": 2685,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_Delete",
+          "line": 2780,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_CheckExistence",
+          "line": 2842,
+          "method": "HEAD",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/providers/Microsoft.Resources/deployments/{deploymentName}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_Cancel",
+          "line": 2890,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/providers/Microsoft.Resources/deployments/{deploymentName}/cancel"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_ExportTemplate",
+          "line": 2936,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/providers/Microsoft.Resources/deployments/{deploymentName}/exportTemplate"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_Validate",
+          "line": 2984,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/providers/Microsoft.Resources/deployments/{deploymentName}/validate"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json",
+          "id": "Deployments_WhatIf",
+          "line": 3071,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/providers/Microsoft.Resources/deployments/{deploymentName}/whatIf"
+        },
         {
           "file": "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
           "id": "checkResourceName",
