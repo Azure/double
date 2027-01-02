@@ -780,6 +780,47 @@ fn interrupt_stops_start_and_releases_every_port() {
     }
 }
 
+/// Stops many servers as soon as they're ready while busy threads take every processor, so that
+/// exit overlaps the spare signing key's thread. aws-lc aborts a process in which a thread first
+/// draws randomness during exit, so every exit must be clean.
+#[cfg(unix)]
+#[test]
+#[ignore = "starts 500 servers under processor load, which takes minutes"]
+fn interrupting_ready_servers_under_load_never_aborts_one() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Stop<'a>(&'a AtomicBool);
+    impl Drop for Stop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    let stop = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let _stop = Stop(&stop);
+        for _ in 0..thread::available_parallelism().map_or(8, std::num::NonZero::get) {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    std::hint::spin_loop();
+                }
+            });
+        }
+        for cycle in 0..500 {
+            let mut server = start_server(&["--output", "json"]);
+            server.ready();
+            let sent = std::process::Command::new("sh")
+                .args(["-c", "kill -INT \"$0\""])
+                .arg(server.id().to_string())
+                .status()
+                .expect("sh runs");
+            assert!(sent.success());
+            let (status, _, stderr) = server.exit_within(HANG_LIMIT);
+            assert_eq!(status.code(), Some(0), "cycle {cycle}: {status}: {stderr}");
+        }
+    });
+}
+
 /// Starts a server with every listener on a free port, then `output`.
 fn start_server(output: &[&str]) -> Child {
     Child::spawn(
