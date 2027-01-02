@@ -330,7 +330,10 @@ fn labeling_creates_each_label_once_and_adds_it_to_its_pull_request() {
     let created: Vec<&str> = writes
         .iter()
         .filter_map(|call| call.strip_prefix("[label] [create] ["))
-        .map(|call| call.split(']').next().unwrap())
+        .map(|call| {
+            assert!(call.contains("] [--repo] [github.com/o/r] ["), "{call}");
+            call.split(']').next().unwrap()
+        })
         .collect();
     assert_eq!(
         created,

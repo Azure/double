@@ -902,7 +902,7 @@ This task labels merged pull requests, which groups the [release notes](releases
 cargo xtask release-notes label --since <revision> [--until <revision>] [--repository <owner/name>] [--dry-run]
 ```
 
-It reads the commits after `--since`, up to `--until` (default `HEAD`), from the checkout, and fails when `--since` isn't an ancestor of `--until`. It asks GitHub which merged pull requests brought in each commit and which files each one changes, and adds the area labels to the pull request. It takes the paths of each service from the [service registry](services/services.yaml). `--repository` defaults to `Azure/double`. `--dry-run` prints the labels and changes nothing. It needs a signed-in [GitHub CLI](https://cli.github.com/), and each commit and pull request costs at least one API request.
+It reads the commits after `--since`, up to `--until` (default `HEAD`), from the checkout, and fails when `--since` isn't an ancestor of `--until`. It asks GitHub which merged pull requests brought in each commit and which files each one changes, and adds the area labels to the pull request. It takes the paths of each service from the [service registry](services/services.yaml). `--repository` names an `owner/name` repository on `github.com`, and defaults to `Azure/double`. `--dry-run` prints the labels and changes nothing. It needs [GitHub CLI](https://cli.github.com/) signed in to `github.com`, and each commit and pull request costs at least one API request.
 
 ## cargo xtask run
 
