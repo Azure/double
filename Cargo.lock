@@ -223,6 +223,7 @@ version = "0.1.0"
 dependencies = [
  "azure-double-provider",
  "azure-double-state",
+ "percent-encoding",
 ]
 
 [[package]]

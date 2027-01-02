@@ -11,6 +11,7 @@ use azure_double_provider::{
     ADMISSION, Access, Call, Host, Provider, Response, Route, form, response, routes,
 };
 use azure_double_state::{Precondition, Store};
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 
 #[cfg(test)]
 mod route_tests;
@@ -31,6 +32,10 @@ routes! {
         List { subscriptionId, resourceGroupName } = "scale-set-list",
         #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}", operation = "VirtualMachineScaleSets_Delete")]
         Delete { subscriptionId, resourceGroupName, vmScaleSetName } = "scale-set-delete",
+        #[route(PATCH, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmScaleSetName}", operation = "VirtualMachineScaleSets_Update")]
+        Patch { subscriptionId, resourceGroupName, vmScaleSetName } = "scale-set-patch",
+        #[route(GET, "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/virtualMachineScaleSets", operation = "VirtualMachineScaleSets_ListAll")]
+        ListAll { subscriptionId } = "scale-set-list-all",
         #[route(GET, "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/operationResults/{operationId}")]
         Result { subscriptionId, operationId } = "scale-set-result",
     }
@@ -67,8 +72,10 @@ impl Provider for Compute {
 
     fn access(&self, call: &Call<'_>) -> Option<Access> {
         let action = match Operation::of(call)? {
-            Operation::Put { .. } => "Microsoft.Compute/virtualMachineScaleSets/write",
-            Operation::Get { .. } | Operation::List { .. } => {
+            Operation::Put { .. } | Operation::Patch { .. } => {
+                "Microsoft.Compute/virtualMachineScaleSets/write"
+            }
+            Operation::Get { .. } | Operation::List { .. } | Operation::ListAll { .. } => {
                 "Microsoft.Compute/virtualMachineScaleSets/read"
             }
             Operation::Delete { .. } => "Microsoft.Compute/virtualMachineScaleSets/delete",
@@ -88,7 +95,10 @@ impl Provider for Compute {
         let query = form::fields(call.request.uri().query().unwrap_or_default());
         if let Some(field) = query.keys().find(|field| {
             !(field.eq_ignore_ascii_case("api-version")
-                || (matches!(operation, Operation::List { .. }) && *field == "continuation"))
+                || (matches!(
+                    operation,
+                    Operation::List { .. } | Operation::ListAll { .. }
+                ) && *field == "continuation"))
         }) {
             return unsupported(&format!(
                 "Scale sets don't support the query parameter '{field}'."
@@ -114,7 +124,24 @@ impl Provider for Compute {
             Operation::List {
                 subscriptionId: sub,
                 resourceGroupName: group,
-            } => self.list(call, &collection(sub, group), query.get("continuation")),
+            } => {
+                let prefix = format!("{}/", collection(sub, group));
+                self.list(call, &prefix, query.get("continuation"))
+            }
+            Operation::ListAll {
+                subscriptionId: sub,
+            } => {
+                let prefix = format!("/subscriptions/{}/resourceGroups/", decode(sub));
+                self.list(call, &prefix, query.get("continuation"))
+            }
+            Operation::Patch {
+                subscriptionId: sub,
+                resourceGroupName: group,
+                vmScaleSetName: name,
+            } => {
+                let id = format!("{}/{}", collection(sub, group), decode(name));
+                self.patch(call, &id)
+            }
             Operation::Delete {
                 subscriptionId: sub,
                 resourceGroupName: group,
@@ -208,32 +235,70 @@ impl Compute {
         model["name"] = json!(name);
         model["type"] = json!(TYPE);
         model["properties"]["provisioningState"] = json!("Succeeded");
-        match self.sets.write(&self.resources, &id, &model) {
+        match self
+            .sets
+            .write(&self.resources, &id, &model, Precondition::None)
+        {
             Err(refused) => refused,
-            Ok(false) => response::json(StatusCode::OK, &model),
-            Ok(true) => {
+            Ok(Some(true)) => {
                 // A Location poll returns the completed resource, not a status envelope.
                 model["properties"]["provisioningState"] = json!("Creating");
                 polling(response::json(StatusCode::CREATED, &model), location)
             }
+            // A write without a precondition never returns `None`.
+            Ok(_) => response::json(StatusCode::OK, &model),
         }
     }
 
-    fn list(&self, call: &Call<'_>, collection: &str, cursor: Option<&String>) -> Response {
-        let prefix = format!("{}/", collection.to_ascii_lowercase());
+    fn patch(&self, call: &Call<'_>, id: &str) -> Response {
+        if let Some(header) = ["If-Match", "If-None-Match"]
+            .into_iter()
+            .find(|header| call.request.headers().contains_key(*header))
+        {
+            return unsupported(&format!(
+                "Azure Double doesn't support the {header} header on a scale set update."
+            ));
+        }
+        let Ok(changes) = serde_json::from_slice::<Value>(call.request.body()) else {
+            return unsupported("Scale set updates require a JSON model.");
+        };
+        if let Some(field) = unsupported_change(&changes) {
+            return unsupported(&format!(
+                "Azure Double doesn't apply '{field}' from this scale set update."
+            ));
+        }
+        while let Some(current) = self.sets.get(&self.resources, id) {
+            let mut model = Value::clone(&current.value.document);
+            apply_change(&mut model, &changes);
+            let seen = Precondition::Matches(current.version);
+            match self.sets.write(&self.resources, id, &model, seen) {
+                Err(refused) => return refused,
+                Ok(Some(_)) => return response::json(StatusCode::OK, &model),
+                // Another write or delete came first, so read the set again.
+                Ok(None) => {}
+            }
+        }
+        unsupported("Azure Double only updates existing scale sets.")
+    }
+
+    /// One set per page, from the sets whose lowercase ID starts with `prefix`. The cursor is the
+    /// rest of the last ID, so it places a page within a group or across a subscription's groups.
+    fn list(&self, call: &Call<'_>, prefix: &str, cursor: Option<&String>) -> Response {
+        let prefix = prefix.to_ascii_lowercase();
         let snapshot = self.sets.0.snapshot();
         let mut matches = snapshot.iter().filter_map(|(key, entry)| {
-            let name = key.strip_prefix(&prefix)?;
-            (cursor.is_none_or(|last| name > last.as_str())
+            let rest = key.strip_prefix(&prefix)?;
+            (cursor.is_none_or(|last| rest > last.as_str())
                 && self.resources.reachable(key, &entry.value.admission))
-            .then_some((name, entry.value.document.as_ref()))
+            .then_some((rest, entry.value.document.as_ref()))
         });
         let mut page = json!({"value":[]});
-        if let Some((name, first)) = matches.next() {
+        if let Some((rest, first)) = matches.next() {
             page["value"] = json!([first]);
             if matches.next().is_some() {
                 let url = link(call, call.request.uri().path());
-                page["nextLink"] = json!(format!("{url}&continuation={name}"));
+                let next = utf8_percent_encode(rest, NON_ALPHANUMERIC);
+                page["nextLink"] = json!(format!("{url}&continuation={next}"));
             }
         }
         response::json(StatusCode::OK, &page)
@@ -292,6 +357,41 @@ fn supported(model: &Value, name: &str) -> bool {
         && properties["orchestrationMode"] == "Uniform"
         && properties["upgradePolicy"]["mode"] == "Manual"
         && supported_profile(&properties["virtualMachineProfile"])
+}
+
+/// The first field of an update that Azure Double can't apply. An update replaces `tags` and
+/// merges `sku.name` and `sku.capacity`.
+fn unsupported_change(changes: &Value) -> Option<String> {
+    let Some(fields) = changes.as_object() else {
+        return Some("a body that isn't an object".into());
+    };
+    fields.iter().find_map(|(field, value)| match value {
+        Value::Object(tags) if field == "tags" && tags.values().all(Value::is_string) => None,
+        Value::Object(sku) if field == "sku" => sku
+            .iter()
+            .find(|(name, value)| match name.as_str() {
+                "name" => !value.as_str().is_some_and(|text| !text.is_empty()),
+                "capacity" => !value.is_u64(),
+                _ => true,
+            })
+            .map(|(name, _)| format!("sku.{name}")),
+        Value::Object(properties) if field == "properties" => properties
+            .keys()
+            .next()
+            .map(|name| format!("properties.{name}")),
+        _ => Some(field.clone()),
+    })
+}
+
+fn apply_change(model: &mut Value, changes: &Value) {
+    if let Some(tags) = changes.get("tags") {
+        model["tags"] = tags.clone();
+    }
+    if let Some(sku) = changes["sku"].as_object() {
+        for (name, value) in sku {
+            model["sku"][name] = value.clone();
+        }
+    }
 }
 
 /// The first `virtualMachineProfile` field other than the storage, OS and network profiles, such

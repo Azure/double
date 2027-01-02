@@ -15,6 +15,7 @@ provider = true
 [dependencies]
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
+percent-encoding.workspace = true
 
 [lints]
 workspace = true
