@@ -50,6 +50,8 @@ required = [
     "blocks-delete-drops-staged",
     "blocks-if-none-match",
     "blocks-missing-container-refused",
+    "blob-upload-17-mib",
+    "blocks-17-mib",
     "blob-sas-blocks",
     "blob-version-2026-02-06",
     "blob-sas-version-2026-02-06",

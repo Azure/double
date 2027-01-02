@@ -991,6 +991,50 @@
   },
   {
    "case": {
+    "id": "blob-upload-17-mib",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads 17 MiB with uploadData and its default options, which send one request, and downloads the blob.",
+    "expected_result": "The blob has the uploaded bytes, and its Content-MD5 is their MD5.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob#remarks",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "From version 2019-12-12, one Put Blob request can upload a block blob of up to 5,000 MiB."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blocks-17-mib",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 stages a block of 17 MiB, commits it, and downloads the blob.",
+    "expected_result": "The blob has the bytes of the block.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "From version 2019-12-12, a block can be up to 4,000 MiB."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
     "id": "blob-sas-blocks",
     "kind": "negative",
     "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",

@@ -10,7 +10,8 @@ use azure_double_provider::registry::{
     Built, CLOCK, Declaration, Endpoint, Protocol, SHOW_SECRETS,
 };
 use azure_double_provider::resources::RESOURCES;
-use azure_double_provider::{Call, Host, Provider, Response, Route};
+use azure_double_provider::routes::RouteId;
+use azure_double_provider::{BODY_LIMIT, Call, Host, Provider, Response, Route};
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -108,6 +109,14 @@ impl Provider for Storage {
 
     fn access(&self, call: &Call<'_>) -> Option<Access> {
         AccountRoute::of(call).map(accounts::access)
+    }
+
+    fn body_limit(&self, route: RouteId) -> usize {
+        if blob::takes_uploads(route) {
+            blob::UPLOAD_LIMIT
+        } else {
+            BODY_LIMIT
+        }
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {

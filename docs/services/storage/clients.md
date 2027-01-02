@@ -20,7 +20,7 @@ The released client tests of Azure Storage, and how to run them again.
 `suite.toml` pins the client versions and lists the required cases, and the cases it excludes with the reason. `pack.json` gives each case's starting state, action, expected result, and comparison rules. [cargo xtask acceptance-suite](../../xtask.md#cargo-xtask-acceptance-suite) runs a suite on Linux with Podman. Rust request tests in [`tests/storage`](../../../crates/azure-double/tests/storage) cover the same behaviors without a client.
 
 - The Python suites run in the official Azure CLI image without changing its clients.
-- The JavaScript suite's Blob and Queue cases are ported from [Azurite](https://github.com/Azure/Azurite/tree/b84d407df0df5901a4ab8cb2141db6bbde408d8d) tests, its `blob-sas`, `blob-version`, and `blocks` cases are Azure Double's own, and its [guide](../../../tests/acceptance/storage/javascript/README.md) lists them.
+- The JavaScript suite's Blob and Queue cases are ported from [Azurite](https://github.com/Azure/Azurite/tree/b84d407df0df5901a4ab8cb2141db6bbde408d8d) tests, its `blob-sas`, `blob-upload`, `blob-version`, and `blocks` cases are Azure Double's own, and its [guide](../../../tests/acceptance/storage/javascript/README.md) lists them.
 - The artifact suite runs `@actions/artifact`, the client behind GitHub's `upload-artifact` and `download-artifact` actions. It [uploads in blocks](operations.md#blobs-from-blocks) and downloads through [signed addresses](operations.md#shared-access-signatures) that a service of GitHub's gives it. Azure Double doesn't emulate that service, so the [suite](../../../tests/acceptance/storage/artifact/README.md) runs a small server in its place.
 - The lifecycle suite's [locked.toml](../../../tests/acceptance/storage/lifecycle/locked.toml) holds ten required cases. `denied-storage-read-and-delete` is missing, because the Resource Manager gate has no control that denies one of two valid principals.
 - The update suite leaves out `pipeline-invalid-tag-limits`, because Azure's answer is unverified.
@@ -44,7 +44,9 @@ The [crate notes](../../../crates/azure-double-storage/README.md#answers-in-azur
 
 ## Cases by client
 
-The matrix lists each acceptance scenario of the Blob Storage build with its result against the released clients, from the [Blob Storage acceptance suite](../../../tests/acceptance/storage/blob/README.md). The `blob-sas`, `blob-version`, and `blocks` rows are from the [JavaScript suite](../../../tests/acceptance/storage/javascript/README.md), and the `artifact` rows are from the [GitHub Actions artifact suite](../../../tests/acceptance/storage/artifact/README.md). The request tests are in [`blob.rs`](../../../crates/azure-double/tests/storage/blob.rs), [`blocks.rs`](../../../crates/azure-double/tests/storage/blocks.rs), and [`sas.rs`](../../../crates/azure-double/tests/storage/sas.rs), and send signed HTTP requests.
+The matrix lists each acceptance scenario of the Blob Storage build with its result against the released clients, from the [Blob Storage acceptance suite](../../../tests/acceptance/storage/blob/README.md). The `blob-sas`, `blob-upload-17-mib`, `blob-version`, and `blocks` rows are from the [JavaScript suite](../../../tests/acceptance/storage/javascript/README.md), and the `artifact` rows are from the [GitHub Actions artifact suite](../../../tests/acceptance/storage/artifact/README.md).
+
+The request tests are in [`blob.rs`](../../../crates/azure-double/tests/storage/blob.rs), [`blocks.rs`](../../../crates/azure-double/tests/storage/blocks.rs), and [`sas.rs`](../../../crates/azure-double/tests/storage/sas.rs), and send signed HTTP requests.
 <!-- coverage-matrix:start -->
 | Behavior | Status | Evidence or reason |
 |---|---|---|
@@ -90,6 +92,8 @@ The matrix lists each acceptance scenario of the Blob Storage build with its res
 | `blocks-delete-drops-staged` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
 | `blocks-if-none-match` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
 | `blocks-missing-container-refused` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-error-codes). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| `blob-upload-17-mib` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| `blocks-17-mib` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
 | `artifact-50-mib` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks). Acceptance: passed with @actions/artifact 6.3.1 on runner actions-artifact. |
 | `artifact-compressed-files` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks). Acceptance: passed with @actions/artifact 6.3.1 on runner actions-artifact. |
 | `artifact-expired-address-refused` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-access-policy). Acceptance: passed with @actions/artifact 6.3.1 on runner actions-artifact. |

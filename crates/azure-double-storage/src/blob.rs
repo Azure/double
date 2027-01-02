@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use azure_double_provider::routes::RouteId;
 use azure_double_provider::{Bytes, Call, Host, Request, Response, resources, routes};
 use azure_double_state::{Precondition, PreconditionFailed, Store, Version, Versioned};
 use base64::Engine as _;
@@ -107,6 +108,46 @@ routes! {
         #[route(DELETE, "/{account}/{container}/{blob1}/{blob2}/{blob3}/{blob}")]
         Blob4 { account, container, blob1, blob2, blob3, blob } = "blob-4",
     }
+}
+
+/// The largest body, in bytes, of an upload to a blob. `@azure/storage-blob` sends up to this size
+/// in one request unless its caller sets `maxSingleShotSize`. Azure accepts larger uploads.
+pub(super) const UPLOAD_LIMIT: usize = 256 * 1024 * 1024;
+
+/// Whether `route` is the address of a blob, which receives Put Blob and Put Block.
+pub(super) fn takes_uploads(route: RouteId) -> bool {
+    let (account, container, blob) = ("", "", "");
+    let (blob1, blob2, blob3) = ("", "", "");
+    [
+        BlobRoute::Blob {
+            account,
+            container,
+            blob,
+        },
+        BlobRoute::Blob2 {
+            account,
+            container,
+            blob1,
+            blob,
+        },
+        BlobRoute::Blob3 {
+            account,
+            container,
+            blob1,
+            blob2,
+            blob,
+        },
+        BlobRoute::Blob4 {
+            account,
+            container,
+            blob1,
+            blob2,
+            blob3,
+            blob,
+        },
+    ]
+    .iter()
+    .any(|upload| upload.id() == route)
 }
 
 /// The action that `route`, `method`, and `query` select and the query parameters it accepts
