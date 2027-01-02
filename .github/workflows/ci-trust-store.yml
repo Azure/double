@@ -32,7 +32,9 @@ jobs:
         run: |
           podman pull "$(cat xtask/ci/azure-linux-image)"
           sh xtask/ci/build-args.sh > "$RUNNER_TEMP/build-args"
-          podman build --pull=never --build-arg-file "$RUNNER_TEMP/build-args" \
+          # Sourcing the script only defines its functions. Another try reuses the finished layers.
+          source xtask/ci/prepare.sh
+          retry podman build --pull=never --build-arg-file "$RUNNER_TEMP/build-args" \
             --build-arg INSTALL_CARGO_DENY=false -f .devcontainer/Containerfile -t "$IMAGE" .devcontainer
           # The image creates the registry directory as dev, so the volume mounted there is dev's.
           podman volume create "$REGISTRY_VOLUME"

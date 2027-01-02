@@ -58,7 +58,7 @@ system() {
   # Read without mapfile, which macOS's Bash 3.2 lacks; the tests run this step there.
   local packages=() package
   while IFS= read -r package; do packages+=("$package"); done < <(system_packages)
-  tdnf install -y "${packages[@]}"
+  retry tdnf install -y "${packages[@]}"
   tdnf clean all
 }
 

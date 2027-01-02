@@ -9,14 +9,17 @@ Run `cargo xtask <task>` from the repository root. Without a task name, `cargo x
 ## cargo xtask acceptance-suite
 
 ```console
-cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription> --test-tenant <tenant-id>]
+cargo xtask acceptance-suite <suite> [--executable <file>] [--tools-image <image>]
+cargo xtask acceptance-suite <suite> --azure <subscription> --test-tenant <tenant-id>
 ```
 
 Builds one acceptance suite's images from this checkout and runs the [acceptance check](../factory/checks/acceptance/README.md) on them, with its control run. `<suite>` is a directory under [tests/acceptance](../tests/acceptance) that holds a `suite.toml`: `app-configuration`, `arm`, `entra`, `event-hubs`, `event-hubs/python`, `graph`, `graph/python`, `key-vault`, `managed-identity`, `service-bus`, `service-bus/python`, `storage`, `storage/blob`, or `storage/javascript`. It needs x86_64 Linux and rootless Podman, because the suites pin x86_64 base images. It downloads base images and packages while it builds.
 
 The task builds a static `azure-double`, which needs the musl target and C compiler that `bash xtask/ci/prepare.sh musl` installs. `--executable` names a static executable to test instead. It then builds the check's tools image, the suite's product image, and its client images, and runs the check on a copy of the suite file that holds the IDs of those images in place of the `localhost/` names, so the suite files hold no image IDs and another build on the same engine can't change what a run tests. For the Graph suites it has the Graph test program make a test certificate authority, and for Key Vault it compiles the .NET harness, both in the SDK image the suite's Containerfile pins. It refuses a .NET SDK image that isn't `registry/name:tag@sha256:<64 lowercase hex digits>` before it starts a container. The report is `target/acceptance-suite/<suite>/report.json`, with a `/` in the suite's name written as `-`. The task exits with the check's status.
 
-A suite that adds link-local addresses runs its tools image with `NET_ADMIN`, so the check needs that image approved by name and digest. The task sets `ACCEPTANCE_TOOLS_IMAGE` to the tools image it built, under a tag of its own for each checkout.
+A suite that adds link-local addresses runs its tools image with `NET_ADMIN`, so the check needs that image approved by name and digest. The task sets `ACCEPTANCE_TOOLS_IMAGE` to the tools image it built or was given, under a tag of its own for each checkout.
+
+`--tools-image` names a tools image that Podman already has, and the task uses it instead of building one. It fails when Podman doesn't have the image, and never pulls it. The task doesn't check that the image matches the checkout, so give it one built from the same commit, as [CI does](continuous-integration.md). A run against Azure uses no tools image, so `--azure` refuses the option.
 
 ### Run a suite against Azure
 

@@ -8,10 +8,48 @@ permissions:
   contents: read
 
 jobs:
+  # Every suite runs the same tools image. This job builds it once, so the suite jobs don't all
+  # download its packages at the same moment, which the package server refuses with HTTP 429.
+  acceptance-tools:
+    name: acceptance tools image
+    runs-on: ubuntu-24.04
+    # docs/continuous-integration.md says how to set this limit.
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the acceptance check's tools image
+        run: |
+          podman pull "$(cat xtask/ci/azure-linux-image)"
+          sh xtask/ci/build-args.sh > "$RUNNER_TEMP/build-args"
+          # Sourcing the script only defines its functions. Another try reuses the finished layers.
+          source xtask/ci/prepare.sh
+          retry podman build --pull=never --build-arg-file "$RUNNER_TEMP/build-args" \
+            --tag localhost/acceptance-check-tools:ci \
+            -f factory/checks/acceptance/Containerfile factory/checks/acceptance
+          podman save --format oci-archive --output "$RUNNER_TEMP/acceptance-tools.tar" \
+            localhost/acceptance-check-tools:ci
+      - name: Upload the tools image for the suite jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: acceptance-tools
+          path: ${{ runner.temp }}/acceptance-tools.tar
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          # GitHub lets a failed suite job run again for 30 days, and it needs this image.
+          retention-days: 30
+
   # Each suite drives released clients against this checkout's executable. A test in xtask fails
   # when a suite.toml under tests/acceptance has no entry here and isn't listed there as waiting.
   acceptance-suites:
     name: acceptance suite (${{ matrix.entry.suite }})
+    needs: acceptance-tools
     runs-on: ubuntu-24.04
     # docs/continuous-integration.md says how to set this limit.
     timeout-minutes: 17
@@ -52,7 +90,14 @@ jobs:
         run: bash xtask/ci/prepare.sh musl
       - name: Pull the pinned Azure Linux image
         run: podman pull "$(cat xtask/ci/azure-linux-image)"
+      - name: Download the tools image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: acceptance-tools
+          path: ${{ runner.temp }}
+      - name: Load the tools image
+        run: podman load --input "$RUNNER_TEMP/acceptance-tools.tar"
       - name: Run the ${{ matrix.entry.suite }} suite
         env:
           SUITE: ${{ matrix.entry.suite }}
-        run: cargo xtask acceptance-suite "$SUITE"
+        run: cargo xtask acceptance-suite "$SUITE" --tools-image localhost/acceptance-check-tools:ci

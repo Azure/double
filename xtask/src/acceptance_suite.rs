@@ -1,11 +1,12 @@
 //! Builds one acceptance suite's images from this checkout and runs the acceptance check on it.
 //!
 //! Each suite file names its images, such as `localhost/graph-client`. This task builds them and
-//! runs the check on a copy of the suite file that holds the IDs of what it built, so a suite runs
-//! on any machine with Podman, and another build on the same engine can't change what a run
-//! tests. The product is a static Linux build, which runs in every suite's product image. The
-//! report is in `target/acceptance-suite/<suite>`, with a `/` in the suite's name written as `-`,
-//! and each run builds in its own directory there.
+//! runs the check on a copy of the suite file that holds the images' IDs, so a suite runs on any
+//! machine with Podman, and another build on the same engine can't change what a run tests. The
+//! product is a static Linux build, which runs in every suite's product image. The report is in
+//! `target/acceptance-suite/<suite>`, with a `/` in the suite's name written as `-`, and each run
+//! builds in its own directory there. `--tools-image` names a tools image that Podman already has,
+//! so that CI builds it once for all of its suite jobs.
 //!
 //! With `--azure`, the task runs the suite's client tests against Azure instead, as [`azure`]
 //! describes, and writes `azure-report.json` there.
@@ -20,7 +21,7 @@ use std::process::{self, Command, ExitCode, Stdio};
 use crate::{cargo, engine, package, succeeded, workspace_root};
 use dotnet::{DOTNET_SDK, dotnet_run, mount, pinned_image};
 
-const USAGE: &str = "Usage: cargo xtask acceptance-suite <suite> [--executable <file> | --azure <subscription> --test-tenant <tenant-id>]";
+const USAGE: &str = "Usage: cargo xtask acceptance-suite <suite> [--executable <file>] [--tools-image <image>]\n       cargo xtask acceptance-suite <suite> --azure <subscription> --test-tenant <tenant-id>";
 const ENGINE: &str = "podman";
 /// The directory that holds every suite, relative to the workspace root.
 const ROOT: &str = "tests/acceptance";
@@ -408,6 +409,8 @@ enum Target {
 struct Options {
     suite: &'static Suite,
     target: Target,
+    /// A tools image that Podman already has, to use instead of building one.
+    tools_image: Option<String>,
 }
 
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
@@ -430,38 +433,48 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
         .iter()
         .find(|suite| name == suite.name)
         .ok_or_else(names)?;
-    let target = match args.next() {
-        None => Target::Build,
-        Some(flag) => {
-            let value = args.next().ok_or_else(names)?;
-            match (flag.to_str(), &suite.azure) {
-                (Some("--executable"), _) => Target::Executable(PathBuf::from(value)),
-                (Some("--azure"), Some(client)) => {
-                    let text = |value: OsString| {
-                        value
-                            .into_string()
-                            .ok()
-                            .filter(|value| !value.is_empty() && !value.starts_with('-'))
-                            .ok_or_else(names)
-                    };
-                    let subscription = text(value)?;
-                    if args.next().is_none_or(|flag| flag != "--test-tenant") {
-                        return Err(names());
-                    }
-                    Target::Azure {
-                        subscription,
-                        test_tenant: text(args.next().ok_or_else(names)?)?,
-                        client,
-                    }
-                }
-                _ => return Err(names()),
-            }
-        }
+    let text = |value: OsString| {
+        value
+            .into_string()
+            .ok()
+            .filter(|value| !value.is_empty() && !value.starts_with('-'))
+            .ok_or_else(names)
     };
-    if args.next().is_some() {
+    let mut target = None;
+    let mut tools_image = None;
+    while let Some(flag) = args.next() {
+        let value = args.next().ok_or_else(names)?;
+        match (flag.to_str(), &suite.azure) {
+            (Some("--executable"), _) if target.is_none() => {
+                target = Some(Target::Executable(PathBuf::from(value)));
+            }
+            (Some("--tools-image"), _) if tools_image.is_none() => {
+                tools_image = Some(text(value)?);
+            }
+            (Some("--azure"), Some(client)) if target.is_none() => {
+                let subscription = text(value)?;
+                if args.next().is_none_or(|flag| flag != "--test-tenant") {
+                    return Err(names());
+                }
+                target = Some(Target::Azure {
+                    subscription,
+                    test_tenant: text(args.next().ok_or_else(names)?)?,
+                    client,
+                });
+            }
+            _ => return Err(names()),
+        }
+    }
+    let target = target.unwrap_or(Target::Build);
+    // A run against Azure starts no tools image.
+    if tools_image.is_some() && matches!(target, Target::Azure { .. }) {
         return Err(names());
     }
-    Ok(Options { suite, target })
+    Ok(Options {
+        suite,
+        target,
+        tools_image,
+    })
 }
 
 /// Builds the suite's images and runs the acceptance check with its control run, or runs the
@@ -472,7 +485,12 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
 /// Returns an error when the arguments are invalid, an input or image can't be built, or an Azure
 /// run can't create or delete its resources.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, Box<dyn Error>> {
-    let Options { suite, target } = parse(args)?;
+    let Options {
+        suite,
+        target,
+        tools_image,
+    } = parse(args)?;
+    let tools_image = tools_image.as_deref();
     let root = workspace_root();
     let directory = suite_directory(root, suite);
     let work = directory.join(format!("run-{}", process::id()));
@@ -488,9 +506,12 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, Box<dyn
         fs::remove_file(&report)?;
     }
     let status = match target {
-        Target::Build => build_executable(root)
-            .and_then(|executable| build_and_check(root, &work, suite, &executable, &report)),
-        Target::Executable(executable) => build_and_check(root, &work, suite, &executable, &report),
+        Target::Build => build_executable(root).and_then(|executable| {
+            build_and_check(root, &work, suite, &executable, tools_image, &report)
+        }),
+        Target::Executable(executable) => {
+            build_and_check(root, &work, suite, &executable, tools_image, &report)
+        }
         Target::Azure {
             subscription,
             test_tenant,
@@ -517,8 +538,9 @@ fn suite_directory(root: &Path, suite: &Suite) -> PathBuf {
         .join(suite.name.replace('/', "-"))
 }
 
-/// The tag of the tools image this checkout builds. The check takes the image of a suite with
-/// addresses by name and digest, so it keeps a name, one that no other checkout's build takes.
+/// The tag of the tools image this checkout builds or is given. The check takes the image of a
+/// suite with addresses by name and digest, so it keeps a name, one that no other checkout's build
+/// takes.
 fn tools_tag(root: &Path) -> String {
     let checkout = package::sha256_hex(root.as_os_str().as_encoded_bytes());
     format!("{TOOLS}:{}", &checkout[..16])
@@ -529,6 +551,7 @@ fn build_and_check(
     work: &Path,
     suite: &Suite,
     executable: &Path,
+    tools_image: Option<&str>,
     report: &Path,
 ) -> Result<ExitCode, Box<dyn Error>> {
     let context = work.join("context");
@@ -536,7 +559,10 @@ fn build_and_check(
     fs::copy(executable, context.join("azure-double"))
         .map_err(|error| format!("could not copy {}: {error}", executable.display()))?;
 
-    let tools = build_tools(root, work)?;
+    let tools = match tools_image {
+        Some(image) => given_tools(root, image)?,
+        None => build_tools(root, work)?,
+    };
     match suite.input {
         Some(Input::Certificates) => make_certificates(&context)?,
         Some(Input::DotnetHarness) => {
@@ -600,6 +626,15 @@ fn build_executable(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
             .arg(&output),
     )?;
     Ok(output.join(target).join("debug/azure-double"))
+}
+
+/// Gives a tools image that Podman already has the tag of this checkout's build, and returns its
+/// ID. It doesn't pull an image that Podman lacks.
+fn given_tools(root: &Path, image: &str) -> Result<String, Box<dyn Error>> {
+    let inspected = engine::output_ok(ENGINE, &["image", "inspect", "--format", "{{.Id}}", image])?;
+    let id = format!("sha256:{}", String::from_utf8(inspected.stdout)?.trim());
+    engine::output_ok(ENGINE, &["tag", &id, &tools_tag(root)])?;
+    Ok(id)
 }
 
 /// Builds the check's tools image and returns its ID.
@@ -701,7 +736,7 @@ struct Prepared {
     approval: Option<String>,
 }
 
-/// Names the images this run built in a suite file. For a suite with addresses, the tools image
+/// Names the images of this run in a suite file. For a suite with addresses, the tools image
 /// is named by the digest that `digest` reads from the built image, and that same reference is
 /// approved.
 fn prepare(
@@ -721,11 +756,11 @@ fn prepare(
     Ok(Prepared { suite, approval })
 }
 
-/// Runs the acceptance check on a copy of the suite file that names each image this run built.
+/// Runs the acceptance check on a copy of the suite file that names the exact images to run.
 ///
 /// A suite with addresses runs its tools image with `NET_ADMIN`, and the check takes such an
 /// image only by name and digest, and only when the operator approves it. The task approves the
-/// image it built.
+/// image it built or was given.
 fn check(
     root: &Path,
     work: &Path,
@@ -790,7 +825,7 @@ fn has_addresses(suite: &str) -> Result<bool, toml::de::Error> {
         .is_some_and(|addresses| !addresses.is_empty()))
 }
 
-/// Replaces each image name in a suite file with the image this run built for it.
+/// Replaces each image name in a suite file with this run's image for it.
 fn pin(suite: &str, images: &[(&str, &str)]) -> Result<String, String> {
     images
         .iter()
