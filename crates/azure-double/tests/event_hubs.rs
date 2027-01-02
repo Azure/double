@@ -1217,6 +1217,205 @@ fn idempotent_publishing_is_refused_over_amqp() {
     );
 }
 
+/// The path of the resource group `group`, at the api-version of Resource Manager's groups.
+fn group_path(group: &str) -> String {
+    format!("/subscriptions/{SUBSCRIPTION}/resourcegroups/{group}?api-version=2024-11-01")
+}
+
+/// The path of the namespace `name` in the resource group `group`, at api-version [`VERSION`].
+fn namespace_in(group: &str, name: &str) -> String {
+    path("").replace(GROUP, group).replace(NAMESPACE, name)
+}
+
+/// Creates the namespace `name` in the resource group `group`.
+fn create_in(arm: &Arm<'_>, group: &str, name: &str) {
+    let body = json!({"location": "westus", "sku": {"name": "Basic"}});
+    let (status, answer) = arm.send("PUT", &namespace_in(group, name), &body);
+    assert_eq!(status, 200, "{answer}");
+}
+
+/// Deletes the resource group `group`, which Resource Manager does only when it holds nothing, and
+/// waits until it's gone.
+fn delete_group(arm: &Arm<'_>, group: &str) {
+    let (status, answer) = arm.send("DELETE", &group_path(group), &Value::Null);
+    assert_eq!(status, 202, "{answer}");
+    for _ in 0..HANG_LIMIT.as_millis() / 100 {
+        if arm.send("GET", &group_path(group), &Value::Null).0 == 404 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    panic!("{group} wasn't deleted");
+}
+
+/// The names that a list of namespaces returns across its pages, and the count in each page.
+fn namespace_pages(arm: &Arm<'_>, scope: &str) -> (Vec<String>, Vec<usize>) {
+    let mut next = format!("{scope}/providers/Microsoft.EventHub/namespaces?api-version={VERSION}");
+    let (mut names, mut pages) = (Vec::new(), Vec::new());
+    loop {
+        let (status, page) = arm.send("GET", &next, &Value::Null);
+        assert_eq!(status, 200, "{page}");
+        let value = page["value"].as_array().expect("a list");
+        pages.push(value.len());
+        names.extend(
+            value
+                .iter()
+                .map(|item| item["name"].as_str().expect("a name").to_owned()),
+        );
+        let Some(link) = page["nextLink"].as_str() else {
+            return (names, pages);
+        };
+        let start = link.find("/subscriptions/").expect("a link to the list");
+        link[start..].clone_into(&mut next);
+    }
+}
+
+// covers: event-hubs Namespaces_Delete
+#[test]
+fn a_namespace_delete_removes_its_event_hubs_and_lets_its_group_be_deleted() {
+    let server = Instance::start(BIN, &["--event-hubs-port", "0"]);
+    let arm = Arm::new(&server);
+    create_namespace(&arm);
+    create_event_hub(&arm, "telemetry", 1);
+    let (status, _) = arm.send("DELETE", &group_path(GROUP), &Value::Null);
+    assert_eq!(status, 501, "a group that holds a namespace isn't deleted");
+    // The path of another resource group names no namespace, and deletes none.
+    let elsewhere = namespace_in("other-group", NAMESPACE);
+    assert_eq!(arm.send("DELETE", &elsewhere, &Value::Null).0, 204);
+    assert_eq!(arm.send("GET", &path(""), &Value::Null).0, 200);
+    let (status, answer) = arm.send("DELETE", &path(""), &Value::Null);
+    assert_eq!(status, 200, "{answer}");
+    for rest in ["", "/eventhubs/telemetry"] {
+        assert_eq!(arm.send("GET", &path(rest), &Value::Null).0, 404, "{rest}");
+    }
+    assert_eq!(arm.send("DELETE", &path(""), &Value::Null).0, 204);
+    create_namespace(&arm);
+    let (status, hubs) = arm.send("GET", &path("/eventhubs"), &Value::Null);
+    assert_eq!((status, &hubs["value"]), (200, &json!([])));
+    assert_eq!(arm.send("DELETE", &path(""), &Value::Null).0, 200);
+    delete_group(&arm, GROUP);
+}
+
+// covers: event-hubs Namespaces_List
+// covers: event-hubs Namespaces_ListByResourceGroup
+#[test]
+fn namespace_lists_page_across_resource_groups_and_leave_out_deleted_ones() {
+    let server = Instance::start(BIN, &["--event-hubs-port", "0"]);
+    let arm = Arm::new(&server);
+    let subscription = format!("/subscriptions/{SUBSCRIPTION}");
+    let first = format!("{subscription}/resourceGroups/{GROUP}");
+    let second = format!("{subscription}/resourceGroups/other-group");
+    assert_eq!(
+        namespace_pages(&arm, &subscription),
+        (Vec::new(), vec![0])
+    );
+    let (status, answer) = arm.send("PUT", &group_path("other-group"), &json!({"location": "westus"}));
+    assert_eq!(status, 201, "{answer}");
+    let mut expected: Vec<String> = (0..101).map(|n| format!("listed-{n:03}")).collect();
+    for name in expected.iter().rev() {
+        create_in(&arm, GROUP, name);
+    }
+    create_in(&arm, "other-group", "other-namespace");
+    assert_eq!(
+        namespace_pages(&arm, &first),
+        (expected.clone(), vec![100, 1])
+    );
+    assert_eq!(
+        namespace_pages(&arm, &second),
+        (vec!["other-namespace".to_owned()], vec![1])
+    );
+    expected.push("other-namespace".to_owned());
+    assert_eq!(
+        namespace_pages(&arm, &subscription),
+        (expected.clone(), vec![100, 2])
+    );
+    let other = namespace_in("other-group", "other-namespace");
+    assert_eq!(arm.send("DELETE", &other, &Value::Null).0, 200);
+    delete_group(&arm, "other-group");
+    expected.pop();
+    assert_eq!(
+        namespace_pages(&arm, &subscription),
+        (expected, vec![100, 1])
+    );
+    assert_eq!(namespace_pages(&arm, &second), (Vec::new(), vec![0]));
+}
+
+// covers: event-hubs ConsumerGroups_Get
+// covers: event-hubs ConsumerGroups_Delete
+#[test]
+fn a_consumer_group_is_read_and_deleted_and_the_default_one_stays() {
+    let server = Instance::start(BIN, &["--event-hubs-port", "0"]);
+    let arm = Arm::new(&server);
+    create_namespace(&arm);
+    create_event_hub(&arm, "telemetry", 1);
+    let group = |name: &str| path(&format!("/eventhubs/telemetry/consumergroups/{name}"));
+    let (status, default) = arm.send("GET", &group("$default"), &Value::Null);
+    assert_eq!((status, &default["name"]), (200, &json!("$Default")));
+    assert_eq!(arm.send("GET", &group("dashboard"), &Value::Null).0, 404);
+    assert_eq!(arm.send("PUT", &group("Dashboard"), &json!({})).0, 200);
+    let (status, read) = arm.send("GET", &group("dashboard"), &Value::Null);
+    assert_eq!((status, &read["name"]), (200, &json!("Dashboard")));
+    assert_eq!(arm.send("DELETE", &group("DASHBOARD"), &Value::Null).0, 200);
+    assert_eq!(arm.send("DELETE", &group("dashboard"), &Value::Null).0, 204);
+    assert_eq!(arm.send("GET", &group("dashboard"), &Value::Null).0, 404);
+    for name in ["$Default", "$DEFAULT"] {
+        let (status, answer) = arm.send("DELETE", &group(name), &Value::Null);
+        assert_eq!(status, 501, "{answer}");
+    }
+    assert_eq!(arm.send("GET", &group("$Default"), &Value::Null).0, 200);
+}
+
+/// A receiver of a deleted consumer group ends, and one of another group goes on.
+#[test]
+fn a_receiver_ends_with_its_deleted_consumer_group_over_amqp() {
+    let hub = Hub::start("event-hubs-group-delete");
+    let group = path("/eventhubs/telemetry/consumergroups/dashboard");
+    assert_eq!(hub.arm().send("PUT", &group, &json!({})).0, 200);
+    let mut amqp = hub.connect();
+    assert_eq!(amqp.open_link(receiver(1, None)), Ok(()));
+    let mut dashboard = receiver(2, None);
+    let source = "telemetry/ConsumerGroups/dashboard/Partitions/0";
+    dashboard.source.as_mut().expect("a source").address = Some(source.to_owned());
+    assert_eq!(amqp.open_link(dashboard), Ok(()));
+    assert_eq!(hub.arm().send("DELETE", &group, &Value::Null).0, 200);
+    let (Performative::Detach(detach), _) = amqp.receive() else {
+        panic!("the listener detaches the link");
+    };
+    assert_eq!(detach.handle, Handle(2));
+    assert_eq!(
+        detach.error.expect("an error").condition,
+        ErrorCondition::from(AmqpError::NotFound)
+    );
+    amqp.attach(0, Role::Sender, "writer", "telemetry/Partitions/0");
+    assert_eq!(amqp.publish(0, 0, 0, &data(b"after")), None);
+    amqp.credit(1, 1);
+    amqp.event(b"after");
+}
+
+/// Deleting a namespace ends the links to it, and neither it nor a later namespace of its name
+/// takes the signatures made with its keys.
+#[test]
+fn a_deleted_namespace_ends_its_links_and_refuses_its_signatures_over_amqp() {
+    let hub = Hub::start("event-hubs-namespace-delete");
+    let mut amqp = hub.connect();
+    amqp.attach(0, Role::Sender, "writer", "telemetry");
+    assert_eq!(hub.arm().send("DELETE", &path(""), &Value::Null).0, 200);
+    let not_found = ErrorCondition::from(AmqpError::NotFound);
+    assert_eq!(amqp.detached().condition, not_found);
+    let refused = amqp.open_link(link(1, Role::Sender, "writer", "telemetry"));
+    assert_eq!(refused.unwrap_err().condition, not_found);
+    let token = signature(&format!("sb://{HOST}/telemetry"), &hub.key);
+    let mut other = Amqp::connect(&hub.state, hub.port, MSSBCBS);
+    assert_ne!(other.put_token(&token), 200);
+    create_namespace(&hub.arm());
+    create_event_hub(&hub.arm(), "telemetry", 4);
+    let refused = amqp.open_link(link(2, Role::Sender, "writer", "telemetry"));
+    assert_eq!(
+        refused.unwrap_err().condition,
+        ErrorCondition::from(AmqpError::UnauthorizedAccess)
+    );
+}
+
 /// A signature for one partition opens a link to that partition only, and deleting the event hub
 /// ends the link.
 #[test]
