@@ -1,0 +1,27 @@
+[package]
+name = "azure-double-arm-api-version-proof"
+version = "0.1.0"
+description = "Verify Resource Manager API version selection with Verus"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata.verus]
+verify = true
+
+[lib]
+name = "azure_double_arm_api_version"
+path = "../src/api_version.rs"
+
+[features]
+default = ["verus"]
+verus = ["dep:vstd"]
+
+[dependencies]
+vstd = { version = "=0.0.0-2026-12-13-1030", optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# Only the verifier needs vstd and its procedural macros.
+[workspace]
