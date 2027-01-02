@@ -1,6 +1,13 @@
+//! The decision on a bearer token's parsed claims.
+//!
+//! [`decide`] covers the parsed issuer, audience, `exp` and `nbf` results: whether the issuer and
+//! audience matched, and how `exp` and `nbf` compare with the service time. Signature checks and
+//! claim parsing stay with the caller.
+
 #[cfg(feature = "verus")]
 use vstd::prelude::*;
 
+/// A token that passes the claim checks, or passes all of them except that it has expired.
 #[cfg_attr(feature = "verus", vstd::prelude::verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ClaimDecision {
@@ -8,6 +15,8 @@ pub(crate) enum ClaimDecision {
     Expired { exp: u64, now: u64 },
 }
 
+/// Decides a token from the caller's issuer and audience comparisons and its times, or `None`
+/// when the token fails.
 #[cfg_attr(
     feature = "verus",
     vstd::prelude::verus_spec(result =>
