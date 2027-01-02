@@ -76,6 +76,56 @@ fn continuous_integration_runs_every_suite_that_is_not_waiting() {
     assert_eq!(run, expected);
 }
 
+/// One job builds the tools image and the suite jobs load it, so they don't all download its
+/// packages at once.
+#[test]
+fn continuous_integration_builds_the_tools_image_once_for_every_suite() {
+    let text = fs::read_to_string(workspace_root().join(".github/workflows/ci-acceptance.yml"))
+        .expect("the acceptance workflow");
+    let workflow = YamlLoader::load_from_str(&text).expect("valid YAML");
+    let jobs = &workflow[0]["jobs"];
+    let scripts = |job: &str| -> String {
+        jobs[job]["steps"]
+            .as_vec()
+            .expect("the job's steps")
+            .iter()
+            .filter_map(|step| step["run"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let artifact = |job: &str, action: &str| {
+        jobs[job]["steps"]
+            .as_vec()
+            .expect("the job's steps")
+            .iter()
+            .find(|step| {
+                step["uses"]
+                    .as_str()
+                    .is_some_and(|uses| uses.starts_with(action))
+            })
+            .and_then(|step| step["with"]["name"].as_str())
+            .map(str::to_owned)
+    };
+    assert_eq!(
+        jobs["acceptance-suites"]["needs"].as_str(),
+        Some("acceptance-tools")
+    );
+    let uploaded = artifact("acceptance-tools", "actions/upload-artifact@");
+    assert!(uploaded.is_some());
+    assert_eq!(
+        artifact("acceptance-suites", "actions/download-artifact@"),
+        uploaded
+    );
+    let image = format!("{TOOLS}:ci");
+    assert!(scripts("acceptance-tools").contains(&format!("--tag {image} ")));
+    let suites = scripts("acceptance-suites");
+    assert!(
+        suites.contains(&format!("--tools-image {image}")),
+        "{suites}"
+    );
+    assert!(!suites.contains("podman build"), "{suites}");
+}
+
 /// The suites that run against Azure and aren't compared with Azure's exchanges. A maintainer
 /// decides whether a suite can be here. Each gives its reason in `not_compared`.
 const NOT_COMPARED: &[&str] = &[
@@ -413,7 +463,19 @@ fn arguments() {
     let options = parse(&["graph/python", "--executable", "bin"]).expect("valid");
     assert_eq!(options.suite.name, "graph/python");
     assert_eq!(options.target, Target::Executable("bin".into()));
+    assert_eq!(options.tools_image, None);
     assert_eq!(parse(&["storage"]).expect("valid").target, Target::Build);
+    let options = parse(&["storage", "--tools-image", "tools"]).expect("valid");
+    assert_eq!(options.target, Target::Build);
+    assert_eq!(options.tools_image.as_deref(), Some("tools"));
+    for args in [
+        ["--tools-image", "tools", "--executable", "bin"],
+        ["--executable", "bin", "--tools-image", "tools"],
+    ] {
+        let options = parse(&[&["storage"], &args[..]].concat()).expect("valid");
+        assert_eq!(options.target, Target::Executable("bin".into()));
+        assert_eq!(options.tools_image.as_deref(), Some("tools"));
+    }
     for (suite, client) in [
         ("graph", &DIRECTORY),
         ("graph/python", &PYTHON),
@@ -445,6 +507,28 @@ fn invalid_arguments() {
         &["graph", "--executable"],
         &["graph", "--other", "value"],
         &["graph", "--executable", "a", "--executable", "b"],
+        &["storage", "--tools-image"],
+        &["storage", "--tools-image", ""],
+        &["storage", "--tools-image", "--executable", "a"],
+        &["storage", "--tools-image", "a", "--tools-image", "b"],
+        &[
+            "storage",
+            "--azure",
+            "Test",
+            "--test-tenant",
+            "tenant",
+            "--tools-image",
+            "a",
+        ],
+        &[
+            "storage",
+            "--tools-image",
+            "a",
+            "--azure",
+            "Test",
+            "--test-tenant",
+            "tenant",
+        ],
         &["storage", "--azure"],
         &["storage", "--azure", "", "--test-tenant", "tenant"],
         &[

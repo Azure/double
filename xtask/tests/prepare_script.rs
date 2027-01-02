@@ -568,6 +568,34 @@ fn the_system_step_runs_from_standard_input() {
     assert_eq!(calls[1], "clean all");
 }
 
+/// The package server refuses some downloads when many jobs ask at once, and answers a later try.
+#[test]
+fn the_system_step_retries_an_install_that_fails_once() {
+    let scratch = Scratch::new("prepare-script", "system-once");
+    scratch.stand_in(
+        "tdnf",
+        "echo \"$*\" >> \"$SCRATCH/tdnf-calls\"\n\
+         [[ $(wc -l < \"$SCRATCH/tdnf-calls\") -gt 1 ]]",
+    );
+    scratch.stand_in("sleep", "echo \"$1\" >> \"$SCRATCH/sleeps\"");
+    let output = bash(&scratch)
+        .args(["-s", "system"])
+        .stdin(fs::File::open(root().join(SCRIPT)).expect("the script opens"))
+        .output()
+        .expect("bash runs");
+    assert!(
+        output.status.success(),
+        "the system step fails: {}",
+        text(&output.stderr)
+    );
+    let calls = scratch.lines("tdnf-calls");
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert!(calls[0].starts_with("install -y "), "{calls:?}");
+    assert_eq!(calls[1], calls[0]);
+    assert_eq!(calls[2], "clean all");
+    assert_eq!(scratch.lines("sleeps"), ["10"]);
+}
+
 #[test]
 fn without_a_step_the_script_prints_its_usage() {
     let scratch = Scratch::new("prepare-script", "usage");
