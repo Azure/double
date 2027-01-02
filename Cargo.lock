@@ -936,6 +936,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-pr-fix"
+version = "0.1.0"
+dependencies = [
+ "azure-double-ambient",
+ "azure-double-markdown",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "factory-pr-watch"
 version = "0.1.0"
 dependencies = [

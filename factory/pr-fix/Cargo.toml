@@ -1,0 +1,27 @@
+[package]
+name = "factory-pr-fix"
+version = "0.1.0"
+description = "Keeps the signed-in author's Azure Double pull requests passing CI and answering their reviews, one bounded agent run at a time"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pr-fix"
+path = "src/main.rs"
+
+[dependencies]
+azure-double-ambient = { path = "../../crates/azure-double-ambient" }
+azure-double-markdown = { path = "../../crates/azure-double-markdown" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "fix"
+path = "tests/fix.rs"
+harness = false

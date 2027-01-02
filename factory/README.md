@@ -8,7 +8,7 @@ The factory builds each service with [service-build](workflows/service-build.yam
 
 To start from an application's code and Bicep, [inventory the application with app-input](../docs/factory/workflows/app-input.md).
 
-To pick a pull request for review, [find pull requests ready for review](../docs/factory/checks/pr-dispatch.md). To review each one as it becomes ready, [run the pull request watcher](../docs/factory/pr-watch.md). To decide the ones that need a maintainer, [ask an agent to use the human-review skill](../docs/factory/human-review.md).
+To pick a pull request for review, [find pull requests ready for review](../docs/factory/checks/pr-dispatch.md). To review each one as it becomes ready, [run the pull request watcher](../docs/factory/pr-watch.md). To keep your own pull requests passing CI and answering their reviews, [run the pull request fixer](../docs/factory/pr-fix.md). To decide the ones that need a maintainer, [ask an agent to use the human-review skill](../docs/factory/human-review.md).
 
 ## Install from a checkout
 

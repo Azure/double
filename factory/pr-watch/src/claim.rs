@@ -135,19 +135,21 @@ impl Comment {
         edited.unwrap_or(&self.created_at)
     }
 
-    /// The head and base that the comment's contribution report is of, if it holds a report. The report's
-    /// `Reviewed head` paragraph must name the full head and the full base it read. A dismissed
-    /// review was withdrawn, so its report doesn't count.
-    fn reported(&self) -> Option<(&str, &str)> {
+    /// The head and base that the comment's contribution report is of, and the result its heading
+    /// gives, such as `changes needed`, if it holds a report. The report's `Reviewed head` paragraph
+    /// must name the full head and the full base it read. A dismissed review was withdrawn, so its
+    /// report doesn't count. The pull request fixer includes this file for this and [`Trust`].
+    pub(crate) fn reported(&self) -> Option<(&str, &str, &str)> {
         if self.state.as_deref() == Some("DISMISSED") {
             return None;
         }
-        let read = header(&self.body)?
+        let (result, paragraphs) = header(&self.body)?;
+        let read = paragraphs
             .into_iter()
             .find_map(|paragraph| paragraph.strip_prefix(REVISION))?;
         let (head, rest) = read.split_once('`')?;
         let (base, _) = rest.strip_prefix(BASE)?.split_once('`')?;
-        (full_sha(head) && full_sha(base)).then_some((head, base))
+        (full_sha(head) && full_sha(base)).then_some((head, base, result))
     }
 
     /// The head and the base that the comment's `reviewed` marker or its contribution report is of.
@@ -157,15 +159,15 @@ impl Comment {
         if let Some(marker) = Marker::read(&self.body) {
             let named = || {
                 reported
-                    .filter(|(head, _)| *head == marker.head)
-                    .map(|(_, base)| base.to_owned())
+                    .filter(|(head, _, _)| *head == marker.head)
+                    .map(|(_, base, _)| base.to_owned())
             };
             return (marker.state == State::Reviewed).then(|| Read {
                 base: marker.base.clone().or_else(named),
                 head: marker.head.clone(),
             });
         }
-        reported.map(|(head, base)| Read {
+        reported.map(|(head, base, _)| Read {
             head: head.to_owned(),
             base: Some(base.to_owned()),
         })
@@ -194,12 +196,12 @@ impl Comment {
     }
 }
 
-/// The paragraphs under the heading of the contribution report in `body`, up to the next `#`
-/// heading. Only headings and paragraphs that no other block holds count, so one that a code block,
+/// The result in the heading of the contribution report in `body`, and the paragraphs under the
+/// heading, up to the next `#` heading. Only headings and paragraphs that no other block holds count, so one that a code block,
 /// a block quote, a list, or an HTML comment holds is passed over. The report's heading must be the
 /// first `#` heading, and other text can come before it. Text underlined with `-` or `=` is passed
 /// over too, because a line of `-` meant as a rule makes the text above it a heading.
-fn header(body: &str) -> Option<Vec<&str>> {
+fn header(body: &str) -> Option<(&str, Vec<&str>)> {
     let mut blocks = top_level(body)
         .into_iter()
         .filter(|block| !matches!(block, Block::Heading(text) if !text.starts_with('#')))
@@ -207,14 +209,14 @@ fn header(body: &str) -> Option<Vec<&str>> {
     let Some(Block::Heading(first)) = blocks.next() else {
         return None;
     };
-    first.starts_with(HEADING).then(|| {
-        blocks
-            .map_while(|block| match block {
-                Block::Paragraph(text) => Some(text),
-                Block::Heading(_) => None,
-            })
-            .collect()
-    })
+    let result = first.strip_prefix(HEADING)?.trim();
+    let paragraphs = blocks
+        .map_while(|block| match block {
+            Block::Paragraph(text) => Some(text),
+            Block::Heading(_) => None,
+        })
+        .collect();
+    Some((result, paragraphs))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -389,7 +391,7 @@ pub(crate) fn superseded(
         comment.id != mine
             && comment.posted() >= posted
             && reading.reads(comment)
-            && comment.reported().is_some_and(|(read, _)| read == head)
+            && comment.reported().is_some_and(|(read, _, _)| read == head)
     })
 }
 
@@ -794,7 +796,7 @@ mod tests {
             let mut review = by(6, body, "someone", "MEMBER");
             review.commit_id = Some(HEAD.to_owned());
             assert_eq!(
-                review.reported() == Some((HEAD, OLDER)),
+                review.reported() == Some((HEAD, OLDER, "changes needed")),
                 expected,
                 "{review:?}"
             );
