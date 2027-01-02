@@ -212,6 +212,48 @@
     },
     {
       "case": {
+        "id": "subscription-pages",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Use offline-group-first and the westus Uniform fixture. Create pool and spare in workers and another pool in archive. Retain returned IDs.",
+        "action": "Exhaust virtual_machine_scale_sets.list_all().by_page() (VirtualMachineScaleSets_ListAll) and follow each page link. Then delete archive's set and its group and list again.",
+        "expected_result": "Each page returns 200 with a value array and the client follows each nonempty nextLink until none remains. The first list holds every set of the subscription exactly once. After the delete, the list holds only the two sets of workers.",
+        "comparison_rules": "Require at least one followed local HTTPS nextLink at the scoped version. Treat continuation values as opaque. Compare full IDs as an unordered multiset ignoring case. Ignore page size, order, dates and request IDs.",
+        "conditions": "Verified offline ARM endpoint and valid authorization on every page. No concurrent writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "update-tags-and-capacity",
+        "kind": "state-transition",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers contains only pool, a successful Uniform set in westus with capacity 2 and tags phase=blue and old=yes.",
+        "action": "Call virtual_machine_scale_sets.begin_update('workers','pool',patch) (VirtualMachineScaleSets_Update) with tags phase=green and sku capacity 5, await result() and GET. Then call begin_update with capacity 9 and properties.upgradePolicy.mode Automatic and GET again. Then call begin_update with capacity 9223372036854775808, and again with an empty properties object and capacity 9, with a GET after each.",
+        "expected_result": "The first update returns 200 and result() returns the model with provisioningState Succeeded, only phase=green, capacity 5 and the rest of the configuration unchanged, and GET agrees. The second fails with HTTP 501, error.code NotImplemented and a message that names properties.upgradePolicy, and saves nothing. The last two fail the same way, naming sku.capacity and properties, and save nothing. This checks the local boundary, not an Azure rejection.",
+        "comparison_rules": "Compare tags as exact maps, capacity numerically, the supplied profile values semantically, status and parsed code. Ignore the rest of the message, dates and request IDs.",
+        "conditions": "Verified local ARM HTTPS, valid authorization, default synchronous polling and no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
         "id": "deleted-set-get",
         "kind": "negative",
         "source": {

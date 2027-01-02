@@ -10,6 +10,12 @@
       { "pattern": ".", "surface": "control-plane" }
     ]
   },
+  "compute": {
+    "rules": [
+      { "pattern": "OpenID Connect|OAuth 2\\.0|signing keys|bearer|arm-sign-in|tenant-endpoints|arm-token|claims-retry", "surface": "cross-cutting" },
+      { "pattern": ".", "surface": "control-plane" }
+    ]
+  },
   "graph": {
     "rules": [
       { "pattern": "throttl", "surface": "external-trigger" },

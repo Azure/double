@@ -1,6 +1,7 @@
 """Uniform scale sets through the synchronous Azure SDKs on an isolated network."""
 
 from importlib.metadata import version
+import json
 from pathlib import Path
 import sys
 from time import time
@@ -163,6 +164,8 @@ class ScaleSets(unittest.TestCase):
         if request.method == "GET" and url.path.lower().endswith("/virtualmachinescalesets"):
             self.assertIsInstance(response.json()["value"], list)
             continuation = response.json().get("nextLink")
+        if request.method == "PATCH":
+            self.patch_body = request.body
         self.calls.append((request.method, response.status_code, request.url, continuation))
 
     def validate_arm_token(self, token):
@@ -249,6 +252,56 @@ class ScaleSets(unittest.TestCase):
             if index:
                 self.assertEqual(url, self.calls[index - 1][3])
         self.assertFalse(link)
+
+    def test_subscription_pages(self):
+        self.create_groups()
+        model = uniform(self.subscription)
+        ids = [self.put(model, name, group).id.lower()
+               for name, group in (("pool", "workers"), ("spare", "workers"), ("pool", "archive"))]
+        self.calls.clear()
+        pages = self.sets.list_all().by_page()
+        self.assertCountEqual([item.id.lower() for page in pages for item in page], ids)
+        self.assertGreater(len(self.calls), 1)
+        for index, (method, status, url, link) in enumerate(self.calls):
+            self.assertEqual((method, status), ("GET", 200))
+            if index:
+                self.assertEqual(parse_qs(urlsplit(url).query),
+                                 parse_qs(urlsplit(self.calls[index - 1][3]).query))
+        self.assertFalse(link)
+        self.assertIsNone(self.sets.begin_delete("archive", "pool").result())
+        self.assertIsNone(self.groups.begin_delete("archive", polling_interval=1).result())
+        self.assertCountEqual([item.id.lower() for item in self.sets.list_all()], ids[:2])
+
+    def test_update_tags_and_capacity(self):
+        self.create_groups()
+        model = uniform(self.subscription)
+        self.put(model)
+        self.calls.clear()
+        patch = {"tags": {"phase": "green"}, "sku": {"capacity": 5}}
+        updated = self.sets.begin_update("workers", "pool", patch).result()
+        self.assertEqual(self.calls[0][:2], ("PATCH", 200))
+        model["tags"] = patch["tags"]
+        model["sku"]["capacity"] = 5
+        self.check_model(updated, model)
+        self.check_model(self.sets.get("workers", "pool"), model)
+        with self.assertRaises(HttpResponseError) as raised:
+            self.sets.begin_update("workers", "pool", {
+                "sku": {"capacity": 9},
+                "properties": {"upgradePolicy": {"mode": "Automatic"}}}).result()
+        self.assertEqual((raised.exception.status_code, raised.exception.error.code),
+                         (501, "NotImplemented"))
+        self.assertIn("properties.upgradePolicy", raised.exception.error.message)
+        self.check_model(self.sets.get("workers", "pool"), model)
+        for patch, field in (({"sku": {"capacity": 2 ** 63}}, "sku.capacity"),
+                             ({"properties": {}, "sku": {"capacity": 9}}, "properties")):
+            with self.subTest(field=field):
+                with self.assertRaises(HttpResponseError) as raised:
+                    self.sets.begin_update("workers", "pool", patch).result()
+                self.assertEqual(json.loads(self.patch_body), patch)
+                self.assertEqual((raised.exception.status_code, raised.exception.error.code),
+                                 (501, "NotImplemented"))
+                self.assertIn(f"'{field}'", raised.exception.error.message)
+                self.check_model(self.sets.get("workers", "pool"), model)
 
     def test_delete_and_confirm(self):
         self.create_groups()

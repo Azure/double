@@ -1,6 +1,6 @@
 # Azure Compute
 
-Use Azure Double to test how your application creates, replaces, lists and deletes [Azure Virtual Machine Scale Sets](https://learn.microsoft.com/en-us/azure/virtual-machine-scale-sets/overview) with Uniform orchestration. You can check the saved configuration without running virtual machines.
+Use Azure Double to test how your application creates, replaces, updates, lists and deletes [Azure Virtual Machine Scale Sets](https://learn.microsoft.com/en-us/azure/virtual-machine-scale-sets/overview) with Uniform orchestration. You can check the saved configuration without running virtual machines.
 
 ## What it emulates
 
@@ -12,6 +12,8 @@ The [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resou
 | `VirtualMachineScaleSets_Get` | [GET](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json) |
 | `VirtualMachineScaleSets_List` | [GET](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json) |
 | `VirtualMachineScaleSets_Delete` | [DELETE](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json) |
+| `VirtualMachineScaleSets_ListAll` | [GET](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json) |
+| `VirtualMachineScaleSets_Update` | [PATCH](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json) |
 | `ResourceGroups_CreateOrUpdate` | [PUT](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json#L529) |
 | `ResourceGroups_Delete` | [DELETE](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json#L628) |
 | `OpenID Connect discovery` | [GET](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc#fetch-the-openid-configuration-document) |
@@ -21,6 +23,10 @@ The [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resou
 
 Send the complete model again to replace the tags. A tag omitted from the new map disappears. Wait for `begin_create_or_update(...).result()` before reading the set with `get`. Iterate `list` to follow the group's `nextLink` pages. After `begin_delete(...).result()`, check that the set is absent from the list. A second delete returns HTTP 204.
 
+Use `list_all` to follow the `nextLink` pages of every scale set in the subscription, across its resource groups. Each page holds one set.
+
+Use `begin_update(...).result()` to change a set's `tags`, `sku.name` or `sku.capacity` without sending the complete model. The new `tags` map replaces the old one: [`RemoveTagAsync`](https://github.com/Azure/azure-sdk-for-net/blob/8fe6832fecccc6095261095c89c58eefd1713766/sdk/compute/Azure.ResourceManager.Compute/src/Generated/VirtualMachineScaleSetResource.cs#L2528) in Azure.ResourceManager.Compute 1.10.0 can remove a tag by sending the remaining tags in a `PATCH`. A `sku` field that you omit keeps its value: [`Update-AzVmss`](https://github.com/Azure/azure-powershell/blob/058a5df8dc836c8ebfacda5d685e6dba402d0def/src/Compute/Compute/Generated/VirtualMachineScaleSet/VirtualMachineScaleSetUpdateMethod.cs#L1133) in Azure PowerShell 14.0.0 sends `sku.capacity` alone with `-SkuCapacity`. A `sku.capacity` that isn't a whole number from 0 to 9223372036854775807, the [specification's `int64`](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L18715-L18719), fails with HTTP 501. Any other field, such as `properties.upgradePolicy` or `zones`, fails with HTTP 501 `NotImplemented` before anything is saved, and the error message names it. So do the `If-Match` and `If-None-Match` headers. The result is the updated model with `provisioningState` `Succeeded`. A new capacity is configuration: no virtual machine starts or stops. The refusals and the stored-only capacity are Azure Double's own choices for a small control-plane test, not a claim about what Azure accepts.
+
 Delete every scale set in a resource group before you delete the group. Azure deletes a group's resources with it, but Azure Double's Resource Manager can't delete another service's resources. While the group holds a scale set, its delete fails with HTTP 501 `NotImplemented` and the group and the set stay. After the last set's delete completes, the group delete succeeds.
 
 A `virtualMachineProfile` holds only `storageProfile`, `osProfile` and `networkProfile`. Any other profile field, such as `extensionProfile`, fails with HTTP 501 `NotImplemented` before anything is saved, and the error message names the field, because Azure Double installs no extensions or other VM software.
@@ -28,13 +34,13 @@ A `virtualMachineProfile` holds only `storageProfile`, `osProfile` and `networkP
 ## Full Compute Operation Reference
 
 <!-- operations:start -->
-Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, from [azure-rest-api-specs at 3afe65f](https://github.com/Azure/azure-rest-api-specs/tree/3afe65f7239e0e1f26202c75d960266adddb1eeb). `DiskRP.json` at the newer stable version 2026-03-02 isn't pinned. More APIs have no pinned specification and aren't counted: Disks, Galleries, Cloud Services, Resource SKUs, Bulk Actions, Diagnostics, Recommender, Compute Schedule, Compute Limit.
+Azure Double implements 6 of 195 operations of Microsoft.Compute 2026-03-01, from [azure-rest-api-specs at 3afe65f](https://github.com/Azure/azure-rest-api-specs/tree/3afe65f7239e0e1f26202c75d960266adddb1eeb). `DiskRP.json` at the newer stable version 2026-03-02 isn't pinned. More APIs have no pinned specification and aren't counted: Disks, Galleries, Cloud Services, Resource SKUs, Bulk Actions, Diagnostics, Recommender, Compute Schedule, Compute Limit.
 
 ✅ Implemented; the icon links to a test. ❌ Not implemented.
 
 ### In a Resource Group
 
-4 of 161 implemented. In these routes, `...` stands for:
+5 of 161 implemented. In these routes, `...` stands for:
 
 ```text
 /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute
@@ -45,6 +51,7 @@ Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, fro
 | [✅](../../../crates/azure-double/tests/compute.rs "scale_sets_share_group_scope_and_follow_local_operation_links") | [VirtualMachineScaleSets_List](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L5746)<br>`GET .../virtualMachineScaleSets` |
 | [✅](../../../crates/azure-double/tests/compute.rs "scale_sets_share_group_scope_and_follow_local_operation_links") | [VirtualMachineScaleSets_Get](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L5791)<br>`GET .../virtualMachineScaleSets/{vmScaleSetName}` |
 | [✅](../../../crates/azure-double/tests/compute.rs "scale_sets_share_group_scope_and_follow_local_operation_links") | [VirtualMachineScaleSets_CreateOrUpdate](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L5864)<br>`PUT .../virtualMachineScaleSets/{vmScaleSetName}` |
+| [✅](../../../crates/azure-double/tests/compute.rs "a_patch_merges_the_sku_and_replaces_tags_and_refuses_the_rest") | [VirtualMachineScaleSets_Update](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L6132)<br>`PATCH .../virtualMachineScaleSets/{vmScaleSetName}` |
 | [✅](../../../crates/azure-double/tests/compute.rs "scale_sets_share_group_scope_and_follow_local_operation_links") | [VirtualMachineScaleSets_Delete](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L6220)<br>`DELETE .../virtualMachineScaleSets/{vmScaleSetName}` |
 | ❌ | [AvailabilitySets_List](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L1966)<br>`GET .../availabilitySets` |
 | ❌ | [AvailabilitySets_Get](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L2011)<br>`GET .../availabilitySets/{availabilitySetName}` |
@@ -108,7 +115,6 @@ Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, fro
 | ❌ | [SshPublicKeys_Update](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L5580)<br>`PATCH .../sshPublicKeys/{sshPublicKeyName}` |
 | ❌ | [SshPublicKeys_Delete](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L5636)<br>`DELETE .../sshPublicKeys/{sshPublicKeyName}` |
 | ❌ | [SshPublicKeys_GenerateKeyPair](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L5685)<br>`POST .../sshPublicKeys/{sshPublicKeyName}/generateKeyPair` |
-| ❌ | [VirtualMachineScaleSets_Update](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L6132)<br>`PATCH .../virtualMachineScaleSets/{vmScaleSetName}` |
 | ❌ | [VirtualMachineScaleSets_ApproveRollingUpgrade](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L6291)<br>`POST .../virtualMachineScaleSets/{vmScaleSetName}/approveRollingUpgrade` |
 | ❌ | [VirtualMachineScaleSets_ConvertToSinglePlacementGroup](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L6358)<br>`POST .../virtualMachineScaleSets/{vmScaleSetName}/convertToSinglePlacementGroup` |
 | ❌ | [VirtualMachineScaleSets_Deallocate](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L6413)<br>`POST .../virtualMachineScaleSets/{vmScaleSetName}/deallocate` |
@@ -206,7 +212,7 @@ Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, fro
 
 ### In a Subscription
 
-0 of 33 implemented. In these routes, `...` stands for:
+1 of 33 implemented. In these routes, `...` stands for:
 
 ```text
 /subscriptions/{subscriptionId}/providers/Microsoft.Compute
@@ -214,6 +220,7 @@ Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, fro
 
 |  | Operation |
 |---|---|
+| [✅](../../../crates/azure-double/tests/compute.rs "the_subscription_list_pages_over_every_group_and_omits_deleted_sets") | [VirtualMachineScaleSets_ListAll](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L1848)<br>`GET .../virtualMachineScaleSets` |
 | ❌ | [AvailabilitySets_ListBySubscription](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L169)<br>`GET .../availabilitySets` |
 | ❌ | [CapacityReservationGroups_ListBySubscription](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L215)<br>`GET .../capacityReservationGroups` |
 | ❌ | [DedicatedHostGroups_ListBySubscription](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L312)<br>`GET .../hostGroups` |
@@ -244,7 +251,6 @@ Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, fro
 | ❌ | [ProximityPlacementGroups_ListBySubscription](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L1728)<br>`GET .../proximityPlacementGroups` |
 | ❌ | [RestorePointCollections_ListAll](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L1767)<br>`GET .../restorePointCollections` |
 | ❌ | [SshPublicKeys_ListBySubscription](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L1806)<br>`GET .../sshPublicKeys` |
-| ❌ | [VirtualMachineScaleSets_ListAll](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L1848)<br>`GET .../virtualMachineScaleSets` |
 | ❌ | [VirtualMachines_ListAll](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L1890)<br>`GET .../virtualMachines` |
 | ❌ | [VirtualMachineImages_ListWithProperties](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L12948)<br>`GET .../locations/{location}/publishers/{publisherName}/artifacttypes/vmimage/offers`<br>`/{offer}/skus/{skus}/versions?$expand=Properties` |
 
@@ -261,7 +267,7 @@ Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, fro
 
 Use the local HTTPS origins and the certificate root for the running instance. The [acceptance harness](../../../tests/acceptance/compute/run.py), which isn't an example to copy into an application, configures both management clients with `credential_scopes=["https://management.azure.com/.default"]`. This value identifies the audience. The requests go to the local addresses below.
 
-- `azure-mgmt-compute` 38.2.0: pass `base_url="https://localhost:7401"` to [ComputeManagementClient](https://learn.microsoft.com/en-us/python/api/azure-mgmt-compute/azure.mgmt.compute.computemanagementclient). Use `virtual_machine_scale_sets` for the four Compute operations.
+- `azure-mgmt-compute` 38.2.0: pass `base_url="https://localhost:7401"` to [ComputeManagementClient](https://learn.microsoft.com/en-us/python/api/azure-mgmt-compute/azure.mgmt.compute.computemanagementclient). Use `virtual_machine_scale_sets` for the six Compute operations.
 - `azure-mgmt-resource` 26.0.0: pass `base_url="https://localhost:7401"` and `api_version="2024-11-01"` to [ResourceManagementClient](https://learn.microsoft.com/en-us/python/api/azure-mgmt-resource/azure.mgmt.resource.resources.resourcemanagementclient) for `resource_groups.create_or_update`.
 - `azure-identity` 1.27.1: [ClientSecretCredential](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.clientsecretcredential) takes the local tenant and application credentials, with `authority="https://localhost:7402"`. It can reach that authority only with a setting in application code that also turns off authority validation, so Azure Identity for Python is a [client gap](../entra/README.md#differences-from-azure). The acceptance suite sets it inside its isolated test harness; don't copy that setting into an application.
 - `msal` 1.40.0: the [ClientApplication](https://learn.microsoft.com/en-us/python/api/msal/msal.application.clientapplication) setting is `authority`, including the tenant, such as `https://localhost:7402/<tenant>`. When you use `ClientSecretCredential`, it configures the application for you.
@@ -280,6 +286,8 @@ Use the local HTTPS origins and the certificate root for the running instance. T
 | `group-pages` | Supported | Required. Acceptance: passed with azure-mgmt-compute 38.2.0 on runner compute-sdk; suite dependencies: PyJWT 2.15.1, azure-identity 1.27.1, azure-mgmt-resource 26.0.0, msal 1.40.0. |
 | `delete-and-confirm` | Supported | Required. Acceptance: passed with azure-mgmt-compute 38.2.0 on runner compute-sdk; suite dependencies: PyJWT 2.15.1, azure-identity 1.27.1, azure-mgmt-resource 26.0.0, msal 1.40.0. |
 | `flexible-local-boundary` | Supported | Required. Acceptance: passed with azure-mgmt-compute 38.2.0 on runner compute-sdk; suite dependencies: PyJWT 2.15.1, azure-identity 1.27.1, azure-mgmt-resource 26.0.0, msal 1.40.0. |
+| `subscription-pages` | Supported | Required. Acceptance: passed with azure-mgmt-compute 38.2.0 on runner compute-sdk; suite dependencies: PyJWT 2.15.1, azure-identity 1.27.1, azure-mgmt-resource 26.0.0, msal 1.40.0. |
+| `update-tags-and-capacity` | Supported | Required. Acceptance: passed with azure-mgmt-compute 38.2.0 on runner compute-sdk; suite dependencies: PyJWT 2.15.1, azure-identity 1.27.1, azure-mgmt-resource 26.0.0, msal 1.40.0. |
 | `deleted-set-get` | Not implemented | Support only proven behavior: GET specifies default CloudError. The SDK maps any 404 to ResourceNotFoundError but cannot establish the post-delete status and service code. DELETE 204 describes another request. |
 | `never-created` | Not implemented | Support only proven behavior: generic ARM errors and the SDK's 404 mapping do not settle the VMSS GET pair for a never-created set. Discovery found no matching recording. |
 | `missing-parent` | Not implemented | Support only proven behavior: the proposed pair was observed for Key Vault. Compute's default CloudError and client mapping do not establish the VMSS PUT response or side effects. |
@@ -346,6 +354,20 @@ $ printf 'Authorization: Bearer %s\n' "$token" | curl -fsS --cacert <(echo "$roo
 agents 2 blue Succeeded
 ```
 
+Change the capacity and the tags with a `PATCH`. The SKU name and the rest of the configuration stay.
+
+```console
+$ printf 'Authorization: Bearer %s\n' "$token" | curl -fsS --cacert <(echo "$root") -H @- -X PATCH "$ARM/subscriptions/$SUB/resourceGroups/workers/providers/Microsoft.Compute/virtualMachineScaleSets/agents?api-version=2026-03-01" -H 'Content-Type: application/json' -d '{"sku":{"capacity":5},"tags":{"phase":"green"}}' | python3 -c 'import sys,json; s=json.load(sys.stdin); print(s["name"],s["sku"]["name"],s["sku"]["capacity"],s["tags"],s["properties"]["provisioningState"])'
+agents Standard_DS1_v2 5 {'phase': 'green'} Succeeded
+```
+
+List the scale sets of the whole subscription. The output shows each name on the page and whether another page follows.
+
+```console
+$ printf 'Authorization: Bearer %s\n' "$token" | curl -fsS --cacert <(echo "$root") -H @- -X GET "$ARM/subscriptions/$SUB/providers/Microsoft.Compute/virtualMachineScaleSets?api-version=2026-03-01" | python3 -c 'import sys,json; p=json.load(sys.stdin); print([s["name"] for s in p["value"]], "nextLink" in p)'
+['agents'] False
+```
+
 In the portal, open [Management](../../portal.md#management). Find `azure-double monitor activity-log list` and choose **Run** to inspect the writes to `workers` and `agents`. To inspect the read as well, run `azure-double request list` on the same page. Use the REST read above to check the actual tag and capacity.
 
 ## Differences from Azure
@@ -362,3 +384,5 @@ In the portal, open [Management](../../portal.md#management). Find `azure-double
 - "Run instances, verify infrastructure dependencies, use Flexible orchestration or manage capacity." Azure Double stores capacity as a number, starts no machines and rejects `Flexible` orchestration.
 - `extension-local-boundary`: Azure Double refuses `extensionProfile` and every other `virtualMachineProfile` field outside the storage, OS and network profiles. It installs nothing on VMs.
 - `group-delete-after-sets`: Azure deletes a group's scale sets with the group. Azure Double refuses the group delete until you delete the sets.
+- `subscription-pages`: Azure Double puts one scale set on each page. Don't rely on that page size or on the order of the sets.
+- `update-tags-and-capacity`: Azure Double's `PATCH` applies only `tags`, `sku.name` and `sku.capacity`, refuses every other field and the `If-Match` and `If-None-Match` headers with HTTP 501, and refuses a set that doesn't exist with HTTP 501. The specification accepts more fields, and Azure's answers to these refused requests haven't been compared.
