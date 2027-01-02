@@ -11,7 +11,7 @@ use ring::hmac;
 use super::blob::{ACCOUNT, assert_error, request};
 use super::queue::create_account;
 use super::{BIN, Instance, send};
-use crate::support::instance::Answer;
+use crate::support::instance::{Answer, send_to};
 
 const BLOB: &str = "/blobfixture/reports/a.txt";
 const LIST: &str = "/blobfixture/reports?restype=container&comp=list";
@@ -482,4 +482,44 @@ fn a_signature_that_is_not_emulated_is_not_implemented() {
     let signature = sas(&fixture.keys[0], "/blobfixture", &fields("c", "l"));
     let answer = fixture.signed("GET", containers, &signature);
     assert_error(&answer, 501, "NotImplemented");
+}
+
+#[test]
+fn a_signature_reads_a_range_whatever_the_host_header_names() {
+    let fixture = Fixture::start();
+    let signature = sas(&fixture.keys[0], BLOB, &fields("b", "r"));
+    // `@actions/cache` restores this way from an address at `blob.core.windows.net`.
+    for host in ["127.0.0.1:7407", "blobfixture.blob.core.windows.net:7407"] {
+        let answer = send_to(
+            "127.0.0.1",
+            host,
+            fixture.server.port("blob"),
+            "GET",
+            &with(BLOB, &signature),
+            &[("range", "bytes=1-2")],
+            b"",
+        );
+        assert_eq!(answer.status, 206, "{}", answer.text());
+        assert_eq!(body(&answer), "in");
+        assert_eq!(answer.header("content-range"), Some("bytes 1-2/4"));
+    }
+}
+
+#[test]
+fn metadata_and_content_properties_need_the_write_permission() {
+    let fixture = Fixture::start();
+    for (permissions, status) in [("rc", 403), ("w", 200)] {
+        let signature = sas(&fixture.keys[0], BLOB, &fields("b", permissions));
+        for (component, header) in [
+            ("metadata", ("x-ms-meta-owner", "synthetic")),
+            ("properties", ("x-ms-blob-content-type", "text/plain")),
+        ] {
+            let path = with(&format!("{BLOB}?comp={component}"), &signature);
+            let answer = fixture.send("PUT", &path, &[VERSION, header], b"");
+            assert_eq!(answer.status, status, "{component}: {}", answer.text());
+        }
+    }
+    let read = fixture.owner("HEAD", BLOB, &[], b"");
+    assert_eq!(read.header("x-ms-meta-owner"), Some("synthetic"));
+    assert_eq!(read.header("content-type"), Some("text/plain"));
 }

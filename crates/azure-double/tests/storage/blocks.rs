@@ -299,3 +299,26 @@ fn only_the_address_of_a_blob_receives_256_mib() {
         }
     }
 }
+
+#[test]
+fn metadata_needs_a_committed_blob_and_keeps_its_blocks() {
+    let fixture = Fixture::start();
+    let path = format!("{BLOB}?comp=metadata");
+    let describe = || fixture.send("PUT", &path, &[("x-ms-meta-owner", "synthetic")], b"");
+    assert_eq!(fixture.stage("MQ%3D%3D", "one").status, 201);
+    assert_error(&describe(), 404, "BlobNotFound");
+    assert_eq!(fixture.commit(&["MQ=="]).status, 201);
+    assert_eq!(fixture.stage("Mg%3D%3D", "two").status, 201);
+
+    let described = describe();
+
+    assert_eq!(described.status, 200, "{}", described.text());
+    let read = fixture.send("GET", BLOB, &[("range", "bytes=1-")], b"");
+    assert_eq!(read.status, 206, "{}", read.text());
+    assert_eq!(read.body, b"ne");
+    assert_eq!(read.header("etag"), described.header("etag"));
+    assert_eq!(read.header("x-ms-meta-owner"), Some("synthetic"));
+    assert_eq!(read.header("x-ms-blob-content-md5"), None, "{}", read.head);
+    assert_eq!(fixture.commit(&["MQ==", "Mg=="]).status, 201);
+    assert_eq!(fixture.content(), "onetwo");
+}

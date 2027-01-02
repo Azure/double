@@ -50,6 +50,17 @@ var tests = new Dictionary<string, Action>
     ["container-not-found"] = test_container_not_found,
     ["wrong-key-refused"] = test_wrong_key_refused,
     ["common-shared-key-blob-flow"] = test_common_shared_key_blob_flow,
+    ["container-get-properties"] = test_container_get_properties,
+    ["container-set-metadata"] = test_container_set_metadata,
+    ["container-set-metadata-invalid"] = test_container_set_metadata_invalid,
+    ["blob-set-metadata"] = test_blob_set_metadata,
+    ["blob-set-metadata-invalid"] = test_blob_set_metadata_invalid,
+    ["blob-set-http-headers"] = test_blob_set_http_headers,
+    ["blob-set-http-headers-invalid-md5"] = test_blob_set_http_headers_invalid_md5,
+    ["blob-download-range"] = test_blob_download_range,
+    ["blob-download-range-invalid"] = test_blob_download_range_invalid,
+    ["blob-download-chunked"] = test_blob_download_chunked,
+    ["blob-download-if-match-stale"] = test_blob_download_if_match_stale,
 };
 // The cases an Azure run skips, each with its reason. Every other case must get the same answer from Azure.
 const string NoResourceManager =
@@ -628,6 +639,157 @@ static void test_common_shared_key_blob_flow()
     Check(blobs.Any(item => item.Name == "a.txt"), "Listing blobs finds a.txt.");
     Check(blob.Delete().Status == 202, "Blob delete 202.");
     Check(container.Delete().Status == 202, "Container delete 202.");
+}
+
+static void test_container_get_properties()
+{
+    var container = Service().GetBlobContainerClient("container-properties");
+    var created = container.Create(metadata: new Dictionary<string, string> { ["origin"] = "test" });
+    var properties = container.GetProperties();
+    var value = properties.Value;
+    Check(created.GetRawResponse().Status == 201 && properties.GetRawResponse().Status == 200,
+        "Create 201 and Get Container Properties 200.");
+    Check(Origin(value.Metadata) && value.ETag == created.Value.ETag && value.LastModified != default &&
+        value.LeaseState == LeaseState.Available && value.LeaseStatus == LeaseStatus.Unlocked,
+        "Metadata set at creation, ETag, Last-Modified, and no lease.");
+}
+
+static void test_container_set_metadata()
+{
+    var container = Service().GetBlobContainerClient("container-metadata");
+    var before = container.Create(metadata: new Dictionary<string, string> { ["origin"] = "test" }).Value.ETag;
+    var replaced = container.SetMetadata(new Dictionary<string, string> { ["stage"] = "two" });
+    var after = container.GetProperties().Value;
+    Check(replaced.GetRawResponse().Status == 200 && replaced.Value.ETag != before &&
+        after.ETag == replaced.Value.ETag && after.Metadata.Count == 1 && after.Metadata["stage"] == "two",
+        "The new metadata replaces the old, with a new ETag.");
+    Check(container.SetMetadata(new Dictionary<string, string>()).GetRawResponse().Status == 200 &&
+        container.GetProperties().Value.Metadata.Count == 0, "An empty set clears the metadata.");
+}
+
+static void test_container_set_metadata_invalid()
+{
+    var container = Service().GetBlobContainerClient("container-metadata-invalid");
+    container.Create(metadata: new Dictionary<string, string> { ["origin"] = "test" });
+    Reject(() => container.SetMetadata(new Dictionary<string, string> { ["not-valid"] = "x" }), 400,
+        "InvalidMetadata");
+    Check(Origin(container.GetProperties().Value.Metadata), "The metadata is unchanged.");
+}
+
+static void test_blob_set_metadata()
+{
+    var blob = Greeting("blob-metadata");
+    var before = blob.GetProperties().Value.ETag;
+    var replaced = blob.SetMetadata(new Dictionary<string, string> { ["stage"] = "two" });
+    var after = blob.GetProperties().Value;
+    Check(replaced.GetRawResponse().Status == 200 && replaced.Value.ETag != before &&
+        after.ETag == replaced.Value.ETag && after.Metadata.Count == 1 && after.Metadata["stage"] == "two" &&
+        after.ContentType == "text/plain", "The new metadata replaces the old, with a new ETag.");
+    Check(blob.SetMetadata(new Dictionary<string, string>()).GetRawResponse().Status == 200 &&
+        blob.GetProperties().Value.Metadata.Count == 0, "An empty set clears the metadata.");
+}
+
+static void test_blob_set_metadata_invalid()
+{
+    var blob = Greeting("blob-metadata-invalid");
+    Reject(() => blob.SetMetadata(new Dictionary<string, string> { ["not-valid"] = "x" }), 400,
+        "InvalidMetadata");
+    Check(Origin(blob.GetProperties().Value.Metadata), "The metadata is unchanged.");
+}
+
+static void test_blob_set_http_headers()
+{
+    var blob = Greeting("blob-headers");
+    var digest = MD5.HashData("Hello, world!"u8.ToArray());
+    var set = blob.SetHttpHeaders(new BlobHttpHeaders
+    {
+        ContentType = "text/html",
+        ContentEncoding = "identity",
+        ContentLanguage = "en",
+        ContentDisposition = "inline",
+        CacheControl = "no-cache",
+        ContentHash = digest,
+    });
+    var value = blob.GetProperties().Value;
+    Check(set.GetRawResponse().Status == 200 && value.ETag == set.Value.ETag &&
+        value.ContentType == "text/html" && value.ContentEncoding == "identity" &&
+        value.ContentLanguage == "en" && value.ContentDisposition == "inline" &&
+        value.CacheControl == "no-cache" && value.ContentHash.SequenceEqual(digest),
+        "Each content property is set.");
+    Check(blob.SetHttpHeaders(new BlobHttpHeaders()).GetRawResponse().Status == 200, "Clearing answers 200.");
+    var cleared = blob.GetProperties().Value;
+    Check(string.IsNullOrEmpty(cleared.ContentType) && string.IsNullOrEmpty(cleared.ContentEncoding) &&
+        string.IsNullOrEmpty(cleared.ContentLanguage) && string.IsNullOrEmpty(cleared.ContentDisposition) &&
+        string.IsNullOrEmpty(cleared.CacheControl) && (cleared.ContentHash?.Length ?? 0) == 0 &&
+        Origin(cleared.Metadata), "A property left out is cleared, and the metadata stays.");
+    Check(blob.DownloadContent().Value.Details.ContentType == "application/octet-stream",
+        "A download without a content type answers the default.");
+}
+
+static void test_blob_set_http_headers_invalid_md5()
+{
+    var blob = Greeting("blob-headers-invalid-md5");
+    Reject(() => blob.SetHttpHeaders(new BlobHttpHeaders { ContentHash = new byte[3] }), 400, "InvalidMd5");
+    Check(blob.GetProperties().Value.ContentType == "text/plain", "The properties are unchanged.");
+}
+
+static void test_blob_download_range()
+{
+    var blob = Greeting("range");
+    foreach (var (range, content, contentRange) in new[]
+    {
+        (new HttpRange(7, 5), "world", "bytes 7-11/13"),
+        (new HttpRange(7), "world!", "bytes 7-12/13"),
+    })
+    {
+        var part = blob.DownloadContent(new BlobDownloadOptions { Range = range });
+        Check(part.GetRawResponse().Status == 206 && part.Value.Content.ToString() == content &&
+            part.Value.Details.ContentRange == contentRange, $"The range answers 206 with {contentRange}.");
+    }
+}
+
+static void test_blob_download_range_invalid()
+{
+    var blob = Greeting("range-invalid");
+    Reject(() => blob.DownloadContent(new BlobDownloadOptions { Range = new HttpRange(13) }), 416,
+        "InvalidRange");
+}
+
+static void test_blob_download_chunked()
+{
+    var container = Fresh("chunked");
+    var options = new BlobDownloadToOptions
+    {
+        TransferOptions = new StorageTransferOptions
+        {
+            InitialTransferSize = 4,
+            MaximumTransferSize = 4,
+            MaximumConcurrency = 1,
+        },
+    };
+    Upload(container.GetBlobClient("greeting.txt"));
+    var counter = new Counter();
+    using var whole = new MemoryStream();
+    Service(counter: counter).GetBlobContainerClient("chunked").GetBlobClient("greeting.txt")
+        .DownloadTo(whole, options);
+    Check(whole.ToArray().SequenceEqual("Hello, world!"u8.ToArray()) && counter.Requests == 4,
+        "Four ranged requests give the 13 bytes.");
+    var empty = container.GetBlobClient("empty.bin");
+    empty.Upload(BinaryData.FromBytes(Array.Empty<byte>()));
+    using var nothing = new MemoryStream();
+    empty.DownloadTo(nothing, options);
+    Check(nothing.Length == 0, "An empty blob downloads as no bytes.");
+}
+
+static void test_blob_download_if_match_stale()
+{
+    Fresh("if-match");
+    var (blob, stale) = Upload(Service().GetBlobContainerClient("if-match").GetBlobClient("greeting.txt"));
+    blob.Upload(BinaryData.FromString("Twenty bytes of text"), overwrite: true);
+    Reject(() => blob.DownloadContent(new BlobDownloadOptions
+    {
+        Conditions = new BlobRequestConditions { IfMatch = stale },
+    }), 412, "ConditionNotMet");
 }
 
 // Runs the listing assertions on results split across pages, which a service may return at any

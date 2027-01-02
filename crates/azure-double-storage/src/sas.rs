@@ -165,6 +165,7 @@ impl<'a> ServiceSas<'a> {
             "download" | "properties" => &['r'],
             "stage-block" | "commit-block-list" if self.version < "2026-04-06" => &['w'],
             "upload" | "stage-block" | "commit-block-list" => &['c', 'w'],
+            "set-blob-metadata" | "set-blob-properties" => &['w'],
             "delete-blob" => &['d'],
             "list-blobs" => &['l'],
             _ => {

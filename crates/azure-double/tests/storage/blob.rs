@@ -324,6 +324,308 @@ fn blob_listing_filters_by_prefix() {
     );
 }
 
+// covers: storage Container_GetProperties
+// covers: storage Container_SetMetadata
+#[test]
+fn container_properties_and_metadata_are_read_and_replaced() {
+    let (server, key) = start();
+    let call = |method: &str, path: &str, headers: &[(&str, &str)]| {
+        request(&server, &key, (method, path), headers, b"")
+    };
+    let container = "/blobfixture/reports?restype=container";
+    let metadata = "/blobfixture/reports?restype=container&comp=metadata";
+    for (method, path) in [("GET", container), ("GET", metadata), ("PUT", metadata)] {
+        assert_error(&call(method, path, &[]), 404, "ContainerNotFound");
+    }
+    assert_error(
+        &call("PUT", container, &[("x-ms-meta-1st", "x")]),
+        400,
+        "InvalidMetadata",
+    );
+    let created = call("PUT", container, &[("x-ms-meta-owner", "ana")]);
+    assert_eq!(created.status, 201, "{}", created.text());
+    let blob = "/blobfixture/reports/a.txt";
+    let block = [("x-ms-blob-type", "BlockBlob")];
+    assert_eq!(call("PUT", blob, &block).status, 201);
+
+    for method in ["GET", "HEAD"] {
+        let read = call(method, container, &[]);
+        assert_eq!(read.status, 200, "{}", read.head);
+        assert!(read.body.is_empty(), "{}", read.text());
+        for (name, value) in [
+            ("etag", created.header("etag")),
+            ("last-modified", created.header("last-modified")),
+            ("x-ms-meta-owner", Some("ana")),
+            ("x-ms-lease-state", Some("available")),
+            ("x-ms-lease-status", Some("unlocked")),
+            ("x-ms-has-immutability-policy", Some("false")),
+            ("x-ms-has-legal-hold", Some("false")),
+            ("x-ms-blob-public-access", None),
+        ] {
+            assert_eq!(read.header(name), value, "{method} {name}: {}", read.head);
+        }
+    }
+
+    let set = call("PUT", metadata, &[("x-ms-meta-team", "blue")]);
+    assert_eq!(set.status, 200, "{}", set.text());
+    assert_ne!(set.header("etag"), created.header("etag"));
+    for path in [container, metadata] {
+        let read = call("GET", path, &[]);
+        assert_eq!(read.status, 200, "{}", read.head);
+        assert_eq!(read.header("x-ms-meta-team"), Some("blue"), "{}", read.head);
+        assert_eq!(read.header("x-ms-meta-owner"), None, "{}", read.head);
+        assert_eq!(read.header("etag"), set.header("etag"));
+    }
+    // Get Container Metadata answers GET and HEAD with the metadata and the version, without
+    // the container's system properties or a body.
+    for method in ["GET", "HEAD"] {
+        let read = call(method, metadata, &[]);
+        assert_eq!(read.status, 200, "{method}: {}", read.head);
+        assert!(read.body.is_empty(), "{method}: {}", read.text());
+        for (name, value) in [
+            ("etag", set.header("etag")),
+            ("last-modified", set.header("last-modified")),
+            ("x-ms-meta-team", Some("blue")),
+            ("x-ms-lease-state", None),
+            ("x-ms-lease-status", None),
+            ("x-ms-has-immutability-policy", None),
+            ("x-ms-has-legal-hold", None),
+            ("x-ms-blob-public-access", None),
+        ] {
+            assert_eq!(read.header(name), value, "{method} {name}: {}", read.head);
+        }
+    }
+    // New metadata keeps the container's blobs.
+    assert_eq!(call("GET", blob, &[]).status, 200);
+    assert_eq!(call("PUT", metadata, &[]).status, 200);
+    assert_eq!(call("GET", metadata, &[]).header("x-ms-meta-team"), None);
+    assert_error(
+        &call("PUT", metadata, &[("x-ms-meta-1st", "x")]),
+        400,
+        "InvalidMetadata",
+    );
+    assert_eq!(call("DELETE", container, &[]).status, 202);
+    assert_eq!(call("PUT", container, &[]).status, 201);
+    assert_error(&call("GET", blob, &[]), 404, "BlobNotFound");
+}
+
+// covers: storage Blob_SetMetadata
+#[test]
+fn blob_metadata_is_replaced() {
+    let (server, key) = start();
+    let call = |method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]| {
+        request(&server, &key, (method, path), headers, body)
+    };
+    let container = "/blobfixture/reports?restype=container";
+    assert_eq!(call("PUT", container, &[], b"").status, 201);
+    let blob = "/blobfixture/reports/a/b.txt";
+    let metadata = "/blobfixture/reports/a/b.txt?comp=metadata";
+    assert_error(&call("PUT", metadata, &[], b""), 404, "BlobNotFound");
+    let first = [
+        ("x-ms-blob-type", "BlockBlob"),
+        ("x-ms-blob-content-type", "text/plain"),
+        ("x-ms-meta-origin", "test"),
+    ];
+    let uploaded = call("PUT", blob, &first, b"ten bytes!");
+    assert_eq!(uploaded.status, 201);
+
+    let set = call("PUT", metadata, &[("x-ms-meta-reviewed", "yes")], b"");
+    assert_eq!(set.status, 200, "{}", set.text());
+    assert_eq!(set.header("x-ms-request-server-encrypted"), Some("false"));
+    assert_ne!(set.header("etag"), uploaded.header("etag"));
+    let read = call("GET", blob, &[], b"");
+    assert_eq!(read.body, b"ten bytes!");
+    for (name, value) in [
+        ("etag", set.header("etag")),
+        ("content-type", Some("text/plain")),
+        ("x-ms-meta-reviewed", Some("yes")),
+        ("x-ms-meta-origin", None),
+    ] {
+        assert_eq!(read.header(name), value, "{name}: {}", read.head);
+    }
+    assert_error(
+        &call("PUT", metadata, &[("x-ms-meta-1st", "x")], b""),
+        400,
+        "InvalidMetadata",
+    );
+    assert_eq!(call("PUT", metadata, &[], b"").status, 200);
+    let read = call("HEAD", blob, &[], b"");
+    assert_eq!(read.header("x-ms-meta-reviewed"), None, "{}", read.head);
+}
+
+// covers: storage Blob_SetHTTPHeaders
+#[test]
+fn blob_content_headers_are_set_and_cleared() {
+    let (server, key) = start();
+    let call = |method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]| {
+        request(&server, &key, (method, path), headers, body)
+    };
+    let container = "/blobfixture/reports?restype=container";
+    assert_eq!(call("PUT", container, &[], b"").status, 201);
+    let blob = "/blobfixture/reports/a.txt";
+    let properties = "/blobfixture/reports/a.txt?comp=properties";
+    let list = "/blobfixture/reports?restype=container&comp=list";
+    assert_error(&call("PUT", properties, &[], b""), 404, "BlobNotFound");
+    let block = [
+        ("x-ms-blob-type", "BlockBlob"),
+        ("x-ms-meta-origin", "test"),
+    ];
+    let uploaded = call("PUT", blob, &block, b"ten bytes!");
+    assert_eq!(uploaded.status, 201);
+
+    let values = [
+        ("content-type", "Content-Type", "text/csv"),
+        ("content-encoding", "Content-Encoding", "identity"),
+        ("content-language", "Content-Language", "en-US"),
+        ("content-disposition", "Content-Disposition", "inline"),
+        ("cache-control", "Cache-Control", "no-cache"),
+        ("content-md5", "Content-MD5", "AAAAAAAAAAAAAAAAAAAAAA=="),
+    ];
+    let names = values.map(|(name, ..)| format!("x-ms-blob-{name}"));
+    let headers: Vec<_> = names
+        .iter()
+        .zip(values)
+        .map(|(name, (_, _, value))| (name.as_str(), value))
+        .collect();
+    let set = call("PUT", properties, &headers, b"");
+    assert_eq!(set.status, 200, "{}", set.text());
+    assert_ne!(set.header("etag"), uploaded.header("etag"));
+    for method in ["GET", "HEAD"] {
+        let read = call(method, blob, &[], b"");
+        assert_eq!(read.header("etag"), set.header("etag"));
+        assert_eq!(read.header("x-ms-meta-origin"), Some("test"));
+        for (name, _, value) in values {
+            assert_eq!(read.header(name), Some(value), "{method}: {}", read.head);
+        }
+    }
+    let listed = call("GET", list, &[], b"").text();
+    for (_, element, value) in values {
+        let part = format!("<{element}>{value}</{element}>");
+        assert!(listed.contains(&part), "{part}: {listed}");
+    }
+
+    let bad = [("x-ms-blob-content-md5", "not an MD5")];
+    assert_error(&call("PUT", properties, &bad, b""), 400, "InvalidMd5");
+    assert_eq!(
+        call("GET", blob, &[], b"").header("etag"),
+        set.header("etag")
+    );
+    // A property the request leaves out is cleared. A download still names a content type: Get
+    // Blob's default when the blob has none, which the blob's properties don't return.
+    let only = [("x-ms-blob-cache-control", "max-age=60")];
+    assert_eq!(call("PUT", properties, &only, b"").status, 200);
+    for method in ["GET", "HEAD"] {
+        let read = call(method, blob, &[], b"");
+        assert_eq!(read.status, 200, "{method}: {}", read.head);
+        assert_eq!(read.header("cache-control"), Some("max-age=60"));
+        let content_type = (method == "GET").then_some("application/octet-stream");
+        assert_eq!(
+            read.header("content-type"),
+            content_type,
+            "{method}: {}",
+            read.head
+        );
+        for name in [
+            "content-encoding",
+            "content-language",
+            "content-disposition",
+            "content-md5",
+        ] {
+            assert_eq!(read.header(name), None, "{method} {name}: {}", read.head);
+        }
+    }
+    assert_eq!(call("GET", blob, &[], b"").body, b"ten bytes!");
+    let read = call("GET", blob, &[("x-ms-range", "bytes=0-2")], b"");
+    assert_eq!(read.status, 206, "{}", read.head);
+    assert_eq!(read.body, b"ten");
+    for (name, value) in [
+        ("content-type", Some("application/octet-stream")),
+        ("x-ms-blob-content-md5", None),
+    ] {
+        assert_eq!(read.header(name), value, "{name}: {}", read.head);
+    }
+    let listed = call("GET", list, &[], b"").text();
+    assert!(
+        listed.contains("<Content-Type />") && listed.contains("<Content-MD5 />"),
+        "{listed}"
+    );
+}
+
+#[test]
+fn a_ranged_read_returns_the_requested_bytes() {
+    let (server, key) = start();
+    let call = |method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]| {
+        request(&server, &key, (method, path), headers, body)
+    };
+    let container = "/blobfixture/reports?restype=container";
+    assert_eq!(call("PUT", container, &[], b"").status, 201);
+    let blob = "/blobfixture/reports/a.txt";
+    let empty = "/blobfixture/reports/empty.txt";
+    let block = [("x-ms-blob-type", "BlockBlob")];
+    assert_eq!(call("PUT", blob, &block, b"ten bytes!").status, 201);
+    assert_eq!(call("PUT", empty, &block, b"").status, 201);
+    let md5 = Some("ffdNAsEtcPKwmh9woxYUXg==");
+
+    for (headers, content, range) in [
+        (&[("x-ms-range", "bytes=4-8")][..], "bytes", "bytes 4-8/10"),
+        (&[("range", "bytes=0-2")], "ten", "bytes 0-2/10"),
+        (&[("x-ms-range", "bytes=4-")], "bytes!", "bytes 4-9/10"),
+        (&[("x-ms-range", "bytes=9-100")], "!", "bytes 9-9/10"),
+        // `x-ms-range` wins over `Range`.
+        (
+            &[("range", "bytes=0-2"), ("x-ms-range", "bytes=4-8")],
+            "bytes",
+            "bytes 4-8/10",
+        ),
+    ] {
+        let read = call("GET", blob, headers, b"");
+        assert_eq!(read.status, 206, "{headers:?}: {}", read.text());
+        assert_eq!(read.body, content.as_bytes(), "{headers:?}");
+        let length = content.len().to_string();
+        for (name, value) in [
+            ("content-range", Some(range)),
+            ("content-length", Some(length.as_str())),
+            ("content-md5", None),
+            ("x-ms-blob-content-md5", md5),
+        ] {
+            assert_eq!(read.header(name), value, "{name}: {}", read.head);
+        }
+    }
+    for (path, range) in [
+        (blob, "bytes=10-"),
+        (blob, "bytes=20-30"),
+        (empty, "bytes=0-33554431"),
+    ] {
+        let refused = call("GET", path, &[("x-ms-range", range)], b"");
+        assert_error(&refused, 416, "InvalidRange");
+    }
+    for range in ["bytes=-2", "bytes=4-2", "bytes=0-1,3-4", "items=0-1"] {
+        let refused = call("GET", blob, &[("x-ms-range", range)], b"");
+        assert_error(&refused, 501, "NotImplemented");
+    }
+    let whole = call("GET", blob, &[], b"");
+    assert_eq!(whole.status, 200);
+    assert_eq!(whole.header("content-md5"), md5);
+    assert_eq!(whole.header("content-range"), None, "{}", whole.head);
+    assert_eq!(whole.header("x-ms-blob-content-md5"), None);
+
+    // The released clients send `If-Match` to read the rest of one version of a blob.
+    let current = whole.header("etag").unwrap_or_default();
+    let same = [("x-ms-range", "bytes=4-8"), ("if-match", current)];
+    assert_eq!(call("GET", blob, &same, b"").status, 206);
+    let list = format!("\"0x0\", {current}");
+    let unquoted = current.trim_matches('"');
+    for value in [list.as_str(), unquoted] {
+        let read = call("GET", blob, &[("if-match", value)], b"");
+        assert_eq!(read.status, 200, "{value}: {}", read.text());
+    }
+    let any = call("GET", blob, &[("if-match", "*")], b"");
+    assert_error(&any, 501, "NotImplemented");
+    assert_eq!(call("PUT", blob, &block, b"new content").status, 201);
+    let refused = call("GET", blob, &same, b"");
+    assert_error(&refused, 412, "ConditionNotMet");
+}
+
 #[test]
 fn a_request_signed_with_another_key_is_refused() {
     let (server, _) = start();
@@ -434,8 +736,8 @@ fn headers_azure_double_does_not_emulate_are_refused_and_change_nothing() {
         assert_error(&refused, 501, "NotImplemented");
     }
     for (method, path, header) in [
-        ("GET", blob, ("x-ms-range", "bytes=2-4")),
-        ("GET", blob, ("range", "bytes=2-4")),
+        ("GET", blob, ("x-ms-range-get-content-md5", "true")),
+        ("HEAD", blob, ("x-ms-range", "bytes=2-4")),
         ("DELETE", blob, ("x-ms-lease-id", "lease")),
         ("DELETE", container, ("if-unmodified-since", DATE)),
     ] {

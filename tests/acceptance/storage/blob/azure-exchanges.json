@@ -7,7 +7,18 @@
   },
   "skipped": {
     "arm-create-storage-account": "The case calls Resource Manager, and the Azure run gives the driver only the key of a temporary account.",
-    "arm-list-storage-account-keys": "The case calls Resource Manager, and the Azure run gives the driver only the key of a temporary account."
+    "arm-list-storage-account-keys": "The case calls Resource Manager, and the Azure run gives the driver only the key of a temporary account.",
+    "container-get-properties": "Not yet run against Azure.",
+    "container-set-metadata": "Not yet run against Azure.",
+    "container-set-metadata-invalid": "Not yet run against Azure.",
+    "blob-set-metadata": "Not yet run against Azure.",
+    "blob-set-metadata-invalid": "Not yet run against Azure.",
+    "blob-set-http-headers": "Not yet run against Azure.",
+    "blob-set-http-headers-invalid-md5": "Not yet run against Azure.",
+    "blob-download-range": "Not yet run against Azure.",
+    "blob-download-range-invalid": "Not yet run against Azure.",
+    "blob-download-chunked": "Not yet run against Azure.",
+    "blob-download-if-match-stale": "Not yet run against Azure."
   },
   "cases": {
     "blob-delete-then-missing": [
