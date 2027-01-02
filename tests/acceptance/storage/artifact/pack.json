@@ -1,0 +1,70 @@
+{
+ "scenarios": [
+  {
+   "case": {
+    "id": "artifact-50-mib",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob Storage listener, and the test creates the storage account through Azure Resource Manager and reads its key1. A server in the test takes the place of GitHub's artifact service and returns signed addresses for a blob in a new container.",
+    "action": "The released @actions/artifact 6.3.1 uploads a 50 MiB file without compression through a signed address, in blocks, and downloads the artifact through another.",
+    "expected_result": "The stored blob has the size that the client reports and the content type application/zip, and the downloaded file has the same bytes.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "The Put Block List operation enforces the order in which blocks are to be combined to create a blob."
+    },
+    "comparison_rules": "Compare statuses, error codes, sizes, hashes, and file paths. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@actions/artifact",
+     "version": "6.3.1"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "artifact-compressed-files",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob Storage listener, and the test creates the storage account through Azure Resource Manager and reads its key1. A server in the test takes the place of GitHub's artifact service and returns signed addresses for a blob in a new container.",
+    "action": "The released @actions/artifact 6.3.1 uploads two files, one in a folder, with its default compression through a signed address, and downloads the artifact through another.",
+    "expected_result": "The stored blob is smaller than the files and has the content type application/zip, and each downloaded file has its path and the same bytes.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "The Put Block List operation enforces the order in which blocks are to be combined to create a blob."
+    },
+    "comparison_rules": "Compare statuses, error codes, sizes, hashes, and file paths. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@actions/artifact",
+     "version": "6.3.1"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "artifact-expired-address-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob Storage listener, and the test creates the storage account through Azure Resource Manager and reads its key1. A server in the test takes the place of GitHub's artifact service and returns signed addresses for a blob in a new container.",
+    "action": "The released @actions/artifact 6.3.1 uploads a file through a signed address that expired an hour ago.",
+    "expected_result": "The upload fails with 403 and the error code AuthenticationFailed, no blob exists, and the client does not finalize the artifact.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-access-policy",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "The time when the shared access signature becomes invalid"
+    },
+    "comparison_rules": "Compare statuses, error codes, sizes, hashes, and file paths. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@actions/artifact",
+     "version": "6.3.1"
+    }
+   }
+  }
+ ]
+}

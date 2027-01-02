@@ -290,6 +290,17 @@ const SUITES: &[Suite] = &[
         }),
     },
     Suite {
+        name: "storage/artifact",
+        product: "storage/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/storage-artifact-client",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "storage/javascript",
         product: "storage/Product.Containerfile",
         clients: &[Client {
