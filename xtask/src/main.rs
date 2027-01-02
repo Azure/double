@@ -25,6 +25,9 @@ mod engine;
 mod executable;
 mod factory_windows;
 mod flags;
+#[path = "../../factory/checks/pr-dispatch/src/gh.rs"]
+#[expect(dead_code, reason = "the tasks don't read the signed-in login")]
+mod gh;
 mod guide_check;
 mod hooks;
 mod image;
@@ -54,6 +57,7 @@ mod verus;
 mod watch;
 mod watcher;
 mod workspace_lints;
+mod worktrees;
 
 use std::env;
 use std::error::Error;
@@ -210,7 +214,11 @@ Tasks:
                  read as the check reads the list, and verifies nothing
   watch pr-watch <copilot | claude>
                  Start the unattended pull request watcher from a checkout of
-                 main";
+                 main
+  worktrees clean [--dry-run]
+                 Remove each linked worktree of this clone, and its branch,
+                 whose pull request merged, unless something in it would be
+                 lost. --dry-run prints what it would remove";
 
 #[expect(
     clippy::disallowed_methods,
@@ -274,6 +282,7 @@ fn main() -> ExitCode {
         Some("version") => version::run(args),
         Some("verus") => verus::run(args),
         Some("watch") => watch::run(args),
+        Some("worktrees") => worktrees::run(args),
         _ => Err(USAGE.into()),
     };
     match result {
