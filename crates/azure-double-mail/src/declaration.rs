@@ -1,7 +1,7 @@
 //! How the mail service registers itself: it needs the service clock and offers the one
 //! [`Mailbox`], which the services that send mail integrate with.
 
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Handle};
+use azure_double_provider::registry::{Built, CLOCK, Category, Declaration, Handle};
 
 use crate::{Mail, Mailbox};
 
@@ -20,6 +20,7 @@ pub fn declaration() -> Declaration {
             .offer(&MAILBOX, mailbox.clone())
             .provider(Box::new(Mail::new(mailbox))))
     })
+    .listed("Mail", Category::Other)
     .needs(&CLOCK)
     .offers(&MAILBOX)
     .management(&["mail"])

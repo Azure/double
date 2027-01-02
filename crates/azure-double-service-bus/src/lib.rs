@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use azure_double_amqp::Settings;
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol};
+use azure_double_provider::registry::{Built, CLOCK, Category, Declaration, Endpoint, Protocol};
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::stream::{Connection, Serving, StreamHandler};
 use azure_double_provider::{Access, Call, Host, Provider, Response, Route};
@@ -57,6 +57,7 @@ pub fn declaration() -> Declaration {
         let bus = Bus::new(clock, handles.require(&RESOURCES)?);
         Ok(Built::new().provider(Box::new(ServiceBus { bus })))
     })
+    .listed("Azure Service Bus", Category::Integration)
     .hosts(&[Host::ResourceManager])
     .endpoints(&[Endpoint {
         host: LISTENER,

@@ -59,6 +59,7 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double request list` | `GET /api/management/requests` | no |
 | `azure-double request show` | `GET /api/management/requests/{sequence}` | no |
 | `azure-double service show` | `GET /api/management/service` | no |
+| `azure-double service list` | `GET /api/management/services` | no |
 
 ## `azure-double tenant import`
 
@@ -1076,3 +1077,22 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | `running` | array | The services that run, in the order they were built, each with why it started (core, asked for, or needed by a service that was asked for) and the listeners it serves in hosts. |
 | `integrations` | array | Each optional integration of a running service, and whether the service that offers it is present. |
 | `notStarted` | array | The services that are declared and don't run, each with the option that starts it. |
+
+## `azure-double service list`
+
+List every service by category, whether it runs, and the option that starts it when it doesn't.
+
+- Request: `GET /api/management/services`
+- Changes state: no
+- Input: none
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The service's name, the word `--service` takes. |
+| `title` | string | The name a person knows the service by, such as Azure Key Vault. |
+| `category` | string | The group the service is listed under, following the Azure product categories, such as Security. |
+| `summary` | string | What the service does, in one sentence. |
+| `running` | boolean | Whether the service runs in this instance. |
+| `start` | string | The option that starts the service, or null when it runs. |

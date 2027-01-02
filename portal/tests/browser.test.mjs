@@ -125,7 +125,7 @@ eachTheme("keyboard_reaches_every_control", async (t, theme) => {
     assert.equal(await current.getAttribute("aria-current"), "page");
     const navigation = page.getByRole("navigation", { name: "Portal" }).getByRole("link", { name: /.+/ });
     const labels = await navigation.allInnerTexts();
-    assert.deepEqual(labels, ["Overview", "Services", "Management", "Directory", "Faults", "Feature flags", "Azure DevOps", "About", "Observability"]);
+    assert.deepEqual(labels, ["Overview", "All services", "Services", "Management", "Directory", "Faults", "Feature flags", "Azure DevOps", "About", "Observability"]);
     const order = ["Skip to content", "Azure Double", "Observe services", ...labels];
     for (const [key, sequence] of [["Tab", order], ["Shift+Tab", order.toReversed()]]) {
       for (const label of sequence) {

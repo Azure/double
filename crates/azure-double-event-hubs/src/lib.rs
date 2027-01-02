@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use azure_double_amqp::Settings;
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol};
+use azure_double_provider::registry::{Built, CLOCK, Category, Declaration, Endpoint, Protocol};
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::stream::{Connection, Serving, StreamHandler};
 use azure_double_provider::{Access, Call, Host, Provider, Response, Route};
@@ -57,6 +57,7 @@ pub fn declaration() -> Declaration {
         let hubs = Hubs::new(clock, handles.require(&RESOURCES)?);
         Ok(Built::new().provider(Box::new(EventHubs { hubs })))
     })
+    .listed("Azure Event Hubs", Category::Analytics)
     .hosts(&[Host::ResourceManager])
     .endpoints(&[Endpoint {
         host: LISTENER,

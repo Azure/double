@@ -407,6 +407,142 @@ fn the_service_command_lists_what_runs() {
     assert_eq!(names, ["clock", "mail", "faults"]);
 }
 
+/// `service list` lists every service this build declares, running or not, with its title and
+/// category and the option that starts each one that isn't running. The CLI prints what the API
+/// answers.
+#[test]
+fn the_service_list_names_every_service_by_category_whether_it_runs_or_not() {
+    let server = Instance::start(BIN, &["--service", "mail"]);
+
+    let answer = server.call("GET", "/api/management/services", None, None);
+
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let listed = answer.json();
+    let entry = |name: &str| -> Value {
+        listed
+            .as_array()
+            .unwrap_or_else(|| panic!("a list: {listed}"))
+            .iter()
+            .find(|service| service["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is listed: {listed}"))
+            .clone()
+    };
+    let shown = |name: &str| {
+        let service = entry(name);
+        json!([
+            service["title"],
+            service["category"],
+            service["running"],
+            service["start"]
+        ])
+    };
+    assert_eq!(
+        shown("key-vault"),
+        json!(["Azure Key Vault", "Security", false, "--service key-vault"])
+    );
+    assert_eq!(shown("mail"), json!(["Mail", "Other", true, null]));
+    assert_eq!(
+        shown("clock"),
+        json!(["Service clock", "Other", true, null])
+    );
+    assert_eq!(
+        shown("authority"),
+        json!([
+            "Microsoft Entra ID",
+            "Identity",
+            false,
+            "--service authority"
+        ])
+    );
+    assert_eq!(entry("key-vault")["summary"], "Azure Key Vault secrets.");
+
+    let mut names: Vec<&str> = listed
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|service| service["name"].as_str().expect("a name"))
+        .collect();
+    let categories: Vec<&str> = listed
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|service| service["category"].as_str().expect("a category"))
+        .collect();
+    let mut grouped = categories.clone();
+    grouped.dedup();
+    let mut distinct = grouped.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert_eq!(
+        grouped.len(),
+        distinct.len(),
+        "the list keeps each category's services together: {categories:?}"
+    );
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "app-configuration",
+            "arm",
+            "authority",
+            "clock",
+            "compute",
+            "devops",
+            "directory",
+            "event-hubs",
+            "faults",
+            "graph",
+            "key-vault",
+            "mail",
+            "managed-identity",
+            "monitor",
+            "service-bus",
+            "storage"
+        ]
+    );
+    assert_eq!(server.run_json(&["service", "list"]), listed);
+}
+
+/// Each declared service is listed under its own title and category, ordered by category and
+/// then by title, the order the All services page shows them in.
+#[test]
+fn every_service_is_listed_under_its_title_and_category() {
+    let server = Instance::start(BIN, &["--service", "mail"]);
+
+    let answer = server.call("GET", "/api/management/services", None, None);
+
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let listed: Vec<[String; 3]> = answer
+        .json()
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|service| {
+            ["name", "title", "category"]
+                .map(|field| service[field].as_str().expect("text").to_owned())
+        })
+        .collect();
+    let expected = [
+        ["event-hubs", "Azure Event Hubs", "Analytics"],
+        ["compute", "Virtual Machine Scale Sets", "Compute"],
+        ["app-configuration", "App Configuration", "Developer tools"],
+        ["devops", "Azure DevOps", "DevOps"],
+        ["managed-identity", "Managed Identities", "Identity"],
+        ["authority", "Microsoft Entra ID", "Identity"],
+        ["graph", "Microsoft Graph", "Identity"],
+        ["directory", "Tenants", "Identity"],
+        ["service-bus", "Azure Service Bus", "Integration"],
+        ["monitor", "Azure Monitor", "Management and governance"],
+        ["arm", "Azure Resource Manager", "Management and governance"],
+        ["key-vault", "Azure Key Vault", "Security"],
+        ["storage", "Azure Storage", "Storage"],
+        ["faults", "Fault rules", "Other"],
+        ["mail", "Mail", "Other"],
+        ["clock", "Service clock", "Other"],
+    ];
+    assert_eq!(listed, expected.map(|row| row.map(str::to_owned)));
+}
+
 #[test]
 fn an_unknown_service_name_fails_before_any_listener_binds() {
     let held = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
