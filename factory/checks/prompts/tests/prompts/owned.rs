@@ -2,7 +2,8 @@
 //! them, and the shared files the registry's `shared` list gives from contract 25. The
 //! output a real Microsoft Graph build returned is replayed against a Git repository whose
 //! commit changes the same paths that build's commit changed.
-use crate::support::{CONTRACT, Checked, Tree, WORKFLOW, WRONG_COUNT, repo};
+use crate::build_check_command;
+use crate::support::{CONTRACT, Checked, Tree, WORKFLOW, WRONG_COUNT, checked, repo};
 use azure_double_service_registry::not_emulated::{END, START};
 use serde_json::{Value, json};
 use std::{
@@ -276,8 +277,16 @@ fn validate_based(
     for path in passed.shared {
         args.extend(["--shared".to_owned(), (*path).to_owned()]);
     }
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    tree.prompts_env(&args, passed.vars)
+    run_validation(tree, &args, passed.vars)
+}
+
+fn run_validation(tree: &Tree, args: &[String], vars: &[(&str, &str)]) -> Checked {
+    let out = build_check_command(env!("CARGO_BIN_EXE_prompts"), tree)
+        .args(args)
+        .envs(vars.iter().copied())
+        .output()
+        .unwrap();
+    checked(&out)
 }
 
 /// The arguments of the workflow's build-the-fake validation command on `build`, after the
@@ -1739,6 +1748,35 @@ pub(crate) fn check_waiting(tree: &Tree, base: &str, head: &str, operation: &str
     validate_against(tree, &build, &listed, "14", "graph", &[])
 }
 
+/// The build that [`check_under`] checks, as the file the check reads, and the arguments of its
+/// validation command with `{output}` in place of that file's path, as a runner's workflow gives
+/// them.
+pub(crate) fn validation_under(
+    tree: &Tree,
+    (base, head): (&str, &str),
+    service: &str,
+    contract: &str,
+) -> (Value, Vec<String>) {
+    let mut build = recorded();
+    build["base"] = json!(base);
+    build["commit"] = json!(head);
+    let registration = json!({ "service": service, "base": base, "commit": base });
+    let based = Based {
+        target: base,
+        crates: base,
+        registration: Some(&registration),
+    };
+    let mut args = arguments(tree, &build, &build, contract, service, &based);
+    let output = tree.root.join("files").join("build-the-fake.json");
+    let written = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+    for arg in &mut args {
+        if Path::new(arg.as_str()) == output {
+            "{output}".clone_into(arg);
+        }
+    }
+    (written, args)
+}
+
 /// Runs the check as [`check_claim`] does, with `vars` in its environment.
 pub(crate) fn check_claim_under(
     tree: &Tree,
@@ -1808,8 +1846,7 @@ fn claimed(
     };
     let mut args = arguments(tree, &output, &build, &current(tree), "graph", &based);
     args.extend(flags.iter().map(|flag| (*flag).to_owned()));
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    tree.prompts_env(&args, vars)
+    run_validation(tree, &args, vars)
 }
 
 fn refuses(result: &Checked, path: &str) {

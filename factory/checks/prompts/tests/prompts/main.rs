@@ -54,7 +54,11 @@ mod version;
 mod version_walk;
 mod walk;
 
-use std::{env, process::ExitCode};
+use std::{
+    env,
+    ffi::OsStr,
+    process::{Command, ExitCode, Stdio},
+};
 
 /// Each test, by name.
 const TESTS: &[harness::Test] = &[
@@ -316,6 +320,66 @@ const TESTS: &[harness::Test] = &[
     (
         "a_missing_locked_input_is_not_the_builds_failure",
         image::a_missing_locked_input_is_not_the_builds_failure,
+    ),
+    (
+        "a_client_sdk_image_the_engine_cannot_pull_is_not_the_builds_failure",
+        image::a_client_sdk_image_the_engine_cannot_pull_is_not_the_builds_failure,
+    ),
+    (
+        "a_client_package_the_restore_cannot_download_is_not_the_builds_failure",
+        image::a_client_package_the_restore_cannot_download_is_not_the_builds_failure,
+    ),
+    (
+        "a_client_restore_defect_stays_the_builds_failure",
+        image::a_client_restore_defect_stays_the_builds_failure,
+    ),
+    (
+        "a_client_sdk_pull_failure_parks_the_build_without_an_attempt",
+        image::a_client_sdk_pull_failure_parks_the_build_without_an_attempt,
+    ),
+    (
+        "a_client_package_download_failure_parks_the_build_without_an_attempt",
+        image::a_client_package_download_failure_parks_the_build_without_an_attempt,
+    ),
+    (
+        "a_client_build_defect_under_the_runner_counts_an_attempt",
+        image::a_client_build_defect_under_the_runner_counts_an_attempt,
+    ),
+    (
+        "a_client_sdk_pull_refused_at_an_address_is_not_the_builds_failure",
+        image::a_client_sdk_pull_refused_at_an_address_is_not_the_builds_failure,
+    ),
+    (
+        "a_client_build_error_after_the_marker_stays_the_builds_failure",
+        image::a_client_build_error_after_the_marker_stays_the_builds_failure,
+    ),
+    (
+        "a_client_sdk_pull_tls_timeout_is_not_the_builds_failure",
+        image::a_client_sdk_pull_tls_timeout_is_not_the_builds_failure,
+    ),
+    (
+        "a_client_build_feed_error_under_the_runner_counts_an_attempt",
+        image::a_client_build_feed_error_under_the_runner_counts_an_attempt,
+    ),
+    (
+        "a_public_feed_error_beside_a_lock_error_counts_an_attempt",
+        image::a_public_feed_error_beside_a_lock_error_counts_an_attempt,
+    ),
+    (
+        "a_private_feed_error_counts_an_attempt",
+        image::a_private_feed_error_counts_an_attempt,
+    ),
+    (
+        "a_non_default_client_sdk_registry_failure_counts_an_attempt",
+        image::a_non_default_client_sdk_registry_failure_counts_an_attempt,
+    ),
+    (
+        "a_public_feed_error_beside_an_indented_other_project_feed_error_counts_an_attempt",
+        image::a_public_feed_error_beside_an_indented_other_project_feed_error_counts_an_attempt,
+    ),
+    (
+        "inherited_sdk_stand_in_failures_do_not_leak_into_client_checks",
+        image::inherited_sdk_stand_in_failures_do_not_leak_into_client_checks,
     ),
     (
         "package_builds_keep_out_of_a_shared_target_folder",
@@ -2112,6 +2176,21 @@ const TESTS: &[harness::Test] = &[
     ),
 ];
 
+/// A direct build check or its runner, with SDK faults set only by the case.
+fn build_check_command(program: impl AsRef<OsStr>, tree: &support::Tree) -> Command {
+    let mut command = Command::new(program);
+    tree.environment(&mut command);
+    for var in [
+        engine::SDK_PULL_FAILS,
+        engine::RESTORE_FAILS,
+        engine::BUILD_FAILS,
+    ] {
+        command.env_remove(var);
+    }
+    command.current_dir(tree.work()).stdin(Stdio::null());
+    command
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
@@ -2143,6 +2222,12 @@ fn main() -> ExitCode {
         && args.iter().any(|arg| arg == "--usage-output-file")
     {
         return stand_in::copilot(&args, script);
+    }
+    if let [mode] = args.as_slice()
+        && mode == image::INHERITED_SDK_FAILURES_MODE
+    {
+        image::check_inherited_sdk_stand_in_failures();
+        return ExitCode::SUCCESS;
     }
     harness::main(TESTS, &args)
 }
