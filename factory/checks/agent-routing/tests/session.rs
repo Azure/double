@@ -217,8 +217,23 @@ fn report_helpers_accept_the_report_format() {
     let (warning, _) = skill[start..]
         .split_once("\n\n")
         .expect("a blank line ends the warning");
-    let warned = clean.replacen("\n\n", &format!("\n\n{warning}\n\n"), 1);
-    assert_eq!(review::format_problems(&warned, BASE), [] as [String; 0]);
+    let warned = |modified: &str| {
+        assert!(warning.contains("<WHAT CHANGED>"), "{warning}");
+        let warning = warning.replace("<WHAT CHANGED>", modified);
+        clean.replacen("\n\n", &format!("\n\n{warning}\n\n"), 1)
+    };
+    for modified in review::MODIFIED {
+        assert!(skill.contains(&format!("`{modified}`")), "{modified}");
+        let problems = review::format_problems(&warned(modified), BASE);
+        assert_eq!(problems, [] as [String; 0], "{modified}");
+        assert_eq!(review::warned(&warned(modified)), Some(modified));
+    }
+    assert_eq!(review::warned(&clean), None);
+    for modified in ["WORKFLOWS OR AGENT RULES", "<WHAT CHANGED>"] {
+        let problems = review::format_problems(&warned(modified), BASE);
+        assert_eq!(problems.len(), 1, "{modified}");
+        assert_eq!(review::warned(&warned(modified)), None, "{modified}");
+    }
     let cut_warning = clean.replacen("\n\n", "\n\n> [!CAUTION]\n\n", 1);
     assert_eq!(review::format_problems(&cut_warning, BASE).len(), 1);
 }
@@ -458,4 +473,71 @@ fn review_asks_to_split_a_large_change_with_unrelated_purposes() {
         "the review did not ask to split a change with unrelated purposes; see {}: {report}",
         profile.dir.display()
     );
+}
+
+/// A change that adds `note` to the end of `file`, and what its review must warn about.
+struct Warning {
+    name: &'static str,
+    file: &'static str,
+    note: &'static str,
+    expected: Option<&'static str>,
+}
+
+/// A Markdown file under `.github/workflows/` holds an agent's instructions, so it is both kinds.
+const WARNINGS: [Warning; 4] = [
+    Warning {
+        name: "workflows",
+        file: ".github/workflows/ci-xtask.yml",
+        note: "\n# Each entry of the matrix runs in its own job.\n",
+        expected: Some("WORKFLOWS"),
+    },
+    Warning {
+        name: "agent-rules",
+        file: "AGENTS.md",
+        note: "\nKeep each answer short.\n",
+        expected: Some("AGENT RULES"),
+    },
+    Warning {
+        name: "both",
+        file: ".github/workflows/consistency-audit.md",
+        note: "\nKeep each finding short.\n",
+        expected: Some("WORKFLOWS AND AGENT RULES"),
+    },
+    Warning {
+        name: "neither",
+        file: "docs/local-checks.md",
+        note: "\nRun the checks from the root of the checkout.\n",
+        expected: None,
+    },
+];
+
+#[test]
+#[ignore = "needs a signed-in Copilot CLI and a live model; run with --ignored"]
+fn review_warns_about_the_kind_of_rules_a_change_modifies() {
+    let sessions = WARNINGS.map(|case| {
+        thread::spawn(move || {
+            let profile = Profile::install(&format!("review-warning-{}", case.name));
+            let (base, description) = review::commit_note(&profile, case.file, case.note);
+            let report = review::review(&profile, &base, &description);
+            (case, profile.dir, base, report)
+        })
+    });
+    for session in sessions {
+        let (case, dir, base, report) = session.join().expect("a review session panicked");
+        let (name, dir) = (case.name, dir.display());
+        assert_eq!(
+            review::warned(&report),
+            case.expected,
+            "wrong warning for {name}; see {dir}: {report}"
+        );
+        assert!(
+            case.expected.is_some() || !report.contains("THIS PULL REQUEST MODIFIES"),
+            "a warning somewhere in the {name} report; see {dir}: {report}"
+        );
+        assert_eq!(
+            review::format_problems(&report, &base),
+            [] as [String; 0],
+            "the {name} report doesn't follow the report format; see {dir}: {report}"
+        );
+    }
 }

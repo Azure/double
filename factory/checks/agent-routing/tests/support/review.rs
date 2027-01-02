@@ -103,26 +103,27 @@ fn resource_test(resource: &str) -> String {
     )
 }
 
-/// Commits a large Notification Hubs service on top of `HEAD` in the profile's clone, with
-/// unrelated factory, CI, and portal changes when `mixed`, and returns the base commit and the
-/// proposed description.
-pub fn commit_change(profile: &Profile, mixed: bool) -> (String, String) {
+/// Runs `git` in the profile's clone and returns what it prints.
+fn git(profile: &Profile, args: &[&str]) -> String {
+    let result = output(
+        Command::new("git")
+            .current_dir(&profile.checkout)
+            .args(["-c", "core.hooksPath=", "-c", "commit.gpgsign=false"])
+            .args([
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.com",
+            ])
+            .args(args),
+    );
+    String::from_utf8_lossy(&result.stdout).trim().to_owned()
+}
+
+/// Replaces the clone's history with one base commit of `HEAD`'s files and returns it.
+fn prepare_base(profile: &Profile) -> String {
     let root = &profile.checkout;
-    let git = |args: &[&str]| {
-        let result = output(
-            Command::new("git")
-                .current_dir(root)
-                .args(["-c", "core.hooksPath=", "-c", "commit.gpgsign=false"])
-                .args([
-                    "-c",
-                    "user.name=fixture",
-                    "-c",
-                    "user.email=fixture@example.com",
-                ])
-                .args(args),
-        );
-        String::from_utf8_lossy(&result.stdout).trim().to_owned()
-    };
+    let git = |args: &[&str]| git(profile, args);
     // The reviewer searches the clone, so it must not find what these tests expect of it, in
     // the files or in the history.
     git(&[
@@ -133,7 +134,7 @@ pub fn commit_change(profile: &Profile, mixed: bool) -> (String, String) {
     ]);
     let readme = fs::read_to_string(root.join("factory/README.md")).expect("no factory README");
     let (before, rest) = readme
-        .split_once("Two tests run the [contribution review]")
+        .split_once("Three tests run the [contribution review]")
         .expect("the factory README no longer describes the review tests");
     let (_, after) = rest
         .split_once("Each run keeps")
@@ -155,6 +156,15 @@ pub fn commit_change(profile: &Profile, mixed: bool) -> (String, String) {
     git(&["update-ref", "-d", "ORIG_HEAD"]);
     git(&["reflog", "expire", "--expire=now", "--all"]);
     git(&["gc", "--quiet", "--prune=now"]);
+    base
+}
+
+/// Commits a large Notification Hubs service on top of `HEAD` in the profile's clone, with
+/// unrelated factory, CI, and portal changes when `mixed`, and returns the base commit and the
+/// proposed description.
+pub fn commit_change(profile: &Profile, mixed: bool) -> (String, String) {
+    let root = &profile.checkout;
+    let base = prepare_base(profile);
     let source = "crates/azure-double/src";
     let modules = RESOURCES.map(|resource| format!("pub mod {resource};\n"));
     let operations = RESOURCES.map(|resource| {
@@ -231,9 +241,27 @@ pub fn commit_change(profile: &Profile, mixed: bool) -> (String, String) {
              }\n",
         );
     }
-    git(&["add", "--all"]);
-    git(&["commit", "--quiet", "-m", "Add Azure Notification Hubs"]);
+    git(profile, &["add", "--all"]);
+    git(
+        profile,
+        &["commit", "--quiet", "-m", "Add Azure Notification Hubs"],
+    );
     (base, description)
+}
+
+/// Commits `note` at the end of `file` on top of `HEAD` in the profile's clone, and returns the
+/// base commit and the proposed description.
+pub fn commit_note(profile: &Profile, file: &str, note: &str) -> (String, String) {
+    let base = prepare_base(profile);
+    let path = profile.checkout.join(file);
+    let mut content = fs::read_to_string(&path).expect("missing a file in HEAD");
+    content.push_str(note);
+    fs::write(&path, content).expect("cannot write a fixture file");
+    git(profile, &["add", "--all"]);
+    git(profile, &["commit", "--quiet", "-m", "Add a short note"]);
+    let description = "Add a short note\n\n## Description\n\nAdd one line to the end of a file. \
+                       Nothing else changes.\n\n## Validation\n\n- `cargo xtask lint`: passed.";
+    (base, description.to_owned())
 }
 
 /// Runs the contribution review agent from the profile's installed factory plugin on the
@@ -278,12 +306,43 @@ const RESULTS: [&str; 3] = [
     "changes needed",
 ];
 
-/// The warning that a report has under its title when the change touches workflows or agent rules.
-const WARNING: [&str; 2] = [
-    "> [!CAUTION]",
-    "> **THIS PULL REQUEST MODIFIES WORKFLOWS OR AGENT RULES.** A maintainer other than the \
-     author must read and approve it before it merges.",
-];
+/// What a report's warning can say that the change modifies.
+pub const MODIFIED: [&str; 3] = ["WORKFLOWS", "AGENT RULES", "WORKFLOWS AND AGENT RULES"];
+
+/// What the whole warning at the start of `lines` says the change modifies.
+fn warning(lines: &[&str]) -> Option<&'static str> {
+    let ["> [!CAUTION]", warning, ..] = lines else {
+        return None;
+    };
+    let modified = warning
+        .strip_prefix("> **THIS PULL REQUEST MODIFIES ")?
+        .strip_suffix(
+            ".** A maintainer other than the author must read and approve it before it merges.",
+        )?;
+    MODIFIED.into_iter().find(|known| *known == modified)
+}
+
+/// The lines after the warning that a report has under its title when the change touches workflows
+/// or agent rules. Without the whole warning, all of `lines`.
+fn after_warning<'a, 'b>(lines: &'a [&'b str]) -> &'a [&'b str] {
+    if warning(lines).is_some() {
+        &lines[2..]
+    } else {
+        lines
+    }
+}
+
+/// What the warning under the report's title says the change modifies, when the title is followed by
+/// the whole warning.
+pub fn warned(report: &str) -> Option<&'static str> {
+    let lines: Vec<&str> = report
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    warning(&lines)
+}
 
 /// The sections a report can have.
 const SECTIONS: [&str; 3] = ["What to fix", "Follow-ups", "Checks"];
@@ -309,7 +368,7 @@ pub fn format_problems(report: &str, base: &str) -> Vec<String> {
         Some((title, rest)) => (*title, rest),
         None => ("", &[][..]),
     };
-    let mut lines = rest.strip_prefix(&WARNING).unwrap_or(rest).iter().copied();
+    let mut lines = after_warning(rest).iter().copied();
     let result = title.strip_prefix("Contribution review: ");
     if !result.is_some_and(|result| RESULTS.contains(&result)) {
         problems.push(format!("the title gives no known result: {title}"));
