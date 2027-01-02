@@ -2,7 +2,7 @@
 
 [Azure Resource Manager](README.md) / Seed test data
 
-Import a fictional tenant with two subscriptions, read their locations, and create, check, and delete a resource group.
+Import a fictional tenant with two subscriptions, read their locations, create and check a resource group, deploy a template into it, and delete it.
 
 A test seeds subscriptions by importing a tenant that holds them. The location list then answers for each one, and nothing needs to be seeded for the regions or zones.
 
@@ -128,6 +128,72 @@ List the groups with the tag `env` set to `test`:
 ```bash
 printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -sS --cacert root.pem -H @- -w '\nHTTP %{http_code}\n' "$ARM/subscriptions/aaaaaaaa-0000-4000-8000-000000000001/resourcegroups?api-version=2024-11-01&\$filter=tagname%20eq%20%27env%27%20and%20tagvalue%20eq%20%27test%27"
 ```
+
+## Deploy a template
+
+Write a template that declares one Key Vault vault. Its name comes from a parameter and the group's ID, and an output returns it:
+
+```bash
+cat > deployment.json <<'JSON'
+{
+  "properties": {
+    "mode": "Incremental",
+    "parameters": { "prefix": { "value": "orders" } },
+    "template": {
+      "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": { "prefix": { "type": "string" } },
+      "variables": { "vaultName": "[concat(parameters('prefix'), uniqueString(resourceGroup().id))]" },
+      "resources": [
+        {
+          "type": "Microsoft.KeyVault/vaults",
+          "apiVersion": "2026-05-15",
+          "name": "[variables('vaultName')]",
+          "location": "[resourceGroup().location]",
+          "properties": {
+            "tenantId": "[subscription().tenantId]",
+            "sku": { "family": "A", "name": "standard" },
+            "enableRbacAuthorization": true,
+            "accessPolicies": []
+          }
+        }
+      ],
+      "outputs": { "vaultName": { "type": "string", "value": "[variables('vaultName')]" } }
+    }
+  }
+}
+JSON
+```
+
+Deploy it into the group `demo`, then read the deployment's state and its output:
+
+```bash
+deployment="$ARM/subscriptions/aaaaaaaa-0000-4000-8000-000000000001/resourcegroups/demo/providers/Microsoft.Resources/deployments/vault?api-version=2025-04-01"
+printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -sS --cacert root.pem -H @- -H 'Content-Type: application/json' -X PUT -d @deployment.json -o /dev/null -w 'HTTP %{http_code}\n' "$deployment"
+printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -sS --cacert root.pem -H @- "$deployment" | grep -o '"outputs":{[^}]*}}\|"provisioningState":"[A-Za-z]*"'
+```
+
+```console
+HTTP 201
+"outputs":{"vaultName":{"type":"String","value":"ordersv47vjgfnascgy"}}
+"provisioningState":"Succeeded"
+```
+
+Read the vault, then delete it, so that the group holds no resource:
+
+```bash
+name=$(printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -sS --cacert root.pem -H @- "$deployment" | sed 's/.*"vaultName":{"type":"String","value":"\([^"]*\)".*/\1/')
+vault="$ARM/subscriptions/aaaaaaaa-0000-4000-8000-000000000001/resourceGroups/demo/providers/Microsoft.KeyVault/vaults/$name?api-version=2026-05-15"
+printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -sS --cacert root.pem -H @- -o /dev/null -w 'HTTP %{http_code}\n' "$vault"
+printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -sS --cacert root.pem -H @- -X DELETE -o /dev/null -w 'HTTP %{http_code}\n' "$vault"
+```
+
+```console
+HTTP 200
+HTTP 200
+```
+
+[Template deployments](operations.md#template-deployments) lists the template features, and what answers `501`.
 
 ## Delete the resource group
 

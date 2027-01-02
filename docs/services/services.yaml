@@ -191,14 +191,14 @@ services:
       - docs/services/arm/**
       - tests/acceptance/arm/**
     spec:
-      name: Microsoft.Resources subscriptions
+      name: Microsoft.Resources subscriptions and deployments
       commit: fa06e2af4f58983b56fcafb486e902eb36601b8d
-      api_version: "2022-12-01"
+      api_version: "2025-04-01"
       files:
+        - specification/resources/resource-manager/Microsoft.Resources/deployments/stable/2025-04-01/deployments.json
         - specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json
       unpinned:
         - Resources
-        - Deployments
         - Deployment Stacks
         - Deployment Scripts
         - Template Specs

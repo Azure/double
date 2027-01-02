@@ -7,6 +7,7 @@ What each Resource Manager request does and what it answers, with each answer ro
 - [Cloud metadata](#cloud-metadata)
 - [Subscriptions and tenants](#subscriptions-and-tenants)
 - [Resource groups](#resource-groups)
+- [Template deployments](#template-deployments)
 - [Key Vault vaults](#key-vault-vaults)
 - [Status labels](#status-labels)
 
@@ -410,7 +411,7 @@ A refusal from a custom authorizer keeps the status, headers, and body the autho
 | A create in another location than the existing group's | `409 InvalidResourceGroupLocation` |
 | `PATCH` of a group | `405` |
 | An `api-version` outside the settings, repeated, or bare | `501` |
-| A delete or its poll at `2025-04-01` | `501` |
+| A group delete or its poll at `2025-04-01` | `501` |
 | A location or name outside the settings | `501` |
 | A body that isn't a group | `501` |
 | An update that omits a stored `tags` or `managedBy` | `501` |
@@ -555,9 +556,131 @@ The [resource group tests](../../../crates/azure-double/tests/arm_resource_group
 | A poll of an unknown operation | Azure Double's `501`. | ❌ | not supported | [Details](operations.yaml#L725) |
 | The served group operations at `2022-09-01`: answer as at `2024-11-01` | The default of Azure.ResourceManager 1.14.0 and azure-mgmt-resource 23.1.1. | ✅ |  | [Details](operations.yaml#L732) |
 | Group create, get, check and list at `2025-04-01`: answer as at `2024-11-01` | The default of azure-mgmt-resource 24.0.0 and 26.0.0. | ✅ |  | [Details](operations.yaml#L739) |
-| ⚠️ A delete or delete poll at `2025-04-01`: `501` | Unresolved. No published response shows the delete's `Location` link. | ❌ | not supported | [Details](operations.yaml#L746) |
+| ⚠️ A group delete or its poll at `2025-04-01`: `501` | Unresolved. No published response shows the delete's `Location` link. | ❌ | not supported | [Details](operations.yaml#L746) |
 | ⚠️ A served group operation at another `api-version`: `501` | Azure Double's `501`, naming the version. | ❌ | not supported | [Details](operations.yaml#L754) |
 <!-- table:coverage-2:end -->
+
+## Template deployments
+
+Resource Manager deploys a template into a resource group, and sends each resource of it to the service that serves its type. Every route asks for `api-version` `2025-04-01`, sent once.
+
+| Request | Path under the group's ID | Route |
+|---|---|---|
+| `PUT`, `GET`, `DELETE` | `/providers/Microsoft.Resources/deployments/<name>` | `route:deployment-create`<br>`route:deployment-get`<br>`route:deployment-delete` |
+| `POST` | `/providers/Microsoft.Resources/deployments/<name>/validate` | `route:deployment-validate` |
+| `GET` | `/providers/Microsoft.Resources/deployments/<name>/operationStatuses/<id>` | `route:deployment-status` |
+| `GET` | `/providers/Microsoft.Resources/deployments`<br>The same with a `/` at the end | `route:deployment-list`<br>`route:deployment-list-slash` |
+| `GET` | `/deployments/<name>/operations`<br>`/deployments/<name>/operations/<id>` | `route:deployment-operations`<br>`route:deployment-operation` |
+
+Each request goes through the [check order](#check-order) first, then looks for the group, and then reads the body. The authorization point decides on the `Microsoft.Resources/deployments` actions, such as `Microsoft.Resources/deployments/write`.
+
+### Deployment settings
+
+| Setting | Default | Accepted |
+|---|---|---|
+| Name | None | 1 to 64 ASCII letters, digits, `-`, `.`, `_`, `(`, and `)` |
+| `properties.mode` | None | `Incremental` |
+| `properties.template` | None | A template in the body |
+| `properties.parameters` | None | `{"<name>": {"value": <value>}}` |
+| `properties.validationLevel` | None | `Provider` |
+| `tags` | None | Names with string values |
+| `$filter` of the list | None | `provisioningState eq '<state>'` |
+
+The body can hold comments, names without quotation marks, and line breaks in strings, because the Azure CLI sends a template as its file holds it.
+
+### Template language
+
+| Part | Supported |
+|---|---|
+| Template members | `$schema`, `contentVersion`, `metadata`, `parameters`, `variables`, `resources`, `outputs` |
+| Functions | `concat`, `format`, `parameters`, `reference`,<br>`resourceGroup`, `resourceId`, `subscription`, `tenant`, `uniqueString`, `variables` |
+| Parameter checks | The type, `allowedValues`, `minValue`, `maxValue`, `minLength`, and `maxLength` |
+| Output members | `type`, `value`, `metadata` |
+| Resource types | Those that a running service serves, at the versions it serves |
+
+Names of functions, parameters, and variables compare without regard to case. A string that starts with `[[` is a literal that starts with `[`. `reference()` takes a resource of the template or an existing one, and an optional API version.
+
+| Limit | Value | Set by |
+|---|---|---|
+| Resources in a template | 800 | [Azure](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/best-practices#template-limits) |
+| Characters and values that one evaluation makes | 16,000,000 | Azure Double |
+| Levels of nested values | 256 | Azure Double |
+| Levels of nested arrays and objects in the request | 128 | Azure Double |
+| Levels of nested calls | 64 | Azure Double |
+| Property references and indexes in one expression | 256 | Azure Double |
+
+### Not supported in a template
+
+Each of these gets `501 NotImplemented`, with a message that names the case, and creates nothing.
+
+| Part | Cases |
+|---|---|
+| Deployment | A mode other than `Incremental`<br>`templateLink`, `parametersLink`, `onErrorDeployment`, `debugSetting`<br>A `location` or `identity` on the deployment<br>The same property twice in an object, whatever its case |
+| Template | `functions`, `languageVersion`, and other members<br>Any other function<br>`copy` in variables, properties, or outputs |
+| Parameters | A value that fails a parameter check<br>A reference to a Key Vault secret |
+| Resources | `condition`, `copy`, `scope`, `existing`, child `resources`<br>`resourceGroup`, `subscriptionId`, `asserts`, `import`, `extension`<br>A nested deployment<br>The same resource twice<br>A type or version that no running service serves |
+| Outputs | `condition`, `copy`, and other members |
+
+A template that Bicep compiled with one of these gets the same `501`.
+
+### Deploy a template
+
+A create checks the whole template before it sends anything, so a template that is invalid or not supported creates nothing. Only an error in an expression that uses a `reference()` can come later, because the value exists once its resource does.
+
+After the check, the deployment sends each resource to its service as a `PUT`. It sends resources that don't depend on each other at the same time.
+
+The deployment ends before the create answers. The answer still has `provisioningState` `Accepted` and an `Azure-AsyncOperation` link, as in Azure, and the first poll gives the final state. A client that waits for the deployment works unchanged.
+
+| What happens | Answer |
+|---|---|
+| A new deployment | `201` |
+| A deployment with an existing name | `200`; it replaces the earlier one |
+| A poll after every resource is deployed | `{"status":"Succeeded"}` |
+| A service refuses a resource | The create's `201` or `200`, then `Failed` from the poll |
+| A `reference()` can't be read, or its value lacks the property | `Failed`; the error is a `501` that names the resource or property |
+| A service answers a resource before the resource is ready | `Failed`; the error is a `501` that names the resource |
+
+A `Failed` deployment has the error `DeploymentFailed`, and its `details` hold each service's error. Resources that were already written stay.
+
+[Seed test data](seed.md#deploy-a-template) deploys a vault with `curl`.
+
+### Validate, read, list, and delete deployments
+
+A validate makes the create's checks, sends nothing to a service, and stores nothing. So it can succeed for a resource that its service refuses later.
+
+A list sorts deployments by name, in one page. A delete removes the deployment at once and keeps the resources it deployed. Its `202` has a `Location` link, and the poll answers `204`.
+
+Deployments live in memory until the instance stops. Deleting the group removes them too.
+
+### Template deployment behaviors
+
+The [deployment tests](../../../crates/azure-double/tests/arm_deployments.rs) check these rows over HTTP. The [deployment suite](../../../tests/acceptance/arm/deployments/pack.json) checks the rows whose details name a case with the released .NET client.
+
+<!-- table:coverage-5:start -->
+| Behavior | Summary | Status | Note | Details |
+| --- | --- | --- | --- | --- |
+| Create a deployment: `201`, then `200` for the same name | The answer carries an `Azure-AsyncOperation` link. | ✅ |  | [Details](operations.yaml#L859) |
+| Poll the `Azure-AsyncOperation` link: `200` | `Succeeded`, or `Failed` with the error. | ✅ |  | [Details](operations.yaml#L866) |
+| Read a deployment: `200` | It has the parameters, outputs, and state. | ✅ |  | [Details](operations.yaml#L873) |
+| Read the operations of a deployment: `200` | One per resource, and one for the outputs. | ✅ |  | [Details](operations.yaml#L880) |
+| Incremental mode keeps other resources | A resource outside the template stays as it was. | ✅ |  | [Details](operations.yaml#L887) |
+| `uniqueString` gives Azure's value | It matches 32 values from the Bicep CLI. | ✅ |  | [Details](operations.yaml#L893) |
+| A resource waits for the ones it depends on | `dependsOn` and `reference()` both set the order. | ✅ |  | [Details](operations.yaml#L900) |
+| Validate a template: `200` | It creates nothing. | ✅ |  | [Details](operations.yaml#L907) |
+| Syntax error: `400 InvalidTemplate` | The message names the place in the template. | ✅ |  | [Details](operations.yaml#L914) |
+| Missing parameter: `400 InvalidTemplate` | The message names the parameter. | ✅ |  | [Details](operations.yaml#L921) |
+| Circular dependency: `400 InvalidTemplate` | The message names one resource of the circle. | ✅ |  | [Details](operations.yaml#L928) |
+| Refused resource: the deployment is `Failed` | Its error holds each provider's error. | ✅ |  | [Details](operations.yaml#L934) |
+| List the deployments of a group: `200` | Sorted by name, and filtered by state. | ✅ |  | [Details](operations.yaml#L941) |
+| Delete a deployment: `202`, or `204` for a missing one | The deployed resources stay. | ✅ |  | [Details](operations.yaml#L948) |
+| Missing deployment: `404 DeploymentNotFound` | The message names the deployment. | ✅ |  | [Details](operations.yaml#L955) |
+| Missing group: `404 ResourceGroupNotFound` | A group created again has no earlier deployment. | ✅ |  | [Details](operations.yaml#L961) |
+| ⚠️ Token, subscription, and version checks | As for a resource group. | ✅ |  | [Details](operations.yaml#L968) |
+| ⚠️ Unsupported template feature or resource type: `501` | The message names it, and nothing is created. | ❌ | not supported | [Details](operations.yaml#L975) |
+| Cancel, what-if, and template export | Azure Double's `501`. | ❌ | not supported | [Details](operations.yaml#L983) |
+| `HEAD` of a deployment | `405`. | ❌ | not supported | [Details](operations.yaml#L991) |
+| Deployments at other scopes | Azure Double's `501`. | ❌ | not supported | [Details](operations.yaml#L999) |
+<!-- table:coverage-5:end -->
 
 ## Key Vault vaults
 

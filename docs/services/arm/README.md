@@ -1,13 +1,13 @@
 # Azure Resource Manager
 
-Test applications that read subscriptions, tenants, and locations and manage resource groups through [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) locally. Register Azure Double as a cloud with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli), or point a Resource Manager client at the local address, then sign in with a token from the local authority.
+Test applications that read subscriptions, tenants, and locations, manage resource groups, and deploy templates through [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) locally. Register Azure Double as a cloud with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli), or point a Resource Manager client at the local address, then sign in with a token from the local authority.
 
 ## How-to guides
 
 | Guide | Task |
 |---|---|
 | [Connect a client](connect.md) | Run a Python or Azure CLI sample.<br>Point your own client at the local Resource Manager. |
-| [Seed test data](seed.md) | Import a tenant with subscriptions and read their locations.<br>Create, check, and delete a resource group. |
+| [Seed test data](seed.md) | Import a tenant with subscriptions and read their locations.<br>Create, check, and delete a resource group.<br>Deploy a template. |
 
 ## Emulated scenarios
 
@@ -26,6 +26,7 @@ Test applications that read subscriptions, tenants, and locations and manage res
 | Listing resource groups | A list returns the groups in name order, filtered by tag and in pages. | [`a_list_selects_groups_by_tag.rs`](../../../crates/azure-double/tests/arm_resource_groups.rs#L766)<br>[`a_list_pages_through_next_links.rs`](../../../crates/azure-double/tests/arm_resource_groups.rs#L883) | [⚠️](differences.md#list-order) |
 | Deleting resource groups | A delete starts a long-running operation that the client polls.<br>The group reads as `Deleting`, then is gone 10 seconds later. | [`delete.py`](../../../tests/acceptance/arm/resource_group_delete.py#L52)<br>[`a_group_delete_finishes_after_its_delay.rs`](../../../crates/azure-double/tests/arm_resource_groups.rs#L1064)<br>[`a_finished_delete_stays_finished_when_the_clock_moves_back.rs`](../../../crates/azure-double/tests/arm_resource_groups.rs#L1189) | [⚠️](differences.md#delete-timing) |
 | Resources in a group | A group that holds a resource isn't deleted.<br>A resource created in a group being deleted is refused. | [`a_group_that_holds_a_vault_is_not_deleted.rs`](../../../crates/azure-double/tests/arm_resource_groups.rs#L1234)<br>[`a_vault_put_into_a_group_being_deleted_is_refused.rs`](../../../crates/azure-double/tests/arm_resource_groups.rs#L1269) | [⚠️](differences.md#delete-with-resources) |
+| Template deployments | A template deploys its resources in the order they depend on each other.<br>A failed deployment names each refused resource.<br>An unsupported template is refused and creates nothing. | [`a_create_deploys_the_template.rs`](../../../crates/azure-double/tests/arm_deployments.rs#L309)<br>[`a_refused_resource_fails_the_deployment.rs`](../../../crates/azure-double/tests/arm_deployments.rs#L685)<br>[`an_unsupported_case_is_named_and_creates_nothing.rs`](../../../crates/azure-double/tests/arm_deployments.rs#L540) | [⚠️](differences.md#deployment-timing) |
 | Activity Log | Each resource group write appears in the Activity Log. | [`a_group_write_is_in_the_activity_log.rs`](../../../crates/azure-double/tests/arm_resource_groups.rs#L1013) |  |
 | Key Vault vaults | Resource Manager checks a vault request before Key Vault reads it.<br>It checks the API version, token, subscription, and resource group. | [`a_vault_request_into_a_missing_group_answers_404_and_creates_nothing.rs`](../../../crates/azure-double/tests/arm_resource_groups.rs#L2350)<br>[`a_vault_api_version_is_checked_before_the_token.rs`](../../../crates/azure-double/tests/arm_resource_groups.rs#L2428) | [⚠️](differences.md#vault-token-refusals) |
 

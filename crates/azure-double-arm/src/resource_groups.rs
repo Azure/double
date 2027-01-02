@@ -103,7 +103,8 @@ const VERSIONS: [&str; 3] = ["2025-04-01", "2024-11-01", "2022-09-01"];
 /// The api-versions of a delete and its poll: the ones at which a recording shows the `Location`
 /// link of the delete. The 2025-04-01 specification declares a `Location` and doesn't say which
 /// api-version the link carries. No published response shows that, so a delete at 2025-04-01 is
-/// Azure Double's `501`, and so is a poll.
+/// Azure Double's `501`, and so is a poll of a group's delete. A poll of a deployment's delete is
+/// served there, because that is the version of its link.
 const DELETE_VERSIONS: [&str; 2] = ["2024-11-01", "2022-09-01"];
 
 /// The locations a new group may name: the ones a published Azure response shows a group in.
@@ -128,7 +129,7 @@ routes! {
     /// case, so `resourcegroups` also matches `resourceGroups`. See
     /// [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes) for why. The
     /// routes name no operation: the `ResourceGroups` operations are in the `resources`
-    /// specification, and the spec pin of Resource Manager holds the `subscriptions` specification.
+    /// specification, which the spec pin of Resource Manager doesn't hold.
     #[derive(Clone, Copy, Debug)]
     pub(crate) enum GroupRoute<'a> on ResourceManager {
         #[route(PUT, GROUP)]
@@ -192,11 +193,12 @@ fn scope(route: GroupRoute<'_>) -> String {
 /// The api-versions at which `route` is served.
 fn versions(route: GroupRoute<'_>) -> &'static [&'static str] {
     match route {
-        GroupRoute::Delete { .. } | GroupRoute::Poll { .. } => &DELETE_VERSIONS,
+        GroupRoute::Delete { .. } => &DELETE_VERSIONS,
         GroupRoute::Create { .. }
         | GroupRoute::Get { .. }
         | GroupRoute::Check { .. }
-        | GroupRoute::List { .. } => &VERSIONS,
+        | GroupRoute::List { .. }
+        | GroupRoute::Poll { .. } => &VERSIONS,
     }
 }
 
@@ -281,6 +283,8 @@ enum Outcome {
     Deleted,
     /// The group held a resource of some provider, and stays as it was before the delete.
     Kept,
+    /// The delete was of a deployment in a group, which ended before its answer.
+    Deployment,
 }
 
 /// When a delete finishes: the instant on the service clock, and the clock's version when the
@@ -385,7 +389,7 @@ impl Ledger<'_> {
                 document: Map::clone(&current.value.document),
                 deletion: match outcome {
                     Outcome::Deleted => Deletion::Done,
-                    Outcome::Kept => Deletion::None,
+                    Outcome::Kept | Outcome::Deployment => Deletion::None,
                 },
                 incarnation: current.value.incarnation,
                 finished: Some((operation.clone(), outcome)),
@@ -627,6 +631,60 @@ impl Groups {
         self.ledger()
             .settled(&key(subscription, name), at, resources)
             .is_some_and(|stored| !stored.value.gone())
+    }
+
+    /// The document of the group `name` in `subscription`, and which incarnation of the group it
+    /// is, when [`Groups::exists`] finds the group.
+    pub(crate) fn document(
+        &self,
+        subscription: &str,
+        name: &str,
+        at: &Progress,
+        resources: &Resources,
+    ) -> Option<(Map<String, Value>, u64)> {
+        self.ledger()
+            .settled(&key(subscription, name), at, resources)
+            .filter(|stored| !stored.value.gone())
+            .map(|stored| (stored.value.document.clone(), stored.value.incarnation))
+    }
+
+    /// Records the delete of a deployment, which has ended, and returns the link whose poll
+    /// answers so, or `None` when `origin` can't be in a header.
+    pub(crate) fn finished(
+        &self,
+        subscription: &str,
+        origin: &str,
+        version: &str,
+        at: &Progress,
+    ) -> Option<http::HeaderValue> {
+        let (operation, location) = self.link(subscription, origin, version)?;
+        let entry = Operation {
+            location: location.clone(),
+            due: Due::after_delay(at),
+            group: String::new(),
+            outcome: Some(Outcome::Deployment),
+        };
+        let _ = self
+            .operations
+            .put(&key(subscription, &operation), entry, Precondition::Absent);
+        Some(location)
+    }
+
+    /// A new operation ID with the link that polls it.
+    fn link(
+        &self,
+        subscription: &str,
+        origin: &str,
+        version: &str,
+    ) -> Option<(String, http::HeaderValue)> {
+        let position = self.started.fetch_add(1, Ordering::Relaxed);
+        let operation = Randomness::guid_at(self.seed, position).to_string();
+        let link = format!(
+            "{}/subscriptions/{subscription}/operationresults/{operation}?api-version={version}",
+            origin.trim_end_matches('/')
+        );
+        let location = http::HeaderValue::from_str(&link).ok()?;
+        Some((operation, location))
     }
 
     fn ledger(&self) -> Ledger<'_> {
@@ -1048,17 +1106,11 @@ impl Groups {
         {
             return not_emulated(call, HOLDS);
         }
-        let position = self.started.fetch_add(1, Ordering::Relaxed);
-        let operation = Randomness::guid_at(self.seed, position).to_string();
         let origin = call.origins.get(Host::ResourceManager).unwrap_or_default();
         // The link carries the version of the delete, the one version `admit` let through, as in
         // the recordings at 2022-09-01 and 2024-11-01.
         let version = api_versions(call.request.uri().query().unwrap_or_default()).concat();
-        let link = format!(
-            "{}/subscriptions/{subscription}/operationresults/{operation}?api-version={version}",
-            origin.trim_end_matches('/')
-        );
-        let Ok(location) = http::HeaderValue::from_str(&link) else {
+        let Some((operation, location)) = self.link(subscription, origin, &version) else {
             return not_emulated(call, "with an address that can't be a Location header");
         };
         let due = Due::after_delay(at);
@@ -1136,6 +1188,12 @@ impl Groups {
         let Some(stored) = self.operations.get(&record) else {
             return not_emulated(call, "for an operation this subscription didn't start");
         };
+        let deployment = stored.value.outcome == Some(Outcome::Deployment);
+        for version in api_versions(call.request.uri().query().unwrap_or_default()) {
+            if !deployment && !DELETE_VERSIONS.contains(&version) {
+                return not_emulated(call, &format!("at api-version '{version}'"));
+            }
+        }
         let outcome = match stored.value.outcome {
             Some(outcome) => Some(outcome),
             None if stored.value.due.reached(at) => {
@@ -1157,6 +1215,7 @@ impl Groups {
             return match outcome {
                 Outcome::Deleted => empty(StatusCode::OK),
                 Outcome::Kept => not_emulated(call, HOLDS),
+                Outcome::Deployment => empty(StatusCode::NO_CONTENT),
             };
         }
         let mut response = empty(StatusCode::ACCEPTED);

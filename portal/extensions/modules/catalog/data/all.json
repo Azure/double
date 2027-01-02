@@ -1035,14 +1035,19 @@
       "generatedFrom": [
         "docs/services/arm/clients.md",
         "docs/services/arm/operations.md",
-        "tests/acceptance/arm/suite.toml"
+        "tests/acceptance/arm/suite.toml",
+        "tests/acceptance/arm/deployments/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 18,
-        "passedRecorded": 18,
+        "requiredScenarios": 38,
+        "passedRecorded": 38,
         "clients": [
           "azure-mgmt-resource-subscriptions 1.0.0",
-          "azure-cli 2.94.1"
+          "azure-cli 2.94.1",
+          "Azure.ResourceManager.Resources.Deployments 1.1.0",
+          "Azure.ResourceManager.KeyVault 1.5.0",
+          "Azure.ResourceManager 1.14.0",
+          "Azure.Identity 1.21.0"
         ]
       },
       "entries": [
@@ -1391,6 +1396,266 @@
           "source": null,
           "acceptance": {
             "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "rg-create-at-override-version",
+          "name": "Rg create at override version",
+          "apiVersion": "2024-11-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "deployment-create-succeeds",
+          "name": "Deployment create succeeds",
+          "apiVersion": "2025-04-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "vault-read-back-after-deployment",
+          "name": "Vault read back after deployment",
+          "apiVersion": "2026-05-15",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "deployment-get-by-name",
+          "name": "Deployment get by name",
+          "apiVersion": "2025-04-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "deployment-get-not-found",
+          "name": "Deployment get not found",
+          "apiVersion": "2025-04-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "deployment-list-by-resource-group",
+          "name": "Deployment list by resource group",
+          "apiVersion": "2025-04-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "deployment-validate-succeeds",
+          "name": "Deployment validate succeeds",
+          "apiVersion": "2025-04-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "validate-creates-no-vault",
+          "name": "Validate creates no vault",
+          "apiVersion": "2026-05-15",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "deployment-redeploy-same-template",
+          "name": "Deployment redeploy same template",
+          "apiVersion": "2025-04-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "incremental-keeps-other-vault",
+          "name": "Incremental keeps other vault",
+          "apiVersion": "2026-05-15",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "deployment-template-syntax-error",
+          "name": "Deployment template syntax error",
+          "apiVersion": "2025-04-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "deployment-validate-syntax-error",
+          "name": "Deployment validate syntax error",
+          "apiVersion": "2025-04-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "deployment-missing-required-parameter",
+          "name": "Deployment missing required parameter",
+          "apiVersion": "2025-04-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "deployment-missing-resource-group",
+          "name": "Deployment missing resource group",
+          "apiVersion": "2025-04-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "deployment-unsupported-type",
+          "name": "Deployment unsupported type",
+          "apiVersion": "2025-04-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "deployment-unsupported-function",
+          "name": "Deployment unsupported function",
+          "apiVersion": "2025-04-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "refused-templates-create-no-vault",
+          "name": "Refused templates create no vault",
+          "apiVersion": "2026-05-15",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "deployment-bearer-token",
+          "name": "Deployment bearer token",
+          "apiVersion": "2025-04-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "deployment-bearer-token-no-vault",
+          "name": "Deployment bearer token no vault",
+          "apiVersion": "2025-04-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "arm",
+          "id": "uniquestring-matches-azure",
+          "name": "Uniquestring matches azure",
+          "apiVersion": "2025-04-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
             "clients": []
           }
         }

@@ -8,10 +8,13 @@ The released client tests of Azure Resource Manager, and how to run them again.
 
 | Language | Clients | Data | Run |
 |---|---|---|---|
+| .NET | `Azure.ResourceManager.Resources.Deployments` 1.1.0<br>`Azure.ResourceManager.KeyVault` 1.5.0<br>`Azure.ResourceManager` 1.14.0<br>`Azure.Identity` 1.21.0 | [suite.toml](../../../tests/acceptance/arm/deployments/suite.toml)<br>[pack.json](../../../tests/acceptance/arm/deployments/pack.json) | `cargo xtask acceptance-suite arm/deployments` |
 | Python | `azure-mgmt-resource-subscriptions` 1.0.0 | [suite.toml](../../../tests/acceptance/arm/suite.toml)<br>[pack.json](../../../tests/acceptance/arm/pack.json)<br>[tests.json](../../../tests/acceptance/arm/tests.json) | `cargo xtask acceptance-suite arm` |
 | Azure CLI | Azure CLI 2.94.1 | [suite.toml](../../../tests/acceptance/arm/suite.toml)<br>[pack.json](../../../tests/acceptance/arm/pack.json)<br>[tests.json](../../../tests/acceptance/arm/tests.json) | `cargo xtask acceptance-suite arm` |
 
-`suite.toml` pins the client versions and lists the required cases of the location list, and excludes the cases no source settles. `pack.json` gives each case's starting state, action, expected result, and comparison rules. [cargo xtask acceptance-suite](../../xtask.md#cargo-xtask-acceptance-suite) runs both clients on Linux with Podman, offline.
+Each `suite.toml` pins the client versions and lists the required cases. The `arm` suite covers the location list and excludes the cases no source settles, and the `arm/deployments` suite covers template deployments. `pack.json` gives each case's starting state, action, expected result, and comparison rules. [cargo xtask acceptance-suite](../../xtask.md#cargo-xtask-acceptance-suite) runs the clients on Linux with Podman, offline.
+
+The .NET package asks for `api-version` `2026-06-01` by default, which Azure Double doesn't serve. Call `SetApiVersion(ArmDeploymentResource.ResourceType, "2025-04-01")` on its `ArmClientOptions`. `Azure.ResourceManager.Resources` 1.12.0 marks its own deployment calls as obsolete and [can't read a finished deployment](https://github.com/Azure/azure-sdk-for-net/issues/62911), so use `Azure.ResourceManager.Resources.Deployments`.
 
 The Azure CLI signs in with authority validation turned off, in the test's own code, as [Connect a client](connect.md#azure-cli) says. Other scripts run released clients outside the suite, and Rust request tests in [crates/azure-double/tests](../../../crates/azure-double/tests) cover the operations without a client.
 
@@ -27,7 +30,7 @@ No recorded run compares the suite with Azure. [Run suites against Azure](../../
 
 ## Cases by client
 
-The matrix lists each acceptance scenario of the location list, with its result against the released clients, and what the location list leaves out.
+The matrix lists each acceptance scenario of the location list and of template deployments, with its result against the released clients, and what the location list leaves out.
 
 <!-- coverage-matrix:start -->
 | Behavior | Status | Evidence or reason |
@@ -58,6 +61,26 @@ The matrix lists each acceptance scenario of the location list, with its result 
 | A user deploys a zonal resource or calls a regional endpoint. | Unsupported | Azure Double has neither ([Fake only what tests need](../../design/principles.md#p8-fake-only-what-tests-need)). The mappings can be read but have no effect on a resource. Sources: https://learn.microsoft.com/en-us/azure/reliability/availability-zones-overview |
 | `none: OpenID Connect discovery document` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |
 | `none: OAuth 2.0 token endpoint` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |
+| `rg-create-at-override-version` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `deployment-create-succeeds` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `vault-read-back-after-deployment` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `deployment-get-by-name` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `deployment-get-not-found` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `deployment-list-by-resource-group` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `deployment-validate-succeeds` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `validate-creates-no-vault` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `deployment-redeploy-same-template` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `incremental-keeps-other-vault` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `deployment-template-syntax-error` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `deployment-validate-syntax-error` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `deployment-missing-required-parameter` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `deployment-missing-resource-group` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `deployment-unsupported-type` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `deployment-unsupported-function` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `refused-templates-create-no-vault` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `deployment-bearer-token` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `deployment-bearer-token-no-vault` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
+| `uniquestring-matches-azure` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Resources.Deployments 1.1.0 on runner dotnet-deployments. |
 <!-- coverage-matrix:end -->
 
 ### Coverage details

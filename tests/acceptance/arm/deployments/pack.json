@@ -1,0 +1,426 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "rg-create-at-override-version",
+        "kind": "positive",
+        "initial_state": "The double runs with its Azure Resource Manager and Entra services. The test creates its tenant, subscription, and client credential through Azure Double's management API. The subscription has no resource group named rg-deploy.",
+        "action": "The test and Azure Double run on the same machine, offline, with network egress denied. No Azure subscription is used: the subscription, tenant, and client credential come from Azure Double's management API. An ArmClient from Azure.ResourceManager 1.14.0 uses a ClientSecretCredential from Azure.Identity 1.21.0 whose AuthorityHost is the double, with SetApiVersion for resource groups set to 2024-11-01, as the existing Key Vault endpoint suite sets it. Through it, GetSubscriptionResource(subscriptionId).GetResourceGroups().CreateOrUpdateAsync(WaitUntil.Completed, \"rg-deploy\", new ResourceGroupData(AzureLocation.WestUS)) sends PUT /subscriptions/{subscriptionId}/resourcegroups/rg-deploy?api-version=2024-11-01 with Authorization: Bearer <token for https://management.azure.com//.default>.",
+        "expected_result": "The double accepts the bearer token and answers 200 or 201 with a ResourceGroup body. The client returns a ResourceGroupResource whose Data has id /subscriptions/{subscriptionId}/resourceGroups/rg-deploy, name rg-deploy, location westus, and ResourceGroupProvisioningState Succeeded. The resource groups behavior the service already serves keeps answering at the version the existing suite uses.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/20650984a4054fe812c415898c0593415c97da06/sdk/resourcemanager/Azure.ResourceManager/src/Resources/Generated/RestOperations/ResourceGroupsRestOperations.cs#L51-L60",
+          "license": "MIT",
+          "version": "20650984a4054fe812c415898c0593415c97da06"
+        },
+        "comparison_rules": "Compare the resource group id case-insensitively after substituting the test's subscription ID. Compare name, location, and provisioning state exactly. Either 200 or 201 passes. The token value isn't compared.",
+        "api_version": "2024-11-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager",
+          "version": "1.14.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deployment-create-succeeds",
+        "kind": "state-transition",
+        "initial_state": "rg-create-at-override-version created resource group rg-deploy in westus. No deployment named deploy-vault exists. Template T is this ARM template in JSON: {\"$schema\":\"https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#\",\"contentVersion\":\"1.0.0.0\",\"parameters\":{\"vaultPrefix\":{\"type\":\"string\",\"defaultValue\":\"kv\"},\"skuName\":{\"type\":\"string\",\"defaultValue\":\"standard\"},\"nameSeed\":{\"type\":\"string\"},\"tenantId\":{\"type\":\"string\"}},\"variables\":{\"vaultName\":\"[concat(parameters('vaultPrefix'), uniqueString(subscription().subscriptionId, parameters('nameSeed')))]\"},\"resources\":[{\"type\":\"Microsoft.KeyVault/vaults\",\"apiVersion\":\"2026-05-15\",\"name\":\"[variables('vaultName')]\",\"location\":\"[resourceGroup().location]\",\"properties\":{\"tenantId\":\"[parameters('tenantId')]\",\"sku\":{\"family\":\"A\",\"name\":\"[parameters('skuName')]\"},\"enableRbacAuthorization\":true,\"accessPolicies\":[]}}],\"outputs\":{\"vaultName\":{\"type\":\"string\",\"value\":\"[variables('vaultName')]\"},\"vaultId\":{\"type\":\"string\",\"value\":\"[resourceId('Microsoft.KeyVault/vaults', variables('vaultName'))]\"},\"subscriptionId\":{\"type\":\"string\",\"value\":\"[subscription().subscriptionId]\"},\"location\":{\"type\":\"string\",\"value\":\"[resourceGroup().location]\"},\"skuName\":{\"type\":\"string\",\"value\":\"[parameters('skuName')]\"}}}. Template T-fixed is T with variables.vaultName set to \"[concat(parameters('vaultPrefix'), parameters('nameSeed'))]\", so a test knows the vault name without computing uniqueString.",
+        "action": "The test and Azure Double run on the same machine, offline, with network egress denied. No Azure subscription is used: the subscription, tenant, and client credential come from Azure Double's management API. With the released .NET client Azure.ResourceManager.Resources.Deployments 1.1.0, on the ArmClient of rg-create-at-override-version, the test creates a deployment at resource group scope. rg-deploy.GetArmDeployments().CreateOrUpdateAsync(WaitUntil.Completed, \"deploy-vault\", new ArmDeploymentContent(new ArmDeploymentProperties(ArmDeploymentMode.Incremental) { Template = T, Parameters = {\"skuName\":{\"value\":\"premium\"},\"nameSeed\":{\"value\":\"rg-deploy\"},\"tenantId\":{\"value\":\"<the test's tenant ID>\"}} })) sends PUT /subscriptions/{subscriptionId}/resourceGroups/rg-deploy/providers/Microsoft.Resources/deployments/deploy-vault?api-version=2025-04-01. The ARM template in JSON declares one Key Vault vault, takes parameters with default values (vaultPrefix and skuName), and uses variables and the expressions parameters, variables, concat, resourceGroup().location, subscription().subscriptionId, resourceId, and uniqueString. The client waits for the long-running operation to complete. The test checks that the operation completes with provisioning state Succeeded and mode Incremental, and that the outputs carry each declared output's type and evaluated value: vaultName is kv (the default of vaultPrefix) followed by the uniqueString result; vaultId is the resourceId of that vault; subscriptionId is the test's subscription ID; location is westus; and skuName is premium, because the deployment supplies a value that replaces a default. So the deployed resource holds the evaluated values.",
+        "expected_result": "The PUT is answered 201 or 200, and polling ends at Succeeded. CreateOrUpdateAsync returns without an exception. The deployment has name deploy-vault, provisioning state Succeeded and mode Incremental. Each output has type String and its evaluated value: vaultName is kv, the default of vaultPrefix, followed by the 13 characters of uniqueString; vaultId is the resource ID of that vault; subscriptionId is the test's subscription ID; location is westus; and skuName is premium.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/f5431f6eb6bf5301a90f420c4e06295db9496903/sdk/resources/Azure.ResourceManager.Resources.Deployments/src/Generated/ArmDeploymentCollection.cs",
+          "license": "MIT",
+          "version": "1.1.0"
+        },
+        "comparison_rules": "Compare deployment name, provisioning state, and mode exactly. Compare ids case-insensitively after substituting the test's subscription ID; the client writes resourceGroups and the specification writes resourcegroups. Compare each output's type case-insensitively, because no read source fixes its casing on the wire. Compare each output's value exactly, except vaultName's uniqueString part: that part must be 13 characters and must equal the part the vault and vaultId carry, and its exact value isn't compared (see uniquestring-matches-azure). Either 200 or 201 passes. The polling header the double returns (Azure-AsyncOperation, Location, or none), the intermediate statuses, the operation ID, correlationId, timestamp, and duration aren't compared.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager.Resources.Deployments",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "vault-read-back-after-deployment",
+        "kind": "state-transition",
+        "initial_state": "deployment-create-succeeds completed. Its vaultName output names the vault that template T declared.",
+        "action": "With the Key Vault management client Azure.ResourceManager.KeyVault 1.5.0, on the same ArmClient, rg-deploy.GetKeyVaults().GetAsync(<vaultName output>) sends GET /subscriptions/{subscriptionId}/resourceGroups/rg-deploy/providers/Microsoft.KeyVault/vaults/<vaultName>?api-version=2026-05-15. The test checks that the Key Vault vaults store of the existing key-vault provider holds the vault the deployment declared, and that the read returns the evaluated values the template gave it. The name is the deployment's vaultName output. The location is westus, from resourceGroup().location. The properties are TenantId equal to the supplied tenantId parameter, Sku.Family A, Sku.Name premium (the supplied value replaces the default standard), and EnableRbacAuthorization true.",
+        "expected_result": "The GET is answered 200 with the vault: its name is the vaultName output, its location is westus, and its properties are TenantId equal to the supplied tenantId, Sku.Family A, Sku.Name premium and EnableRbacAuthorization true.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/1dca6e97df8ba41b7e5397ad835838a91198ee85/sdk/keyvault/Azure.ResourceManager.KeyVault/src/Generated/KeyVaultCollection.cs#L44",
+          "license": "MIT",
+          "version": "1.5.0"
+        },
+        "comparison_rules": "Compare name, location, tenant ID, SKU family, and enableRbacAuthorization exactly, and the SKU name case-insensitively. The vault URI, timestamps, and other server-set fields aren't compared.",
+        "api_version": "2026-05-15",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager.KeyVault",
+          "version": "1.5.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deployment-get-by-name",
+        "kind": "positive",
+        "initial_state": "deployment-create-succeeds completed deployment deploy-vault in rg-deploy.",
+        "action": "The test reads a deployment by name: rg-deploy.GetArmDeployments().GetAsync(\"deploy-vault\") with Azure.ResourceManager.Resources.Deployments 1.1.0 sends GET /subscriptions/{subscriptionId}/resourceGroups/rg-deploy/providers/Microsoft.Resources/deployments/deploy-vault?api-version=2025-04-01. The test checks for a 200 response with a DeploymentExtended body that has name deploy-vault, provisioning state Succeeded, mode Incremental, a timestamp set to the time the deployment ran, and outputs equal to those deployment-create-succeeds returned, each with its type and value.",
+        "expected_result": "The GET is answered 200 with name deploy-vault, provisioning state Succeeded, mode Incremental, a timestamp from the time the deployment ran, and outputs equal to those the create returned.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/778b6f8c84f4d62e66f054e3876acff30e5bd4f9/specification/resources/resource-manager/Microsoft.Resources/stable/2025-04-01/resources.json#L5463-L5478",
+          "license": "MIT",
+          "version": "778b6f8c84f4d62e66f054e3876acff30e5bd4f9"
+        },
+        "comparison_rules": "Compare name, provisioning state, and mode exactly. Compare outputs with the rules of deployment-create-succeeds. The timestamp must parse as an ISO 8601 date-time no earlier than the test's start and no later than this read; its exact value isn't compared. Duration and correlationId aren't compared.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager.Resources.Deployments",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deployment-get-not-found",
+        "kind": "negative",
+        "initial_state": "Resource group rg-deploy exists and has no deployment named deploy-absent.",
+        "action": "rg-deploy.GetArmDeployments().GetAsync(\"deploy-absent\") with Azure.ResourceManager.Resources.Deployments 1.1.0 sends GET /subscriptions/{subscriptionId}/resourceGroups/rg-deploy/providers/Microsoft.Resources/deployments/deploy-absent?api-version=2025-04-01.",
+        "expected_result": "The response is 404 with a CloudError body. The client throws RequestFailedException with Status 404.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/f5431f6eb6bf5301a90f420c4e06295db9496903/sdk/resources/Azure.ResourceManager.Resources.Deployments/src/Generated/ArmDeploymentCollection.cs",
+          "license": "MIT",
+          "version": "1.1.0"
+        },
+        "comparison_rules": "Compare the status and the exception type. The error code and message aren't compared, because no read source gives them.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager.Resources.Deployments",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deployment-list-by-resource-group",
+        "kind": "positive",
+        "initial_state": "deployment-create-succeeds completed deployment deploy-vault in rg-deploy.",
+        "action": "The test lists the deployments of a resource group: rg-deploy.GetArmDeployments().GetAllAsync() with Azure.ResourceManager.Resources.Deployments 1.1.0 sends GET /subscriptions/{subscriptionId}/resourceGroups/rg-deploy/providers/Microsoft.Resources/deployments?api-version=2025-04-01 and enumerates every page. When a page carries nextLink, the client sends GET to it and stops at the first page without one. The test checks for a 200 response with a DeploymentListResult that holds deploy-vault once, with provisioning state Succeeded, mode Incremental, a timestamp, and the outputs deployment-create-succeeds returned.",
+        "expected_result": "The GET is answered 200. The enumeration holds deploy-vault once, with provisioning state Succeeded, mode Incremental, a timestamp, and outputs equal to those the create returned.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/f5431f6eb6bf5301a90f420c4e06295db9496903/sdk/resources/Azure.ResourceManager.Resources.Deployments/src/Generated/ArmDeploymentCollection.cs",
+          "license": "MIT",
+          "version": "1.1.0"
+        },
+        "comparison_rules": "Compare the names the enumeration returns as a set, and deploy-vault's provisioning state, mode, and outputs as in deployment-get-by-name. The timestamp follows the rule of deployment-get-by-name. Page boundaries and order aren't compared.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager.Resources.Deployments",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deployment-validate-succeeds",
+        "kind": "positive",
+        "initial_state": "Resource group rg-deploy exists. No vault named kvvalidate01 exists. Template T-fixed is defined in deployment-create-succeeds.",
+        "action": "The test validates a template without deploying it. ArmDeploymentResource.ValidateAsync(WaitUntil.Completed, content), with Azure.ResourceManager.Resources.Deployments 1.1.0, runs on the resource for deployment name validate-only in rg-deploy. The content is Incremental mode, Template T-fixed, and Parameters {\"nameSeed\":{\"value\":\"validate01\"},\"tenantId\":{\"value\":\"<the test's tenant ID>\"}}. It sends POST /subscriptions/{subscriptionId}/resourceGroups/rg-deploy/providers/Microsoft.Resources/deployments/validate-only/validate?api-version=2025-04-01.",
+        "expected_result": "The POST is answered 200 with a DeploymentValidateResult, or 202 followed by polling to a terminal state. The operation completes without throwing, and the ArmDeploymentValidateResult's Error is null.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/f5431f6eb6bf5301a90f420c4e06295db9496903/sdk/resources/Azure.ResourceManager.Resources.Deployments/src/Generated/ArmDeploymentResource.cs",
+          "license": "MIT",
+          "version": "1.1.0"
+        },
+        "comparison_rules": "Either 200 or 202 passes. Compare that the operation completes and that Error is null. The contents of the result's properties and any polling headers aren't compared.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager.Resources.Deployments",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "validate-creates-no-vault",
+        "kind": "state-transition",
+        "initial_state": "deployment-validate-succeeds validated Template T-fixed, which declares vault kvvalidate01, without deploying it.",
+        "action": "With Azure.ResourceManager.KeyVault 1.5.0, rg-deploy.GetKeyVaults().ExistsAsync(\"kvvalidate01\") sends GET /subscriptions/{subscriptionId}/resourceGroups/rg-deploy/providers/Microsoft.KeyVault/vaults/kvvalidate01?api-version=2026-05-15 to the Key Vault vaults route the double already serves.",
+        "expected_result": "No resource exists afterwards: the existing Key Vault vaults route answers the GET with 404, and ExistsAsync returns false.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/1dca6e97df8ba41b7e5397ad835838a91198ee85/sdk/keyvault/Azure.ResourceManager.KeyVault/src/Generated/KeyVaultCollection.cs#L44",
+          "license": "MIT",
+          "version": "1.5.0"
+        },
+        "comparison_rules": "Compare the client's return value. The 404 body isn't compared.",
+        "api_version": "2026-05-15",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager.KeyVault",
+          "version": "1.5.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deployment-redeploy-same-template",
+        "kind": "state-transition",
+        "initial_state": "deployment-create-succeeds completed deploy-vault from Template T with skuName premium, nameSeed rg-deploy, and the test's tenant ID.",
+        "action": "With Azure.ResourceManager.Resources.Deployments 1.1.0, the test sends rg-deploy.GetArmDeployments().CreateOrUpdateAsync(WaitUntil.Completed, \"deploy-vault\", ...) again in incremental mode with the same content: the same Template T and the same parameters, sent as PUT /subscriptions/{subscriptionId}/resourceGroups/rg-deploy/providers/Microsoft.Resources/deployments/deploy-vault?api-version=2025-04-01. The test checks that Deploying the same template twice succeeds: the PUT is answered 200 or 201, and the long-running operation completes with provisioning state Succeeded and mode Incremental. It also checks that the vaultName and vaultId outputs equal those of the first deployment, because uniqueString is deterministic for the same inputs.",
+        "expected_result": "The second PUT is answered 200 or 201 and its operation ends at Succeeded, with mode Incremental. Its vaultName and vaultId outputs equal those of the first deployment.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/778b6f8c84f4d62e66f054e3876acff30e5bd4f9/specification/resources/resource-manager/Microsoft.Resources/stable/2025-04-01/resources.json",
+          "license": "MIT",
+          "version": "778b6f8c84f4d62e66f054e3876acff30e5bd4f9"
+        },
+        "comparison_rules": "Compare provisioning state and mode exactly, and the vaultName and vaultId outputs exactly against the first deployment's. Either 200 or 201 passes. Polling headers, timestamp, duration, and correlationId aren't compared.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager.Resources.Deployments",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "incremental-keeps-other-vault",
+        "kind": "state-transition",
+        "initial_state": "Before deployment-create-succeeds ran, the test used Azure.ResourceManager.KeyVault 1.5.0 to create vault kvother01 in rg-deploy. It has location westus, the test's tenant ID, sku family A and name standard, and enableRbacAuthorization true. Template T doesn't declare it. Since then, deployment-create-succeeds and deployment-redeploy-same-template have both completed.",
+        "action": "With Azure.ResourceManager.KeyVault 1.5.0, rg-deploy.GetKeyVaults().GetAsync(\"kvother01\") and then GetAsync(<vaultName output>) send GET /subscriptions/{subscriptionId}/resourceGroups/rg-deploy/providers/Microsoft.KeyVault/vaults/{vaultName}?api-version=2026-05-15 for each. The test checks that the deployments in incremental mode left the resource group's other resources unchanged: kvother01 reads back 200 with location westus, the test's tenant ID, sku standard, and enableRbacAuthorization true. It also checks that Deploying the same template twice succeeds and leaves one vault: both deployments report the same vaultName, and GetAsync(vaultName) returns that one vault with sku premium.",
+        "expected_result": "Both GETs are answered 200. kvother01 has location westus, the test's tenant ID, sku standard and enableRbacAuthorization true, as before the deployments. Both deployments report the same vaultName, and that vault has sku premium.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/778b6f8c84f4d62e66f054e3876acff30e5bd4f9/specification/resources/resource-manager/Microsoft.Resources/stable/2025-04-01/resources.json",
+          "license": "MIT",
+          "version": "778b6f8c84f4d62e66f054e3876acff30e5bd4f9"
+        },
+        "comparison_rules": "Compare each vault's name, location, tenant ID, SKU name (case-insensitively), and enableRbacAuthorization exactly. Server-set fields aren't compared.",
+        "api_version": "2026-05-15",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager.KeyVault",
+          "version": "1.5.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deployment-template-syntax-error",
+        "kind": "negative",
+        "initial_state": "Resource group rg-deploy exists. Template T-bad is T-fixed with variables.vaultName set to \"[concat(parameters('vaultPrefix'), parameters('nameSeed')]\": the expression is missing its closing parenthesis.",
+        "action": "With Azure.ResourceManager.Resources.Deployments 1.1.0, the test sends rg-deploy.GetArmDeployments().CreateOrUpdateAsync(WaitUntil.Completed, \"deploy-syntax\", content). The content is Incremental mode, Template T-bad, and Parameters nameSeed syntax01 and tenantId. It goes out as PUT .../deployments/deploy-syntax?api-version=2025-04-01. The template carries a syntax error in a template expression.",
+        "expected_result": "The deployment fails with the error code that Azure Resource Manager documents for a template syntax error. The client throws RequestFailedException with ErrorCode InvalidTemplate.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/error-invalid-template",
+          "license": "CC BY 4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Code=InvalidTemplate; Message=Deployment template validation failed. A syntax error, such as a missing bracket or parenthesis in a template expression, returns this code."
+        },
+        "comparison_rules": "Compare the exception type and ErrorCode exactly. The message, the HTTP status, and whether the error arrives on the initial PUT or in the polled final state aren't compared, because no read source fixes them.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager.Resources.Deployments",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deployment-validate-syntax-error",
+        "kind": "negative",
+        "initial_state": "Resource group rg-deploy exists. Template T-bad is defined in deployment-template-syntax-error.",
+        "action": "With Azure.ResourceManager.Resources.Deployments 1.1.0, ArmDeploymentResource.ValidateAsync(WaitUntil.Completed, content) runs on the resource for deployment name validate-syntax in rg-deploy. The content is Incremental mode, Template T-bad (a syntax error), and Parameters nameSeed syntax02 and tenantId. It sends POST .../deployments/validate-syntax/validate?api-version=2025-04-01.",
+        "expected_result": "Validation fails with the error code that Azure Resource Manager documents for a syntax error. The client throws RequestFailedException with ErrorCode InvalidTemplate.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/778b6f8c84f4d62e66f054e3876acff30e5bd4f9/specification/resources/resource-manager/Microsoft.Resources/stable/2025-04-01/resources.json#L1834-L1855",
+          "license": "MIT",
+          "version": "778b6f8c84f4d62e66f054e3876acff30e5bd4f9"
+        },
+        "comparison_rules": "Compare the exception type and ErrorCode exactly. A 400 response with a DeploymentValidateResult whose error.code is InvalidTemplate, or a polled failure with that code, both pass. The message isn't compared.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager.Resources.Deployments",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deployment-missing-required-parameter",
+        "kind": "negative",
+        "initial_state": "Resource group rg-deploy exists. Template T-fixed declares tenantId as a string parameter with no default value.",
+        "action": "With Azure.ResourceManager.Resources.Deployments 1.1.0, the deployment leaves out a required parameter. The test sends rg-deploy.GetArmDeployments().CreateOrUpdateAsync(WaitUntil.Completed, \"deploy-noparam\", content) with Incremental mode, Template T-fixed, and Parameters {\"nameSeed\":{\"value\":\"noparam01\"}}, with no tenantId. It goes out as PUT .../deployments/deploy-noparam?api-version=2025-04-01.",
+        "expected_result": "The PUT is answered 400. The client throws RequestFailedException with ErrorCode InvalidTemplate and a message that names the parameter tenantId. No vault kvnoparam01 exists afterwards.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/answers/questions/5781954/deployment-template-validation-failed",
+          "license": "CC-BY-4.0",
+          "version": "Microsoft Q&A question 5781954, read 2027-01-02"
+        },
+        "comparison_rules": "Compare the status, the exception type and the ErrorCode exactly, and that the message contains tenantId. The line and column in the message aren't compared.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager.Resources.Deployments",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deployment-missing-resource-group",
+        "kind": "negative",
+        "initial_state": "The subscription has no resource group named rg-absent.",
+        "action": "With Azure.ResourceManager.Resources.Deployments 1.1.0, the test gets the ArmDeploymentCollection of resource group rg-absent from its resource identifier, without reading the group. It sends CreateOrUpdateAsync(WaitUntil.Completed, \"deploy-norg\", content) with Template T-fixed and Parameters nameSeed norg01 and tenantId. That is PUT /subscriptions/{subscriptionId}/resourceGroups/rg-absent/providers/Microsoft.Resources/deployments/deploy-norg?api-version=2025-04-01.",
+        "expected_result": "The deployment fails with ResourceGroupNotFound. The client throws RequestFailedException with ErrorCode ResourceGroupNotFound, and no resource group rg-absent is created.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/778b6f8c84f4d62e66f054e3876acff30e5bd4f9/specification/resources/resource-manager/Microsoft.Resources/stable/2025-04-01/resources.json#L4944-L4952",
+          "license": "MIT",
+          "version": "778b6f8c84f4d62e66f054e3876acff30e5bd4f9"
+        },
+        "comparison_rules": "Compare the exception type and ErrorCode exactly. The HTTP status and message aren't compared, because no read source fixes them.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager.Resources.Deployments",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deployment-unsupported-type",
+        "kind": "negative",
+        "initial_state": "Resource group rg-deploy exists. Template T-type is T-fixed with a second resource: {\"type\":\"Microsoft.Storage/storageAccounts\",\"apiVersion\":\"2025-01-01\",\"name\":\"stunsupported01\",\"location\":\"[resourceGroup().location]\",\"sku\":{\"name\":\"Standard_LRS\"},\"kind\":\"StorageV2\"}. Azure Double doesn't serve that resource type.",
+        "action": "With Azure.ResourceManager.Resources.Deployments 1.1.0, the test sends rg-deploy.GetArmDeployments().CreateOrUpdateAsync(WaitUntil.Completed, \"deploy-type\", content) with Incremental mode, Template T-type, and Parameters nameSeed unsupportedtype and tenantId. It goes out as PUT .../deployments/deploy-type?api-version=2025-04-01.",
+        "expected_result": "The deployment fails with an error that names the type. The client throws RequestFailedException whose message contains Microsoft.Storage/storageAccounts. This refusal is Azure Double's own, not Azure behavior: Azure serves the type.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/f5431f6eb6bf5301a90f420c4e06295db9496903/sdk/resources/Azure.ResourceManager.Resources.Deployments/src/Generated/ArmDeploymentCollection.cs",
+          "license": "MIT",
+          "version": "1.1.0"
+        },
+        "comparison_rules": "Compare the exception type, and that the message contains Microsoft.Storage/storageAccounts (case-insensitive). The status, error code, and the rest of the wording are the double's refusal convention and aren't compared. The refusal may arrive on the initial PUT or in the final state.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied. Fake-specific: a reference run against Azure would deploy the storage account.",
+        "client": {
+          "name": "Azure.ResourceManager.Resources.Deployments",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deployment-unsupported-function",
+        "kind": "negative",
+        "initial_state": "Resource group rg-deploy exists. Template T-function is T-fixed with variables.vaultName set to \"[concat(toLower(parameters('vaultPrefix')), parameters('nameSeed'))]\". toLower is a documented template function that this build doesn't evaluate.",
+        "action": "With Azure.ResourceManager.Resources.Deployments 1.1.0, the test sends rg-deploy.GetArmDeployments().CreateOrUpdateAsync(WaitUntil.Completed, \"deploy-function\", content) with Incremental mode, Template T-function, and Parameters nameSeed unsupportedfn and tenantId. It goes out as PUT .../deployments/deploy-function?api-version=2025-04-01.",
+        "expected_result": "The deployment fails with an error that names the function. The client throws RequestFailedException whose message contains toLower. This refusal is Azure Double's own, not Azure behavior: Azure evaluates toLower.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/template-functions",
+          "license": "CC BY 4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Lists the template functions Azure Resource Manager evaluates, including the string function toLower; this build evaluates only parameters, variables, concat, resourceGroup, subscription, resourceId, and uniqueString."
+        },
+        "comparison_rules": "Compare the exception type, and that the message contains toLower (case-insensitive). The status, error code, and the rest of the wording are the double's refusal convention and aren't compared. The refusal may arrive on the initial PUT or in the final state.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied. Fake-specific: a reference run against Azure would evaluate the function and deploy.",
+        "client": {
+          "name": "Azure.ResourceManager.Resources.Deployments",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "refused-templates-create-no-vault",
+        "kind": "state-transition",
+        "initial_state": "deployment-unsupported-type refused Template T-type, which declares vault kvunsupportedtype. deployment-unsupported-function refused Template T-function, which would declare vault kvunsupportedfn.",
+        "action": "With Azure.ResourceManager.KeyVault 1.5.0, rg-deploy.GetKeyVaults().ExistsAsync(\"kvunsupportedtype\") and ExistsAsync(\"kvunsupportedfn\") send GET /subscriptions/{subscriptionId}/resourceGroups/rg-deploy/providers/Microsoft.KeyVault/vaults/{vaultName}?api-version=2026-05-15 for each.",
+        "expected_result": "A refused template creates nothing: both GETs are answered 404, and ExistsAsync returns false for each vault.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/1dca6e97df8ba41b7e5397ad835838a91198ee85/sdk/keyvault/Azure.ResourceManager.KeyVault/src/Generated/KeyVaultCollection.cs#L44",
+          "license": "MIT",
+          "version": "1.5.0"
+        },
+        "comparison_rules": "Compare the client's return values. The 404 bodies aren't compared.",
+        "api_version": "2026-05-15",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied. Fake-specific, as the refusals it follows are.",
+        "client": {
+          "name": "Azure.ResourceManager.KeyVault",
+          "version": "1.5.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deployment-bearer-token",
+        "kind": "positive",
+        "initial_state": "Resource group rg-deploy exists. The test's tenant, subscription, and client credential come from Azure Double's management API. No deployment named deploy-auth exists.",
+        "action": "The ArmClient from Azure.ResourceManager 1.14.0 adds Authorization: Bearer <access token> to every request through its BearerTokenAuthenticationPolicy, over https. The token comes from a ClientSecretCredential (Azure.Identity 1.21.0) for ArmEnvironment.DefaultScope, https://management.azure.com//.default. Through that ArmClient, the Azure.ResourceManager.Resources.Deployments 1.1.0 calls send four requests at api-version=2025-04-01. ValidateAsync(WaitUntil.Completed) for deploy-auth with Template T-fixed (nameSeed auth01) sends POST .../deployments/deploy-auth/validate. CreateOrUpdateAsync(WaitUntil.Started) for deploy-auth with the same content sends PUT .../deployments/deploy-auth. Once the operation reports completion through UpdateStatusAsync, GetAsync(\"deploy-auth\") sends GET .../deployments/deploy-auth. GetAllAsync() sends GET .../deployments. The test checks that the double accepts the bearer token on each of the four requests and answers none with 401. It checks for a validate answer of 200 or 202, a PUT answer of 200 or 201, a GET by name answered 200 with name deploy-auth, and a list answered 200 that includes deploy-auth.",
+        "expected_result": "None of the four requests is answered 401. The validate is answered 200 or 202, the PUT 200 or 201, the GET by name 200 with name deploy-auth, and the list 200 with deploy-auth in it.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/20650984a4054fe812c415898c0593415c97da06/sdk/core/Azure.Core/src/Pipeline/BearerTokenAuthenticationPolicy.cs#L158",
+          "license": "MIT",
+          "version": "20650984a4054fe812c415898c0593415c97da06"
+        },
+        "comparison_rules": "Compare each request's status class: not 401, and each status within its listed set. Compare deploy-auth's name in the Get and list results. The token value, its expiry, and polling headers aren't compared. WaitUntil.Started keeps this case independent of the pinned client's completed-operation deserialization.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager",
+          "version": "1.14.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "deployment-bearer-token-no-vault",
+        "kind": "positive",
+        "initial_state": "rg-create-at-override-version created resource group rg-deploy. The test's tenant, subscription, and client credential come from Azure Double's management API. No deployment named deploy-auth-absent exists. Templates T-fixed and T-bad are defined in deployment-create-succeeds and deployment-template-syntax-error.",
+        "action": "The ArmClient from Azure.ResourceManager 1.14.0 adds Authorization: Bearer <access token> to every request through its BearerTokenAuthenticationPolicy, over https. The token comes from a ClientSecretCredential (Azure.Identity 1.21.0) for ArmEnvironment.DefaultScope, https://management.azure.com//.default. Through that ArmClient, the Azure.ResourceManager.Resources.Deployments 1.1.0 calls send four requests at api-version=2025-04-01, none of which needs a vault to be written. (1) ArmDeploymentResource.ValidateAsync(WaitUntil.Completed) for deployment name validate-auth, with Incremental mode, Template T-fixed, nameSeed auth02, and tenantId, sends POST .../resourceGroups/rg-deploy/providers/Microsoft.Resources/deployments/validate-auth/validate. (2) CreateOrUpdateAsync(WaitUntil.Completed, \"deploy-auth-syntax\", ...) with Incremental mode, Template T-bad, nameSeed auth03, and tenantId sends PUT .../deployments/deploy-auth-syntax. (3) GetAsync(\"deploy-auth-absent\") sends GET .../deployments/deploy-auth-absent. (4) GetAllAsync() sends GET .../deployments and enumerates every page.",
+        "expected_result": "The double accepts the bearer token on each of the four requests, and none is answered 401. (1) The validate POST is answered 200, or 202 followed by polling to a terminal state, and the ArmDeploymentValidateResult's Error is null. (2) The PUT fails with ErrorCode InvalidTemplate, the code Azure Resource Manager documents for a template syntax error, and not with an authentication error. (3) The GET by name is answered 404, and the client throws RequestFailedException with Status 404. (4) The list is answered 200 with a DeploymentListResult, and the enumeration completes without throwing.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/20650984a4054fe812c415898c0593415c97da06/sdk/core/Azure.Core/src/Pipeline/BearerTokenAuthenticationPolicy.cs#L158",
+          "license": "MIT",
+          "version": "20650984a4054fe812c415898c0593415c97da06"
+        },
+        "comparison_rules": "Compare that no request is answered 401. For (1), either 200 or 202 passes, and Error must be null. For (2), compare the exception type and ErrorCode exactly; the status, message, and whether the error arrives on the initial PUT or in the polled final state aren't compared. For (3), compare the status and the exception type. For (4), compare the status and that enumeration completes; the listed deployments, page boundaries, and order aren't compared. The token value, its expiry, and polling headers aren't compared.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults. Offline, with network egress denied.",
+        "client": {
+          "name": "Azure.ResourceManager",
+          "version": "1.14.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "uniquestring-matches-azure",
+        "kind": "positive",
+        "initial_state": "The test creates a tenant whose subscription has the ID aaaaaaaa-0000-4000-8000-000000000001, and deploys Template T there as deployment-create-succeeds does, with nameSeed rg-deploy.",
+        "action": "The test compares the uniqueString(subscription().subscriptionId, 'rg-deploy') part of the vaultName output with the value Azure computes for the same inputs.",
+        "expected_result": "The subscription ID is aaaaaaaa-0000-4000-8000-000000000001, so the vaultName output is kvvjxf52zxly5rc: the prefix kv and vjxf52zxly5rc, the value that the released Bicep CLI 0.50.24 gives for uniqueString('aaaaaaaa-0000-4000-8000-000000000001', 'rg-deploy').",
+        "source": {
+          "location": "https://github.com/Azure/bicep/releases/tag/v0.50.24",
+          "license": "MIT",
+          "version": "Bicep CLI 0.50.24"
+        },
+        "comparison_rules": "Compare the vaultName output exactly.",
+        "api_version": "2025-04-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager.Resources.Deployments",
+          "version": "1.1.0"
+        }
+      }
+    }
+  ]
+}
