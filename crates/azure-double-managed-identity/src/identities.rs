@@ -582,22 +582,7 @@ mod tests {
 
     #[test]
     fn a_delete_removes_an_identity_that_changes_while_it_runs() {
-        let resources = Resources::default();
-        let identities = Identities::new(resources.clone());
-        let change = Change {
-            location: Some("westus".to_owned()),
-            tags: None,
-        };
-        let (written, _) =
-            identities.store(ID, "builder", "tenant", &change, true, Admission::default());
-        written.expect("a new identity");
-        resources.govern(
-            "racer",
-            Arc::new(Racer {
-                table: Arc::clone(&identities.table),
-                raced: AtomicBool::new(false),
-            }),
-        );
+        let identities = raced(|_| {});
 
         assert_eq!(identities.delete(ID).status(), StatusCode::OK);
         assert!(identities.table.0.get(&ID.to_ascii_lowercase()).is_none());
@@ -636,6 +621,9 @@ mod tests {
         let lost = identities.put_credential(CREDENTIAL, ID, "first");
 
         assert_eq!(lost.status(), StatusCode::CONFLICT);
+        let refusal: serde_json::Value =
+            serde_json::from_slice(lost.body()).expect("a JSON error");
+        assert_eq!(refusal["error"]["message"], "Conflict");
         assert_eq!(
             identities.get_credential(ID, "first").status(),
             StatusCode::NOT_FOUND

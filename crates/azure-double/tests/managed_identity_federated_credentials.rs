@@ -220,19 +220,22 @@ fn an_invalid_credential_is_refused_and_not_stored() {
 }
 
 #[test]
-fn credentials_serve_the_identity_api_versions() {
+fn credentials_serve_only_the_stable_api_version() {
     let arm = start();
-    let preview = credential("github").replace(VERSION, CLI_VERSION);
-    let (status, created) = arm.send("PUT", &preview, &body("repo:a"));
-    assert_eq!(status, 201, "{created}");
-    assert_eq!(arm.send("GET", &preview, &Value::Null), (200, created));
-    assert_error(
-        &arm.send(
-            "GET",
-            &preview.replace(CLI_VERSION, "2025-01-31-preview"),
-            &Value::Null,
-        ),
-        400,
-        "UnsupportedApiVersion",
-    );
+    for version in [CLI_VERSION, "2025-01-31-preview"] {
+        for (method, name, sent) in [
+            ("PUT", "github", body("repo:a")),
+            ("GET", "github", Value::Null),
+            ("GET", "", Value::Null),
+            ("DELETE", "github", Value::Null),
+        ] {
+            assert_message(
+                &arm.send(method, &credential(name).replace(VERSION, version), &sent),
+                400,
+                "UnsupportedApiVersion",
+                "Azure Double requires one api-version, 2024-11-30, for Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials.",
+            );
+        }
+    }
+    assert_eq!(arm.listed(&credential("")), (Vec::new(), 1));
 }
