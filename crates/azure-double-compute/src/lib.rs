@@ -371,7 +371,8 @@ fn unsupported_change(changes: &Value) -> Option<String> {
             .iter()
             .find(|(name, value)| match name.as_str() {
                 "name" => value.as_str().is_none_or(str::is_empty),
-                "capacity" => !value.is_u64(),
+                // The API's capacity is an int64.
+                "capacity" => value.as_i64().is_none_or(|capacity| capacity < 0),
                 _ => true,
             })
             .map(|(name, _)| format!("sku.{name}")),
