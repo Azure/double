@@ -25,6 +25,7 @@ jobs:
           - { suite: graph }
           - { suite: graph/python }
           - { suite: compute }
+          - { suite: dns }
           - { suite: entra }
           - { suite: key-vault }
           - { suite: service-bus }

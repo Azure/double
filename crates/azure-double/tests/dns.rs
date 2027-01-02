@@ -1,0 +1,857 @@
+//! The HTTP tests of the `dns` service: Azure DNS zones and record sets on the Resource Manager
+//! listener at api-version 2018-05-01. Each test signs in to the instance's authority, creates a
+//! resource group through Resource Manager, and sends the operations' requests as the released
+//! `Azure.ResourceManager.Dns` 1.1.1 client sends them.
+
+use serde_json::{Value, json};
+
+use crate::support::authority::{Answer, form, random, send};
+use crate::support::instance::Instance;
+
+const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
+
+const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+const CLIENT: &str = "33333333-3333-4333-8333-333333333333";
+const ARM_APP: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+const SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+const GROUP: &str = "dns-group";
+const OTHER_GROUP: &str = "other-dns-group";
+const VERSION: &str = "api-version=2018-05-01";
+
+/// Resource Manager on an instance, with a tenant that owns [`SUBSCRIPTION`], the resource groups
+/// [`GROUP`] and [`OTHER_GROUP`], and a token for it from the instance's sign-in authority.
+struct Arm {
+    server: Instance,
+    token: String,
+}
+
+impl Arm {
+    fn start() -> Self {
+        let server = Instance::start(BIN, &[]);
+        let secret = random();
+        let tenant = json!({
+            "organization": {"id": TENANT, "displayName": "Contoso",
+                "verifiedDomains": [{"name": "contoso.example"}]},
+            "applications": [{"id": CLIENT, "appId": CLIENT,
+                "passwordCredentials": [{"keyId": "66666666-6666-4666-8666-666666666666",
+                    "secretText": secret, "startDateTime": "2020-01-01T00:00:00Z",
+                    "endDateTime": "2099-01-01T00:00:00Z"}]}],
+            "servicePrincipals": [{"id": "77777777-7777-4777-8777-777777777777", "appId": CLIENT},
+                {"id": "88888888-8888-4888-8888-888888888888", "appId": ARM_APP,
+                    "servicePrincipalNames": [ARM_APP, "https://management.azure.com/",
+                        "https://management.azure.com"]}],
+            "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "First",
+                "state": "Enabled"}]
+        });
+        let imported = server.call(
+            "POST",
+            "/api/management/tenants",
+            None,
+            Some(&json!({"document": tenant}).to_string()),
+        );
+        assert_eq!(imported.status, 200, "{}", imported.text());
+        let issued = send(
+            server.endpoint("authority"),
+            "POST",
+            &format!("/{TENANT}/oauth2/v2.0/token"),
+            &form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", CLIENT),
+                ("client_secret", &secret),
+                ("scope", "https://management.azure.com/.default"),
+            ]),
+            &[],
+        );
+        assert_eq!(issued.status, 200, "{}", issued.body);
+        let token = issued.json()["access_token"]
+            .as_str()
+            .expect("an access token")
+            .to_owned();
+        let arm = Self { server, token };
+        for group in [GROUP, OTHER_GROUP] {
+            let created = arm.send(
+                "PUT",
+                &format!(
+                    "/subscriptions/{SUBSCRIPTION}/resourcegroups/{group}?api-version=2024-11-01"
+                ),
+                &json!({"location": "westus"}),
+                &[],
+            );
+            assert_eq!(created.status, 201, "{}", created.body);
+        }
+        arm
+    }
+
+    /// Sends a request with the token and `headers`.
+    fn send(&self, method: &str, path: &str, body: &Value, headers: &[(&str, &str)]) -> Answer {
+        let bearer = format!("Bearer {}", self.token);
+        let body = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        let mut all = vec![
+            ("Authorization", bearer.as_str()),
+            ("Accept", "application/json"),
+        ];
+        if !body.is_empty() {
+            all.push(("Content-Type", "application/json"));
+        }
+        all.extend_from_slice(headers);
+        send(
+            self.server.endpoint("resourceManager"),
+            method,
+            path,
+            &body,
+            &all,
+        )
+    }
+
+    /// The path, without the query, of a link the instance's Resource Manager answers.
+    fn local(&self, link: &str) -> String {
+        let origin = self
+            .server
+            .endpoint("resourceManager")
+            .trim_end_matches('/');
+        link.strip_prefix(origin)
+            .unwrap_or_else(|| panic!("{link} is on {origin}"))
+            .to_owned()
+    }
+}
+
+fn zone_path(group: &str, zone: &str) -> String {
+    format!(
+        "/subscriptions/{SUBSCRIPTION}/resourceGroups/{group}/providers/Microsoft.Network/dnsZones/{zone}"
+    )
+}
+
+fn record_path(zone: &str, kind: &str, name: &str) -> String {
+    format!("{}/{kind}/{name}?{VERSION}", zone_path(GROUP, zone))
+}
+
+fn create_zone(arm: &Arm, group: &str, zone: &str) -> Answer {
+    arm.send(
+        "PUT",
+        &format!("{}?{VERSION}", zone_path(group, zone)),
+        &json!({"location": "global", "tags": {"env": "test"}}),
+        &[],
+    )
+}
+
+fn names(list: &Answer) -> Vec<String> {
+    list.json()["value"]
+        .as_array()
+        .expect("a value array")
+        .iter()
+        .map(|item| {
+            let kind = item["type"].as_str().unwrap_or_default();
+            let kind = kind.rsplit('/').next().unwrap_or_default();
+            format!("{kind} {}", item["name"].as_str().unwrap_or_default())
+        })
+        .collect()
+}
+
+// covers: dns Zones_CreateOrUpdate
+// covers: dns Zones_Get
+#[test]
+fn zones_are_created_read_and_replaced() {
+    let arm = Arm::start();
+    let created = create_zone(&arm, GROUP, "contoso.example");
+    assert_eq!(created.status, 201, "{}", created.body);
+    let zone = created.json();
+    let etag = created.header("etag").expect("an ETag").to_owned();
+    assert_ne!(etag, "");
+    assert_eq!(zone["etag"], etag.as_str());
+    assert_eq!(zone["name"], "contoso.example");
+    assert_eq!(zone["location"], "global");
+    assert_eq!(zone["tags"], json!({"env": "test"}));
+    assert_eq!(zone["properties"]["zoneType"], "Public");
+    assert_eq!(zone["properties"]["maxNumberOfRecordSets"], 10_000);
+    assert_eq!(zone["properties"]["numberOfRecordSets"], 2);
+    let servers = zone["properties"]["nameServers"]
+        .as_array()
+        .expect("name servers");
+    assert_eq!(servers.len(), 4);
+    assert!(
+        servers
+            .iter()
+            .all(|server| server.as_str().is_some_and(|server| server.ends_with('.')))
+    );
+
+    let read = arm.send(
+        "GET",
+        &format!("{}?{VERSION}", zone_path(GROUP, "contoso.example")),
+        &Value::Null,
+        &[],
+    );
+    assert_eq!(read.status, 200, "{}", read.body);
+    assert_eq!(read.json(), zone);
+
+    // A replacement keeps the record sets and changes the tags and the ETag.
+    let replaced = arm.send(
+        "PUT",
+        &format!("{}?{VERSION}", zone_path(GROUP, "contoso.example")),
+        &json!({"location": "global", "tags": {"env": "replaced"}}),
+        &[],
+    );
+    assert_eq!(replaced.status, 200, "{}", replaced.body);
+    assert_eq!(replaced.json()["tags"], json!({"env": "replaced"}));
+    assert_eq!(replaced.json()["properties"]["numberOfRecordSets"], 2);
+    assert_ne!(replaced.json()["etag"], etag.as_str());
+}
+
+// covers: dns Zones_ListByResourceGroup
+// covers: dns Zones_List
+#[test]
+fn zones_are_listed_by_group_and_subscription() {
+    let arm = Arm::start();
+    let created = create_zone(&arm, GROUP, "contoso.example");
+    assert_eq!(created.status, 201, "{}", created.body);
+    let other = create_zone(&arm, OTHER_GROUP, "fabrikam.example");
+    assert_eq!(other.status, 201, "{}", other.body);
+    let in_group = arm.send(
+        "GET",
+        &format!(
+            "/subscriptions/{SUBSCRIPTION}/resourceGroups/{GROUP}/providers/Microsoft.Network/dnsZones?{VERSION}"
+        ),
+        &Value::Null,
+        &[],
+    );
+    assert_eq!(in_group.status, 200, "{}", in_group.body);
+    assert_eq!(names(&in_group), ["dnszones contoso.example"]);
+    assert!(in_group.json().get("nextLink").is_none());
+    let in_subscription = arm.send(
+        "GET",
+        &format!("/subscriptions/{SUBSCRIPTION}/providers/Microsoft.Network/dnszones?{VERSION}"),
+        &Value::Null,
+        &[],
+    );
+    assert_eq!(in_subscription.status, 200, "{}", in_subscription.body);
+    assert_eq!(
+        names(&in_subscription),
+        ["dnszones contoso.example", "dnszones fabrikam.example"]
+    );
+}
+
+// covers: dns Zones_Delete
+#[test]
+fn a_deleted_zone_is_gone_and_frees_its_group() {
+    let arm = Arm::start();
+    let created = create_zone(&arm, GROUP, "contoso.example");
+    assert_eq!(created.status, 201, "{}", created.body);
+
+    // The group that holds a zone isn't deleted, as for any provider's resource.
+    let group_delete =
+        format!("/subscriptions/{SUBSCRIPTION}/resourcegroups/{GROUP}?api-version=2024-11-01");
+    let kept = arm.send("DELETE", &group_delete, &Value::Null, &[]);
+    assert_eq!(kept.status, 501, "{}", kept.body);
+
+    let deleted = arm.send(
+        "DELETE",
+        &format!("{}?{VERSION}", zone_path(GROUP, "contoso.example")),
+        &Value::Null,
+        &[],
+    );
+    assert_eq!(deleted.status, 202, "{}", deleted.body);
+    assert!(deleted.header("retry-after").is_some());
+    let result = arm.local(deleted.header("location").expect("a result link"));
+    let finished = arm.send("GET", &result, &Value::Null, &[]);
+    assert_eq!(finished.status, 200, "{}", finished.body);
+    assert_eq!(finished.json(), true);
+    let unknown = result.replace("dnsoperationresults/", "dnsoperationresults/0");
+    assert_eq!(arm.send("GET", &unknown, &Value::Null, &[]).status, 404);
+    let status = arm.local(
+        deleted
+            .header("azure-asyncoperation")
+            .expect("a status link"),
+    );
+    let polled = arm.send("GET", &status, &Value::Null, &[]);
+    assert_eq!(polled.status, 200, "{}", polled.body);
+    assert_eq!(polled.json()["status"], "Succeeded");
+
+    let gone = arm.send(
+        "GET",
+        &format!("{}?{VERSION}", zone_path(GROUP, "contoso.example")),
+        &Value::Null,
+        &[],
+    );
+    assert_eq!(gone.status, 404, "{}", gone.body);
+    let message = format!(
+        "The zone 'contoso.example' does not exist in resource group '{GROUP}' of subscription '{SUBSCRIPTION}'."
+    );
+    assert_eq!(gone.json(), json!({"code": "NotFound", "message": message}));
+    let again = arm.send(
+        "DELETE",
+        &format!("{}?{VERSION}", zone_path(GROUP, "contoso.example")),
+        &Value::Null,
+        &[],
+    );
+    assert_eq!(again.status, 204, "{}", again.body);
+    let emptied = arm.send("DELETE", &group_delete, &Value::Null, &[]);
+    assert_eq!(emptied.status, 202, "{}", emptied.body);
+}
+
+// covers: dns RecordSets_Get
+#[test]
+fn a_new_zone_has_its_ns_and_soa_record_sets() {
+    let arm = Arm::start();
+    let zone = create_zone(&arm, GROUP, "contoso.example").json();
+    let servers = zone["properties"]["nameServers"].clone();
+
+    let ns = arm.send(
+        "GET",
+        &record_path("contoso.example", "NS", "%40"),
+        &Value::Null,
+        &[],
+    );
+    assert_eq!(ns.status, 200, "{}", ns.body);
+    let ns = ns.json();
+    assert_eq!(ns["name"], "@");
+    assert_eq!(ns["properties"]["TTL"], 172_800);
+    let nsdnames: Vec<Value> = ns["properties"]["NSRecords"]
+        .as_array()
+        .expect("NS records")
+        .iter()
+        .map(|record| record["nsdname"].clone())
+        .collect();
+    assert_eq!(Value::Array(nsdnames), servers);
+    let soa = arm.send(
+        "GET",
+        &record_path("contoso.example", "SOA", "@"),
+        &Value::Null,
+        &[],
+    );
+    assert_eq!(soa.status, 200, "{}", soa.body);
+    let soa = soa.json();
+    assert_eq!(soa["properties"]["TTL"], 3600);
+    assert_eq!(
+        soa["properties"]["SOARecord"],
+        json!({"host": servers[0], "email": "azuredns-hostmaster.microsoft.com",
+            "serialNumber": 1, "refreshTime": 3600, "retryTime": 300, "expireTime": 2_419_200,
+            "minimumTTL": 300})
+    );
+}
+
+/// One record set of each type that a caller can create, with its name and its records.
+fn sample_sets() -> [(&'static str, &'static str, Value); 5] {
+    [
+        (
+            "A",
+            "www",
+            json!({"ARecords": [{"ipv4Address": "192.0.2.1"}, {"ipv4Address": "192.0.2.2"}]}),
+        ),
+        (
+            "AAAA",
+            "www",
+            json!({"AAAARecords": [{"ipv6Address": "2001:db8::1"}, {"ipv6Address": "2001:db8::2"}]}),
+        ),
+        (
+            "CNAME",
+            "alias",
+            json!({"CNAMERecord": {"cname": "www.contoso.example"}}),
+        ),
+        (
+            "MX",
+            "@",
+            json!({"MXRecords": [{"preference": 10, "exchange": "mail1.contoso.example"},
+            {"preference": 20, "exchange": "mail2.contoso.example"}]}),
+        ),
+        (
+            "TXT",
+            "txt",
+            json!({"TXTRecords": [{"value": ["first"]}, {"value": ["second"]}]}),
+        ),
+    ]
+}
+
+// covers: dns RecordSets_CreateOrUpdate
+#[test]
+fn record_sets_are_created_and_read() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    for (kind, name, records) in &sample_sets() {
+        let mut properties = records.clone();
+        properties["TTL"] = json!(3600);
+        let created = arm.send(
+            "PUT",
+            &record_path("contoso.example", kind, name),
+            &json!({"properties": properties}),
+            &[],
+        );
+        assert_eq!(created.status, 201, "{kind} {name}: {}", created.body);
+        let set = created.json();
+        let fqdn = if *name == "@" {
+            "contoso.example.".to_owned()
+        } else {
+            format!("{name}.contoso.example.")
+        };
+        assert_eq!(set["name"], *name);
+        assert_eq!(set["properties"]["fqdn"], fqdn.as_str());
+        assert_eq!(set["properties"]["TTL"], 3600);
+        let field = records
+            .as_object()
+            .and_then(|fields| fields.keys().next())
+            .expect("a field");
+        assert_eq!(set["properties"][field], records[field], "{kind}");
+        let read = arm.send(
+            "GET",
+            &record_path("contoso.example", kind, name),
+            &Value::Null,
+            &[],
+        );
+        assert_eq!(read.status, 200, "{}", read.body);
+        assert_eq!(read.json(), set);
+        assert_eq!(read.header("etag"), set["etag"].as_str());
+    }
+}
+
+// covers: dns RecordSets_ListByType
+// covers: dns RecordSets_ListByDnsZone
+#[test]
+fn record_sets_are_listed_by_zone_and_type() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    for (kind, name, mut properties) in sample_sets() {
+        properties["TTL"] = json!(3600);
+        create_record_set(&arm, kind, name, &properties);
+    }
+
+    let all = arm.send(
+        "GET",
+        &format!(
+            "{}/recordsets?{VERSION}",
+            zone_path(GROUP, "contoso.example")
+        ),
+        &Value::Null,
+        &[],
+    );
+    assert_eq!(all.status, 200, "{}", all.body);
+    let mut listed = names(&all);
+    listed.sort();
+    assert_eq!(
+        listed,
+        [
+            "A www",
+            "AAAA www",
+            "CNAME alias",
+            "MX @",
+            "NS @",
+            "SOA @",
+            "TXT txt"
+        ]
+    );
+    let by_type = arm.send(
+        "GET",
+        &format!("{}/TXT?{VERSION}", zone_path(GROUP, "contoso.example")),
+        &Value::Null,
+        &[],
+    );
+    assert_eq!(by_type.status, 200, "{}", by_type.body);
+    assert_eq!(names(&by_type), ["TXT txt"]);
+    let counted = arm.send(
+        "GET",
+        &format!("{}?{VERSION}", zone_path(GROUP, "contoso.example")),
+        &Value::Null,
+        &[],
+    );
+    assert_eq!(counted.json()["properties"]["numberOfRecordSets"], 7);
+}
+
+/// Creates a record set of `contoso.example`.
+fn create_record_set(arm: &Arm, kind: &str, name: &str, properties: &Value) {
+    let created = arm.send(
+        "PUT",
+        &record_path("contoso.example", kind, name),
+        &json!({"properties": properties}),
+        &[],
+    );
+    assert_eq!(created.status, 201, "{kind} {name}: {}", created.body);
+}
+
+// covers: dns RecordSets_Update
+// covers: dns RecordSets_Delete
+#[test]
+fn a_record_set_is_updated_and_deleted_with_its_current_etag() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    create_record_set(
+        &arm,
+        "A",
+        "www",
+        &json!({"TTL": 3600, "ARecords": [{"ipv4Address": "192.0.2.1"}]}),
+    );
+
+    let www = record_path("contoso.example", "A", "www");
+    let first = arm.send("GET", &www, &Value::Null, &[]).json();
+    let first_etag = first["etag"].as_str().expect("an etag").to_owned();
+    let quoted = format!("\"{first_etag}\"");
+    let updated = arm.send(
+        "PATCH",
+        &www,
+        &json!({"properties": {"TTL": 7200}}),
+        &[("If-Match", &quoted)],
+    );
+    assert_eq!(updated.status, 200, "{}", updated.body);
+    let updated = updated.json();
+    assert_eq!(updated["properties"]["TTL"], 7200);
+    assert_eq!(
+        updated["properties"]["ARecords"],
+        first["properties"]["ARecords"]
+    );
+    assert_ne!(updated["etag"], first_etag.as_str());
+    assert_eq!(arm.send("GET", &www, &Value::Null, &[]).json(), updated);
+
+    let current = format!("\"{}\"", updated["etag"].as_str().expect("an etag"));
+    let removed = arm.send("DELETE", &www, &Value::Null, &[("If-Match", &current)]);
+    assert_eq!(removed.status, 200, "{}", removed.body);
+    let gone = arm.send("GET", &www, &Value::Null, &[]);
+    assert_eq!(gone.status, 404, "{}", gone.body);
+    assert_eq!(gone.json()["code"], "NotFound");
+    assert_eq!(arm.send("DELETE", &www, &Value::Null, &[]).status, 204);
+}
+
+#[test]
+fn a_create_with_if_none_match_succeeds_for_a_new_record_set() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    let guarded = arm.send(
+        "PUT",
+        &record_path("contoso.example", "TXT", "guarded"),
+        &json!({"properties": {"TTL": 3600, "TXTRecords": [{"value": ["one"]}]}}),
+        &[("If-None-Match", "*")],
+    );
+    assert_eq!(guarded.status, 201, "{}", guarded.body);
+}
+
+/// The specification says `If-None-Match` values other than `*` are ignored, so a write with one
+/// replaces an existing zone or record set.
+#[test]
+fn an_if_none_match_other_than_a_star_is_ignored() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    create_record_set(&arm, "A", "www", &json!({"TTL": 3600}));
+    let zone = format!("{}?{VERSION}", zone_path(GROUP, "contoso.example"));
+    let www = record_path("contoso.example", "A", "www");
+    for (path, body) in [
+        (&zone, json!({"location": "global"})),
+        (&www, json!({"properties": {"TTL": 60}})),
+    ] {
+        let etag = arm.send("GET", path, &Value::Null, &[]).json()["etag"].clone();
+        let quoted = format!("\"{}\"", etag.as_str().expect("an etag"));
+        let replaced = arm.send("PUT", path, &body, &[("If-None-Match", &quoted)]);
+        assert_eq!(replaced.status, 200, "{path}: {}", replaced.body);
+        assert_ne!(replaced.json()["etag"], etag);
+    }
+}
+
+/// A stale `If-Match`, or an `If-None-Match: *` for a resource that exists, gets Azure DNS's recorded
+/// `412`.
+#[test]
+fn a_failed_condition_answers_412_and_changes_nothing() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    create_record_set(&arm, "A", "www", &json!({"TTL": 60, "ARecords": []}));
+    let zone = format!("{}?{VERSION}", zone_path(GROUP, "contoso.example"));
+    let www = record_path("contoso.example", "A", "www");
+    let stale = ("If-Match", "\"00000000-0000-0000-0000-000000000000\"");
+    let new = ("If-None-Match", "*");
+    let zone_body = json!({"location": "global", "tags": {"env": "changed"}});
+    let set_body = json!({"properties": {"TTL": 3600, "ARecords": []}});
+    let modified = "has been modified (etag mismatch).";
+    let exists = "exists already and hence cannot be created again.";
+    for (path, method, condition, resource, problem) in [
+        (&zone, "PUT", stale, "Zone contoso.example", modified),
+        (&zone, "PUT", new, "Zone contoso.example", exists),
+        (&zone, "DELETE", stale, "Zone contoso.example", modified),
+        (&www, "PUT", stale, "Record set www", modified),
+        (&www, "PUT", new, "Record set www", exists),
+        (&www, "DELETE", stale, "Record set www", modified),
+    ] {
+        let before = arm.send("GET", path, &Value::Null, &[]).json();
+        let body = match (method, resource) {
+            ("DELETE", _) => &Value::Null,
+            (_, "Record set www") => &set_body,
+            _ => &zone_body,
+        };
+        let refused = arm.send(method, path, body, &[condition]);
+        assert_eq!(refused.status, 412, "{method} {path}: {}", refused.body);
+        let message = format!("The {resource} {problem}");
+        let expected = json!({"code": "PreconditionFailed", "message": message});
+        assert_eq!(refused.json(), expected, "{method} {path}");
+        assert_eq!(arm.send("GET", path, &Value::Null, &[]).json(), before);
+    }
+}
+
+/// No source gives Azure DNS's answer to a `PATCH` with a stale `If-Match`, so it gets Azure Double's
+/// `501` and changes nothing.
+#[test]
+fn a_patch_with_a_stale_if_match_answers_501() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    create_record_set(&arm, "A", "www", &json!({"TTL": 60, "ARecords": []}));
+    let www = record_path("contoso.example", "A", "www");
+    let before = arm.send("GET", &www, &Value::Null, &[]).json();
+    let stale = ("If-Match", "\"00000000-0000-0000-0000-000000000000\"");
+    let body = json!({"properties": {"TTL": 3600}});
+    let refused = arm.send("PATCH", &www, &body, &[stale]);
+    assert_eq!(refused.status, 501, "{}", refused.body);
+    assert_eq!(refused.json()["error"]["code"], "NotImplemented");
+    assert_eq!(arm.send("GET", &www, &Value::Null, &[]).json(), before);
+}
+
+/// The specification defines `If-None-Match` only for the two creates, so a `PATCH` or delete with
+/// `If-None-Match: *` gets Azure Double's `501` and changes nothing.
+#[test]
+fn an_if_none_match_star_outside_a_create_answers_501() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    create_record_set(&arm, "A", "www", &json!({"TTL": 60, "ARecords": []}));
+    let zone = format!("{}?{VERSION}", zone_path(GROUP, "contoso.example"));
+    let www = record_path("contoso.example", "A", "www");
+    let body = json!({"properties": {"TTL": 3600}});
+    for (path, method, body) in [
+        (&www, "PATCH", &body),
+        (&www, "DELETE", &Value::Null),
+        (&zone, "DELETE", &Value::Null),
+    ] {
+        let before = arm.send("GET", path, &Value::Null, &[]).json();
+        let refused = arm.send(method, path, body, &[("If-None-Match", "*")]);
+        assert_eq!(refused.status, 501, "{method} {path}: {}", refused.body);
+        assert_eq!(refused.json()["error"]["code"], "NotImplemented");
+        assert_eq!(arm.send("GET", path, &Value::Null, &[]).json(), before);
+    }
+}
+
+/// A zone that was never created gets Resource Manager's recorded `404`, unlike a deleted one.
+#[test]
+fn a_zone_that_never_existed_answers_resource_not_found() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    let absent = format!("{}?{VERSION}", zone_path(GROUP, "absent.example"));
+    let missing = arm.send("GET", &absent, &Value::Null, &[]);
+    assert_eq!(missing.status, 404, "{}", missing.body);
+    let message = format!(
+        "The Resource 'Microsoft.Network/dnszones/absent.example' under resource group '{GROUP}' was not found."
+    );
+    let expected = json!({"error": {"code": "ResourceNotFound", "message": message}});
+    assert_eq!(missing.json(), expected);
+}
+
+/// The cases whose Azure answer no source shows get Azure Double's `501` and change nothing: an
+/// `If-Match` for a record set that doesn't exist, and a CNAME record set beside another record set
+/// of its name, in either order.
+#[test]
+fn unpublished_refusals_answer_501_and_change_nothing() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    let web = record_path("contoso.example", "A", "web");
+    let created = arm.send(
+        "PUT",
+        &web,
+        &json!({"properties": {"TTL": 3600, "ARecords": [{"ipv4Address": "192.0.2.10"}]}}),
+        &[],
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+
+    let absent = record_path("contoso.example", "A", "absent");
+    let body = json!({"properties": {"TTL": 60, "ARecords": []}});
+    for method in ["PUT", "PATCH", "DELETE"] {
+        let refused = arm.send(method, &absent, &body, &[("If-Match", "*")]);
+        assert_eq!(refused.status, 501, "{method}: {}", refused.body);
+    }
+    assert_eq!(arm.send("GET", &absent, &Value::Null, &[]).status, 404);
+
+    let cname = arm.send(
+        "PUT",
+        &record_path("contoso.example", "CNAME", "web"),
+        &json!({"properties": {"TTL": 3600, "CNAMERecord": {"cname": "www.contoso.example"}}}),
+        &[],
+    );
+    assert_eq!(cname.status, 501, "{}", cname.body);
+    let missing = arm.send(
+        "GET",
+        &record_path("contoso.example", "CNAME", "web"),
+        &Value::Null,
+        &[],
+    );
+    assert_eq!(missing.status, 404, "{}", missing.body);
+
+    create_record_set(
+        &arm,
+        "CNAME",
+        "alias",
+        &json!({"TTL": 3600, "CNAMERecord": {"cname": "web.contoso.example"}}),
+    );
+    let beside = record_path("contoso.example", "A", "alias");
+    let address = json!({"properties": {"TTL": 60, "ARecords": [{"ipv4Address": "192.0.2.1"}]}});
+    let refused = arm.send("PUT", &beside, &address, &[]);
+    assert_eq!(refused.status, 501, "{}", refused.body);
+    assert_eq!(
+        arm.send("GET", &beside, &Value::Null, &[]).status,
+        404,
+        "the refused A record set"
+    );
+}
+
+/// The apex NS and SOA record sets of a zone can't be deleted on their own. The SOA record set's
+/// delete gets Azure DNS's recorded `400`, and the NS record set's gets Azure Double's `501`. A zone
+/// that doesn't exist has none, so their delete there gets the `404` any other record set's does.
+#[test]
+fn the_apex_ns_and_soa_record_sets_cant_be_deleted() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    for (kind, status) in [("NS", 501), ("SOA", 400)] {
+        let apex = record_path("contoso.example", kind, "@");
+        let refused = arm.send("DELETE", &apex, &Value::Null, &[]);
+        assert_eq!(refused.status, status, "{}", refused.body);
+        if kind == "SOA" {
+            let message = "RecordSets of type 'SOA' with name '@' cannot be deleted.";
+            let expected = json!({"code": "BadRequest", "message": message});
+            assert_eq!(refused.json(), expected);
+        }
+        assert_eq!(arm.send("GET", &apex, &Value::Null, &[]).status, 200);
+        let absent = record_path("absent.example", kind, "@");
+        assert_eq!(arm.send("DELETE", &absent, &Value::Null, &[]).status, 404);
+    }
+}
+
+/// A body with a field of the wrong type, or without a required one, gets Azure Double's `501` and
+/// changes nothing.
+#[test]
+fn malformed_bodies_answer_501_and_change_nothing() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    let other = format!("{}?{VERSION}", zone_path(GROUP, "other.example"));
+    let www = record_path("contoso.example", "A", "www");
+    let alias = record_path("contoso.example", "CNAME", "alias");
+    for (path, body) in [
+        (&other, json!({})),
+        (&other, json!({"location": 5})),
+        (
+            &other,
+            json!({"location": "global", "properties": {"zoneType": 5}}),
+        ),
+        (&www, json!({"properties": {"ARecords": []}})),
+        (&www, json!({"properties": {"TTL": "60"}})),
+        (&alias, json!({"properties": {"TTL": 60}})),
+    ] {
+        let answer = arm.send("PUT", path, &body, &[]);
+        assert_eq!(answer.status, 501, "{path} {body}: {}", answer.body);
+        assert_eq!(answer.json()["error"]["code"], "NotImplemented");
+        assert_eq!(arm.send("GET", path, &Value::Null, &[]).status, 404);
+    }
+}
+
+/// Requests the provider would otherwise serve only in part, or that fall outside Microsoft Learn's
+/// limits, get Azure Double's `501` and change nothing.
+#[test]
+fn partly_served_requests_and_names_outside_the_limits_answer_501() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    let refused = create_zone(&arm, GROUP, "single-label");
+    assert_eq!(refused.status, 501, "{}", refused.body);
+
+    let www = record_path("contoso.example", "A", "www");
+    let address = json!([{"ipv4Address": "192.0.2.1"}]);
+    for (path, body) in [
+        (
+            www.clone(),
+            json!({"properties": {"TTL": 0, "ARecords": address}}),
+        ),
+        (
+            www.clone(),
+            json!({"properties": {"TTL": -1, "ARecords": address}}),
+        ),
+        (
+            record_path("contoso.example", "MX", "www"),
+            json!({"properties": {"TTL": 60,
+                "MXRecords": [{"preference": 70_000, "exchange": "mail.contoso.example"}]}}),
+        ),
+        (
+            www.clone(),
+            json!({"properties": {"TTL": 60, "ARecords": address}, "tags": {}}),
+        ),
+        (
+            www.clone(),
+            json!({"properties": {"TTL": 60, "ARecords": vec![address[0].clone(); 21]}}),
+        ),
+        (
+            format!("{www}&$expand=x"),
+            json!({"properties": {"TTL": 60, "ARecords": address}}),
+        ),
+        (
+            record_path("contoso.example", "A", "foo.*"),
+            json!({"properties": {"TTL": 60, "ARecords": address}}),
+        ),
+    ] {
+        let answer = arm.send("PUT", &path, &body, &[]);
+        assert_eq!(answer.status, 501, "{path} {body}: {}", answer.body);
+        assert_eq!(answer.json()["error"]["code"], "NotImplemented");
+    }
+    let list = format!(
+        "{}/recordsets?{VERSION}",
+        zone_path(GROUP, "contoso.example")
+    );
+    assert_eq!(names(&arm.send("GET", &list, &Value::Null, &[])).len(), 2);
+    let paged = arm.send("GET", &format!("{list}&$top=1"), &Value::Null, &[]);
+    assert_eq!(paged.status, 501, "{}", paged.body);
+
+    let wildcard = arm.send(
+        "PUT",
+        &record_path("contoso.example", "A", "*"),
+        &json!({"properties": {"TTL": 60, "ARecords": address}}),
+        &[],
+    );
+    assert_eq!(wildcard.status, 201, "{}", wildcard.body);
+}
+
+/// A subscription holds 250 public zones, Azure's default quota, across its resource groups. An
+/// existing zone can still be replaced, and a delete makes room.
+#[test]
+fn a_subscription_holds_250_zones() {
+    let arm = Arm::start();
+    for number in 0..250 {
+        let group = if number % 2 == 0 { GROUP } else { OTHER_GROUP };
+        let created = create_zone(&arm, group, &format!("zone{number}.example"));
+        assert_eq!(created.status, 201, "{}", created.body);
+    }
+    let refused = create_zone(&arm, GROUP, "one-more.example");
+    assert_eq!(refused.status, 501, "{}", refused.body);
+    assert_eq!(create_zone(&arm, GROUP, "zone0.example").status, 200);
+    let zone = format!("{}?{VERSION}", zone_path(GROUP, "zone0.example"));
+    assert_eq!(arm.send("DELETE", &zone, &Value::Null, &[]).status, 202);
+    assert_eq!(create_zone(&arm, GROUP, "one-more.example").status, 201);
+}
+
+/// Resource Manager's checks run before the provider: a missing api-version gets the published
+/// `400 MissingApiVersionParameter`, another version Azure Double's `501`, and a request without a
+/// token `401`. None of them creates a zone.
+#[test]
+fn requests_pass_resource_managers_checks_first() {
+    let arm = Arm::start();
+    let path = zone_path(GROUP, "contoso.example");
+    let body = json!({"location": "global"});
+    let missing = arm.send("PUT", &path, &body, &[]);
+    assert_eq!(missing.status, 400, "{}", missing.body);
+    assert_eq!(
+        missing.json()["error"]["code"],
+        "MissingApiVersionParameter"
+    );
+    let other = arm.send(
+        "PUT",
+        &format!("{path}?api-version=2023-07-01-preview"),
+        &body,
+        &[],
+    );
+    assert_eq!(other.status, 501, "{}", other.body);
+    let anonymous = send(
+        arm.server.endpoint("resourceManager"),
+        "PUT",
+        &format!("{path}?{VERSION}"),
+        &body.to_string(),
+        &[("Content-Type", "application/json")],
+    );
+    assert_eq!(anonymous.status, 401, "{}", anonymous.body);
+    let read = arm.send("GET", &format!("{path}?{VERSION}"), &Value::Null, &[]);
+    assert_eq!(read.status, 404, "{}", read.body);
+}

@@ -1,0 +1,22 @@
+[package]
+name = "azure-double-dns"
+version = "0.1.0"
+description = "The Azure DNS provider, which serves public zones and record sets."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[package.metadata.azure-double]
+# This crate declares a provider with `declaration()`. The azure-double build calls it.
+provider = true
+
+[dependencies]
+azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
+azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
+azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

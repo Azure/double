@@ -34,6 +34,7 @@ azure-double-bearer = { version = "0.1.0", path = "../azure-double-bearer" }
 azure-double-compute = { version = "0.1.0", path = "../azure-double-compute" }
 azure-double-devops = { version = "0.1.0", path = "../azure-double-devops" }
 azure-double-directory = { version = "0.1.0", path = "../azure-double-directory" }
+azure-double-dns = { version = "0.1.0", path = "../azure-double-dns" }
 azure-double-entra = { version = "0.1.0", path = "../azure-double-entra" }
 azure-double-event-hubs = { version = "0.1.0", path = "../azure-double-event-hubs" }
 azure-double-flags = { version = "0.1.0", path = "../azure-double-flags" }

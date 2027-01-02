@@ -118,6 +118,7 @@ dependencies = [
  "azure-double-compute",
  "azure-double-devops",
  "azure-double-directory",
+ "azure-double-dns",
  "azure-double-entra",
  "azure-double-event-hubs",
  "azure-double-flags",
@@ -263,6 +264,16 @@ dependencies = [
  "serde_json",
  "shuttle",
  "time",
+]
+
+[[package]]
+name = "azure-double-dns"
+version = "0.1.0"
+dependencies = [
+ "azure-double-ambient",
+ "azure-double-provider",
+ "azure-double-state",
+ "serde_json",
 ]
 
 [[package]]

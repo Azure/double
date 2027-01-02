@@ -243,6 +243,11 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "Signs Azure Identity for Python in at the isolated local authority to manage scale sets. Azure Identity for Python can't validate a local authority.",
     ),
     test_only(
+        "tests/acceptance/dns/Program.cs",
+        1,
+        "Signs Azure Identity for .NET in at the local authority, which it can't validate, to manage zones with a token. Without the setting the sign-in passes only when its lookup at login.microsoftonline.com fails, and the lookup refuses the authority when it reaches Microsoft.",
+    ),
+    test_only(
         "tests/acceptance/event-hubs/Program.cs",
         1,
         "Signs Azure Identity for .NET in at the local authority, which it can't validate, to create the Resource Manager resources that the suite uses.",

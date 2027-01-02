@@ -1,0 +1,78 @@
+# Operations
+
+[Azure DNS](README.md) / Operations
+
+Each section lists the requests of one Azure DNS interface, what each one answers, and the requests it refuses. [Coverage](coverage.md) lists every operation of each interface.
+
+## Resource Manager
+
+Resource Manager serves zones and record sets at `api-version=2018-05-01`. Nothing exists at startup. Zone names, record set names, and record types match without regard to case.
+
+| Resource | Create and update | Read, list, and delete |
+|---|---|---|
+| Zone | New zone: `201`.<br>Existing zone: `200`, with its tags replaced and its record sets kept. | Read: `200`.<br>List by resource group or subscription: one page.<br>Delete: `202` with a link to poll, or `204` when it doesn't exist. |
+| Record set | `PUT`: `201` for a new one, or `200` with the old one replaced.<br>`PATCH`: `200`, changing only what the body sends. | Read: `200`.<br>List all or one type: one page.<br>Delete: `200`, or `204` when it doesn't exist. |
+| Resource group | [Azure Resource Manager](../arm/README.md) creates it at `2024-11-01`. | Its delete succeeds only when it holds no zone. |
+| Sign-in | [Microsoft Entra ID](../entra/README.md) serves discovery, keys, and tokens. | None |
+
+Each write gives the zone or record set a new `etag`. A zone's delete answers with `Azure-AsyncOperation`, `Location`, and `Retry-After: 1`. A poll of the `Azure-AsyncOperation` link answers `200` with `{"status":"Succeeded"}`, and the `Location` link answers `200` with `true`.
+
+A new zone has two record sets named `@`. The NS record set has a TTL of 172800 and the zone's four name servers. The SOA record set has a TTL of 3600, the first name server as its host, and the email `azuredns-hostmaster.microsoft.com`.
+
+A write or delete of a zone or record set takes `If-Match` with the current `etag` or `*`. A create also takes `If-None-Match` with `*`. Azure Double ignores any other `If-None-Match` value, as the [specification](https://github.com/Azure/azure-rest-api-specs/blob/48a49f06399fbdf21f17406b5042f96a5d573bf0/specification/dns/resource-manager/Microsoft.Network/stable/2018-05-01/dns.json) says.
+
+### Settings
+
+| Entity | Setting | Default | Accepted |
+|---|---|---|---|
+| Zone | Name | None | 2 to 34 labels separated by dots, at most 63 characters in all<br>Each label: letters, digits, `_`, and `-` |
+| Zone | `location` | None | `global` |
+| Zone | `tags` | None | An object whose values are strings |
+| Zone | `properties.zoneType` | `Public` | `Public` |
+| Record set | Name | None | `@`, or labels of 1 to 63 letters, digits, `_`, and `-`<br>`*` only as the first label<br>At most 253 characters with the zone's name |
+| Record set | `properties.TTL` | None | 1 to 2147483647 |
+| Record set | `properties.metadata` | None | An object whose values are strings |
+| A | `ARecords` | Empty | Up to 20 records with an `ipv4Address` |
+| AAAA | `AAAARecords` | Empty | Up to 20 records with an `ipv6Address` |
+| CNAME | `CNAMERecord` | None | One record with a `cname` |
+| MX | `MXRecords` | Empty | Up to 20 records with an `exchange`<br>and a `preference` from 0 to 65535 |
+| TXT | `TXTRecords` | Empty | Up to 400 records with a `value` array of strings<br>A string: up to 255 characters<br>The record set: up to 4096 characters |
+
+A subscription holds up to 250 zones, and a zone up to 10,000 record sets.
+
+### Read-only fields
+
+A request can send these fields, and Azure Double ignores them.
+
+| Field | Value |
+|---|---|
+| `id`<br>`name`<br>`type`<br>`etag` | Set by Azure Double |
+| `properties.maxNumberOfRecordSets` | `10000` |
+| `properties.numberOfRecordSets` | The number of record sets, with NS and SOA |
+| `properties.nameServers` | Four names, such as `ns1-01.dns.azure-double.localhost.` |
+| `properties.fqdn` | The record set's full name, with a final dot |
+| `properties.provisioningState` | `Succeeded` |
+
+### Refused requests
+
+Each `501` answer has the error code `NotImplemented`, and changes nothing.
+
+| Request | Answer |
+|---|---|
+| No `api-version` | `400` `MissingApiVersionParameter` |
+| An `api-version` other than `2018-05-01` | `501` |
+| A query parameter other than `api-version`, such as `$top` | `501` |
+| No token | `401` |
+| A resource group that doesn't exist | `404` `ResourceGroupNotFound` |
+| A zone that never existed | `404` `ResourceNotFound` |
+| A deleted zone, or a read of a record set that doesn't exist | `404` `NotFound`, with no `error` wrapper |
+| A body that isn't JSON<br>A field of the wrong type, or an address that isn't valid<br>A new record set without a `TTL`, or a CNAME without a `cname` | `501` |
+| A field that Azure Double doesn't model, such as `targetResource` | `501` |
+| A name, location, number, or text outside the [Settings](#settings) | `501` |
+| A `PUT` or delete with a stale `If-Match`<br>A create with `If-None-Match: *` for an existing zone or record set | `412` `PreconditionFailed`, with no `error` wrapper |
+| A `PATCH` with a stale `If-Match`<br>`If-Match` for a zone or record set that doesn't exist<br>`If-None-Match: *` on a `PATCH` or delete | `501` |
+| A create of a zone that another request is creating | `409` `Conflict` |
+| A CNAME record set beside another record set of its name | `501` |
+| A write of an NS, SOA, CAA, PTR, or SRV record set | `501` |
+| A delete of the SOA record set named `@` | `400` `BadRequest`, with no `error` wrapper |
+| A delete of the NS record set named `@` | `501` |

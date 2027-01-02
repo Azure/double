@@ -562,6 +562,18 @@ impl Scopes for Deleting {
                     })
             })
     }
+
+    /// Whether the group of the resource with ID `id` still is the one that admitted it under
+    /// `admission`, after settling the group's delete as [`Deleting::reachable`] does. A resource
+    /// outside a group Resource Manager keeps is always admitted.
+    fn admits(&self, id: &str, admission: &Admission, resources: &Resources) -> bool {
+        group_of(id).is_none_or(|(subscription, name)| {
+            self.settled(&subscription, &name, resources)
+                .map_or(admission.incarnation.is_none(), |stored| {
+                    stored.value.admits(admission)
+                })
+        })
+    }
 }
 
 impl Deleting {
@@ -2602,6 +2614,51 @@ mod tests {
             group_holding(&groups, &clock, &resources, Method::GET).status(),
             StatusCode::NOT_FOUND
         );
+    }
+
+    /// A write's resource is admitted from its publish on, and readable once the write confirmed it.
+    /// A deleted group's resource is neither, even in a group created again with the same name.
+    #[test]
+    fn a_resource_is_admitted_before_it_is_readable_and_not_after_its_group_goes() {
+        let groups = Groups::with_seed(7);
+        let (clock, start) = stopped();
+        let resources = governed(&groups, &clock);
+        group_at(&groups, &clock, Method::PUT, &westus());
+        let read = |admission: &Admission| {
+            (
+                resources.admits(THING, admission),
+                resources.reachable(THING, admission),
+            )
+        };
+        let confirmed = |admission: Admission| Admission {
+            confirmed: true,
+            ..admission
+        };
+        let kept = resources
+            .commit(
+                THING,
+                |admission| {
+                    assert_eq!(read(&admission), (true, false), "published");
+                    (admission, admission)
+                },
+                |admission| {
+                    let sealed = confirmed(*admission);
+                    assert_eq!(read(&sealed), (true, false), "the group isn't told yet");
+                    sealed
+                },
+                |_| panic!("a write the group admits isn't taken back"),
+            )
+            .expect("committed");
+        assert_eq!(read(&kept), (true, true), "committed");
+
+        let deleted = group_holding(&groups, &clock, &resources, Method::DELETE);
+        assert_eq!(deleted.status(), StatusCode::ACCEPTED);
+        clock
+            .set(start + super::DELETE_DELAY, None)
+            .expect("the clock is set");
+        assert_eq!(read(&kept), (false, false), "the group is gone");
+        group_at(&groups, &clock, Method::PUT, &westus());
+        assert_eq!(read(&kept), (false, false), "the group is another one");
     }
 
     /// A delete that a store refuses leaves no operation behind: a poll of the ID it used is the
