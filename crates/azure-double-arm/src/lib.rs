@@ -20,7 +20,7 @@ use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, DIRECTORY, Directory, Tenant};
 use azure_double_provider::cloud::PIPELINE_CLOUD_NAME;
 use azure_double_provider::http::{self, StatusCode};
-use azure_double_provider::registry::{Built, CLOCK, Category, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Category, Declaration, Handle};
 use azure_double_provider::resources::{RESOURCES, Resources, Scopes, group_of};
 use azure_double_provider::{
     ADMISSION, Admission, Call, Host, Origins, Provider, Response, Route, routes,
@@ -34,7 +34,8 @@ use serde_json::{Map, Value, json};
 /// whether a group still holds a resource.
 ///
 /// It offers Resource Manager's checks under [`ADMISSION`], which the server runs for a route that
-/// declares access.
+/// declares access, and its resource groups under [`RESOURCE_GROUPS`], which the management API's
+/// search reads.
 #[must_use]
 pub fn declaration() -> Declaration {
     Declaration::new(
@@ -47,6 +48,7 @@ pub fn declaration() -> Declaration {
             let manager = ResourceManager::new(directory, clock).with_resources(resources);
             Ok(Built::new()
                 .offer(&ADMISSION, manager.admission())
+                .offer(&RESOURCE_GROUPS, manager.resource_groups())
                 .provider(Box::new(manager)))
         },
     )
@@ -55,7 +57,40 @@ pub fn declaration() -> Declaration {
     .needs(&CLOCK)
     .needs(&RESOURCES)
     .offers(&ADMISSION)
+    .offers(&RESOURCE_GROUPS)
     .hosts(&[Host::ResourceManager])
+}
+
+/// The handle under which Resource Manager offers the resource groups it holds.
+pub const RESOURCE_GROUPS: Handle<Arc<ResourceGroups>> = Handle::new("arm.resource-groups");
+
+/// The resource groups Resource Manager holds, read the way `ResourceGroups_Get` reads each one.
+#[derive(Debug)]
+pub struct ResourceGroups {
+    directory: Arc<Directory>,
+    clock: ServiceClock,
+    groups: Arc<resource_groups::Groups>,
+    resources: Resources,
+}
+
+impl ResourceGroups {
+    /// Every resource group that exists now, with the ID of the tenant that holds its
+    /// subscription and that subscription's ID, in subscription and name order. It leaves out a
+    /// group a delete deleted and every group of a subscription no tenant holds or whose state
+    /// doesn't allow a read, as a Resource Manager read of it is refused; a group whose delete is
+    /// in progress is in, as `ResourceGroups_Get` still reads it.
+    #[must_use]
+    pub fn list(&self) -> Vec<(String, String, Map<String, Value>)> {
+        self.groups
+            .existing(&self.clock.progress(), &self.resources, |subscription| {
+                holder(&self.directory, subscription)
+                    .filter(|_| resource_groups::readable(&self.directory, subscription))
+                    .map(|tenant| (tenant, subscription.to_owned()))
+            })
+            .into_iter()
+            .map(|((tenant, subscription), group)| (tenant, subscription, group))
+            .collect()
+    }
 }
 
 /// Serves the cloud metadata document, the subscription reads, the regions of a subscription and
@@ -110,6 +145,18 @@ impl ResourceManager {
     #[must_use]
     pub fn admission(&self) -> Arc<dyn Admission> {
         Arc::new(admission::Gateway {
+            directory: Arc::clone(&self.directory),
+            clock: self.clock.clone(),
+            groups: Arc::clone(&self.groups),
+            resources: self.resources.clone(),
+        })
+    }
+
+    /// The resource groups this service holds, read over its tenant store, clock and resource
+    /// index, as [`ResourceManager::with_resources`] last set it.
+    #[must_use]
+    pub fn resource_groups(&self) -> Arc<ResourceGroups> {
+        Arc::new(ResourceGroups {
             directory: Arc::clone(&self.directory),
             clock: self.clock.clone(),
             groups: Arc::clone(&self.groups),

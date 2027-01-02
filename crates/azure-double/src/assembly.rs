@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use azure_double_ambient::{ServiceClock, Space};
+use azure_double_arm::RESOURCE_GROUPS;
 use azure_double_directory::{DIRECTORY, Directory};
 use azure_double_flags::{FEATURE_FLAGS, Flags};
 use azure_double_monitor::{CAPTURE, Capture};
@@ -97,6 +98,7 @@ impl Assembly {
         let directory = running.handles().get(&DIRECTORY);
         let admission = running.handles().get(&ADMISSION);
         let streams = running.stream_handlers().clone();
+        let resource_groups = running.handles().get(&RESOURCE_GROUPS);
         let resource_types = running.resource_types().clone();
         let (started, roster) = running.into_parts();
         let (service_names, started): (Vec<&'static str>, Vec<_>) = started.into_iter().unzip();
@@ -111,6 +113,8 @@ impl Assembly {
                     roster.clone(),
                     resource_types,
                     resources.clone(),
+                    directory.clone(),
+                    resource_groups,
                 )) as Arc<dyn Provider>,
             ])
             .collect();
