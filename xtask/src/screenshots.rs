@@ -223,30 +223,33 @@ fn pictures(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> {
     Ok(found)
 }
 
+/// Reads selected pictures that enumeration missed, for record-write rollback.
 fn picture_snapshot(
     root: &Path,
     wanted: &BTreeSet<&str>,
+    enumerated: &BTreeMap<String, Vec<u8>>,
 ) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> {
-    let mut before = pictures(root)?;
-    for &path in wanted {
-        if !before.contains_key(path) {
-            // A folder that can't be listed may still contain a readable selected picture.
-            match fs::read(root.join(path)) {
-                Ok(bytes) => {
-                    before.insert(path.to_owned(), bytes);
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(format!("can't read {path}: {error}").into()),
+    let mut unlisted = BTreeMap::new();
+    for &path in wanted
+        .iter()
+        .filter(|path| !enumerated.contains_key(**path))
+    {
+        // A folder that can't be listed may still contain a readable selected picture.
+        match fs::read(root.join(path)) {
+            Ok(bytes) => {
+                unlisted.insert(path.to_owned(), bytes);
             }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("can't read {path}: {error}").into()),
         }
     }
-    Ok(before)
+    Ok(unlisted)
 }
 
 /// Runs each script that takes one of the `selected` pictures, keeps only those pictures, and
 /// records their fingerprints. Returns the pictures written. If deleting the selected pictures,
-/// running a script, or finding a selected picture afterwards fails, restores the pictures as
-/// they were before the scripts ran. If a record write fails, restores the selected records and
+/// running a script, or finding a selected picture afterwards fails, rolls back using the
+/// enumerated pictures. If a record write fails, restores the selected records and
 /// pictures.
 fn take(
     root: &Path,
@@ -273,6 +276,7 @@ struct Snapshot<'a> {
     records: Vec<(&'a str, Vec<u8>)>,
     wanted: BTreeSet<&'a str>,
     pictures: BTreeMap<String, Vec<u8>>,
+    unlisted_pictures: BTreeMap<String, Vec<u8>>,
 }
 
 impl<'a> Snapshot<'a> {
@@ -286,11 +290,13 @@ impl<'a> Snapshot<'a> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let wanted: BTreeSet<&str> = selected.values().map(|r| r.file.as_str()).collect();
-        let pictures = picture_snapshot(root, &wanted)?;
+        let pictures = pictures(root)?;
+        let unlisted_pictures = picture_snapshot(root, &wanted, &pictures)?;
         Ok(Self {
             records,
             wanted,
             pictures,
+            unlisted_pictures,
         })
     }
 }
@@ -334,7 +340,7 @@ fn capture(
     }
 }
 
-/// Puts back the pictures the change doesn't affect, and after a failed capture every picture.
+/// Puts back unaffected pictures, or rolls back a failed capture using the enumerated pictures.
 fn restore_pictures(
     root: &Path,
     before: &Snapshot<'_>,
@@ -351,7 +357,7 @@ fn restore_pictures(
             unrestored = Err(error);
         }
     }
-    // A failed capture leaves no picture that wasn't there before it.
+    // After a failed capture, remove selected pictures that enumeration missed.
     if failed {
         for path in before
             .wanted
@@ -416,10 +422,13 @@ fn roll_back(root: &Path, before: &Snapshot<'_>, failure: String) -> Box<dyn Err
         .records
         .iter()
         .map(|(path, bytes)| (*path, Some(bytes.as_slice())));
-    let pictures = before
-        .wanted
-        .iter()
-        .map(|&path| (path, before.pictures.get(path).map(Vec::as_slice)));
+    let pictures = before.wanted.iter().map(|&path| {
+        let bytes = before
+            .pictures
+            .get(path)
+            .or_else(|| before.unlisted_pictures.get(path));
+        (path, bytes.map(Vec::as_slice))
+    });
     for (path, bytes) in records.chain(pictures) {
         if let Err(error) = restore(root, path, bytes) {
             errors.push(error.to_string());
