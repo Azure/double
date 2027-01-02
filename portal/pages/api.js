@@ -80,7 +80,9 @@ export async function send(method, path, body, ifMatch, { omitInexact = false } 
   }
   if (response.ok) return value;
   const error = value?.error;
-  throw new Error(error ? `${error.code}: ${error.message}` : `Azure Double answered ${response.status} ${response.statusText}.`);
+  // The error's code and message stay on it, so a page can tell one refusal from another.
+  throw Object.assign(new Error(error ? `${error.code}: ${error.message}` : `Azure Double answered ${response.status} ${response.statusText}.`),
+    { code: error?.code, detail: error?.message });
 }
 
 // The command line repeats an option for each name and value of an input that takes pairs, and

@@ -84,8 +84,9 @@ The **All services** page, named for the Azure portal's [**All services**](https
 | **Service** | The name a person knows the service by, such as **Azure Key Vault**. A service with a portal page of its own, such as **Tenants**, **Fault rules**, or **Azure DevOps**, links to that page. |
 | **What it does** | The service's one-sentence summary. |
 | **Status** | **Running**, or **Not running** with the option that starts it, such as `--service graph`. |
+| **Resource types** | For a running service, each top-level Resource Manager type it serves in resource groups, such as `Microsoft.ServiceBus/namespaces` and not its queues, with the number of resources of that type that are listed, such as `Microsoft.KeyVault/vaults` with **2**. **None** marks a running service that serves no such type. |
 
-The status line counts the services, the categories, and the running services.
+The status line counts the services, the categories, and the running services. Select a resource type to open `all-services.html?type=<type>`, which lists that type's resources in every resource group, except those whose subscription is missing or in a state that disallows reads, as [See what is running](registry.md#see-what-is-running) describes: each one's name, resource group, location, subscription, and resource ID. It reads `GET /api/management/resources?type=<type>`, the list `azure-double resource list --type <type>` prints, and names the service that serves the type. A type with no listed resources says that none are listed and that the list leaves out a resource whose subscription is missing or in a state that disallows reads. A type that no running service serves says that instead, and when a service that isn't running serves it, such as `Microsoft.KeyVault/vaults` without Key Vault, the view gives the option that starts that service, such as `--service key-vault`, from the `ServiceNotStarted` error `resource list` answers. **All services** at the end of the view returns to the list.
 
 ## See what runs and why
 
@@ -254,11 +255,12 @@ Each switch sends the version of the flag that the page read. The page reads eve
 
 ### Portal actions and their commands
 
-Each portal action sends the request in the **Request** column, which is the request the command in the **Command** column sends. `<tenant>`, `<id>`, `<name>`, `<version>`, a fault rule's `<header>` and `<value>`, and the request log's `<host>`, `<status>`, `<time>`, `<count>`, and `<sequence>` stand for the values the page fills in. Where a page shows a command, it shows the exact command. **All services** shows none: for its row, the table gives the equivalent command.
+Each portal action sends the request in the **Request** column, which is the request the command in the **Command** column sends. `<tenant>`, `<id>`, `<name>`, `<version>`, a fault rule's `<header>` and `<value>`, and the request log's `<host>`, `<status>`, `<time>`, `<count>`, and `<sequence>`, and a resource `<type>` stand for the values the page fills in. Where a page shows a command, it shows the exact command. **All services** shows none: for its rows, the table gives the equivalent commands.
 
 | Page | Portal action | Request | Command |
 |---|---|---|---|
 | All services | Open the page | `GET /api/management/services` | `azure-double service list` |
+| All services | Select a resource type | `GET /api/management/services`, then `GET /api/management/resources?type=<type>` | `azure-double service list`, then `azure-double resource list --type <type>` |
 | Management | **Run** on an operation's form | The operation's request, as the **Management operations** table lists it | The command under **Command** |
 | Management | **Run** on the `azure-double request list` form | `GET /api/management/requests?host=<host>&status=<status>&since=<time>&limit=<count>&after=<sequence>`, with only the fields filled in | `azure-double request list --host <host> --status <status> --since <time> --limit <count> --after <sequence>` |
 | Management | **Run** on the `azure-double request show` form | `GET /api/management/requests/<sequence>` | `azure-double request show --sequence <sequence>` |

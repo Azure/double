@@ -23,7 +23,7 @@ const pages = [
   // https://azure.microsoft.com/products/category. The page names the source without linking it,
   // so nothing on it leads off the machine.
   ["all-services.html", "All services",
-    `<p>Every service this build of Azure Double includes, grouped under category names from the Azure product categories, whether this instance runs it, and the option that starts it when it doesn't.</p>
+    `<p>Every service this build of Azure Double includes, grouped under category names from the Azure product categories, whether this instance runs it, and the option that starts it when it doesn't. Each running service lists the Resource Manager resource types it serves in resource groups, with how many of each are listed, from resource groups whose subscription allows reads; open a type to see its resources across every subscription.</p>
       ${status}`, "all-services"],
   ["services.html", "Services",
     `<p>What this instance of Azure Double runs and why. Azure Double always starts the platform core, then the services you ask for with <code>--service</code>, and the services they need. This page lists each running service and why it started, the optional integrations between running services, and the services that aren't running, each with the option that starts it.</p>
