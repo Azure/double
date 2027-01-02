@@ -146,7 +146,25 @@ The listener serves containers and block blobs at `2026-10-06`, which `Azure.Sto
 | Resource | Create and update | Read, list, and delete |
 |---|---|---|
 | Container | Create. Existing: `409 ContainerAlreadyExists`. | List and delete. Delete removes its blobs.<br>Missing: `404 ContainerNotFound`. |
-| Block blob | Upload in one request with content type and `x-ms-meta-*` metadata.<br>An upload replaces a blob and changes its ETag. | Download, read properties, list in name order, and delete.<br>Missing: `404 BlobNotFound`. |
+| Block blob | Upload in one request, or [in blocks](#blobs-from-blocks), with content type and `x-ms-meta-*` metadata.<br>An upload replaces a blob and changes its ETag. | Download, read properties, list in name order, and delete.<br>Missing: `404 BlobNotFound`. |
+
+### Blobs from blocks
+
+A released client uploads a large blob in blocks. [Put Block](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block) stages each block under an ID, and [Put Block List](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list) names the blocks that make the blob, in order. Azure Double answers as [Azure answered](../../../tests/acceptance/storage/javascript/azure-exchanges.json) `@azure/storage-blob` 12.34.0:
+
+- A staged block isn't part of the blob. Until the first commit, a download gets `404 BlobNotFound` and a list leaves the blob out.
+- A commit replaces the blob's content, content type, and metadata, and drops every staged block. It sets the content type from `x-ms-blob-content-type`. The blob has no `Content-MD5`.
+- A list can name staged blocks and blocks of the blob's last commit, and can name one more than once. A staged block replaces a committed one with the same ID. An empty list makes an empty blob.
+- An ID is Base64 text for at most 64 bytes. All staged blocks of a blob have IDs of one length.
+- A single upload to the blob or its deletion also drops the staged blocks.
+
+| Request | Answer |
+|---|---|
+| A block whose ID has another length than the staged ones | `400 InvalidBlobOrBlock` |
+| A list that names an unknown block | `400 InvalidBlockList`, and the staged blocks stay |
+| The same, when no block is staged and the blob came from a single upload | `400 InvalidBlobOrBlock` |
+| Get Block List, a block from a URL, or a checksum sent with a block or a list<br>A list with anything but `Latest` elements, or with more than 50,000 blocks | `501` |
+| A block larger than 16 MiB | `413`, the [body limit](../../providers.md#body-limit) |
 
 ### Shared access signatures
 
@@ -157,8 +175,8 @@ Azure Double checks the signature, its times against [service time](../../manage
 | Operation | Permission |
 |---|---|
 | Download a blob or read its properties | `r` |
-| Upload a new blob | `c` or `w` |
-| Replace a blob | `w` |
+| Upload a new blob, or stage or commit its blocks | `c` or `w` |
+| Replace a blob, or stage or commit blocks for one that exists | `w` |
 | Delete a blob | `d` |
 | List a container's blobs | `l`, in a signature for the container |
 | Create or delete a container, or list containers | No service signature allows it |
@@ -190,7 +208,7 @@ The refusals are as [Azure's recorded answers](../../../tests/acceptance/storage
 |---|---|---|---|
 | Blob | Content type | `application/octet-stream` | Any |
 | Blob | Name | | At most 4 `/`-separated segments, no control characters |
-| Blob | Size | | At most 16 MiB |
+| Blob | Size | | At most 16 MiB in one request or block |
 | List | `maxresults` | 5,000 | 1 or more; a page holds at most 5,000 |
 | List | `prefix`, `marker` | None | No control characters; a `marker` also without U+FFFE or U+FFFF |
 | Upload | `If-None-Match` | None | `*` only |
@@ -201,7 +219,7 @@ A list returns a name or `prefix` with U+FFFE or U+FFFF [percent-encoded](https:
 
 | Field | Value |
 |---|---|
-| `Content-MD5` | The MD5 of the content, on upload, download, properties, and list |
+| `Content-MD5` | The MD5 of the content, on upload, download, properties, and list<br>None for a blob made from blocks |
 | `x-ms-content-crc64` | The CRC64 of the content, on upload |
 | Access tier | `Hot` |
 | Lease | None, for a blob and a container |

@@ -250,7 +250,9 @@ fn recordings_hold_only_what_their_rules_allow() {
             assert!(text.contains(&format!("{header}: ")), "{header}");
         }
         for (value, _) in rules["fixed"].as_object().into_iter().flatten() {
-            assert!(text.contains(value), "{value}");
+            // A query parameter holds the padding of a Base64 value only in escaped form.
+            let escaped = value.replace('=', "%3D");
+            assert!(text.contains(value) || text.contains(&escaped), "{value}");
         }
     }
     assert_ne!(recordings, 0);
