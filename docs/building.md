@@ -21,7 +21,6 @@ You need:
 - A computer with an x86-64 processor that runs Linux, such as [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/intro-azure-linux) 4 on the [Windows Subsystem for Linux (WSL)](https://learn.microsoft.com/en-us/windows/wsl/about), or Windows. By default, the service listeners bind to loopback, so only local programs can connect. An explicit [`--bind`](start-azure-double.md#choose-the-addresses-that-listeners-bind) can expose some service listeners beyond loopback. The portal and management API stay on loopback unless [`--portal-bind`](start-azure-double.md#choose-the-addresses-that-listeners-bind) moves them, as the container image does.
 - About 3 GB of free disk space for Rust and the build.
 - Internet access to download Rust, the source code, and the libraries that the build uses.
-- A GitHub account with read access to the [Azure/double](https://github.com/Azure/double) repository. The repository is private, so `git clone` asks you to sign in. On Linux, it asks for your GitHub user name and a password, and the password is a [personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) that can read the repository. On Windows, Git for Windows opens a GitHub sign-in window instead.
 - On Windows, [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows) or later. Windows PowerShell 5.1 runs a different command for `curl`.
 
 ### Set up Linux
@@ -57,7 +56,7 @@ These commands are for Azure Linux 4. On another version of Azure Linux or anoth
    . "$HOME/.cargo/env"
    ```
 
-4. Get the source code. `git clone` copies the repository into the `double` folder in your home folder. It first asks for your GitHub user name and token, and then shows its progress:
+4. Get the source code. `git clone` copies the repository into the `double` folder in your home folder. It shows its progress:
 
    ```bash
    git clone https://github.com/Azure/double.git "$HOME/double"
@@ -78,7 +77,7 @@ These commands are for Azure Linux 4. On another version of Azure Linux or anoth
 
 1. Install [Git for Windows](https://git-scm.com/downloads/win).
 2. Install rustup and the Microsoft C++ Build Tools that Rust uses, as [Windows (MSVC)](https://rust-lang.github.io/rustup/installation/windows-msvc.html) describes.
-3. Open PowerShell 7, and get the source code. `git clone` copies the repository into the `double` folder in your home folder. It opens a GitHub sign-in window the first time, and then shows its progress:
+3. Open PowerShell 7, and get the source code. `git clone` copies the repository into the `double` folder in your home folder. It shows its progress:
 
    ```powershell
    git clone https://github.com/Azure/double.git "$HOME\double"
