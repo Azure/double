@@ -4977,8 +4977,8 @@
         "tests/acceptance/event-hubs/python/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 45,
-        "passedRecorded": 39,
+        "requiredScenarios": 50,
+        "passedRecorded": 44,
         "clients": [
           "Azure.Identity 1.21.0",
           "Azure.ResourceManager 1.14.0",
@@ -5554,6 +5554,71 @@
           "service": "event-hubs",
           "id": "event-hub-limit",
           "name": "Event hub limit",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "namespace-delete",
+          "name": "Namespace delete",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "namespace-list-by-subscription",
+          "name": "Namespace list by subscription",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "namespace-list-by-resource-group",
+          "name": "Namespace list by resource group",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "consumer-group-get",
+          "name": "Consumer group get",
+          "apiVersion": "2026-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-hubs",
+          "id": "consumer-group-delete",
+          "name": "Consumer group delete",
           "apiVersion": "2026-01-01",
           "surface": "data-plane",
           "state": "emulated",
