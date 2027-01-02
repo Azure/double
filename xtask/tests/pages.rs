@@ -29,7 +29,7 @@ const SOURCES: [&str; 6] = [
 ];
 const SAMPLE: &str = "tests/acceptance/arm/azure-cli-sign-in.sh";
 const AZURE_CLI: &str = "docs/clients/azure-cli.md";
-const ARM: &str = "docs/services/arm/README.md";
+const ARM: &str = "docs/services/arm/connect.md";
 const ARCHITECTURE: &str = "docs/architecture.md";
 
 /// A workspace with this repository's copy of each of `SOURCES`, none of the `COPIED` pages, one
@@ -181,8 +181,12 @@ fn add_coverage_and_reference_sources(scratch: &Scratch) {
         ("docs/services/specs.json", vault::snapshot!()),
         ("crates/vault-provider/src/lib.rs", vault::ROUTES),
         ("crates/server/tests/vault.rs", vault::TEST),
-        ("docs/services/vault/README.md", vault::PAGE),
-        ("docs/services.md", vault::summary!()),
+        (
+            "docs/services/vault/coverage.md",
+            "# Coverage\n\n<!-- operations:start -->\n<!-- operations:end -->\n",
+        ),
+        ("docs/api-coverage.md", vault::SUMMARY),
+        ("docs/services.md", vault::services!()),
         (
             "Cargo.toml",
             "[workspace]\nmembers = [\"crates/azure-double\", \"crates/tool\"]\nresolver = \"3\"\n",
@@ -214,7 +218,7 @@ fn add_coverage_and_reference_sources(scratch: &Scratch) {
 
 #[test]
 fn pages_regenerates_a_stale_coverage_table_and_management_reference() {
-    const VAULT: &str = "docs/services/vault/README.md";
+    const VAULT: &str = "docs/services/vault/coverage.md";
     const REFERENCE: &str = "docs/management-reference.md";
     let scratch = Scratch::new("delegated");
     add_coverage_and_reference_sources(&scratch);
@@ -228,8 +232,8 @@ fn pages_regenerates_a_stale_coverage_table_and_management_reference() {
     let stale = pages(&["--check"]);
     assert_eq!(stale.status.code(), Some(1), "{}", text(&stale));
     for problem in [
-        "docs/services/vault/README.md has a stale operations table.",
-        "docs/services.md has a stale coverage table.",
+        "docs/services/vault/coverage.md has a stale operations table.",
+        "docs/api-coverage.md has a stale coverage table.",
         "docs/management-reference.md: The page differs from what its sources give.",
     ] {
         assert!(text(&stale).contains(problem), "{}", text(&stale));
@@ -243,13 +247,13 @@ fn pages_regenerates_a_stale_coverage_table_and_management_reference() {
     let written = pages(&[]);
     assert!(written.status.success(), "{}", text(&written));
     for line in [
-        "Wrote the operations table in docs/services/vault/README.md.",
-        "Wrote the coverage table in docs/services.md.",
+        "Wrote the operations table in docs/services/vault/coverage.md.",
+        "Wrote the coverage table in docs/api-coverage.md.",
         "Wrote docs/management-reference.md.",
     ] {
         assert!(text(&written).contains(line), "{}", text(&written));
     }
-    let table = scratch.page(VAULT).expect("the service page is readable");
+    let table = scratch.page(VAULT).expect("the coverage page is readable");
     assert!(table.contains("SetSecret"), "{table}");
     assert_eq!(
         scratch.page(REFERENCE).as_deref(),

@@ -49,6 +49,7 @@ mod sbom;
 #[path = "../tests/support/scratch.rs"]
 mod scratch;
 mod screenshots;
+mod service_docs;
 mod version;
 mod verus;
 mod watch;
@@ -201,6 +202,13 @@ Tasks:
                  with --container in the portal check image with Podman.
                  --stale lists the out-of-date ones, and --hook is the
                  pre-commit hook's step; neither one fails
+  service-docs <short> [--force] [<root>]
+                 Write the pages of docs/services/<short>/ from their
+                 templates, keeping each page that exists unless --force
+  test-links [<root>]
+                 Rewrite the line number of each test link in a service
+                 root page's Emulated scenarios table to the line that
+                 defines the test, and fail on a link it can't fix
   version        Print the version that a build of this checkout reports and
                  that names its release files; docs/releases.md has the rule
   verus [--list-manifests]
@@ -271,6 +279,8 @@ fn main() -> ExitCode {
             .and_then(|args| run::command(&args)),
         Some("sample") => sample::run(args),
         Some("screenshots") => screenshots::run(args),
+        Some("service-docs") => service_docs::run(args),
+        Some("test-links") => content::test_links::run(args),
         Some("version") => version::run(args),
         Some("verus") => verus::run(args),
         Some("watch") => watch::run(args),

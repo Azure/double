@@ -15,7 +15,7 @@ podman exec double azure-double tenant import --document /tmp/seed/tenant.json
 
 ## Sign In with the Azure CLI Container
 
-This example starts an Azure CLI container named `az` on Azure Double's network. It replaces any container with that name and leaves your installed Azure CLI unchanged. The example turns off instance discovery, which turns off authority validation for the Azure CLI inside the container only (see [Instance discovery](services/entra/README.md#instance-discovery)).
+This example starts an Azure CLI container named `az` on Azure Double's network. It replaces any container with that name and leaves your installed Azure CLI unchanged. The example turns off instance discovery, which turns off authority validation for the Azure CLI inside the container only (see [Connect the Azure CLI](services/entra/connect.md#azure-cli)).
 
 ```shell
 podman run --detach --replace --name az --network container:double -e AZURE_CORE_INSTANCE_DISCOVERY=false -e REQUESTS_CA_BUNDLE=/tmp/root.pem mcr.microsoft.com/azure-cli:2.94.1@sha256:32a819682322c5479caff119b47bf5d74ee2c745f779220b719046560c37903a sleep infinity
@@ -30,7 +30,7 @@ The last command prints the subscription `Contoso Test`. Run other commands in t
 
 ## Use an Azure CLI on Your Machine
 
-To use an Azure CLI you installed, [add the test tenant](#add-a-test-tenant), then paste this in Bash. The block makes a temporary Azure CLI profile, so your own sign-in stays unchanged, and sets variables that last until you close the shell. In that shell, `az` trusts only Azure Double's certificate, so it can't reach other HTTPS hosts. The block also turns off instance discovery, which turns off authority validation (see [Instance discovery](services/entra/README.md#instance-discovery)):
+To use an Azure CLI you installed, [add the test tenant](#add-a-test-tenant), then paste this in Bash. The block makes a temporary Azure CLI profile, so your own sign-in stays unchanged, and sets variables that last until you close the shell. In that shell, `az` trusts only Azure Double's certificate, so it can't reach other HTTPS hosts. The block also turns off instance discovery, which turns off authority validation (see [Connect the Azure CLI](services/entra/connect.md#azure-cli)):
 
 ```bash
 podman exec double azure-double certificate export --out /tmp/root.pem

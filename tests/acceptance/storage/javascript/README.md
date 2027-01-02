@@ -2,11 +2,11 @@
 
 This suite ports tests of [Azurite](https://github.com/Azure/Azurite/tree/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests), Microsoft's Storage emulator, and runs them against Azure Double's Blob and Queue Storage listeners with `@azure/storage-blob` 12.34.0 and `@azure/storage-queue` 12.32.0, as [package-lock.json](package-lock.json) pins them. The tests come from commit `b84d407df0df5901a4ab8cb2141db6bbde408d8d`, Copyright (c) Microsoft Corporation, under the MIT license in [LICENSE](LICENSE). [blob.mjs](blob.mjs) and [queue.mjs](queue.mjs) name the Azurite file of each test, and each case in [pack.json](pack.json) links the line of its test.
 
-[sas.mjs](sas.mjs) is not from Azurite. It holds Azure Double's own tests of [shared access signatures](../../../../docs/services/storage/README.md#use-a-shared-access-signature) for a blob or a container, and their cases link Microsoft's documentation. The released client makes each signature.
+[sas.mjs](sas.mjs) is not from Azurite. It holds Azure Double's own tests of [shared access signatures](../../../../docs/services/storage/operations.md#shared-access-signatures) for a blob or a container, and their cases link Microsoft's documentation. The released client makes each signature.
 
 ## Differences from Azurite
 
-- In a run against Azure Double, each test uses a storage account that it creates [through Resource Manager](../../../../docs/services/storage/README.md#storage-accounts). Azurite's tests use its development account.
+- In a run against Azure Double, each test uses a storage account that it creates [through Resource Manager](../../../../docs/services/storage/connect.md#create-an-account-and-read-its-key). Azurite's tests use its development account.
 - A test that expects a refusal requires a status from the service, so a request that gets no answer fails. Azurite accepts any error. The tests with a wrong key or account name require `403`, the tests without a credential require `401` with `NoAuthenticationInformation`, and the missing-blob test requires `404`.
 - `blob-anonymous-refused` and `queue-anonymous-refused` also read from a container or queue that exists. Azurite's tests only create one.
 - `blockblob-upload-string` also requires the upload and the download to return `version` `2026-10-06`, the service version that the library sends.

@@ -105,14 +105,14 @@ pub(crate) fn commit(dir: &Path, message: &str) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
 
-/// Makes the tree's copy a Git repository whose base commit holds every changed path and a
-/// registry without Graph's `spec` pin, then commits a change to each of `paths`. Returns the base
-/// and the change.
+/// Makes the tree's copy a Git repository whose base commit holds every changed path, the
+/// coverage page, and a registry without Graph's `spec` pin, then commits a change to each of
+/// `paths`. Returns the base and the change.
 fn history(tree: &Tree, paths: &[&str]) -> (String, String) {
     let work = tree.work();
     git(&work, &["init", "--quiet"]);
     unpin_graph(tree);
-    for path in CHANGED {
+    for path in CHANGED.iter().chain([&COUNTS]) {
         let file = work.join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, content(path, "before")).unwrap();
@@ -141,13 +141,16 @@ pub(crate) fn unpin_graph(tree: &Tree) {
     write(tree, REGISTRY, &unpinned);
 }
 
-/// What `history` writes in the file `path`: `word`, which on the services page is the row of the
-/// coverage table, the only part of that page a build may change.
+/// What `history` writes in the file `path`: `word`, which on the coverage page is the row of the
+/// coverage table, the only part of that page a build may change. The services page stays the
+/// same.
 fn content(path: &str, word: &str) -> String {
-    if path == SERVICES {
-        format!("# Services\n\n{COUNTS_START}\n{word}\n{COUNTS_END}\n\n## Not emulated\n")
-    } else {
-        format!("{word}\n")
+    match path {
+        SERVICES => "# Services\n\n## Not emulated\n".to_owned(),
+        COUNTS => {
+            format!("# API coverage\n\n{COUNTS_START}\n{word}\n{COUNTS_END}\n\nAfter the counts.\n")
+        }
+        _ => format!("{word}\n"),
     }
 }
 
@@ -1166,7 +1169,7 @@ pub(crate) fn build_within_its_service_files_passes() {
 /// A provider that declares a management operation changes the routes `azure-double management`
 /// lists, so its build updates the route list the management test asserts and the reference page
 /// generated from it, and the workflow's check accepts both. A build that implements a pinned
-/// operation changes the count on the services page, which the check accepts too.
+/// operation changes the count on the coverage page, which the check accepts too.
 pub(crate) fn build_may_change_the_management_reference() {
     let tree = Tree::new("owned-management");
     tree.install_engine();
@@ -1176,7 +1179,7 @@ pub(crate) fn build_may_change_the_management_reference() {
             "crates/azure-double/src/graph.rs",
             "crates/azure-double/tests/management.rs",
             "docs/management-reference.md",
-            "docs/services.md",
+            COUNTS,
         ],
     );
     let mut build = recorded();
@@ -1388,7 +1391,7 @@ pub(crate) fn build_may_not_claim_every_api() {
         "{COUNTS_START}\n| ✅ | [Microsoft Graph](services/graph/README.md) |\n{COUNTS_END}\n"
     );
     write(&tree, REGISTRY, &pin(&old, "1.0", "graph.json", "[]"));
-    write(&tree, SERVICES, &table);
+    write(&tree, COUNTS, &table);
     let complete = commit(&tree.work(), "Show Graph as complete");
     let moved = pin(&new, "2.0", "graph.json", "[Groups]");
     write(&tree, REGISTRY, &moved);
@@ -1408,16 +1411,17 @@ pub(crate) fn build_may_not_claim_every_api() {
     check(&tree, &complete, &head, "graph").passes("build-the-fake");
 }
 
-/// A build may change the services page only between the coverage table's markers, from the
+/// A build may change the coverage page only between the coverage table's markers, from the
 /// contract that shares the page. A change before or after the table fails, and so does a page
-/// that loses a marker, repeats one, or moves the table over other text.
+/// that loses a marker, repeats one, or moves the table over other text. The services page,
+/// which no longer holds the table, doesn't change at all.
 pub(crate) fn build_may_change_only_the_coverage_table() {
     let tree = Tree::new("owned-services-page");
     tree.install_engine();
-    let (base, table) = history(&tree, &["crates/azure-double/src/graph.rs", SERVICES]);
-    let page = content(SERVICES, "after");
-    let outside = "docs/services.md: the build changes more than the coverage table";
-    let markers = "docs/services.md doesn't hold one coverage table between its markers";
+    let (base, table) = history(&tree, &["crates/azure-double/src/graph.rs", COUNTS]);
+    let page = content(COUNTS, "after");
+    let outside = "docs/api-coverage.md: the build changes more than the coverage table";
+    let markers = "docs/api-coverage.md doesn't hold one coverage table between its markers";
     let mut build = recorded();
     build["base"] = json!(base);
     build["commit"] = json!(table);
@@ -1426,17 +1430,17 @@ pub(crate) fn build_may_change_only_the_coverage_table() {
     for (change, text, expected) in [
         (
             "before the table",
-            page.replace("# Services\n", "# Services\n\nGraph works.\n"),
+            page.replace("# API coverage\n", "# API coverage\n\nGraph works.\n"),
             outside,
         ),
         (
             "after the table",
-            page.replace("## Not emulated\n", ""),
+            page.replace("After the counts.\n", ""),
             outside,
         ),
         (
-            "table moved below the heading",
-            format!("# Services\n\n## Not emulated\n\n{COUNTS_START}\nafter\n{COUNTS_END}\n"),
+            "table moved below the text",
+            format!("# API coverage\n\nAfter the counts.\n\n{COUNTS_START}\nafter\n{COUNTS_END}\n"),
             outside,
         ),
         ("no start marker", page.replace(COUNTS_START, ""), markers),
@@ -1452,7 +1456,7 @@ pub(crate) fn build_may_change_only_the_coverage_table() {
             markers,
         ),
     ] {
-        write(&tree, SERVICES, &text);
+        write(&tree, COUNTS, &text);
         build["commit"] = json!(commit(&tree.work(), change));
         let result = validate(&tree, &build, UNBUILT, "graph");
         assert_eq!(result.code, Some(1), "{change}: {}", result.stderr);
@@ -1463,10 +1467,24 @@ pub(crate) fn build_may_change_only_the_coverage_table() {
         );
     }
 
-    fs::remove_file(tree.work().join(SERVICES)).unwrap();
+    fs::remove_file(tree.work().join(COUNTS)).unwrap();
     build["commit"] = json!(commit(&tree.work(), "page removed"));
     validate(&tree, &build, UNBUILT, "graph")
         .names(&format!("build-the-fake: table-not-owned: {markers}"));
+
+    write(&tree, COUNTS, &page);
+    write(
+        &tree,
+        SERVICES,
+        "# Services\n\nGraph works.\n\n## Not emulated\n",
+    );
+    build["commit"] = json!(commit(&tree.work(), "services page changed"));
+    let result = validate(&tree, &build, UNBUILT, "graph");
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(
+        defects(&result),
+        "build-the-fake: table-not-owned: docs/services.md: the build changes the page"
+    );
 }
 
 /// A build removes its own service from the table of services that aren't emulated, alone in its
@@ -1478,7 +1496,8 @@ pub(crate) fn build_may_remove_only_itself_from_not_emulated() {
         let page = content(SERVICES, "count");
         format!("{page}\n{START}\n| Area | Services |\n|---|---|\n{rows}{END}\n")
     };
-    let outside = "docs/services.md: the build changes more than the coverage table and its own service's entry under Not Emulated";
+    let outside =
+        "docs/services.md: the build changes more than its own service's entry under Not Emulated";
     let shared = table(&format!(
         "| Identity | Azure Files, {graph}, Azure Batch |\n"
     ));
@@ -1550,7 +1569,7 @@ pub(crate) fn build_may_remove_only_itself_from_not_emulated() {
             assert_eq!(pinned.code, Some(1), "{change}: {}", pinned.stderr);
             assert_eq!(
                 defects(&pinned),
-                "build-the-fake: table-not-owned: docs/services.md: the build changes more than the coverage table",
+                "build-the-fake: table-not-owned: docs/services.md: the build changes the page",
                 "{change}"
             );
         } else {
@@ -1564,13 +1583,13 @@ pub(crate) fn build_may_remove_only_itself_from_not_emulated() {
     }
 }
 
-/// Writes `count` as the services page's coverage table and commits only that page, not what the
+/// Writes `count` as the coverage page's coverage table and commits only that page, not what the
 /// check left in the worktree. Returns the commit.
 fn commit_count(tree: &Tree, count: &str) -> String {
     let work = tree.work();
-    write(tree, SERVICES, &content(SERVICES, count));
+    write(tree, COUNTS, &content(COUNTS, count));
     let message = "Change a count";
-    git(&work, &["add", SERVICES]);
+    git(&work, &["add", COUNTS]);
     git(
         &work,
         &["commit", "--quiet", "--no-verify", "--message", message],
@@ -1578,7 +1597,7 @@ fn commit_count(tree: &Tree, count: &str) -> String {
     git(&work, &["rev-parse", "HEAD"])
 }
 
-/// The coverage table counts every pinned service, so a build that changes the services page passes
+/// The coverage table counts every pinned service, so a build that changes the coverage page passes
 /// `cargo xtask coverage --check` even when its own service has no `spec` pin. A build that leaves
 /// the page alone and has no pin doesn't run it.
 pub(crate) fn build_without_a_pin_may_not_change_a_count() {
@@ -1588,7 +1607,7 @@ pub(crate) fn build_without_a_pin_may_not_change_a_count() {
     let findings = tree.work().join("findings");
     fs::write(
         &findings,
-        "docs/services.md has a stale coverage table. Run `cargo xtask coverage`.\n",
+        "docs/api-coverage.md has a stale coverage table. Run `cargo xtask coverage`.\n",
     )
     .unwrap();
     check(&tree, &base, &code, "graph").passes("build-the-fake");
@@ -1599,7 +1618,7 @@ pub(crate) fn build_without_a_pin_may_not_change_a_count() {
     let found = defects(&result);
     assert!(
         found.starts_with(
-            "build-the-fake: operations-check: docs/services.md has a stale coverage table."
+            "build-the-fake: operations-check: docs/api-coverage.md has a stale coverage table."
         ),
         "{found}"
     );
@@ -1607,18 +1626,19 @@ pub(crate) fn build_without_a_pin_may_not_change_a_count() {
     check(&tree, &base, &count, "graph").passes("build-the-fake");
 }
 
-/// The check reads the committed services page, so a wrong count that is corrected only in the
+/// The check reads the committed coverage page, so a wrong count that is corrected only in the
 /// worktree stays a finding until the correction is committed.
 pub(crate) fn a_count_corrected_only_in_the_worktree_is_still_wrong() {
     let tree = Tree::new("owned-services-uncommitted");
     tree.install_engine();
     let (base, _) = history(&tree, &["crates/azure-double/src/graph.rs"]);
     let wrong = commit_count(&tree, WRONG_COUNT);
-    let stale = "build-the-fake: operations-check: docs/services.md has a stale coverage table.";
+    let stale =
+        "build-the-fake: operations-check: docs/api-coverage.md has a stale coverage table.";
     let result = check(&tree, &base, &wrong, "graph");
     assert!(defects(&result).starts_with(stale), "{}", result.stderr);
 
-    write(&tree, SERVICES, &content(SERVICES, "the right count"));
+    write(&tree, COUNTS, &content(COUNTS, "the right count"));
     let result = check(&tree, &base, &wrong, "graph");
     assert_eq!(result.code, Some(1), "{}", result.stderr);
     assert!(defects(&result).starts_with(stale), "{}", result.stderr);
@@ -1646,6 +1666,7 @@ fn defects(result: &Checked) -> String {
 }
 
 const SERVICES: &str = "docs/services.md";
+const COUNTS: &str = "docs/api-coverage.md";
 const COUNTS_START: &str = "<!-- coverage:start -->";
 const COUNTS_END: &str = "<!-- coverage:end -->";
 const REGISTRY: &str = "docs/services/services.yaml";

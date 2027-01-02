@@ -13,7 +13,8 @@
 //! than code, [`without_list_markers`] drops the list item markers that start a line,
 //! [`fenced`] reads the fenced code blocks, and [`definition`] reads the target of a
 //! link reference definition. [`tables`] finds a page's tables and counts the cells of each row
-//! as written, and [`cell_texts`] gives the text each table cell shows.
+//! as written, and [`cell_texts`] gives the text each table cell shows, and [`cell_lines`] the
+//! same text split at each `<br>`.
 //! [`source_rows`] distinguishes table headers from body rows and reads every cell as written.
 //! [`header_cell_labels`] gives the rendered text of header cells with autolinks replaced by spaces.
 //! [`top_level`] gives the headings and paragraphs that no other block holds.
@@ -114,7 +115,9 @@ pub use blocks::between;
 pub use destinations::destinations;
 pub use lines::{fenced, lines, outside_code, without_code, without_list_markers};
 pub use percent::{decoded, names};
-pub use tables::{SourceRow, Table, cell_texts, header_cell_labels, source_rows, tables};
+pub use tables::{
+    SourceRow, Table, cell_lines, cell_texts, header_cell_labels, source_rows, tables,
+};
 pub use top_level::{Block, top_level};
 
 /// Returns the events of `text` read as `CommonMark` with GitHub's tables and

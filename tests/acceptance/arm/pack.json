@@ -240,7 +240,7 @@
         "action": "With a valid Resource Manager token, call SubscriptionClient.subscriptions.get and then subscriptions.list_locations for the missing or unknown subscription, and iterate the list.",
         "expected_result": "list_locations raises ResourceNotFoundError for a 404 response with error code SubscriptionNotFound. Status, error code, message and x-ms-failure-cause are the same errors as Subscriptions - Get returns for that ID.",
         "source": {
-          "location": "docs/services/arm/README.md",
+          "location": "docs/services/arm/operations.md",
           "license": "MIT",
           "retrieved_on": "2026-12-26",
           "content": "A subscription that no tenant holds: `404 SubscriptionNotFound`. Each error in the table carries `x-ms-failure-cause: gateway`."
@@ -262,7 +262,7 @@
         "action": "Call SubscriptionClient.subscriptions.get and then subscriptions.list_locations for the second tenant's subscription, a subscription of another tenant, and iterate the list.",
         "expected_result": "list_locations raises ClientAuthenticationError for a 401 response with error code InvalidAuthenticationTokenTenant and returns no location. Status, error code, message, x-ms-failure-cause and the WWW-Authenticate challenge are the same errors as Subscriptions - Get returns for that subscription. The client doesn't resend the request.",
         "source": {
-          "location": "docs/services/arm/README.md",
+          "location": "docs/services/arm/operations.md",
           "license": "MIT",
           "retrieved_on": "2026-12-26",
           "content": "A subscription of another tenant: `401 InvalidAuthenticationTokenTenant`, naming both issuers. On a `401`, the `Bearer` challenge includes an `authorization_uri` for the local authority and the subscription's tenant."
@@ -284,7 +284,7 @@
         "action": "Create SubscriptionClient with its authentication_policy keyword set to a policy that adds no header, so requests carry no Authorization header. Call subscriptions.get and then subscriptions.list_locations for the stored subscription, and iterate the list. This is the missing token half of a missing or invalid token.",
         "expected_result": "list_locations raises ClientAuthenticationError for a 401 response with error code AuthenticationFailed and returns no location. Status, error code, message, x-ms-failure-cause and the WWW-Authenticate challenge, whose authorization_uri has the subscription's tenant, are the same errors as Subscriptions - Get returns without a token.",
         "source": {
-          "location": "docs/services/arm/README.md",
+          "location": "docs/services/arm/operations.md",
           "license": "MIT",
           "retrieved_on": "2026-12-26",
           "content": "No `Authorization` header: `401 AuthenticationFailed`. On a `401`, the `Bearer` challenge includes an `authorization_uri` for the local authority and the subscription's tenant."
@@ -306,7 +306,7 @@
         "action": "Call SubscriptionClient.subscriptions.get and then subscriptions.list_locations for the stored subscription with the changed token, and iterate the list. This is the invalid token half of a missing or invalid token.",
         "expected_result": "list_locations raises ClientAuthenticationError for a 401 response with error code InvalidAuthenticationToken and returns no location. Status, error code, message, x-ms-failure-cause and the WWW-Authenticate challenge are the same errors as Subscriptions - Get returns for that token. The client doesn't resend the request.",
         "source": {
-          "location": "docs/services/arm/README.md",
+          "location": "docs/services/arm/operations.md",
           "license": "MIT",
           "retrieved_on": "2026-12-26",
           "content": "Any other token that fails the check: `401 InvalidAuthenticationToken`. On a `401`, the `Bearer` challenge includes an `authorization_uri` for the local authority and the subscription's tenant."
@@ -328,7 +328,7 @@
         "action": "List the locations once. Set the service clock to an instant after the token's exp claim. Then call SubscriptionClient.subscriptions.get and subscriptions.list_locations for the stored subscription, and iterate the list.",
         "expected_result": "The first list succeeds. After the clock moves, list_locations raises ClientAuthenticationError for a 401 response with error code ExpiredAuthenticationToken and returns no location. Status, error code, message with both times, x-ms-failure-cause and the WWW-Authenticate challenge are the same errors as Subscriptions - Get returns for the expired token.",
         "source": {
-          "location": "docs/services/arm/README.md",
+          "location": "docs/services/arm/operations.md",
           "license": "MIT",
           "retrieved_on": "2026-12-26",
           "content": "A token past its `exp` on the service clock: `401 ExpiredAuthenticationToken`, with both times."
@@ -350,7 +350,7 @@
         "action": "Create SubscriptionClient with a custom per-call policy that removes the api-version query parameter. Call subscriptions.get and then subscriptions.list_locations for the stored subscription, and iterate the list. This is the missing half of a missing or unsupported api-version.",
         "expected_result": "list_locations raises HttpResponseError for a 400 response with error code MissingApiVersionParameter. Status, error code, message and x-ms-failure-cause are the same errors as Subscriptions - Get returns without an api-version.",
         "source": {
-          "location": "docs/services/arm/README.md",
+          "location": "docs/services/arm/operations.md",
           "license": "MIT",
           "retrieved_on": "2026-12-26",
           "content": "A missing `api-version`: `400 MissingApiVersionParameter`. Each error in the table carries `x-ms-failure-cause: gateway`."
@@ -372,7 +372,7 @@
         "action": "Create SubscriptionClient with api_version set to 2099-01-01. Call subscriptions.get and then subscriptions.list_locations for the stored subscription, and iterate the list. This is the unsupported half of a missing or unsupported api-version.",
         "expected_result": "list_locations raises HttpResponseError for a 400 response with error code InvalidApiVersionParameter, whose message contains 2099-01-01. Status, error code and x-ms-failure-cause are the same errors as Subscriptions - Get returns for that api-version.",
         "source": {
-          "location": "docs/services/arm/README.md",
+          "location": "docs/services/arm/operations.md",
           "license": "MIT",
           "retrieved_on": "2026-12-26",
           "content": "An `api-version` other than `2022-12-01`, `2021-01-01` or `2016-06-01`: `400 InvalidApiVersionParameter`, listing the supported versions."

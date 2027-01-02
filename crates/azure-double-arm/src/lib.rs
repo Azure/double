@@ -1,9 +1,9 @@
 //! The Azure Resource Manager provider: the public cloud metadata that `az cloud register`
-//! reads before sign-in, the [subscription list](https://github.com/Azure/double/blob/main/docs/services/arm/README.md#list-subscriptions)
-//! and [read](https://github.com/Azure/double/blob/main/docs/services/arm/README.md#read-a-subscription), `Subscriptions_List` and
-//! `Subscriptions_Get`, the [regions of a subscription](https://github.com/Azure/double/blob/main/docs/services/arm/README.md#list-locations),
+//! reads before sign-in, the [subscription list](https://github.com/Azure/double/blob/main/docs/services/arm/operations.md#list-subscriptions)
+//! and [read](https://github.com/Azure/double/blob/main/docs/services/arm/operations.md#read-a-subscription), `Subscriptions_List` and
+//! `Subscriptions_Get`, the [regions of a subscription](https://github.com/Azure/double/blob/main/docs/services/arm/operations.md#list-locations),
 //! `Subscriptions_ListLocations`, the tenant list, `Tenants_List`, and the
-//! [creation, reading, existence check, listing and deletion of resource groups](https://github.com/Azure/double/blob/main/docs/services/arm/README.md#create-and-read-resource-groups).
+//! [creation, reading, existence check, listing and deletion of resource groups](https://github.com/Azure/double/blob/main/docs/services/arm/operations.md#create-and-read-resource-groups).
 //!
 //! It keeps the groups and their delete operations in versioned stores in memory, created with the
 //! instance and gone when it stops. A deleted group and its operation stay there, as entries that

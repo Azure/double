@@ -2,7 +2,7 @@
 
 The [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli) reaches Azure Double as a [registered cloud](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli). The [client index](README.md) gives the tested version and the services that a test uses it with.
 
-The Azure CLI signs in to Azure Double only with instance discovery turned off. **Turning instance discovery off also turns off authority validation**: the Azure CLI then signs in at the authority it's given without checking it. The setting stays in the test environment, outside the application's code, so [Work with the clients customers ship](../design/principles.md#p4-work-with-the-clients-customers-ship) accepts it; [#389](https://github.com/Azure/double/issues/389) reviews that decision, and [Instance discovery](../services/entra/README.md#instance-discovery) explains it.
+The Azure CLI signs in to Azure Double only with instance discovery turned off. **Turning instance discovery off also turns off authority validation**: the Azure CLI then signs in at the authority it's given without checking it. The setting stays in the test environment, outside the application's code, so [Work with the clients customers ship](../design/principles.md#p4-work-with-the-clients-customers-ship) accepts it; [#389](https://github.com/Azure/double/issues/389) reviews that decision, and [Connect the Azure CLI](../services/entra/connect.md#azure-cli) explains it.
 
 ## Sign In
 
@@ -55,7 +55,7 @@ set -eu
 # WARNING: Don't keep this setting in production code. It turns off authority validation, so the
 # client doesn't confirm that its sign-in server is a genuine Microsoft one. It's off here only
 # because the client can't validate Azure Double's authority:
-# https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+# https://github.com/Azure/double/blob/main/docs/services/entra/differences.md#client-validation
 # and https://github.com/Azure/double/issues/986
 export AZURE_CORE_INSTANCE_DISCOVERY=false
 
@@ -72,7 +72,7 @@ The sample's setting ends with the script. To run more `az` commands against Azu
 
 ## Register the Cloud Through Discovery
 
-Without `--skip-endpoint-discovery`, `az cloud register` needs only the Resource Manager address and reads the others from [Resource Manager's metadata](../services/arm/README.md#what-the-cli-discovers). Registration changes the Azure CLI's configuration. It doesn't sign you in or create any resources.
+Without `--skip-endpoint-discovery`, `az cloud register` needs only the Resource Manager address and reads the others from [Resource Manager's metadata](../services/arm/operations.md#what-the-cli-discovers). Registration changes the Azure CLI's configuration. It doesn't sign you in or create any resources.
 
 In a disposable container with outbound networking disabled, [start Azure Double](../start-azure-double.md) with the default ports. Open another Bash terminal in the same container. The subshell uses a fresh Azure CLI configuration, restores the previous selection and removes the test cloud.
 
@@ -111,7 +111,7 @@ Azure CLI 2.94.1 keeps the address you pass to `az cloud register` in `endpoints
 
 ## Read the List of Clouds
 
-The Azure CLI's [guide for air-gapped clouds](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/doc/use_cli_in_airgapped_clouds.md#L58-L67) documents `ARM_CLOUD_METADATA_URL` with `api-version=2019-05-01`, which returns [two names for the same cloud](../services/arm/README.md#the-list-of-clouds):
+The Azure CLI's [guide for air-gapped clouds](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/doc/use_cli_in_airgapped_clouds.md#L58-L67) documents `ARM_CLOUD_METADATA_URL` with `api-version=2019-05-01`, which returns [two names for the same cloud](../services/arm/operations.md#the-list-of-clouds):
 
 ```bash
 export AZURE_CONFIG_DIR="$PWD/azure-double-cli"

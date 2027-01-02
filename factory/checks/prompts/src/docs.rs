@@ -3,8 +3,8 @@
 //! demonstrations with what the accepted build printed when they were replayed.
 //!
 //! The coverage matrix is generated from the step's inputs by [`matrix`], never written by hand.
-//! The page holds that exact text between the [`START`] and [`END`] markers, and the output
-//! records its SHA-256.
+//! The service's tested-clients page, `clients.md` beside the root page, holds that exact text
+//! between the [`START`] and [`END`] markers, and the output records its SHA-256.
 use crate::{
     Defect, defect,
     digest::sha256,
@@ -12,7 +12,7 @@ use crate::{
     registry::Registry,
     scope::{items, text},
 };
-use azure_double_markdown::{anchors, between, decoded, names};
+use azure_double_markdown::{anchors, between, decoded, headings, names, source_rows};
 use azure_double_service_registry::coverage::{END as COUNTS_END, START as COUNTS_START};
 use serde_json::Value;
 use std::{
@@ -22,12 +22,15 @@ use std::{
     path::Path,
 };
 
-/// The line before the generated coverage matrix in a service page.
+/// The line before the generated coverage matrix in a service's tested-clients page.
 pub(crate) const START: &str = "<!-- coverage-matrix:start -->\n";
-/// The line after the generated coverage matrix in a service page.
+/// The line after the generated coverage matrix in a service's tested-clients page.
 pub(crate) const END: &str = "<!-- coverage-matrix:end -->";
-/// The page that lists every service and holds the generated coverage table.
+/// The page that lists every service.
 pub(crate) const SERVICES: &str = "docs/services.md";
+/// The page that holds the generated coverage table, which counts every pinned service's
+/// operations.
+pub(crate) const COUNTS: &str = "docs/api-coverage.md";
 
 /// The inputs the step and the matrix read, in the order `--coverage-matrix` names them.
 pub(crate) const INPUTS: [&str; 5] = [
@@ -53,6 +56,133 @@ const PAGES: &str = "docs/services";
 
 /// The file name of a service's root page in its folder.
 const ROOT_PAGE: &str = "README.md";
+
+/// The file name of a service's tested-clients page, which holds the coverage matrix, in its
+/// folder.
+const CLIENTS_PAGE: &str = "clients.md";
+
+/// The file name of a service's coverage page, which holds the generated operations
+/// table, in its folder.
+const OPERATIONS_PAGE: &str = "coverage.md";
+
+/// The file name of a service's Connect a client guide, which holds each pinned client's
+/// setting, in its folder.
+const CONNECT_PAGE: &str = "connect.md";
+
+/// The file name of a service's Differences from Azure page in its folder.
+const DIFFERENCES_PAGE: &str = "differences.md";
+
+/// The title of the root page's section that lists the service's how-to guides.
+const GUIDES_HEADING: &str = "How-to guides";
+
+/// The pages that the How-to guides table of the root page `page` at `doc` links, in row order:
+/// the file name of each row's first link when it resolves to a Markdown page in the same folder,
+/// such as `seed.md` or `./seed.md`.
+fn guide_order(doc: &str, page: &str) -> Vec<String> {
+    let mut sections = headings(page);
+    sections.sort_by_key(|heading| heading.line);
+    let Some(at) = sections
+        .iter()
+        .position(|heading| heading.level == 2 && heading.title == GUIDES_HEADING)
+    else {
+        return Vec::new();
+    };
+    let start = sections[at].line;
+    let end = sections[at + 1..]
+        .iter()
+        .find(|heading| heading.level <= 2)
+        .map_or(usize::MAX, |heading| heading.line);
+    let folder = directory(doc);
+    source_rows(page)
+        .into_iter()
+        .filter(|row| !row.is_header && row.line > start && row.line < end)
+        .filter_map(|row| {
+            row.cells
+                .iter()
+                .find_map(|cell| links(cell).into_iter().next())
+        })
+        .filter(|link| !external(&link.target))
+        .filter_map(|link| {
+            let path = resolve(folder, &link.target)?;
+            let (dir, name) = path.rsplit_once('/').unwrap_or(("", &path));
+            (dir == folder && markdown_page(name)).then(|| name.to_owned())
+        })
+        .collect()
+}
+/// Whether the file `name` is a Markdown page.
+fn markdown_page(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
+/// Every page the docs step wrote, each with its repository-relative path and text, or `None`
+/// when the page `doc` can't be read. For a service's root page, that is the root page, then the
+/// pages its How-to guides table links in row order, then the folder's other Markdown pages by
+/// name; for any other page, the page alone. Demonstrations run in this order.
+pub(crate) fn folder(root: &Path, doc: &str) -> Option<Vec<(String, String)>> {
+    let page = read(root, doc)?;
+    let mut names = Vec::new();
+    if root_page(doc).is_some() {
+        names = guide_order(doc, &page);
+        let mut others: Vec<String> = fs::read_dir(root.join(directory(doc)))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.path().is_file())
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| markdown_page(name))
+            .collect();
+        others.sort();
+        names.extend(others);
+    }
+    let mut pages = vec![(doc.to_owned(), page)];
+    for name in names {
+        let path = beside(doc, &name);
+        if pages.iter().any(|(seen, _)| *seen == path) {
+            continue;
+        }
+        if let Some(text) = read(root, &path) {
+            pages.push((path, text));
+        }
+    }
+    Some(pages)
+}
+
+/// The demonstrations of `pages`, in the order [`folder`] gives the pages, then in page order.
+pub(crate) fn folder_demonstrations(pages: &[(String, String)]) -> Vec<Demonstration> {
+    pages
+        .iter()
+        .flat_map(|(_, text)| demonstrations(text))
+        .collect()
+}
+
+/// The text of `pages`, one after another, with a blank line between each.
+fn joined(pages: &[(String, String)]) -> String {
+    pages
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// The repository-relative path of the page `name` in the folder of the page `doc`.
+fn beside(doc: &str, name: &str) -> String {
+    let folder = directory(doc);
+    if folder.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{folder}/{name}")
+    }
+}
+
+/// The path of the page `name` in the folder of the page `doc`, with its text, which is empty when
+/// the page doesn't exist.
+fn sibling(root: &Path, doc: &str, name: &str) -> (String, String) {
+    let path = beside(doc, name);
+    let text = read(root, &path).unwrap_or_default();
+    (path, text)
+}
 
 /// The step contract from which select-scope passes the content wording rules in the text the
 /// matrix copies from its output.
@@ -605,6 +735,20 @@ pub(crate) fn read(root: &Path, path: &str) -> Option<String> {
         .map(|text| text.replace("\r\n", "\n"))
 }
 
+/// Whether any of `pages`, each a path, its worktree text, and the start marker of its generated
+/// table, holds that table: at HEAD when the check is `committed`, or else in the worktree, or at
+/// the `build` commit.
+fn holds_tables(root: &Path, pages: &[(&str, &str, &str)], committed: bool, build: &str) -> bool {
+    pages.iter().any(|&(path, worktree, start)| {
+        let checked = if committed {
+            held(root, "HEAD", path, start)
+        } else {
+            worktree.contains(start)
+        };
+        checked || (commit_id(build) && held(root, build, path, start))
+    })
+}
+
 /// Checks the docs step's output against the repository that holds `workflow` and the step's
 /// inputs, which `input` finds by name. The matrix is regenerated in the layout of `contract`.
 /// `tasks` holds the `place` where `cargo xtask coverage` runs and, with `lint`, so does
@@ -622,11 +766,20 @@ pub(crate) fn check<'v>(
     let inputs = INPUTS.map(input);
     let mut defects = Vec::new();
     let doc = text(docs, "doc");
-    let Some(page) = read(root, doc) else {
+    let Some(pages) = folder(root, doc) else {
         defects.push(defect("doc-missing", doc));
         return defects;
     };
-    let page_links = links(&page);
+    let page = pages[0].1.clone();
+    let written = joined(&pages);
+    let page_links = links(&written);
+    let connect = beside(doc, CONNECT_PAGE);
+    let connect = pages
+        .iter()
+        .find(|(path, _)| *path == connect)
+        .map_or("", |(_, text)| text.as_str());
+    let (clients_path, clients) = sibling(root, doc, CLIENTS_PAGE);
+    let (reference_path, reference) = sibling(root, doc, OPERATIONS_PAGE);
     match inputs {
         [
             Some(scope),
@@ -643,21 +796,29 @@ pub(crate) fn check<'v>(
                 .collect();
             let (generated, unregistered) = matrix(registry, inputs, &details, contract >= 16);
             defects.extend(unregistered);
-            defects.extend(coverage(registry, docs, doc, &page, &generated, inputs));
+            defects.extend(coverage(
+                registry,
+                docs,
+                &clients_path,
+                &clients,
+                &generated,
+                inputs,
+            ));
             let pinned = root_page(doc).is_some_and(|short| registry.pinned(short));
-            defects.extend(scope_rules(&page, scope, discovery, pinned));
+            defects.extend(scope_rules(&written, connect, scope, discovery, pinned));
+            let (_, different) = sibling(root, doc, DIFFERENCES_PAGE);
             defects.extend(differences(
-                &page,
+                &different,
                 &generated,
                 &recorded([scope, discovery]),
             ));
-            defects.extend(commands(docs, &page, scope, root));
+            defects.extend(commands(docs, &written, scope, root));
             if contract >= crate::guides::FROM {
                 defects.extend(crate::guides::check(
                     registry,
                     root,
                     doc,
-                    &page,
+                    &written,
                     &page_links,
                     scope,
                     build,
@@ -678,19 +839,19 @@ pub(crate) fn check<'v>(
     if let Some((place, lint)) = tasks {
         let build = inputs[3].map_or("", |build| text(build, "commit"));
         let committed = lint && place == crate::operations::Place::Image;
-        let tables = [
+        let counts = read(root, COUNTS).unwrap_or_default();
+        // The root page and the services page held the tables before each moved to its own page.
+        let pages = [
+            (
+                reference_path.as_str(),
+                reference.as_str(),
+                crate::operations::START,
+            ),
+            (COUNTS, counts.as_str(), COUNTS_START),
             (doc, page.as_str(), crate::operations::START),
             (SERVICES, services.as_str(), COUNTS_START),
-        ]
-        .into_iter()
-        .any(|(path, worktree, start)| {
-            let checked = if committed {
-                held(root, "HEAD", path, start)
-            } else {
-                worktree.contains(start)
-            };
-            checked || (commit_id(build) && held(root, build, path, start))
-        });
+        ];
+        let tables = holds_tables(root, &pages, committed, build);
         defects.extend(crate::operations::page(root, tables, place, lint));
     }
     if !links(&without_counts(&services))
@@ -714,8 +875,8 @@ fn held(root: &Path, commit: &str, path: &str, marker: &str) -> bool {
         .is_some_and(|text| text.contains(marker))
 }
 
-/// The text around the coverage table in the services page `services`, with the markers, or `None`
-/// when the page doesn't hold exactly one start marker with exactly one end marker after it.
+/// The text around the coverage table in `services`, the page that holds it, with the markers, or
+/// `None` when the page doesn't hold exactly one start marker with exactly one end marker after it.
 pub(crate) fn around_counts(services: &str) -> Option<(&str, &str)> {
     let [before, _, after] = between(services, COUNTS_START, COUNTS_END)?;
     let once = |marker: &str| services.matches(marker).count() == 1;
@@ -732,12 +893,12 @@ fn without_counts(services: &str) -> String {
     )
 }
 
-/// The page's matrix is the generated one, its hash is recorded, and each scenario and
-/// unsupported experience has its row.
+/// The matrix of the tested-clients page `page`, at `path`, is the generated one, its hash is
+/// recorded, and each scenario and unsupported experience has its row.
 fn coverage(
     registry: &Registry,
     docs: &Value,
-    doc: &str,
+    path: &str,
     page: &str,
     generated: &str,
     [scope, discovery, scenarios, build, _]: [&Value; 5],
@@ -754,13 +915,13 @@ fn coverage(
         .and_then(|(_, after)| after.split_once(END))
         .map(|(block, _)| block);
     let Some(block) = block else {
-        defects.push(defect("matrix-missing", doc));
+        defects.push(defect("matrix-missing", path));
         return defects;
     };
     if block != generated {
         defects.push(defect(
             "matrix-stale",
-            "the page's coverage matrix differs from `prompts --coverage-matrix` output",
+            "the tested-clients page's coverage matrix differs from `prompts --coverage-matrix` output",
         ));
     }
     // A provider row can share a scenario's label, so a scenario's row is the one with its ID
@@ -850,19 +1011,32 @@ fn recorded(outputs: [&Value; 2]) -> Vec<String> {
     found
 }
 
-/// The Differences from Azure section names each Unsupported and Not implemented row of the
-/// generated matrix, and each item it lists names such a row or links a source in `recorded`.
+/// The items of the Differences from Azure page `page`: each body row of its tables and each
+/// item of its lists.
+fn difference_items(page: &str) -> Vec<&str> {
+    let mut items = Vec::new();
+    let mut header = true;
+    for line in page.lines().map(str::trim) {
+        if !line.starts_with('|') {
+            header = true;
+            if let Some(item) = line.strip_prefix("- ") {
+                items.push(item);
+            }
+        } else if header {
+            header = false;
+        } else if !line.starts_with("|-") && !line.starts_with("|:") {
+            items.push(line);
+        }
+    }
+    items
+}
+
+/// The Differences from Azure page names each Unsupported and Not implemented row of the
+/// generated matrix, and each row of its table, or item of its list, names such a row or links a
+/// source in `recorded`.
 fn differences(page: &str, generated: &str, recorded: &[String]) -> Vec<Defect> {
     let mut defects = Vec::new();
-    let section: Vec<&str> = page
-        .lines()
-        .skip_while(|line| line.trim_end() != "## Differences from Azure")
-        .skip(1)
-        .take_while(|line| !line.starts_with("# ") && !line.starts_with("## "))
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(|line| line.strip_prefix("- ").unwrap_or(line))
-        .collect();
+    let section = difference_items(page);
     let rows = difference_rows(generated);
     for row in &rows {
         if !section.iter().any(|item| item.contains(row.as_str())) {
@@ -912,10 +1086,11 @@ fn specification(target: &str) -> Option<(&str, &str)> {
         })
 }
 
-/// The page links each operation to Microsoft Learn or to the REST specification file at the
-/// commit the scope's `source.location` pins for it, and names each pinned client with its
-/// version beside a link to the client's documentation for the setting that reaches the
-/// emulator. When discovery lists the client's `documentation`, that link is one of them.
+/// The pages, `page`, link each operation to Microsoft Learn or to the REST specification file at
+/// the commit the scope's `source.location` pins for it, on any page, and the Connect a client
+/// guide, `connect`, names each pinned client with its version beside a link to the client's
+/// documentation for the setting that reaches the emulator. When discovery lists the client's
+/// `documentation`, that link is one of them.
 ///
 /// With `generated`, `cargo xtask coverage` writes the page's operations table, which links each
 /// operation at the commit the service registry pins. The scope can lack that commit or differ
@@ -923,7 +1098,13 @@ fn specification(target: &str) -> Option<(&str, &str)> {
 /// documents an operation when it matches. An older scope can name an operation by its method and
 /// path, so a row also names the operation whose full route it stands for. Without `generated`, a
 /// person wrote every row, so every link must match.
-fn scope_rules(page: &str, scope: &Value, discovery: &Value, generated: bool) -> Vec<Defect> {
+fn scope_rules(
+    page: &str,
+    connect: &str,
+    scope: &Value,
+    discovery: &Value,
+    generated: bool,
+) -> Vec<Defect> {
     let mut defects = Vec::new();
     let external_links = |line: &str| -> Vec<String> {
         links(line)
@@ -976,7 +1157,7 @@ fn scope_rules(page: &str, scope: &Value, discovery: &Value, generated: bool) ->
     for client in items(scope, "clients") {
         let package = text(client, "package");
         let version = text(client, "version");
-        let named: Vec<&str> = page
+        let named: Vec<&str> = connect
             .lines()
             .filter(|line| names_client(line, client))
             .collect();
@@ -1188,7 +1369,7 @@ pub(crate) fn demonstrations(page: &str) -> Vec<Demonstration> {
 }
 
 /// From contract 6, each `setup` entry assigns a literal value to a variable that a demonstration
-/// on the page expands, as [`crate::setup::environment`] requires, so nothing the page doesn't
+/// on the service's pages expands, as [`crate::setup::environment`] requires, so nothing the page doesn't
 /// show changes what a demonstration prints. An earlier contract has no rule for `setup`.
 pub(crate) fn setup(docs: &Value, workflow: &Path, contract: u8) -> Vec<Defect> {
     if contract < 6 {
@@ -1199,7 +1380,7 @@ pub(crate) fn setup(docs: &Value, workflow: &Path, contract: u8) -> Vec<Defect> 
 
 /// The `setup` rules [`setup`] applies, for the repository at `root`.
 fn setup_rules(docs: &Value, root: &Path) -> Vec<Defect> {
-    let Some(page) = read(root, text(docs, "doc")) else {
+    let Some(pages) = folder(root, text(docs, "doc")) else {
         return Vec::new();
     };
     let setup: Vec<String> = items(docs, "setup")
@@ -1207,7 +1388,7 @@ fn setup_rules(docs: &Value, root: &Path) -> Vec<Defect> {
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
-    let shown: Vec<String> = demonstrations(&page)
+    let shown: Vec<String> = folder_demonstrations(&pages)
         .into_iter()
         .map(|shown| shown.command)
         .collect();
@@ -1219,16 +1400,16 @@ fn setup_rules(docs: &Value, root: &Path) -> Vec<Defect> {
         .collect()
 }
 
-/// From contract 6, the page's demonstrations are what the accepted build printed, not what the
-/// docs step says it printed. The `replay-demonstrations` step runs the image the acceptance
-/// report accepted, with no network, gives it the variables the docs output's setup assigns,
-/// then runs each command the page shows, in page order, and records what each printed and its
-/// exit status. This check compares that transcript with the page: the setup is one [`setup`]
-/// allows, the replay ran the accepted image, under the recorded setup, without an environment
-/// finding, and each command the page shows ran,
-/// exited 0, and printed the output the page shows under it. In the shown output, a `...` line
-/// stands for any number of lines and `[..]` within a line for any text, such as a time that
-/// differs on every run.
+/// From contract 6, the demonstrations on the service's pages are what the accepted build
+/// printed, not what the docs step says it printed. The `replay-demonstrations` step runs the
+/// image the acceptance report accepted, with no network, gives it the variables the docs
+/// output's setup assigns, then runs each command the pages show, in the order of [`folder`], and
+/// records what each printed and its exit status. This check compares that transcript with the
+/// pages: the setup is one [`setup`] allows, the replay ran the accepted image, under the
+/// recorded setup, without an environment finding, and each command the pages show ran, exited 0,
+/// and printed the output the page shows under it. In the shown output, a `...` line stands for
+/// any number of lines and `[..]` within a line for any text, such as a time that differs on
+/// every run.
 pub(crate) fn replayed(
     transcript: &Value,
     docs: &Value,
@@ -1268,12 +1449,12 @@ pub(crate) fn replayed(
         ));
     }
     let doc = text(docs, "doc");
-    let Some(page) = read(root, doc) else {
+    let Some(pages) = folder(root, doc) else {
         defects.push(defect("doc-missing", doc));
         return defects;
     };
     let ran = items(transcript, "demonstrations");
-    for (index, shown) in demonstrations(&page).iter().enumerate() {
+    for (index, shown) in folder_demonstrations(&pages).iter().enumerate() {
         let entry = ran
             .get(index)
             .filter(|entry| text(entry, "command") == shown.command);

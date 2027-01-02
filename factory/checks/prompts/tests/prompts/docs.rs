@@ -11,6 +11,22 @@ use std::{
 
 const STEP: &str = "write-service-docs";
 const DOC: &str = "docs/services/resource-groups/README.md";
+/// The fixture service's tested-clients page, which holds its coverage matrix.
+const CLIENTS: &str = "docs/services/resource-groups/clients.md";
+/// The fixture service's coverage page.
+const REFERENCE: &str = "docs/services/resource-groups/coverage.md";
+/// The fixture's Connect a client guide, which names the pinned client.
+const CONNECT: &str = "docs/services/resource-groups/connect.md";
+/// The fixture's Operations page, whose table links each operation.
+const OPERATIONS: &str = "docs/services/resource-groups/operations.md";
+/// The fixture's Differences from Azure page.
+const DIFFERENCES: &str = "docs/services/resource-groups/differences.md";
+/// The fixture guide that shows the command that writes a group.
+const SEED: &str = "docs/services/resource-groups/seed.md";
+/// The fixture guide that shows the screenshots and the command that lists the groups.
+const GUIDE: &str = "docs/services/resource-groups/list.md";
+/// The page that holds the coverage table.
+const COUNTS: &str = "docs/api-coverage.md";
 const LIGHT: &str = "docs/services/resource-groups/images/resource-groups-light.png";
 
 /// The docs fixture with its screenshot list replaced by the one reason `none` accepts.
@@ -45,14 +61,14 @@ pub(crate) fn generated_under(
     (result.code, result.stdout)
 }
 
-/// Writes `matrix` into the fixture page between its coverage markers, and returns the docs
-/// output that records its hash.
+/// Writes `matrix` into the fixture tested-clients page between its coverage markers, and returns
+/// the docs output that records its hash.
 pub(crate) fn with_matrix(tree: &Tree, matrix: &str) -> Value {
-    let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    let page = fs::read_to_string(tree.work().join(CLIENTS)).unwrap();
     let start = page.find("<!-- coverage-matrix:start -->\n").unwrap() + 31;
     let end = page.find("<!-- coverage-matrix:end -->").unwrap();
     fs::write(
-        tree.work().join(DOC),
+        tree.work().join(CLIENTS),
         format!("{}{matrix}{}", &page[..start], &page[end..]),
     )
     .unwrap();
@@ -162,7 +178,7 @@ pub(crate) fn matrix_rows_link_their_details() {
         "{matrix}"
     );
 
-    let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    let page = fs::read_to_string(tree.work().join(CLIENTS)).unwrap();
     let start = page.find("<!-- coverage-matrix:start -->\n").unwrap() + 31;
     let end = page.find("<!-- coverage-matrix:end -->").unwrap();
     let page = format!("{}{matrix}{}", &page[..start], &page[end..]).replacen(
@@ -170,7 +186,7 @@ pub(crate) fn matrix_rows_link_their_details() {
         "<!-- coverage-matrix:end -->\n\n### Coverage details\n\n| Behavior | Detail |\n|---|---|\n| `rg-delete` | Waits for the poller. |\n",
         1,
     );
-    fs::write(tree.work().join(DOC), page).unwrap();
+    fs::write(tree.work().join(CLIENTS), page).unwrap();
     let mut docs = fixture(STEP);
     docs["matrix_sha256"] = json!(sha256(matrix.as_bytes()));
     docs["details"] = json!(named);
@@ -401,13 +417,13 @@ pub(crate) fn coverage_credits_no_blank_client_release() {
     }
 }
 
-/// The matrix in the fixture page is the one the command generates from the step's inputs, and
-/// the output records its hash.
+/// The matrix in the fixture tested-clients page is the one the command generates from the step's
+/// inputs, and the output records its hash.
 pub(crate) fn coverage_matrix_is_generated() {
     let tree = Tree::new("docs-generated");
     let (code, matrix) = generated(&tree, &[]);
     assert_eq!(code, Some(0), "{matrix}");
-    let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    let page = fs::read_to_string(tree.work().join(CLIENTS)).unwrap();
     assert!(page.contains(&matrix), "the fixture page holds:\n{page}");
     for line in [
         "| `rg-delete` | Supported | Required. Acceptance: passed. |",
@@ -572,16 +588,30 @@ pub(crate) fn provided_operations_have_rows() {
     );
 }
 
-/// The page with the coverage matrix generated from `inputs`, and the docs output that records
-/// it and `links`.
+/// The coverage matrix belongs on the service's tested-clients page, `clients.md`, beside its
+/// root page: a matrix on the root page alone is missing.
+pub(crate) fn matrix_belongs_on_the_evidence_page() {
+    let tree = Tree::new("docs-matrix-page");
+    tree.check(STEP, &fixture(STEP)).passes(STEP);
+    let evidence = tree.work().join(CLIENTS);
+    let text = fs::read_to_string(&evidence).unwrap();
+    let block = &text[text.find("<!-- coverage-matrix:start -->").unwrap()..];
+    tree.edit(DOC, "## Reference", &format!("{block}\n## Reference"));
+    fs::write(&evidence, text.replace(block, "")).unwrap();
+    tree.check(STEP, &fixture(STEP))
+        .names(&format!("write-service-docs: matrix-missing: {CLIENTS}"));
+}
+
+/// The tested-clients page with the coverage matrix generated from `inputs`, and the docs output
+/// that records it and `links`.
 fn page_with(tree: &Tree, inputs: &[(&str, &Value)], links: &[&str]) -> Value {
     let (code, matrix) = generated(tree, inputs);
     assert_eq!(code, Some(0), "{matrix}");
-    let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    let page = fs::read_to_string(tree.work().join(CLIENTS)).unwrap();
     let start = page.find("<!-- coverage-matrix:start -->\n").unwrap() + 31;
     let end = page.find("<!-- coverage-matrix:end -->").unwrap();
     let page = format!("{}{matrix}{}", &page[..start], &page[end..]);
-    fs::write(tree.work().join(DOC), page).unwrap();
+    fs::write(tree.work().join(CLIENTS), page).unwrap();
     let mut docs = fixture(STEP);
     docs["matrix_sha256"] = json!(sha256(matrix.as_bytes()));
     for target in links {
@@ -909,25 +939,25 @@ pub(crate) fn service_links_keep_escaped_paths_relative() {
 /// build's reason.
 pub(crate) fn matrix_covers_every_scenario() {
     let tree = Tree::new("docs-rows");
-    let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    let page = fs::read_to_string(tree.work().join(CLIENTS)).unwrap();
     let row = page
         .lines()
         .find(|line| line.starts_with("| `rg-delete` |"))
         .unwrap()
         .to_owned();
-    tree.edit(DOC, &format!("{row}\n"), "");
+    tree.edit(CLIENTS, &format!("{row}\n"), "");
     tree.check(STEP, &fixture(STEP))
         .names("write-service-docs: matrix-missing-scenario: rg-delete");
 
     let tree = Tree::new("docs-reason");
-    let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    let page = fs::read_to_string(tree.work().join(CLIENTS)).unwrap();
     let row = page
         .lines()
         .find(|line| line.starts_with("| `rg-created-vs-existing` |"))
         .unwrap()
         .to_owned();
     tree.edit(
-        DOC,
+        CLIENTS,
         &row,
         "| `rg-created-vs-existing` | Not implemented | Later. |",
     );
@@ -952,7 +982,7 @@ pub(crate) fn screenshots_match_their_record() {
 
     let tree = Tree::new("docs-alt");
     tree.edit(
-        DOC,
+        GUIDE,
         "![The Resource groups page in the light theme, listing two fictional resource groups]",
         "![]",
     );
@@ -963,7 +993,7 @@ pub(crate) fn screenshots_match_their_record() {
     let tree = Tree::new("docs-alt-fictional");
     let real = "The Resource groups page in the light theme, listing two resource groups";
     tree.edit(
-        DOC,
+        GUIDE,
         "![The Resource groups page in the light theme, listing two fictional resource groups]",
         &format!("![{real}]"),
     );
@@ -983,8 +1013,8 @@ pub(crate) fn screenshots_match_their_record() {
     let elsewhere = Tree::new("docs-elsewhere");
     elsewhere.edit(
         DOC,
-        "## Differences from Azure",
-        "![Reused](../../services.md)\n\n![Remote](https://example.com/page.png)\n\n## Differences from Azure",
+        "## Reference",
+        "![Reused](../../services.md)\n\n![Remote](https://example.com/page.png)\n\n## Reference",
     );
     let mut docs = fixture(STEP);
     for target in ["../../services.md", "https://example.com/page.png"] {
@@ -1018,13 +1048,13 @@ pub(crate) fn screenshots_match_their_record() {
 /// A service with no Portal page records why, invents no image, and shows none.
 pub(crate) fn no_portal_page_records_why() {
     let tree = Tree::new("docs-none");
-    let mut page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    let mut page = fs::read_to_string(tree.work().join(GUIDE)).unwrap();
     page = page
         .lines()
         .filter(|line| !line.starts_with("![") && !line.starts_with("Open the **Resource groups**"))
         .collect::<Vec<_>>()
         .join("\n");
-    fs::write(tree.work().join(DOC), page).unwrap();
+    fs::write(tree.work().join(GUIDE), page).unwrap();
     let mut docs = without_screenshots();
     docs["links"]
         .as_array_mut()
@@ -1108,7 +1138,7 @@ pub(crate) fn page_shows_its_commands() {
     // So does a command shown outside a `console` block.
     let unfenced = Tree::new("docs-commands-unfenced");
     unfenced.edit(
-        DOC,
+        SEED,
         "```console\n$ curl -s -X PUT",
         "```text\n$ curl -s -X PUT",
     );
@@ -1125,7 +1155,8 @@ pub(crate) fn page_shows_its_commands() {
             .unwrap()
             .to_owned();
         let changed = command.replacen(from, to, 1);
-        tree.edit(DOC, &format!("$ {command}\n"), &format!("$ {changed}\n"));
+        let page = if index == 0 { SEED } else { GUIDE };
+        tree.edit(page, &format!("$ {command}\n"), &format!("$ {changed}\n"));
         docs["commands"][index]["command"] = json!(changed);
         tree.check(STEP, &docs)
     };
@@ -1170,7 +1201,7 @@ pub(crate) fn commands_may_call_documented_management_routes() {
         .unwrap()
         .to_owned();
     let routed = write.replacen(SCOPED, ROUTED, 1);
-    tree.edit(DOC, &format!("$ {write}\n"), &format!("$ {routed}\n"));
+    tree.edit(SEED, &format!("$ {write}\n"), &format!("$ {routed}\n"));
     let calling = |command: &str| {
         let mut docs = fixture(STEP);
         docs["commands"][0]["operation"] = json!(ROUTE);
@@ -1192,16 +1223,16 @@ pub(crate) fn commands_may_call_documented_management_routes() {
 
     // The command names the route's method and sends the route's path.
     let posted = routed.replacen("-X POST", "-X PUT", 1);
-    tree.edit(DOC, &format!("$ {routed}\n"), &format!("$ {posted}\n"));
+    tree.edit(SEED, &format!("$ {routed}\n"), &format!("$ {posted}\n"));
     tree.check(STEP, &calling(&posted)).names(&format!(
         "write-service-docs: command-method-missing: {ROUTE}"
     ));
     let elsewhere = routed.replacen("/tenants", "/tenants/contoso", 1);
-    tree.edit(DOC, &format!("$ {posted}\n"), &format!("$ {elsewhere}\n"));
+    tree.edit(SEED, &format!("$ {posted}\n"), &format!("$ {elsewhere}\n"));
     tree.check(STEP, &calling(&elsewhere)).names(&format!(
         "write-service-docs: command-path-mismatch: {ROUTE}"
     ));
-    tree.edit(DOC, &format!("$ {elsewhere}\n"), &format!("$ {write}\n"));
+    tree.edit(SEED, &format!("$ {elsewhere}\n"), &format!("$ {write}\n"));
 
     // The route's method still decides what the command can show.
     let mut read = fixture(STEP);
@@ -1272,7 +1303,7 @@ pub(crate) fn links_resolve() {
 pub(crate) fn page_covers_scope() {
     let tree = Tree::new("docs-scope");
     tree.edit(
-        DOC,
+        OPERATIONS,
         "| ResourceGroups_List | [Resource Groups - List](https://learn.microsoft.com/rest/api/resources/resource-groups/list) |\n",
         "",
     );
@@ -1297,7 +1328,7 @@ pub(crate) fn operation_and_client_links_have_sources() {
     const SPEC: &str = "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L831";
     let relinked = |name: &str, target: &str| {
         let tree = Tree::new(name);
-        tree.edit(DOC, &format!("({LIST})"), &format!("({target})"));
+        tree.edit(OPERATIONS, &format!("({LIST})"), &format!("({target})"));
         let mut docs = fixture(STEP);
         for link in docs["links"].as_array_mut().unwrap() {
             if link["target"] == LIST {
@@ -1343,7 +1374,7 @@ pub(crate) fn operation_and_client_links_have_sources() {
         }
     }
     let tree = Tree::new("docs-op-note");
-    tree.edit(DOC, &format!("({LIST})"), &format!("({SPEC})"));
+    tree.edit(OPERATIONS, &format!("({LIST})"), &format!("({SPEC})"));
     let mut docs = fixture(STEP);
     for link in docs["links"].as_array_mut().unwrap() {
         if link["target"] == LIST {
@@ -1356,7 +1387,7 @@ pub(crate) fn operation_and_client_links_have_sources() {
     let tree = Tree::new("docs-client-setting");
     let client = "https://learn.microsoft.com/python/api/azure-mgmt-resource/azure.mgmt.resource.resourcemanagementclient";
     tree.edit(
-        DOC,
+        CONNECT,
         &format!("[documented `base_url` argument]({client})"),
         "documented `base_url` argument",
     );
@@ -1371,7 +1402,7 @@ pub(crate) fn operation_and_client_links_have_sources() {
     // The setting links a documentation page discovery recorded for that client.
     let tree = Tree::new("docs-client-unrecorded");
     let readme = "https://learn.microsoft.com/python/api/overview/azure/mgmt-resource-readme";
-    tree.edit(DOC, &format!("({client})"), &format!("({readme})"));
+    tree.edit(CONNECT, &format!("({client})"), &format!("({readme})"));
     let mut docs = fixture(STEP);
     for link in docs["links"].as_array_mut().unwrap() {
         if link["target"] == client {
@@ -1380,6 +1411,18 @@ pub(crate) fn operation_and_client_links_have_sources() {
     }
     tree.check(STEP, &docs)
         .names("write-service-docs: client-setting-unrecorded: azure-mgmt-resource");
+    // The setting belongs on the Connect a client guide: on the root page alone it's missing.
+    let tree = Tree::new("docs-client-root");
+    let guide = fs::read_to_string(tree.work().join(CONNECT)).unwrap();
+    let setting = guide
+        .lines()
+        .find(|line| line.starts_with("The released azure-mgmt-resource"))
+        .unwrap()
+        .to_owned();
+    tree.edit(CONNECT, &format!("{setting}\n"), "");
+    tree.edit(DOC, "## Reference", &format!("{setting}\n\n## Reference"));
+    tree.check(STEP, &fixture(STEP))
+        .names("write-service-docs: client-undocumented: azure-mgmt-resource");
 }
 
 /// Differences from Azure names each Unsupported and Not implemented row of the matrix, and any
@@ -1387,35 +1430,45 @@ pub(crate) fn operation_and_client_links_have_sources() {
 pub(crate) fn differences_come_from_the_matrix() {
     const CASCADE: &str =
         "Deleting a resource group that still holds resources deletes those resources too.";
+    const HEADER: &str = "|---|---|---|---|\n";
     let dropped = |name: &str, start: &str| {
         let tree = Tree::new(name);
-        let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+        let page = fs::read_to_string(tree.work().join(DIFFERENCES)).unwrap();
         let line = page.lines().find(|line| line.starts_with(start)).unwrap();
-        tree.edit(DOC, &format!("{line}\n"), "");
+        tree.edit(DIFFERENCES, &format!("{line}\n"), "");
         tree.check(STEP, &fixture(STEP))
     };
-    dropped("docs-diff-open", "- `rg-created-vs-existing`")
+    dropped("docs-diff-open", "| `rg-created-vs-existing`")
         .names("write-service-docs: difference-missing: rg-created-vs-existing");
-    dropped("docs-diff-cascade", &format!("- {CASCADE}")).names(&format!(
+    dropped("docs-diff-cascade", &format!("| {CASCADE}")).names(&format!(
         "write-service-docs: difference-missing: {CASCADE}"
     ));
 
     let tree = Tree::new("docs-diff-unsourced");
+    let faster = "| The emulator answers faster than Azure. | Faster | Slower | None |";
+    tree.edit(DIFFERENCES, HEADER, &format!("{HEADER}{faster}\n"));
+    tree.check(STEP, &fixture(STEP)).names(&format!(
+        "write-service-docs: difference-unsourced: {faster}"
+    ));
+
+    // A list item counts as a difference too.
+    let tree = Tree::new("docs-diff-listed");
     tree.edit(
-        DOC,
-        "## Differences from Azure\n\n",
-        "## Differences from Azure\n\n- The emulator answers faster than Azure.\n",
+        DIFFERENCES,
+        "Sends one when it revokes a session | Matrix |\n",
+        "Sends one when it revokes a session | Matrix |\n\n- The emulator answers faster than Azure.\n",
     );
     tree.check(STEP, &fixture(STEP))
         .names("write-service-docs: difference-unsourced: The emulator answers faster than Azure.");
 
     let names = "Azure limits a group name to 90 characters, and the emulator accepts any length.";
+    let row = |item: &str, target: &str| format!("| {item} | Any | 90 | [source]({target}) |");
     let linked = |name: &str, item: &str, target: &str| {
         let tree = Tree::new(name);
         tree.edit(
-            DOC,
-            "## Differences from Azure\n\n",
-            &format!("## Differences from Azure\n\n- {item} ([source]({target}))\n"),
+            DIFFERENCES,
+            HEADER,
+            &format!("{HEADER}{}\n", row(item, target)),
         );
         let mut docs = fixture(STEP);
         docs["links"]
@@ -1424,13 +1477,11 @@ pub(crate) fn differences_come_from_the_matrix() {
             .push(json!({ "target": target, "kind": "external" }));
         tree.check(STEP, &docs)
     };
-    linked(
-        "docs-diff-unrecorded",
-        names,
-        "https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules",
-    )
-    .names(&format!(
-        "write-service-docs: difference-source-unrecorded: {names} ([source](https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules))"
+    let rules =
+        "https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules";
+    linked("docs-diff-unrecorded", names, rules).names(&format!(
+        "write-service-docs: difference-source-unrecorded: {}",
+        row(names, rules)
     ));
     linked(
         "docs-diff-recorded",
@@ -1456,19 +1507,15 @@ pub(crate) fn coverage_matrix_needs_its_inputs() {
     assert_eq!(mixed.code, Some(2), "{}", mixed.stderr);
 }
 
-/// Commits the copy and gives its fixture page an empty operations table.
+/// Commits the copy and gives its fixture service's coverage page an empty operations
+/// table.
 pub(crate) fn with_operations_table(tree: &Tree) {
     tree.commit_all();
-    let work = tree.work();
-    let page = fs::read_to_string(work.join(DOC)).unwrap();
-    fs::write(
-        work.join(DOC),
-        page.replace(
-            "## Point a client at the emulator\n",
-            "## Full Resource groups page Operation Reference\n\n<!-- operations:start -->\n<!-- operations:end -->\n\n## Point a client at the emulator\n",
-        ),
-    )
-    .unwrap();
+    tree.edit(
+        REFERENCE,
+        TABLES[1].1.1,
+        &format!("{}{}", TABLES[1].1.2, TABLES[1].1.1),
+    );
 }
 
 /// A link to Microsoft's documentation for the fixture's list operation.
@@ -1507,11 +1554,11 @@ pub(crate) fn operations_table_links_the_registry_commit() {
         pin_page_service(&tree, &PIN);
         with_operations_table(&tree);
         tree.edit(
-            DOC,
+            REFERENCE,
             "<!-- operations:end -->",
             &format!("| [ResourceGroups_List]({SPEC}) | Implemented |\n<!-- operations:end -->"),
         );
-        let path = tree.work().join(DOC);
+        let path = tree.work().join(OPERATIONS);
         fs::write(&path, edit(&fs::read_to_string(&path).unwrap())).unwrap();
         let mut docs = fixture(STEP);
         let links = docs["links"].as_array_mut().unwrap();
@@ -1562,7 +1609,7 @@ pub(crate) fn a_generated_row_documents_a_route_in_the_name() {
         }
         with_operations_table(&tree);
         tree.edit(
-            DOC,
+            REFERENCE,
             "<!-- operations:end -->",
             &format!(
                 "### In a Resource Group\n\nIn these routes, `...` stands for:\n\n```text\n{BASE}\n```\n\n|  | Operation |\n|---|---|\n| ❌ | [Keys_List]({link})<br>`GET .../vaults/{{vaultName}}`<br>`/keys` |\n\n### Other Resource Manager Operations\n\n|  | Operation |\n|---|---|\n| ❌ | [Skus_List]({link})<br>`GET /providers/Contoso.Vault/skus` |\n<!-- operations:end -->"
@@ -1601,12 +1648,12 @@ pub(crate) fn operations_comments_exempt_only_a_pinned_service() {
         }
         with_operations_table(&tree);
         tree.edit(
-            DOC,
+            OPERATIONS,
             &format!("| ResourceGroups_List | [Resource Groups - List]({LIST}) |\n"),
             "",
         );
         tree.edit(
-            DOC,
+            REFERENCE,
             "<!-- operations:end -->",
             &format!(
                 "| [ResourceGroups_List]({SPEC}) | [Resource Groups - List]({LIST}) |\n<!-- operations:end -->"
@@ -1657,11 +1704,11 @@ pub(crate) fn operations_table_must_be_current() {
 
     fs::write(
         work.join("findings"),
-        "docs/services/resource-groups/README.md has a stale operations table. Run `cargo xtask coverage`.\n",
+        "docs/services/resource-groups/coverage.md has a stale operations table. Run `cargo xtask coverage`.\n",
     )
     .unwrap();
     tree.check_under(Some("14"), STEP, &fixture(STEP), &[]).names(
-        "write-service-docs: operations-check: docs/services/resource-groups/README.md has a stale operations table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` and in `docs/services.md` in the worktree; commit them.",
+        "write-service-docs: operations-check: docs/services/resource-groups/coverage.md has a stale operations table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` and in `docs/api-coverage.md` in the worktree; commit them.",
     );
     assert_eq!(
         fs::read_to_string(work.join("docs/services/specs.json")).unwrap(),
@@ -1670,21 +1717,21 @@ pub(crate) fn operations_table_must_be_current() {
 
     fs::write(
         work.join("findings"),
-        "docs/services.md has a stale coverage table. Run `cargo xtask coverage`.\n",
+        "docs/api-coverage.md has a stale coverage table. Run `cargo xtask coverage`.\n",
     )
     .unwrap();
     tree.check_under(Some("14"), STEP, &fixture(STEP), &[]).names(
-        "write-service-docs: operations-check: docs/services.md has a stale coverage table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` and in `docs/services.md` in the worktree; commit them.",
+        "write-service-docs: operations-check: docs/api-coverage.md has a stale coverage table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` and in `docs/api-coverage.md` in the worktree; commit them.",
     );
 
     fs::remove_file(work.join("findings")).unwrap();
     fs::write(
         work.join("findings-on-stdout"),
-        "docs/services/resource-groups/README.md doesn't exist.\n",
+        "docs/services/resource-groups/coverage.md doesn't exist.\n",
     )
     .unwrap();
     tree.check_under(Some("14"), STEP, &fixture(STEP), &[]).names(
-        "write-service-docs: operations-check: docs/services/resource-groups/README.md doesn't exist.",
+        "write-service-docs: operations-check: docs/services/resource-groups/coverage.md doesn't exist.",
     );
 
     fs::remove_file(work.join("findings-on-stdout")).unwrap();
@@ -1700,24 +1747,23 @@ pub(crate) fn operations_table_must_be_current() {
 }
 
 /// A docs step for a service without an operations table can still edit the coverage table in the
-/// services page, so the check runs `cargo xtask coverage --check` there too.
+/// coverage page, so the check runs `cargo xtask coverage --check` there too.
 pub(crate) fn coverage_table_must_be_current_without_an_operations_table() {
     let tree = Tree::new("docs-coverage");
     tree.install_engine();
-    let row = "- [Resource groups](services/resource-groups/README.md)\n";
-    let table = "<!-- coverage:start -->\n<!-- coverage:end -->\n";
-    tree.edit("docs/services.md", row, &format!("{table}{row}"));
+    let (path, before, table) = TABLES[0].1;
+    tree.edit(path, before, &format!("{table}{before}"));
     tree.commit_all();
     tree.check_under(Some("14"), STEP, &fixture(STEP), &[])
         .passes(STEP);
 
     fs::write(
         tree.work().join("findings"),
-        "docs/services.md has a stale coverage table. Run `cargo xtask coverage`.\n",
+        "docs/api-coverage.md has a stale coverage table. Run `cargo xtask coverage`.\n",
     )
     .unwrap();
     tree.check_under(Some("14"), STEP, &fixture(STEP), &[]).names(
-        "write-service-docs: operations-check: docs/services.md has a stale coverage table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` and in `docs/services.md` in the worktree; commit them.",
+        "write-service-docs: operations-check: docs/api-coverage.md has a stale coverage table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` and in `docs/api-coverage.md` in the worktree; commit them.",
     );
 }
 
@@ -1727,16 +1773,16 @@ const TABLES: [(&str, (&str, &str, &str)); 2] = [
     (
         "counts",
         (
-            "docs/services.md",
-            "- [Resource groups](services/resource-groups/README.md)\n",
+            COUNTS,
+            "The [services page](services.md) lists every service.\n",
             "<!-- coverage:start -->\n<!-- coverage:end -->\n",
         ),
     ),
     (
         "operations",
         (
-            "docs/services/resource-groups/README.md",
-            "<!-- coverage-matrix:start -->\n",
+            REFERENCE,
+            "[Operations](operations.md) describes each operation the emulator implements.\n",
             "<!-- operations:start -->\n<!-- operations:end -->\n",
         ),
     ),

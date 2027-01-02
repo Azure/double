@@ -24,7 +24,9 @@ mod pull_links;
 mod registries;
 mod scripts;
 mod service_icons;
+pub(crate) mod service_pages;
 mod tables;
+pub(crate) mod test_links;
 mod versions;
 mod wording;
 
@@ -39,7 +41,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::coverage::COVERAGE;
+use crate::coverage::{COVERAGE, SERVICES};
 use crate::{operations, succeeded};
 
 const USAGE: &str = "Usage: cargo xtask lint-content [--staged]";
@@ -175,14 +177,17 @@ fn workspace(root: &Path, paths: &[String]) -> Result<Vec<Finding>, Box<dyn Erro
     {
         findings.extend(owners::check(paths, &String::from_utf8_lossy(&registry)));
     }
-    // A service build writes the coverage table and a later step writes the rows above it, so the
-    // staged check would refuse the commit that the build must make.
-    if paths.iter().any(|path| path == COVERAGE)
-        && let Some(page) = read(root, scope, COVERAGE)?
+    findings.extend(service_pages::check_all(root, paths)?);
+    // A service build writes the coverage table and a later step writes the services page's rows,
+    // so the staged check would refuse the commit that the build must make.
+    if paths.iter().any(|path| path == SERVICES)
+        && let Some(page) = read(root, scope, SERVICES)?
     {
+        let coverage = read(root, scope, COVERAGE)?.unwrap_or_default();
         findings.extend(service_icons::check(
-            COVERAGE,
+            SERVICES,
             &String::from_utf8_lossy(&page),
+            &String::from_utf8_lossy(&coverage),
         ));
     }
     // A repository without a generated page has none to compare.
@@ -230,6 +235,8 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
     let mut findings = Vec::new();
     if scope == Scope::Tree {
         findings.extend(workspace(root, &paths)?);
+    } else {
+        findings.extend(service_pages::check_staged(root, &paths)?);
     }
     // A link names another file, which the staged check may not see, so only
     // the full check reads the links, after it has every page.

@@ -1,5 +1,5 @@
 //! Rules for the build, evaluation, acceptance, and published outputs against the locked scenarios.
-use crate::docs::SERVICES;
+use crate::docs::{COUNTS, SERVICES};
 use crate::lists::{beside_catalog, beside_crate_table, beside_suites};
 use crate::operations::Place;
 use crate::pins;
@@ -907,7 +907,7 @@ fn pin_changes(
         };
         let detail = match at_both(path) {
             Err(error) => Some(error),
-            Ok((before, after)) if path == pins::REGISTRY => match text_at(root, base, SERVICES) {
+            Ok((before, after)) if path == pins::REGISTRY => match counts_at(root, base) {
                 Err(error) => Some(error),
                 Ok(page) => pins::registry_change(
                     short,
@@ -932,15 +932,29 @@ fn pin_changes(
     defects
 }
 
+/// The page at `commit` that holds the coverage table: [`COUNTS`], or the services page before the
+/// table moved to it.
+fn counts_at(root: &Path, commit: &str) -> Result<Option<String>, String> {
+    let page = text_at(root, commit, COUNTS)?;
+    if page
+        .as_deref()
+        .is_some_and(|page| page.contains(azure_double_service_registry::coverage::START))
+    {
+        return Ok(page);
+    }
+    text_at(root, commit, SERVICES)
+}
+
 /// The step contract from which a build removes its own service from the services page's table of
 /// services that aren't emulated.
 pub(crate) const NOT_EMULATED: u8 = 54;
 
-/// A defect when the build changes the services page outside the coverage table, which the check
-/// reads by its markers, other than, from contract [`NOT_EMULATED`], to remove its own service from
-/// the table of services that aren't emulated. Every service shares the page. `cargo xtask coverage`
-/// writes only the coverage table, and its check fails while a registered service is listed as not
-/// emulated.
+/// A defect when the build changes the coverage page, [`COUNTS`], outside the coverage table,
+/// which the check reads by its markers, or changes the services page other than, from contract
+/// [`NOT_EMULATED`], to remove its own service from the table of services that aren't emulated.
+/// Every service shares both pages. `cargo xtask coverage` writes only the coverage table, and its
+/// check fails while a registered service is listed as not emulated. A services page that still
+/// holds the coverage table, from before the table moved, may change inside the table too.
 pub(crate) fn services_page(
     build: &Value,
     scenarios: Option<&Value>,
@@ -957,8 +971,34 @@ pub(crate) fn services_page(
     let Ok(files) = changed(root, base, commit) else {
         return Vec::new();
     };
+    let mut defects = Vec::new();
+    if files.iter().any(|file| file == COUNTS) {
+        let texts = text_at(root, base, COUNTS)
+            .and_then(|before| Ok((before, text_at(root, commit, COUNTS)?)));
+        let detail = match texts {
+            Err(error) => Some(error),
+            Ok((before, after)) => {
+                let around = before.as_deref().and_then(crate::docs::around_counts);
+                match (
+                    around,
+                    after.as_deref().and_then(crate::docs::around_counts),
+                ) {
+                    (_, None) => Some(format!(
+                        "{COUNTS} doesn't hold one coverage table between its markers"
+                    )),
+                    (Some(before), Some(after)) if before == after => None,
+                    // A base without the page gets the table from the services page.
+                    (None, Some(_)) if before.is_none() => None,
+                    _ => Some(format!(
+                        "{COUNTS}: the build changes more than the coverage table"
+                    )),
+                }
+            }
+        };
+        defects.extend(detail.map(|detail| defect("table-not-owned", detail)));
+    }
     if !files.iter().any(|file| file == SERVICES) {
-        return Vec::new();
+        return defects;
     }
     // `owned` reports missing scenarios and an unregistered service.
     let removes = contract >= NOT_EMULATED;
@@ -971,29 +1011,39 @@ pub(crate) fn services_page(
     let detail = match texts {
         Err(error) => error,
         Ok((before, after)) => {
+            // The page around its coverage table, or the whole page once the table has moved.
             let around = |page: &Option<String>| {
-                page.as_deref()
-                    .and_then(crate::docs::around_counts)
-                    .map(|(before, after)| (before.to_owned(), after.to_owned()))
+                page.as_deref().map(|page| {
+                    crate::docs::around_counts(page).map_or_else(
+                        || (page.to_owned(), String::new()),
+                        |(before, after)| (before.to_owned(), after.to_owned()),
+                    )
+                })
             };
+            let held = before
+                .as_deref()
+                .is_some_and(|page| crate::docs::around_counts(page).is_some());
             match (around(&before), around(&after)) {
                 (Some(before), Some(after))
                     if before == after
                         || own.is_some_and(|own| emulates(&before, own) == after) =>
                 {
-                    return Vec::new();
+                    return defects;
                 }
-                (_, None) => {
-                    format!("{SERVICES} doesn't hold one coverage table between its markers")
-                }
-                _ if removes => format!(
+                (_, None) => format!("{SERVICES} is missing after the build"),
+                _ if removes && held => format!(
                     "{SERVICES}: the build changes more than the coverage table and its own service's entry under Not Emulated"
                 ),
-                _ => format!("{SERVICES}: the build changes more than the coverage table"),
+                _ if held => format!("{SERVICES}: the build changes more than the coverage table"),
+                _ if removes => format!(
+                    "{SERVICES}: the build changes more than its own service's entry under Not Emulated"
+                ),
+                _ => format!("{SERVICES}: the build changes the page"),
             }
         }
     };
-    vec![defect("table-not-owned", detail)]
+    defects.push(defect("table-not-owned", detail));
+    defects
 }
 
 /// The services page around its coverage table once `service` isn't listed as not emulated.
@@ -1052,7 +1102,7 @@ pub(crate) fn owned(
         Err(error) => return vec![defect("diff-failed", format!("{base}...{commit}: {error}"))],
     };
     let mut defects = pin_changes(root, base, commit, short, &files);
-    let page = files.iter().any(|file| file == SERVICES);
+    let page = files.iter().any(|file| file == SERVICES || file == COUNTS);
     let provider = registry.provider_crate(short).and_then(|directory| {
         let pattern = format!("crates/{directory}/**");
         if !files.iter().any(|file| registry::matches(&pattern, file)) {
@@ -1101,11 +1151,12 @@ pub(crate) fn owned(
 
 /// The defects of the tasks the check runs at the build commit, in `place`: the findings of
 /// `cargo xtask coverage --check` when the service has a `spec` pin there or the build changes the
-/// services `page`, whose table counts every pinned service, and, with `package`, whether the
-/// package builds and passes its tests. With `clients`, the service's registered paths, also
-/// whether each client test program there compiles, unless the build image can't be provisioned.
-/// The `waiting` operations need no covering test. The tasks run in the working directory, or the build image's clone of its `HEAD`, so
-/// that directory must be at the build commit.
+/// services page or the coverage page, whose table counts every pinned service, as `page` says, and,
+/// with `package`, whether the package builds and passes its tests. With `clients`, the service's
+/// registered paths, also whether each client test program there compiles, unless the build image
+/// can't be provisioned. The `waiting` operations need no covering test. The tasks run in the
+/// working directory, or the build image's clone of its `HEAD`, so that directory must be at the
+/// build commit.
 fn tasks(
     root: &Path,
     commit: &str,

@@ -26,7 +26,7 @@ pub(crate) fn pinned(short: &str, registry: &str) -> bool {
 /// `None` when it may. It may change only the service's own `spec` entry. An empty `unpinned` list
 /// there says that the service has no other API, so the build may keep one only with the
 /// specification files that the maintainer who wrote it checked. A build that drops the list of a
-/// service that `page`, the services page before the build, shows as complete records the version
+/// service that `page`, the page with the coverage table before the build, shows as complete records the version
 /// in `complete_as_of`, and no build changes that field otherwise. The check compares the parsed
 /// services, so a change to a YAML comment or to the layout passes; a registry the shared reader
 /// refuses after the build fails with its reason.

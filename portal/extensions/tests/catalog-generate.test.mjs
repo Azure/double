@@ -101,6 +101,14 @@ describe("reading a service document", () => {
     assert.deepEqual(applyCaseVersions(noted.entries, PACK), applyCaseVersions(parsed.entries, PACK));
   });
 
+  test("empty coverage-matrix markers hold no matrix yet", () => {
+    const empty = parseDocument(["<!-- coverage-matrix:start -->", "", "<!-- coverage-matrix:end -->"].join("\n"), RULES);
+    assert.deepEqual(empty.problems, []);
+    assert.deepEqual(empty.entries, []);
+    const unread = parseDocument(["<!-- coverage-matrix:start -->", "Not a table.", "<!-- coverage-matrix:end -->"].join("\n"), RULES);
+    assert.match(unread.problems[0], /doesn't start with a header the catalog reads/);
+  });
+
   test("the note tells a scenario of the pack from an item that no scenario covers", () => {
     const rows = [
       ["`never-created`", "❌", "not implemented", true],
@@ -715,7 +723,7 @@ describe("generating the files", () => {
     assert.deepEqual(catalog.generatedFrom.slice(1), ["tests/acceptance/fictional/suite.toml", "tests/acceptance/fictional/more/suite.toml"]);
   });
 
-  test("a service with only a folder guide contributes its coverage", async (t) => {
+  test("a matrix on a service folder's root page gives no coverage", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "catalog-guide-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const folder = join(root, "docs/services/fictional");
@@ -727,7 +735,46 @@ describe("generating the files", () => {
 
     const bundle = JSON.parse(await readFile(join(out, "all.json"), "utf8"));
     assert.deepEqual(bundle.services, [{ id: "fictional", title: "Fictional" }]);
+    assert.equal(bundle.records.fictional, undefined);
+  });
+
+  test("a service folder's tested-clients page gives its coverage, and its root page its title", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "catalog-evidence-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = join(root, "docs/services/fictional");
+    const out = join(root, "out");
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "README.md"), "# Fictional Service\n\nSee the tested-clients page for coverage.\n");
+    await writeFile(join(folder, "clients.md"), DOC.replace(/^# .*$/m, "# Tested clients"));
+
+    await generate({ root, out });
+
+    const bundle = JSON.parse(await readFile(join(out, "all.json"), "utf8"));
+    assert.deepEqual(bundle.services, [{ id: "fictional", title: "Fictional Service" }]);
+    assert.equal(bundle.records.fictional.generatedFrom[0], "docs/services/fictional/clients.md");
     assert.ok(bundle.records.fictional.entries.some((entry) => entry.id === "read-things"));
+  });
+
+  test("a service folder's Operations page gives its operations, its tested-clients page its matrix, and its Connect a client guide its version", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "catalog-operations-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = join(root, "docs/services/fictional");
+    const out = join(root, "out");
+    await mkdir(folder, { recursive: true });
+    const [top, matrix] = DOC.split("<!-- coverage-matrix:start -->");
+    await writeFile(join(folder, "README.md"), "# Fictional Service\n");
+    const version = "Emulates API version `v9.0` of Fictional.";
+    await writeFile(join(folder, "operations.md"), top.replace(/^# .*$/m, "# Operations").replace(version, ""));
+    await writeFile(join(folder, "connect.md"), `# Connect a client\n\n${version}\n`);
+    await writeFile(join(folder, "clients.md"), `# Tested clients\n\n<!-- coverage-matrix:start -->${matrix}`);
+
+    await generate({ root, out });
+
+    const record = JSON.parse(await readFile(join(out, "all.json"), "utf8")).records.fictional;
+    assert.deepEqual(record.generatedFrom, ["docs/services/fictional/clients.md", "docs/services/fictional/operations.md"]);
+    const entry = (id) => record.entries.find((item) => item.id === id);
+    assert.equal(entry("things.List")?.state, "emulated");
+    assert.equal(entry("throttle-things")?.apiVersion, "v9.0");
   });
 
   test("the generated files carry no absolute path or user name", async (t) => {
@@ -771,13 +818,13 @@ describe("this repository's services", () => {
   };
 
   test("the generated fixture page's rows all become records with their status", async () => {
-    const page = await readPage("factory/fixtures/prompts/service-build/docs/services/resource-groups/README.md");
+    const page = await readPage("factory/fixtures/prompts/service-build/docs/services/resource-groups/clients.md");
     assertEveryRow(page);
     assert.deepEqual(page.coverage.map((entry) => entry.state), ["emulated", "discovered", "emulated", "emulated", "emulated", "emulated", "discovered", "discovered"]);
   });
 
   test("every row of the Microsoft Graph matrix becomes a record with its status", async () => {
-    const page = await readPage("docs/services/graph/README.md");
+    const page = await readPage("docs/services/graph/clients.md");
     assertEveryRow(page);
     assert.equal(page.coverage.length, 42);
     const state = (id) => page.coverage.find((entry) => entry.id === id)?.state;
@@ -790,7 +837,7 @@ describe("this repository's services", () => {
   });
 
   test("every row of the Key Vault matrix becomes a record with its status", async () => {
-    const page = await readPage("docs/services/key-vault/README.md");
+    const page = await readPage("docs/services/key-vault/clients.md");
     assertEveryRow(page);
     assert.equal(page.coverage.length, 52);
     assert.equal(page.coverage.filter((entry) => entry.state === "emulated").length, 33);

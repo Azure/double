@@ -50,7 +50,7 @@ The container is named `azure-double`, so `podman exec azure-double azure-double
     az account list --output table
 ```
 
-`AZURE_CORE_INSTANCE_DISCOVERY=false` also turns off authority validation in the Azure CLI (see [Instance discovery](services/entra/README.md#instance-discovery)), so the action doesn't set it for the job. Every later step that runs `az` against Azure Double needs it, and needs the same `AZURE_CONFIG_DIR`, which holds the sign-in:
+`AZURE_CORE_INSTANCE_DISCOVERY=false` also turns off authority validation in the Azure CLI (see [Connect the Azure CLI](services/entra/connect.md#azure-cli)), so the action doesn't set it for the job. Every later step that runs `az` against Azure Double needs it, and needs the same `AZURE_CONFIG_DIR`, which holds the sign-in:
 
 ```yaml
 - env:

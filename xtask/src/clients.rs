@@ -29,9 +29,9 @@ pub(crate) const AZURE_CLI: Page = Page {
     render: |root| client_page(root, "azure-cli.md", AZURE_CLI.path),
 };
 
-/// The Azure Resource Manager page, which holds a table of the clients that its tests use.
+/// The Azure Resource Manager connect page, which holds a table of the clients that its tests use.
 pub(crate) const ARM: Page = Page {
-    path: "docs/services/arm/README.md",
+    path: "docs/services/arm/connect.md",
     render: |root| service_page(root, "arm", ARM.path),
 };
 

@@ -339,7 +339,7 @@ fn read_through_the_registered_cloud(
         // validation, so the client doesn't confirm that its sign-in server is a genuine
         // Microsoft one. It's off here only because the client can't validate Azure
         // Double's authority:
-        // https://github.com/Azure/double/blob/main/docs/services/entra/README.md#differences-from-azure
+        // https://github.com/Azure/double/blob/main/docs/services/entra/differences.md#client-validation
         // and https://github.com/Azure/double/issues/986
         ("AZURE_CORE_INSTANCE_DISCOVERY", "false"),
     ];

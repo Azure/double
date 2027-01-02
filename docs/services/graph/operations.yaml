@@ -1,0 +1,201 @@
+# The items in the tables of operations.md. That page is written by hand, except for each table
+# between `<!-- table:<name>:start -->` and `<!-- table:<name>:end -->`, which `cargo xtask pages`
+# writes from this file. Edit the items here and run the task.
+# A table with a `contract` is one that other tools read: the task also writes it whole, with
+# its `columns`, in a collapsed block. The portal catalog reads the `operations` table's
+# contract; keep each `behavior` starting with `Served` or `Not served`.
+# An item's fields:
+#
+#   name             An operation, by its Microsoft Graph or OAuth name.
+#   summary          One line for the page's table.
+#   status           A label from `statuses` below.
+#   request          An example of the operation's method and path.
+#   behavior         Which listener serves the operation.
+#   documentation    The Microsoft reference for the operation.
+#
+# The page shows each item, summary and status, and links here for the rest. See
+# docs/xtask.md#tables-from-yaml-files for the format.
+statuses:
+  - label: Graph listener
+    meaning: The Microsoft Graph listener serves the operation.
+  - label: Entra listener
+    meaning: The Microsoft Entra authority listener serves the operation.
+operations:
+  operations:
+    heading: Operation
+    contract:
+      summary: The operations table that the portal catalog reads
+      columns:
+        - Operation: item
+        - Request: request
+        - In Azure Double: behavior
+        - Microsoft documentation: documentation
+    items:
+      - name: '`users.user.ListUser`'
+        summary: Lists users.
+        status: Graph listener
+        request: '`GET /v1.0/users`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0)'
+      - name: '`users.user.GetUser`'
+        summary: Reads a user.
+        status: Graph listener
+        request: '`GET /v1.0/users/{user-id}`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0)'
+      - name: '`groups.group.ListGroup`'
+        summary: Lists groups.
+        status: Graph listener
+        request: '`GET /v1.0/groups`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/group-list?view=graph-rest-1.0)'
+      - name: '`groups.group.GetGroup`'
+        summary: Reads a group.
+        status: Graph listener
+        request: '`GET /v1.0/groups/{group-id}`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/group-get?view=graph-rest-1.0)'
+      - name: '`me.user.GetUser`'
+        summary: Reads the signed-in user.
+        status: Graph listener
+        request: '`GET /v1.0/me`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0)'
+      - name: '`directoryObjects.directoryObject.GetDirectoryObject`'
+        summary: Reads a user or group by object ID.
+        status: Graph listener
+        request: '`GET /v1.0/directoryObjects/{directoryObject-id}`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/directoryobject-get?view=graph-rest-1.0)'
+      - name: '`servicePrincipals.servicePrincipal.ListServicePrincipal`'
+        summary: Lists service principals.
+        status: Graph listener
+        request: '`GET /v1.0/servicePrincipals`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/serviceprincipal-list?view=graph-rest-1.0)'
+      - name: '`servicePrincipals.servicePrincipal.GetServicePrincipal`'
+        summary: Reads a service principal by object ID.
+        status: Graph listener
+        request: '`GET /v1.0/servicePrincipals/{servicePrincipal-id}`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/serviceprincipal-get?view=graph-rest-1.0)'
+      - name: '`servicePrincipals.servicePrincipal.GetServicePrincipalByAppId`'
+        summary: Reads a service principal by `appId`.
+        status: Graph listener
+        request: '`GET /v1.0/servicePrincipals(appId=''{appId}'')`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/serviceprincipal-get?view=graph-rest-1.0)'
+      - name: '`me.ListMemberOf`'
+        summary: Lists the signed-in user's direct memberships.
+        status: Graph listener
+        request: '`GET /v1.0/me/memberOf`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0)'
+      - name: '`me.checkMemberGroups`'
+        summary: Checks the signed-in user's transitive memberships.
+        status: Graph listener
+        request: '`POST /v1.0/me/checkMemberGroups`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0)'
+      - name: '`me.getMemberGroups`'
+        summary: Gets the signed-in user's transitive group IDs.
+        status: Graph listener
+        request: '`POST /v1.0/me/getMemberGroups`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0)'
+      - name: '`users.ListMemberOf`'
+        summary: Lists a user's direct memberships.
+        status: Graph listener
+        request: '`GET /v1.0/users/{user-id}/memberOf`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0)'
+      - name: '`users.ListTransitiveMemberOf`'
+        summary: Lists a user's direct and nested memberships.
+        status: Graph listener
+        request: '`GET /v1.0/users/{user-id}/transitiveMemberOf`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/user-list-transitivememberof?view=graph-rest-1.0)'
+      - name: '`groups.ListMemberOf`'
+        summary: Lists a group's direct memberships.
+        status: Graph listener
+        request: '`GET /v1.0/groups/{group-id}/memberOf`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/group-list-memberof?view=graph-rest-1.0)'
+      - name: '`groups.ListTransitiveMemberOf`'
+        summary: Lists a group's direct and nested memberships.
+        status: Graph listener
+        request: '`GET /v1.0/groups/{group-id}/transitiveMemberOf`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/group-list-transitivememberof?view=graph-rest-1.0)'
+      - name: '`users.user.checkMemberGroups`'
+        summary: Checks a user's transitive memberships.
+        status: Graph listener
+        request: '`POST /v1.0/users/{user-id}/checkMemberGroups`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0)'
+      - name: '`directoryObjects.directoryObject.checkMemberGroups`'
+        summary: Checks a directory object's transitive memberships.
+        status: Graph listener
+        request: '`POST /v1.0/directoryObjects/{directoryObject-id}/checkMemberGroups`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0)'
+      - name: '`groups.group.checkMemberGroups`'
+        summary: Checks a group's transitive memberships.
+        status: Graph listener
+        request: '`POST /v1.0/groups/{group-id}/checkMemberGroups`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0)'
+      - name: '`users.user.getMemberGroups`'
+        summary: Gets a user's transitive group IDs.
+        status: Graph listener
+        request: '`POST /v1.0/users/{user-id}/getMemberGroups`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0)'
+      - name: '`directoryObjects.directoryObject.getMemberGroups`'
+        summary: Gets a directory object's transitive group IDs.
+        status: Graph listener
+        request: '`POST /v1.0/directoryObjects/{directoryObject-id}/getMemberGroups`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0)'
+      - name: '`groups.group.getMemberGroups`'
+        summary: Gets a group's transitive group IDs.
+        status: Graph listener
+        request: '`POST /v1.0/groups/{group-id}/getMemberGroups`'
+        behavior: Served by the Microsoft Graph listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0)'
+      - name: '`OpenID Connect discovery`'
+        summary: Serves the tenant's OpenID configuration.
+        status: Entra listener
+        request: '`GET /{tenant}/v2.0/.well-known/openid-configuration`'
+        behavior: Served by the Microsoft Entra authority listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc#fetch-the-openid-configuration-document)'
+      - name: '`Fetch signing keys from the discovery document''s jwks_uri`'
+        summary: Serves the tenant's signing keys.
+        status: Entra listener
+        request: '`GET /{tenant}/discovery/v2.0/keys`'
+        behavior: Served by the Microsoft Entra authority listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc)'
+      - name: '`OAuth authorization request`'
+        summary: Shows the sign-in page and, on POST, signs in and returns a code.
+        status: Entra listener
+        request: '`GET /{tenant}/oauth2/v2.0/authorize`'
+        behavior: Served by the Microsoft Entra authority listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc)'
+      - name: '`OAuth token request`'
+        summary: Issues tokens for client credentials, codes and refresh tokens.
+        status: Entra listener
+        request: '`POST /{tenant}/oauth2/v2.0/token`'
+        behavior: Served by the Microsoft Entra authority listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc)'
+      - name: '`OpenID Connect sign-out`'
+        summary: Signs the user out.
+        status: Entra listener
+        request: '`GET /{tenant}/oauth2/v2.0/logout`'
+        behavior: Served by the Microsoft Entra authority listener
+        documentation: '[Microsoft documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc)'
+      - name: '`MSAL instance discovery`'
+        summary: Answers MSAL's instance discovery.
+        status: Entra listener
+        request: '`GET /common/discovery/instance`'
+        behavior: Served by the Microsoft Entra authority listener
+        documentation: '[Microsoft documentation](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/c34d5b49f88808479661267d142ae3ff02d6027f/src/client/Microsoft.Identity.Client/Instance/Discovery/NetworkMetadataProvider.cs)'

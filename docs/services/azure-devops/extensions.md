@@ -1,10 +1,14 @@
 # Install and run Request Review
 
-The **Azure DevOps** page at `devops.html` installs a genuine VSIX, the ZIP package an Azure DevOps extension ships in, into this process and hosts its original HTML, JavaScript and CSS. It is Azure Double's local UI, not a replica of Azure DevOps or the Marketplace. Only install extensions whose code is suitable to run locally.
+[Azure DevOps](README.md) / Install and run Request Review
 
-## Watch the Demo
+Install an unmodified extension package in the portal and run its pull request tab against local review state.
 
-The recording shows a running Azure Double portal with a fictional pull request. After installation, the extension re-requests reviews from two people who already voted. Their requests are still visible after the page reloads. No email is sent. The recording comes from [`capture-devops-demo.mjs`](../../../portal/scripts/capture-devops-demo.mjs), which says at its top what it needs.
+The portal's **Azure DevOps** page, `devops.html`, installs a VSIX, the ZIP package an Azure DevOps extension ships in, and hosts its original HTML, JavaScript, and CSS. It's Azure Double's own page, not a replica of Azure DevOps or the Marketplace. Only install extensions whose code is suitable to run locally.
+
+## Watch the demo
+
+The recording shows a running Azure Double portal with a fictional pull request. After installation, [Request Review](https://github.com/dblock/ado-request-review) re-requests reviews from two people who already voted, and the requests are still visible after the page reloads. No email is sent. [Retake the extension demo](../../../crates/azure-double-devops/README.md#retake-the-extension-demo) describes how the recording is made.
 
 ![Azure Double installs Request Review 0.1.1, opens the Reviewers tab, and re-requests reviews from two fictional reviewers. Both requests are still visible after reloading.](images/request-review-demo.gif)
 
@@ -12,62 +16,51 @@ The recording shows a running Azure Double portal with a fictional pull request.
 2. Select the new **Reviewers** tab once the portal confirms the install.
 3. Select **Re-request from all who voted** and check the confirmation.
 
-## Try It Locally
+## Try it locally
 
-1. Download `dblock.request-review-v0.1.1.zip` from the [Request Review 0.1.1 release](https://github.com/dblock/ado-request-review/releases/tag/v0.1.1). Rename the file to `dblock.request-review-v0.1.1.vsix`. The release ZIP is already a VSIX; don't extract or edit it.
-2. Start Azure Double with `--devops-port 0`, create a project, and use the [Git SDK sequence](git.md) to create a repository, main commit, changed feature branch, PR and reviewer votes. The [sample fixture import](fixtures.md) remains an alternative for testing only the extension.
-3. Open **Azure DevOps** in the Portal. Enter `fabrikam` and the project, repository and PR IDs returned by the SDK. With the optional fixture import, use repository ID `20000000-0000-4000-8000-000000000001` and PR number `42` instead.
-4. Choose the VSIX in **Local extension packages**, then select **Install extension**. The success message includes the package's actual display name and version; its contributed **Reviewers** tab appears.
-5. Open **Reviewers** and select **Re-request from all who voted**. The real extension resets two votes, posts one closed mention thread, flags those reviewers, reloads the APIs, and shows its saved reviewer state. Reloading the page and reopening the tab reads that same state.
+1. Download `dblock.request-review-v0.1.1.zip` from the [Request Review 0.1.1 release](https://github.com/dblock/ado-request-review/releases/tag/v0.1.1) and rename it to `dblock.request-review-v0.1.1.vsix`. The release ZIP is already a VSIX; don't extract or edit it.
+2. Start Azure Double with `--devops-port 0`, [create a project](projects.md), and [create a repository and pull request with reviewer votes](git.md#push-commits-and-open-a-pull-request). The [Git SDK sequence](git.md) creates a main commit, a changed feature branch, the pull request, and votes. To test only the extension, [import the sample fixture](fixtures.md) instead.
+3. Open **Azure DevOps** in the portal. Enter `fabrikam` and the project, repository, and pull request IDs the SDK returned. With the sample fixture, use repository ID `20000000-0000-4000-8000-000000000001` and pull request `42`.
+4. Choose the VSIX in **Local extension packages**, then select **Install extension**. The message names the package's display name and version, and its **Reviewers** tab appears.
+5. Open **Reviewers** and select **Re-request from all who voted**. The extension resets two votes, posts one closed mention thread, flags those reviewers, reloads the APIs, and shows the saved state. Reopening the tab after a reload reads the same state.
 
-The local install is a declared management operation, `azure-double devops extension install --organization fabrikam --package <package.json> --portal <portal-url>`, also available on **Management**. Its package document is `{"base64": "<original VSIX bytes encoded as base64>"}`. The dedicated page reads the selected VSIX and sends that same document to `POST /api/management/devops/extensions/{organization}` as `{"package": <document>}`; the encoding changes no packaged file. The operation returns `200` with the installed contribution, local asset URLs and ETag. An invalid archive returns `400`; a duplicate publisher/extension returns `409` without replacement. The existing management boundary rejects browser writes from another origin with `403`.
+Selecting the pull request's **Overview** tab reads its context again, so vote resets appear without a reload. The browser scenario checks that transition after the extension saves its reset, comment, and flags. [Verify the browser workflow](clients.md#verify-the-browser-workflow) runs it.
 
-Read installed packages with `azure-double devops extension list --organization fabrikam --portal <portal-url> --output json`, or `GET /api/management/devops/extensions/{organization}`. The list includes each installed package's metadata and local asset URLs, in stable order, and returns an empty array for an organization with no installations.
+## Install from a script
 
-## Supported Local Packages
+Run `azure-double devops extension install --organization fabrikam --package <package.json> --portal <portal-url>`, also available on **Management**. The package document is `{"base64": "<original VSIX bytes encoded as base64>"}`. The portal page sends the same document to `POST /api/management/devops/extensions/{organization}` as `{"package": <document>}`, and the encoding changes no packaged file. It returns `200` with the installed contribution, local asset URLs, and an ETag.
 
-The supported subset follows Microsoft's [extension manifest reference](https://learn.microsoft.com/en-us/azure/devops/extend/develop/manifest?view=azure-devops). A package uses manifest version 1, no custom contribution types, and exactly one supported scope. A `vso.code_write` package can contribute one ungated PR tab, as Request Review does. A `vso.code` package can contribute up to 64 entries from the following set:
+An invalid archive returns `400`, and a package with the same publisher and extension returns `409` without replacement. A browser write from another origin returns `403`.
 
-<!-- table:contributions:start -->
-| Contribution | Summary | Details |
-| --- | --- | --- |
-| `ms.vss-web.tab` | A PR tab in `ms.vss-code-web.pr-tabs`; gets project, repository and PR. | [Details](extensions.yaml#L16) |
-| `ms.vss-web.hub` | A Repos hub in `ms.vss-code-web.code-hub-group`; gets project and repository. | [Details](extensions.yaml#L20) |
-| `ms.vss-web.hub` | A settings hub in `ms.vss-web.project-admin-hub-group`; gets the project only. | [Details](extensions.yaml#L24) |
-| `ms.vss-web.feature` | A default-off project feature, in `ms.vss-web.managed-features`. | [Details](extensions.yaml#L28) |
-| `ms.vss-web.action` | A PR action in `ms.vss-code-web.pull-request-action-menu`; calls `execute`. | [Details](extensions.yaml#L32) |
-<!-- table:contributions:end -->
+List installed packages with `azure-double devops extension list --organization fabrikam --portal <portal-url> --output json`, or `GET /api/management/devops/extensions/{organization}`. The list holds each package's metadata and asset URLs in a stable order, and an empty array for an organization with no installs.
 
-Open a seeded or locally created PR to access these contributions. This page hosts Repos and settings hubs alongside PR tabs; it does not implement the full Azure DevOps navigation hierarchy. A view or action can have one `Feature` constraint referencing a feature declared in the same package. Azure Double rejects feature override rules. Toggle the feature under **Project extension features** to show or hide its contributions. The setting is isolated by project and survives a reload, but not a server restart. Use `azure-double devops extension-feature set` to change it from a script. Read the resulting state in a local PR's context or by reopening that PR in the portal; `extension list` does not return project state. See the [management reference](../../management-reference.md) for command arguments. Installed package metadata lists `scopes` and `contributions`; the first PR tab, if any, also supplies the existing top-level `contributionId`, `tabName` and `uri`.
+## Supported local packages
 
-Limits are 8 MiB compressed, 256 entries, 4 MiB per file and 16 MiB decompressed. The installer rejects traversal paths and duplicate file paths without extracting anything to disk. Entrypoints must be addressable HTML files. Addressable paths can contain up to three URL-safe segments, including the filename, so a relative reference such as `dist/assets/client.js` works unchanged. Azure Double serves only files marked addressable in the package. It does not interpret display ordering or replicate the live manifest validator. It does not connect to the Marketplace, upgrade installed packages or compare them with the live service. Installed packages and fixture state last only for this process.
+A package uses manifest version 1, no custom contribution types, and exactly one scope, following the [extension manifest reference](https://learn.microsoft.com/en-us/azure/devops/extend/develop/manifest?view=azure-devops):
 
-Selecting the pull request's **Overview** tab reads its current context again, so vote resets made by the extension appear without reloading the page. The browser scenario checks that transition after the extension saves its reset, comment and flags. The released Node client and the Request Review extension are separate clients. A native run does not establish that the browser workflow passed in a network-disabled container.
+- A `vso.code_write` package contributes one ungated pull request tab, as Request Review does. It gets the marker `azure-double-local`.
+- A `vso.code` package contributes up to 64 pull request tabs, Repos hubs, project settings hubs, project features, and pull request actions. It gets the read marker `azure-double-local-read`, which works on Git and project reads and can't write.
 
-The iframe uses the separate DevOps origin, `sandbox="allow-scripts allow-same-origin"`, a local-only content security policy, and no access to the portal's management DOM. The SDK host supplies contribution context, the fictional access marker, REST locations, navigation routes and query parameters, project and repository lookup, message dialogs, load notifications and resize acknowledgments. `getPageRoute()` supplies local IDs (`azure-double.devops.pull-request`, `azure-double.devops.repos`, and `azure-double.devops.project-settings`); these do not match Azure's route IDs. `openMessageDialog()` supports text and an optional title. The host rejects other dialog options, including confirmation buttons and callbacks. Browser alerts inside the frame are not supported. Other host services fail explicitly. `vso.code` gets `azure-double-local-read`, which works on supported Git and project reads; Azure Double refuses writes with that marker. `vso.code_write` retains `azure-double-local`. These markers model the difference for trusted extensions, not authorization or isolation from malicious packages. Extensions that hardcode a cloud service URL cannot use that URL here.
+The markers model this difference for trusted extensions, not authorization or isolation from a malicious package. An extension that hardcodes a cloud service URL can't use it here. Open a seeded or local pull request to reach the contributions; the page hosts Repos and settings hubs beside pull request tabs, without the full Azure DevOps navigation.
 
-`getHost()` describes an Azure DevOps Services organization, as [`IHostContext`](https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-sdk/ihostcontext) defines it: `type` is `4` (`HostType.Organization`), `isHosted` is `true`, and `serviceVersion` is `7.1`. Azure Double uses the organization name for both `id` and `name`; Azure uses a GUID for `id`. The [location service](https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-api/ilocationservice) returns the organization URL on the DevOps listener, such as `https://localhost:7499/fabrikam/`, for the core, Git, policy, pipelines and build resource areas, the same areas that `_apis/resourceAreas` lists, and for `getServiceLocation()` without arguments. That is how `getClient()` in `azure-devops-extension-api` finds its root path, so a client such as `GitRestClient` sends its requests to Azure Double with the access marker. Other resource areas, other service types or host levels, and `routeUrl()` fail explicitly, and `getAppToken()` fails because Azure Double issues no extension app tokens. The released REST client's generated methods send `7.2-preview` API versions, which Azure Double refuses with `501`; a request the extension issues through the client's `beginRequest()` with API version `7.1` reaches a supported route.
+A view or action can have one `Feature` constraint naming a feature from the same package, and feature override rules are refused. Toggle it under **Project extension features**, or with `azure-double devops extension-feature set` from the [management reference](../../management-reference.md). The setting is kept per project, survives a reload, but not a restart.
 
-The sequence shows the extension's actual browser and server interactions:
+Read the feature state in a local pull request's context, or by reopening the pull request; `extension list` returns no project state. Installed package metadata lists `scopes` and `contributions`, and the first pull request tab also supplies the top-level `contributionId`, `tabName`, and `uri`.
 
-```mermaid
-sequenceDiagram
-    participant User
-    participant Portal as Azure Double Portal
-    participant Frame as Unmodified VSIX iframe
-    participant DevOps as Local DevOps listener
-    User->>Portal: Install original VSIX bytes
-    Portal->>Portal: Validate and store manifest and assets
-    User->>Portal: Open contributed Reviewers tab
-    Frame->>Portal: SDK handshake and host services via XDM
-    Portal-->>Frame: Local project, PR, marker and Git location
-    Frame->>DevOps: GET PR and threads
-    User->>Frame: Re-request reviews
-    Frame->>DevOps: PATCH reviewer collection to reset votes
-    Frame->>DevOps: POST one closed mention thread
-    Frame->>DevOps: PATCH selected reviewers to flag them
-    Frame->>DevOps: GET PR and threads again
-    DevOps-->>Frame: Persisted local votes, flags and comments
-```
+Entrypoints must be addressable HTML files, and only addressable files are served. An addressable path holds up to three URL-safe segments, so a relative reference such as `dist/assets/client.js` works unchanged. The installer extracts nothing to disk.
 
-See [Verify the browser workflow](evidence.md#verify-the-browser-workflow).
+Azure Double doesn't interpret display ordering, replicate the live manifest validator, connect to the Marketplace, upgrade installed packages, or compare them with the live service.
+
+## Call the host
+
+The iframe has no access to the portal's management DOM. `getPageRoute()` returns local IDs that don't match Azure's route IDs. `openMessageDialog()` shows text and an optional title; other dialog options, confirmation buttons, callbacks, and browser alerts are refused.
+
+`getHost()` describes an organization as [`IHostContext`](https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-sdk/ihostcontext) defines it: `type` `4` (`HostType.Organization`). Azure Double uses the organization name as `id`, where Azure uses a GUID.
+
+The [location service](https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-api/ilocationservice) returns the organization URL on the DevOps listener, such as `https://localhost:7499/fabrikam/`, for the areas `_apis/resourceAreas` lists. So `getClient()` in `azure-devops-extension-api` finds its root, and a client such as `GitRestClient` reaches Azure Double with the marker.
+
+`getAppToken()` fails because Azure Double issues no extension app tokens. The released REST client's generated methods send `7.2-preview`, which returns `501`; a request through `beginRequest()` with `7.1` reaches a supported route.
+
+The released Node client and the extension are separate clients, and a native run doesn't establish that the browser workflow passes in a network-disabled container.
+
+Installed packages and fixtures last only for this process. [Operations](operations.md#local-extension-hosting) lists the contribution types, the host services an extension can call, and the package limits. The [crate README](../../../crates/azure-double-devops/README.md#extension-handshake-sequence) shows the handshake sequence.

@@ -854,8 +854,7 @@ fn start_at(command: &str, portal: &str) -> String {
 const DEFAULT_VAULTS: &str = "*.vault.azure-double.localhost";
 const DEFAULT_VAULT_SAMPLE: &str = "azure-double-status.vault.azure-double.localhost";
 const RESOLVER_SETTING: &str = "hosts: files myhostname";
-const VAULTS_DOCS: &str =
-    "https://github.com/Azure/double/blob/main/docs/services/key-vault/vaults.md";
+const VAULTS_DOCS: &str = "https://github.com/Azure/double/blob/main/docs/services/key-vault/seed.md#before-you-create-a-vault";
 
 /// The claim's installation root in the system trust store, which `certificate untrust` removes
 /// again when this is dropped, even when a step panics.

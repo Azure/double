@@ -47,16 +47,18 @@ pub(crate) const ROUTES: &str = r#"pub fn routes() -> Vec<Route> {
 
 pub(crate) const TEST: &str = "// covers: vault SetSecret\n#[test]\nfn sets_a_secret() {}\n";
 
-pub(crate) const PAGE: &str = "# Vault\n\n## Full Vault Operation Reference\n\n<!-- operations:start -->\n<!-- operations:end -->\n\nAfter.\n";
+/// The API coverage page.
+pub(crate) const SUMMARY: &str =
+    "# API coverage\n\n<!-- coverage:start -->\n<!-- coverage:end -->\n\nAfter the counts.\n";
 
-/// The coverage summary, with any rows that `rows` adds to the table under Not Emulated.
-macro_rules! summary {
+/// The services page, with any rows that `rows` adds to the table under Not Emulated.
+macro_rules! services {
     ($($rows:literal)?) => {
         concat!(
-            "# Coverage\n\n<!-- coverage:start -->\n<!-- coverage:end -->\n\nAfter the counts.\n\n<!-- not-emulated:start -->\n| Area | Services |\n|---|---|\n",
+            "# Services\n\n<!-- not-emulated:start -->\n| Area | Services |\n|---|---|\n",
             $($rows,)?
             "<!-- not-emulated:end -->\n"
         )
     };
 }
-pub(crate) use summary;
+pub(crate) use services;

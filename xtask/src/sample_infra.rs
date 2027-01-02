@@ -21,7 +21,7 @@ use std::process::Command;
 use serde_json::Value;
 
 /// The resource types and API versions that Azure Double's Resource Manager serves, as its
-/// [service page](../../docs/services/arm/README.md) lists them. A test checks each pair against
+/// [operations page](../../docs/services/arm/operations.md) lists them. A test checks each pair against
 /// that page.
 const SERVED: &[(&str, &str)] = &[
     ("Microsoft.Resources/resourceGroups", "2025-04-01"),
@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn every_served_pair_is_on_the_resource_manager_page() {
-        let page = include_str!("../../docs/services/arm/README.md");
+        let page = include_str!("../../docs/services/arm/operations.md");
         for (kind, version) in SERVED {
             let name = kind.rsplit('/').next().unwrap().to_ascii_lowercase();
             let found = page

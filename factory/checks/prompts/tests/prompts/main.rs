@@ -1498,6 +1498,10 @@ const TESTS: &[harness::Test] = &[
         docs::matrix_rows_link_their_details,
     ),
     (
+        "matrix_belongs_on_the_evidence_page",
+        docs::matrix_belongs_on_the_evidence_page,
+    ),
+    (
         "matrix_covers_every_scenario",
         docs::matrix_covers_every_scenario,
     ),

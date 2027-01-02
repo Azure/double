@@ -63,8 +63,7 @@ const LOOPBACK: [IpAddr; 2] = [
     IpAddr::V4(Ipv4Addr::LOCALHOST),
     IpAddr::V6(Ipv6Addr::LOCALHOST),
 ];
-const VAULTS_DOCS: &str =
-    "https://github.com/Azure/double/blob/main/docs/services/key-vault/vaults.md";
+const VAULTS_DOCS: &str = "https://github.com/Azure/double/blob/main/docs/services/key-vault/seed.md#before-you-create-a-vault";
 
 /// The order in which glibc asks sources for a host when `/etc/nsswitch.conf` doesn't exist or
 /// has no `hosts` line: the hosts file, then DNS, since glibc 2.35 (`nss/nss_database.c`, glibc

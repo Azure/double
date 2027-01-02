@@ -120,9 +120,10 @@
 //!   harness the engine socket.
 //!
 //!   From contract 14, `cargo xtask coverage --check`, which the build-the-fake check runs for a
-//!   service with a `spec` pin or a build that changes `docs/services.md`, and the
-//!   write-service-docs check runs when the service's page has an operations table or
-//!   `docs/services.md` has the coverage table, or the build's commit had either, runs inside the
+//!   service with a `spec` pin or a build that changes `docs/services.md` or
+//!   `docs/api-coverage.md`, and the write-service-docs check runs when the service's
+//!   `coverage.md` has an operations table or `docs/api-coverage.md` has the
+//!   coverage table, or the build's commit had either, runs inside the
 //!   same build image unless `DOUBLE_PROMPTS_HOST_CARGO=1` opts out. When a finding's remedy refreshes
 //!   the snapshot or writes the operations table, the check carries it out in that image, and the
 //!   finding tells the build to commit the changes it left. The task reads the image's clone of
@@ -322,7 +323,8 @@
 //!   `--input integrate-before-double FILE` and starts from that result's `commit` instead of the
 //!   target base.
 //!   From contract 54, the build may remove its own service from the table under Not Emulated in
-//!   `docs/services.md`. A run on a contract before 54 that does fails `table-not-owned`.
+//!   `docs/services.md`. A run on a contract before 54 that does fails `table-not-owned`, as does
+//!   any build that changes `docs/api-coverage.md` outside the coverage table.
 //!   With the `service` input, select-scope records the outcome the request's `Outcome:` line names
 //!   for a service with an official implementation, or holds the run until the request names one
 //!   clearly; without it, select-scope records only what a workflow from before outcomes routes.
@@ -352,13 +354,14 @@
 //!   image the acceptance report accepted with the suite the evaluation recorded. It runs the
 //!   `acceptance` check's `--replay` mode, prints the transcript, and exits with its status.
 //! - `prompts --coverage-matrix [--contract N] --input NAME FILE... [--details ROW]...` prints a
-//!   service page's coverage matrix, generated from the `select-scope`, `discover-behavior`,
-//!   `write-and-validate-scenarios`, `build-the-fake`, and `run-acceptance` outputs, in the
+//!   service's coverage matrix, which its `clients.md` holds, generated from the
+//!   `select-scope`, `discover-behavior`, `write-and-validate-scenarios`, `build-the-fake`, and
+//!   `run-acceptance` outputs, in the
 //!   layout of contract `N`, the version the run's write-service-docs validation passes, or of
 //!   contract 1 when none is given: from contract 16 a service that speaks a protocol other than
 //!   HTTP gets one table per protocol. Each
 //!   `--details` names a row, by its first cell without code marks, whose evidence cell links to
-//!   the page's `Coverage details` table. A provider resolves through
+//!   the tested-clients page's `Coverage details` table. A provider resolves through
 //!   `docs/services/services.yaml` in the working directory; an unregistered one prints
 //!   `write-service-docs: provider-unregistered: OPERATION: PROVIDER` on standard error and
 //!   exits 1, as a `--details` row the matrix doesn't have prints `details-row-unknown`. Exit

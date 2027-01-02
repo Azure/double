@@ -1,20 +1,21 @@
-//! The services page's generated table of the API coverage of each pinned service.
+//! The generated table of the API coverage of each pinned service, on the API coverage page.
 //!
-//! `cargo xtask coverage` writes the table between [`START`] and [`END`]. The first cell of a row
-//! holds the service's icon, and the second links the service's page.
+//! `cargo xtask coverage` writes the table between [`START`] and [`END`] in
+//! `docs/api-coverage.md`. The first cell of a row holds the service's icon, and the second links
+//! the service's page.
 
 use azure_double_markdown::between;
 
-/// The comment before the table on the services page.
+/// The comment before the table on the API coverage page.
 pub const START: &str = "<!-- coverage:start -->";
-/// The comment after the table on the services page.
+/// The comment after the table on the API coverage page.
 pub const END: &str = "<!-- coverage:end -->";
 /// The icon that says all of a service is implemented.
 pub const COMPLETE: &str = "✅";
 /// The icon that says all of a service was implemented at an earlier version.
 pub const COMPLETE_BEFORE: &str = "🚧";
 
-/// The start of a link from the services page to a page of a service.
+/// The start of a link from the services page or the API coverage page to a page of a service.
 const LINK: &str = "(services/";
 
 /// The first cell of the table row `line`, and the service whose folder the second cell links to,

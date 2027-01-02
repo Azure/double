@@ -1,6 +1,6 @@
-//! Tests for `cargo xtask coverage`, which writes and checks the operations table of each service
-//! page. Each test runs the built task, offline, on a small workspace in the test run's
-//! temporary directory.
+//! Tests for `cargo xtask coverage`, which writes and checks the operations table of each service's
+//! coverage page. Each test runs the built task, offline, on a small workspace in the
+//! test run's temporary directory.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -11,12 +11,19 @@ use std::process::{self, Command, Output};
 #[path = "support/executable.rs"]
 mod executable;
 
+#[path = "support/link.rs"]
+mod link;
+
 #[path = "support/vault.rs"]
 mod vault;
 
-use vault::{PAGE, REGISTRY, ROUTES, TEST};
+use vault::{REGISTRY, ROUTES, SUMMARY, TEST};
 
-const SUMMARY: &str = vault::summary!(
+/// The coverage page, with a table that `cargo xtask pages` writes from the page's YAML
+/// file after the operations table.
+const PAGE: &str = "# Coverage\n\n<!-- operations:start -->\n<!-- operations:end -->\n\n<!-- table:amqp:start -->\n| Frame |\n|---|\n| Attach |\n<!-- table:amqp:end -->\n\nAfter.\n";
+
+const SERVICES: &str = vault::services!(
     "| Messaging | [Service Bus](https://example.com/bus), Event Grid, foundry |\n"
 );
 
@@ -49,8 +56,9 @@ impl Scratch {
         scratch.write("docs/services/specs.json", SNAPSHOT);
         scratch.write("crates/vault-provider/src/lib.rs", ROUTES);
         scratch.write("crates/server/tests/vault.rs", TEST);
-        scratch.write("docs/services/vault/README.md", PAGE);
-        scratch.write("docs/services.md", SUMMARY);
+        scratch.write("docs/services/vault/coverage.md", PAGE);
+        scratch.write("docs/api-coverage.md", SUMMARY);
+        scratch.write("docs/services.md", SERVICES);
         scratch
     }
 
@@ -120,7 +128,7 @@ fn the_task_writes_the_table_and_the_check_then_passes() {
 
     let written = scratch.coverage(&[]);
     assert!(written.status.success(), "{}", stderr(&written));
-    let page = scratch.read("docs/services/vault/README.md");
+    let page = scratch.read("docs/services/vault/coverage.md");
     assert!(
         page.contains("Azure Double implements 1 of 2 operations of Vault secrets 7.5, from [azure-rest-api-specs at 0123456](https://github.com/Azure/azure-rest-api-specs/tree/0123456789abcdef0123456789abcdef01234567). `secrets.json` at the newer stable version 7.6 isn't pinned. The service may have more APIs, which aren't counted.\n"),
         "{page}"
@@ -131,7 +139,7 @@ fn the_task_writes_the_table_and_the_check_then_passes() {
     );
     assert!(
         page.contains(
-            "/secrets.json#L9)<br>`GET /secrets/{name}` |\n<!-- operations:end -->\n\nAfter.\n"
+            "/secrets.json#L9)<br>`GET /secrets/{name}` |\n<!-- operations:end -->\n\n<!-- table:amqp:start -->\n| Frame |\n|---|\n| Attach |\n<!-- table:amqp:end -->\n\nAfter.\n"
         ),
         "{page}"
     );
@@ -161,7 +169,7 @@ fn a_preview_pin_is_counted_at_its_preview_version() {
     let written = scratch.coverage(&[]);
 
     assert!(written.status.success(), "{}", stderr(&written));
-    let page = scratch.read("docs/services/vault/README.md");
+    let page = scratch.read("docs/services/vault/coverage.md");
     assert!(
         page.contains("Azure Double implements 1 of 2 operations of Vault secrets 2026-05-01-preview, from [azure-rest-api-specs at 0123456](https://github.com/Azure/azure-rest-api-specs/tree/0123456789abcdef0123456789abcdef01234567). The service may have more APIs, which aren't counted.\n"),
         "{page}"
@@ -191,7 +199,7 @@ fn an_azure_devops_operation_is_counted() {
     let written = scratch.coverage(&[]);
 
     assert!(written.status.success(), "{}", stderr(&written));
-    let page = scratch.read("docs/services/vault/README.md");
+    let page = scratch.read("docs/services/vault/coverage.md");
     let row = page
         .lines()
         .find(|line| line.contains("[Pull Requests_Create Pull Request]"))
@@ -227,10 +235,10 @@ fn the_check_fails_on_a_stale_table_and_writes_nothing() {
     assert_eq!(checked.status.code(), Some(1));
     assert_eq!(
         stderr(&checked),
-        "docs/services/vault/README.md has a stale operations table. Run `cargo xtask coverage`.\ndocs/services.md has a stale coverage table. Run `cargo xtask coverage`.\n"
+        "docs/services/vault/coverage.md has a stale operations table. Run `cargo xtask coverage`.\ndocs/api-coverage.md has a stale coverage table. Run `cargo xtask coverage`.\n"
     );
-    assert_eq!(scratch.read("docs/services/vault/README.md"), PAGE);
-    assert_eq!(scratch.read("docs/services.md"), SUMMARY);
+    assert_eq!(scratch.read("docs/services/vault/coverage.md"), PAGE);
+    assert_eq!(scratch.read("docs/api-coverage.md"), SUMMARY);
 }
 
 #[test]
@@ -247,7 +255,7 @@ fn the_check_fails_on_a_route_without_a_covering_test() {
     assert_eq!(checked.status.code(), Some(1));
     assert_eq!(
         stderr(&checked),
-        "crates/vault-provider/src/lib.rs:2 names the operation SetSecret, but no test has a `// covers: vault SetSecret` marker. Mark the HTTP test that sends it.\ndocs/services/vault/README.md has a stale operations table. Run `cargo xtask coverage`.\n"
+        "crates/vault-provider/src/lib.rs:2 names the operation SetSecret, but no test has a `// covers: vault SetSecret` marker. Mark the HTTP test that sends it.\ndocs/services/vault/coverage.md has a stale operations table. Run `cargo xtask coverage`.\n"
     );
 }
 
@@ -279,13 +287,12 @@ fn the_task_writes_one_row_for_a_service_with_two_pinned_files() {
 
     assert!(written.status.success(), "{}", stderr(&written));
     assert_eq!(
-        scratch.read("docs/services.md"),
-        "# Coverage\n\n<!-- coverage:start -->\n\
+        scratch.read("docs/api-coverage.md"),
+        "# API coverage\n\n<!-- coverage:start -->\n\
          |  | Service | Implemented operations | By API |\n\
          |---|---|---|---|\n\
          | 🟡 | [Vault](services/vault/README.md) | 2 of 3 | [Secrets](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/data-plane/Secrets/stable/7.5/secrets.json) 7.5 (data plane): 2 of 2<br>[Contoso.Vault](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/resource-manager/Contoso.Vault/stable/2026-05-15/openapi.json) 2026-05-15 (Resource Manager): 0 of 1<br>`secrets.json` at the newer stable version 7.6 isn't pinned.<br>The service may have more APIs, which aren't counted. |\n\
-         <!-- coverage:end -->\n\nAfter the counts.\n\n\
-         <!-- not-emulated:start -->\n| Area | Services |\n|---|---|\n| Messaging | [Service Bus](https://example.com/bus), Event Grid, foundry |\n<!-- not-emulated:end -->\n"
+         <!-- coverage:end -->\n\nAfter the counts.\n"
     );
     let checked = scratch.coverage(&["--check"]);
     assert!(checked.status.success(), "{}", stderr(&checked));
@@ -311,7 +318,7 @@ fn a_service_is_complete_only_at_its_newest_version_with_no_api_left_out() {
         scratch.write("docs/services/specs.json", &snapshot.to_string());
         let written = scratch.coverage(&[]);
         assert!(written.status.success(), "{}", stderr(&written));
-        let page = scratch.read("docs/services.md");
+        let page = scratch.read("docs/api-coverage.md");
         page.lines()
             .find(|line| line.contains("[Vault]"))
             .expect("the service has a row")
@@ -349,7 +356,7 @@ fn a_pin_that_counts_part_of_a_file_checks_off_its_operations_but_not_the_servic
 
     assert!(written.status.success(), "{}", stderr(&written));
     let left_out = "Only the operations of `secrets.json` under `/secrets` are counted.";
-    let page = scratch.read("docs/services/vault/README.md");
+    let page = scratch.read("docs/services/vault/coverage.md");
     assert!(page.contains(left_out), "{page}");
     assert!(page.contains("implements 2 of 2 operations"), "{page}");
     for (test, operation) in [
@@ -363,7 +370,7 @@ fn a_pin_that_counts_part_of_a_file_checks_off_its_operations_but_not_the_servic
             "{page}"
         );
     }
-    let coverage = scratch.read("docs/services.md");
+    let coverage = scratch.read("docs/api-coverage.md");
     let row = coverage
         .lines()
         .find(|line| line.contains("[Vault]"))
@@ -414,9 +421,9 @@ fn a_pin_that_counts_by_area_lists_only_the_operations_of_its_areas() {
 
     assert!(written.status.success(), "{}", stderr(&written));
     let covers = "The list has selected operations from these areas: Stored Secrets.";
-    let page = scratch.read("docs/services/vault/README.md");
+    let page = scratch.read("docs/services/vault/coverage.md");
     assert!(page.contains(covers), "{page}");
-    let coverage = scratch.read("docs/services.md");
+    let coverage = scratch.read("docs/api-coverage.md");
     let row = coverage
         .lines()
         .find(|line| line.contains("[Vault]"))
@@ -455,32 +462,32 @@ fn a_pin_that_counts_by_area_lists_only_the_operations_of_its_areas() {
 #[test]
 fn the_check_fails_on_stale_counts() {
     let scratch = Scratch::written("stale-counts");
-    let page = scratch.read("docs/services.md");
-    scratch.write("docs/services.md", &page.replace("1 of 2", "2 of 2"));
+    let page = scratch.read("docs/api-coverage.md");
+    scratch.write("docs/api-coverage.md", &page.replace("1 of 2", "2 of 2"));
 
     assert_eq!(
         failed_check(&scratch),
-        "docs/services.md has a stale coverage table. Run `cargo xtask coverage`.\n"
+        "docs/api-coverage.md has a stale coverage table. Run `cargo xtask coverage`.\n"
     );
 }
 
 #[test]
 fn a_missing_coverage_page_or_marker_is_refused() {
     let scratch = Scratch::written("counts-page");
-    let page = scratch.read("docs/services.md");
+    let page = scratch.read("docs/api-coverage.md");
     scratch.write(
-        "docs/services.md",
+        "docs/api-coverage.md",
         &page.replace("<!-- coverage:end -->\n", ""),
     );
     assert_eq!(
         failed_check(&scratch),
-        "docs/services.md has no `<!-- coverage:start -->` and `<!-- coverage:end -->` markers. Add them where the coverage table belongs.\n"
+        "docs/api-coverage.md has no `<!-- coverage:start -->` and `<!-- coverage:end -->` markers. Add them where the coverage table belongs.\n"
     );
 
-    fs::remove_file(scratch.dir.join("docs/services.md")).expect("the page is removed");
+    fs::remove_file(scratch.dir.join("docs/api-coverage.md")).expect("the page is removed");
     assert_eq!(
         failed_check(&scratch),
-        "docs/services.md doesn't exist. Create it with the `<!-- coverage:start -->` and `<!-- coverage:end -->` markers.\n"
+        "docs/api-coverage.md doesn't exist. Create it with the `<!-- coverage:start -->` and `<!-- coverage:end -->` markers.\n"
     );
 }
 
@@ -526,54 +533,21 @@ fn a_services_page_without_the_not_emulated_table_is_refused() {
 #[test]
 fn a_page_without_markers_is_refused() {
     let scratch = Scratch::new("markers");
-    scratch.write("docs/services/vault/README.md", "# Vault\n");
+    scratch.write("docs/services/vault/coverage.md", "# Vault\n");
 
     let written = scratch.coverage(&[]);
 
     assert_eq!(written.status.code(), Some(1));
     assert_eq!(
         stderr(&written),
-        "docs/services/vault/README.md has no `<!-- operations:start -->` and `<!-- operations:end -->` markers. Add them under a `## Full Vault Operation Reference` heading.\n"
+        "docs/services/vault/coverage.md has no `<!-- operations:start -->` and `<!-- operations:end -->` markers. Add them where the operations table belongs.\n"
     );
-}
-
-#[test]
-fn an_operations_table_outside_its_section_is_refused() {
-    let scratch = Scratch::written("heading");
-    let page = scratch.read("docs/services/vault/README.md");
-    let heading = "## Full Vault Operation Reference\n";
-    for section in [
-        "",
-        "## Operations\n",
-        "### Full Vault Operation Reference\n",
-        "## Full Vault Operation Reference\n\n### Updates\n",
-        "```markdown\n## Full Vault Operation Reference\n```\n",
-    ] {
-        scratch.write(
-            "docs/services/vault/README.md",
-            &page.replace(heading, section),
-        );
-
-        assert_eq!(
-            failed_check(&scratch),
-            "docs/services/vault/README.md has its operations table outside the `## Full Vault Operation Reference` section. Put the `<!-- operations:start -->` and `<!-- operations:end -->` markers under that heading.\n",
-            "{section}"
-        );
-    }
-
-    let intro = format!("{heading}\nThe tables list each operation.\n");
-    scratch.write(
-        "docs/services/vault/README.md",
-        &page.replace(heading, &intro),
-    );
-    let checked = scratch.coverage(&["--check"]);
-    assert!(checked.status.success(), "{}", stderr(&checked));
 }
 
 #[test]
 fn a_pinned_service_without_a_page_is_refused() {
     let scratch = Scratch::written("no-page");
-    fs::remove_file(scratch.dir.join("docs/services/vault/README.md"))
+    fs::remove_file(scratch.dir.join("docs/services/vault/coverage.md"))
         .expect("the page is removed");
 
     let checked = scratch.coverage(&["--check"]);
@@ -581,7 +555,7 @@ fn a_pinned_service_without_a_page_is_refused() {
     assert_eq!(checked.status.code(), Some(1));
     assert_eq!(
         stderr(&checked),
-        "docs/services/vault/README.md doesn't exist. Create the service page with the `<!-- operations:start -->` and `<!-- operations:end -->` markers under a `## Full Vault Operation Reference` heading.\n"
+        "docs/services/vault/coverage.md doesn't exist. Create the coverage page with the `<!-- operations:start -->` and `<!-- operations:end -->` markers.\n"
     );
 }
 
@@ -589,14 +563,14 @@ fn a_pinned_service_without_a_page_is_refused() {
 fn an_operations_table_without_a_pin_is_refused() {
     let scratch = Scratch::new("orphan");
     assert!(scratch.coverage(&[]).status.success());
-    scratch.write("docs/services/other/README.md", PAGE);
+    scratch.write("docs/services/other/coverage.md", PAGE);
 
     let checked = scratch.coverage(&["--check"]);
 
     assert_eq!(checked.status.code(), Some(1));
     assert_eq!(
         stderr(&checked),
-        "docs/services/other/README.md has an operations table, but other has no spec pin in docs/services/services.yaml. Remove the table and its `<!-- operations:start -->` and `<!-- operations:end -->` markers, or pin the service's specification.\n"
+        "docs/services/other/coverage.md has an operations table, but other has no spec pin in docs/services/services.yaml. Remove the table and its `<!-- operations:start -->` and `<!-- operations:end -->` markers, or pin the service's specification.\n"
     );
 }
 
@@ -674,7 +648,7 @@ fn an_operation_from_a_file_the_pin_doesnt_list_is_refused() {
 
     assert_eq!(
         failed_check(&scratch),
-        "docs/services/specs.json gives the operation GetSecret of vault from specification/vault/stable/7.5/keys.json, which the spec pin of vault doesn't list. Run `cargo xtask coverage --refresh`.\ndocs/services/vault/README.md has a stale operations table. Run `cargo xtask coverage`.\ndocs/services.md has a stale coverage table. Run `cargo xtask coverage`.\n"
+        "docs/services/specs.json gives the operation GetSecret of vault from specification/vault/stable/7.5/keys.json, which the spec pin of vault doesn't list. Run `cargo xtask coverage --refresh`.\ndocs/services/vault/coverage.md has a stale operations table. Run `cargo xtask coverage`.\ndocs/api-coverage.md has a stale coverage table. Run `cargo xtask coverage`.\n"
     );
 }
 
@@ -800,14 +774,14 @@ fn with_login(name: &str) -> Scratch {
     scratch
 }
 
-/// The `reference.yaml` of a page that lists `POST` at `path`.
+/// The `coverage.yaml` of a page that lists `POST` at `path`.
 fn listing(path: &str) -> String {
     format!(
         "operations:\n  routes:\n    heading: Operation\n    items:\n      - method: POST\n        path: {path}\n        summary: Gets a token.\n"
     )
 }
 
-const LISTED: &str = "docs/services/login/reference.yaml";
+const LISTED: &str = "docs/services/login/coverage.yaml";
 
 #[test]
 fn a_page_listed_by_hand_is_compared_with_the_declared_routes() {
@@ -821,13 +795,13 @@ fn a_page_listed_by_hand_is_compared_with_the_declared_routes() {
 
     assert!(
         message.contains(
-            "crates/login-provider/src/routes.rs:3 declares `POST /{tenant}/token`, which docs/services/login/reference.yaml doesn't list."
+            "crates/login-provider/src/routes.rs:3 declares `POST /{tenant}/token`, which docs/services/login/coverage.yaml doesn't list."
         ),
         "{message}"
     );
     assert!(
         message.contains(
-            "docs/services/login/reference.yaml:5 lists `POST /{tenant}/tokens`, but no route of login serves it."
+            "docs/services/login/coverage.yaml:5 lists `POST /{tenant}/tokens`, but no route of login serves it."
         ),
         "{message}"
     );
@@ -867,7 +841,7 @@ fn a_page_listed_by_hand_in_a_linked_file_or_folder_is_refused() {
     let scratch = with_login("linked");
     let written = scratch.coverage(&[]);
     assert!(written.status.success(), "{}", stderr(&written));
-    scratch.write("elsewhere/reference.yaml", &listing("/{tenant}/token"));
+    scratch.write("elsewhere/coverage.yaml", &listing("/{tenant}/token"));
     let folder = scratch.dir.join("docs/services/login");
     let refused = |link: &str| {
         let message = failed_check(&scratch);
@@ -883,14 +857,14 @@ fn a_page_listed_by_hand_in_a_linked_file_or_folder_is_refused() {
     fs::remove_file(&folder).expect("the link is removed");
     fs::create_dir(&folder).expect("a folder");
     std::os::unix::fs::symlink(
-        scratch.dir.join("elsewhere/reference.yaml"),
-        folder.join("reference.yaml"),
+        scratch.dir.join("elsewhere/coverage.yaml"),
+        folder.join("coverage.yaml"),
     )
     .expect("a link");
     refused(LISTED);
 }
 
-/// The `reference.yaml` of a page that lists `POST` at `path` as not implemented.
+/// The `coverage.yaml` of a page that lists `POST` at `path` as not implemented.
 fn unserved(path: &str) -> String {
     format!(
         "{}        status: ❌\nstatuses:\n  - {{label: ❌, meaning: Not served.}}\n",
@@ -929,7 +903,7 @@ fn a_page_listed_by_hand_lists_each_endpoint_of_the_discovery_document() {
 
     assert!(
         message.contains(
-            "docs/services/login/discovery.json has `device_endpoint` at `/common/device`, which docs/services/login/reference.yaml doesn't list."
+            "docs/services/login/discovery.json has `device_endpoint` at `/common/device`, which docs/services/login/coverage.yaml doesn't list."
         ),
         "{message}"
     );
@@ -1042,4 +1016,56 @@ fn a_linked_discovery_document_is_neither_read_nor_written() {
         );
     }
     assert_eq!(scratch.read("elsewhere.json"), before);
+}
+
+/// The task neither writes a coverage page in a service folder that links outside the workspace
+/// nor the API coverage page through a link, and leaves the pages there unchanged.
+#[test]
+fn a_coverage_page_behind_a_link_is_not_written() {
+    let scratch = Scratch::new("linked-page");
+    let folder = scratch.dir.join("docs/services/vault");
+    let elsewhere = scratch.dir.join("elsewhere");
+    fs::rename(&folder, &elsewhere).expect("the folder moves");
+    link::link_folder(&elsewhere, &folder);
+
+    let refused = scratch.coverage(&[]);
+
+    assert_eq!(refused.status.code(), Some(1), "{}", stderr(&refused));
+    assert!(
+        stderr(&refused).contains(
+            "docs/services/vault: This is a link or isn't a regular file. Replace it with one in the workspace."
+        ),
+        "{}",
+        stderr(&refused)
+    );
+    assert_eq!(scratch.read("elsewhere/coverage.md"), PAGE);
+    assert_eq!(scratch.read("docs/api-coverage.md"), SUMMARY);
+
+    #[cfg(unix)]
+    {
+        fs::remove_file(&folder).expect("the link is removed");
+        fs::rename(&elsewhere, &folder).expect("the folder moves back");
+        fs::rename(
+            scratch.dir.join("docs/api-coverage.md"),
+            scratch.dir.join("summary.md"),
+        )
+        .expect("the page moves");
+        std::os::unix::fs::symlink(
+            scratch.dir.join("summary.md"),
+            scratch.dir.join("docs/api-coverage.md"),
+        )
+        .expect("a link");
+
+        let refused = scratch.coverage(&[]);
+
+        assert_eq!(refused.status.code(), Some(1), "{}", stderr(&refused));
+        assert!(
+            stderr(&refused)
+                .contains("docs/api-coverage.md: This is a link or isn't a regular file."),
+            "{}",
+            stderr(&refused)
+        );
+        assert_eq!(scratch.read("summary.md"), SUMMARY);
+        assert_eq!(scratch.read("docs/services/vault/coverage.md"), PAGE);
+    }
 }

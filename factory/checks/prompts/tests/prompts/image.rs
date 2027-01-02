@@ -112,7 +112,7 @@ fn host_cargo(tree: &Tree) -> Vec<Vec<String>> {
 
 /// Asserts `args` runs `cargo` with `task` in the image the check provisioned, by the ID its
 /// commit printed, with the committed Rust channel and no automatic toolchain install, the
-/// worktree read-only, `docs/services` and `docs/services.md` writable only when `writes`, and the
+/// worktree read-only, `docs/services` and `docs/api-coverage.md` writable only when `writes`, and the
 /// network only when `network`.
 fn in_image(tree: &Tree, args: &[String], task: &[&str], writes: bool, network: bool) {
     let committed = tree
@@ -144,7 +144,7 @@ fn in_image(tree: &Tree, args: &[String], task: &[&str], writes: bool, network: 
         volumes.contains(&format!("{}:{mount}:ro", root.display())),
         "the worktree isn't read-only: {args:?}"
     );
-    let docs = ["services", "services.md"].map(|name| {
+    let docs = ["services", "api-coverage.md"].map(|name| {
         format!(
             "{}:{mount}/docs/{name}",
             root.join("docs").join(name).display()
@@ -192,7 +192,7 @@ pub(crate) fn checked_in_image(tree: &Tree, runs: usize) {
 }
 
 /// Asserts the check ran `runs` containers of the build image and never the host's cargo: the
-/// table write, with `docs/services` and `docs/services.md` writable and no network, in the
+/// table write, with `docs/services` and `docs/api-coverage.md` writable and no network, in the
 /// containers that `writes` lists by position, and `cargo xtask coverage --check` in the image's
 /// clone of the committed `HEAD` in the rest.
 pub(crate) fn ran_in_image(tree: &Tree, runs: usize, writes: &[usize]) {
@@ -211,7 +211,7 @@ pub(crate) fn ran_in_image(tree: &Tree, runs: usize, writes: &[usize]) {
 /// A build-the-fake run that pins a specification runs `cargo xtask coverage --check` in the
 /// build image's clone of the committed `HEAD`, never with the host's cargo. When a finding's remedy
 /// refreshes the snapshot, the check carries it out in the same image, `--refresh` with
-/// `docs/services` and `docs/services.md` writable and the network, then the table write without
+/// `docs/services` and `docs/api-coverage.md` writable and the network, then the table write without
 /// the network, and tells the build to commit the changes instead of naming a command to run.
 pub(crate) fn build_the_fake_runs_coverage_in_the_build_image() {
     let tree = Tree::new("image-build");
@@ -231,7 +231,7 @@ pub(crate) fn build_the_fake_runs_coverage_in_the_build_image() {
     assert_eq!(result.code, Some(1), "{}", result.stderr);
     assert!(
         result.stderr.lines().any(|line| line
-            == "build-the-fake: operations-check: docs/services/specs.json has no entry for the spec pin of graph. The check ran `cargo xtask coverage --refresh` in the build image, which left its changes under `docs/services` and in `docs/services.md` in the worktree; commit them."),
+            == "build-the-fake: operations-check: docs/services/specs.json has no entry for the spec pin of graph. The check ran `cargo xtask coverage --refresh` in the build image, which left its changes under `docs/services` and in `docs/api-coverage.md` in the worktree; commit them."),
         "{}",
         result.stderr
     );
@@ -269,7 +269,7 @@ pub(crate) fn a_refresh_is_carried_out_past_a_waiting_operation() {
     assert_eq!(
         found,
         [
-            "build-the-fake: operations-check: docs/services/specs.json has no entry for the spec pin of graph. The check ran `cargo xtask coverage --refresh` in the build image, which left its changes under `docs/services` and in `docs/services.md` in the worktree; commit them."
+            "build-the-fake: operations-check: docs/services/specs.json has no entry for the spec pin of graph. The check ran `cargo xtask coverage --refresh` in the build image, which left its changes under `docs/services` and in `docs/api-coverage.md` in the worktree; commit them."
         ],
         "{}",
         result.stderr
@@ -1877,8 +1877,9 @@ pub(crate) fn opt_in_and_opt_out_together_fail() {
 }
 
 /// `prompts --xtask-coverage` runs each of the task's modes in the build image: `--check` with
-/// no network and nothing writable, the table writer with `docs/services` and `docs/services.md`
-/// writable, and `--refresh` with both writable and the network, never with the host's cargo.
+/// no network and nothing writable, the table writer with `docs/services` and
+/// `docs/api-coverage.md` writable, and `--refresh` with both writable and the network, never
+/// with the host's cargo.
 pub(crate) fn xtask_coverage_runs_in_the_build_image() {
     let tree = Tree::new("image-xtask");
     tree.install_engine();

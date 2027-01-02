@@ -54,7 +54,7 @@ By default every service starts. `azure-double start --service <name>` starts on
 
 Without `--service`, `start` reads the selection from the `AZURE_DOUBLE_SERVICES` environment variable, a list of service names separated by commas, such as `key-vault,mail`. Spaces around a name and empty entries are ignored, so an empty variable starts every service. Any `--service` replaces the variable instead of adding to it. When a name from the variable fails, the error says that the variable chose it.
 
-The product includes the fault rules as a platform service. Azure DevOps is a selectable service, but its network listener still needs a [port or HTTPS origin](services/azure-devops/projects.md).
+The product includes the fault rules as a platform service. Azure DevOps is a selectable service, but its network listener still needs a [port or HTTPS origin](services/azure-devops/connect.md#start-the-listener).
 
 ```console
 $ azure-double start --service mail

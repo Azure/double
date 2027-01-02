@@ -236,7 +236,7 @@ pub(crate) fn every_scope_item_has_a_scenario() {
     );
 }
 
-/// Released clients send one operation at different API versions, so a scope operation declares
+/// Tested clients send one operation at different API versions, so a scope operation declares
 /// each of them, and from contract 12 a scenario covers it at any one it declares and at no
 /// other. A single version stays a string, as scopes written before the list were.
 pub(crate) fn operations_declare_each_api_version() {

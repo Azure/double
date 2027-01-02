@@ -1,0 +1,191 @@
+# The routes and grant types in the tables of coverage.md. That page is written by hand, except for each table
+# between `<!-- table:<name>:start -->` and `<!-- table:<name>:end -->`, which `cargo xtask pages`
+# writes from this file. Edit them here and run the task. An entry's fields:
+#
+#   method, path     A method and path of Microsoft Entra ID. `method` can list several methods.
+#   also             Further methods and paths that the same operation covers.
+#   anchor           The id of an anchor before the operation, for links to it.
+#   summary          One line for the page's table.
+#   status           A label from `statuses` below.
+#   name             A grant type of the token endpoint.
+#   behavior         What the authority does for the route or grant type.
+#   source           Microsoft's page for the route or grant type.
+#
+# The page shows each entry's operation, summary and status, and links here for the rest. See
+# docs/xtask.md#tables-from-yaml-files for the format.
+statuses:
+  - label: served
+    meaning: The authority serves the route.
+  - label: ✅
+    meaning: Works, and was tested.
+  - label: ❌
+    meaning: Doesn't work with Azure Double.
+operations:
+  routes:
+    heading: Method and path
+    items:
+      - method: GET
+        path: /{tenant}/v2.0/.well-known/openid-configuration
+        summary: Returns the tenant's v2.0 issuer and local endpoints.
+        status: served
+        behavior: Returns the tenant issuer and local endpoints, with code, query, form_post, S256, and RS256 support
+      - method: GET
+        path: /{tenant}/discovery/v2.0/keys
+        summary: Returns the tenant's active RSA public key.
+        status: served
+        behavior: Returns the tenant's active RSA public key with `kid`, `n`, and `e`
+      - method: GET
+        path: /organizations/v2.0/.well-known/openid-configuration
+        summary: Returns tenant-independent metadata with the `{tenantid}` issuer template.
+        status: served
+        behavior: 'Returns tenant-independent metadata for `organizations` or `common`: issuer `{authority}/{tenantid}/v2.0` with the literal `{tenantid}` template, and endpoints under the same selector'
+      - method: GET
+        path: /organizations/discovery/v2.0/keys
+        summary: Returns every imported tenant's signing key with its issuer.
+        status: served
+        behavior: Returns every imported tenant's signing key for `organizations` or `common`. Each key's `issuer` names its own tenant's v2.0 issuer
+      - method: GET
+        path: /{tenant}/oauth2/v2.0/authorize
+        summary: Checks the request and shows sign-in controls unless a session exists.
+        status: served
+        behavior: Checks the application, registered callback, and S256 request; displays sign-in controls unless a local session exists. Returns a refused request to the registered callback as [Authorization errors](operations.md#authorization-errors) describes.
+      - method: POST
+        path: /{tenant}/oauth2/v2.0/authorize
+        summary: Signs in the member or guest and returns a code.
+        status: served
+        behavior: Authenticates the imported member or guest, checks delegated consent, and returns a recorded code or a refusal through query or form_post.
+      - method: POST
+        path: /{tenant}/oauth2/v2.0/token
+        summary: Serves the authorization code, refresh token and client credentials grants.
+        status: served
+        behavior: Authenticates confidential clients on every grant; serves authorization_code, refresh_token, and client_credentials
+      - method: GET
+        path: /{tenant}/oauth2/v2.0/logout
+        summary: Ends the local session and returns to a registered callback.
+        status: served
+        behavior: Ends the local session and returns to a registered callback with the original state, without requiring client_id
+      - method: [GET, POST]
+        path: /organizations/oauth2/v2.0/authorize
+        summary: Signs the member in at the home tenant of the sign-in name's domain.
+        status: served
+        behavior: 'For `organizations` or `common`: signs the member in at the home tenant that the sign-in name''s domain names, and returns a code bound to that tenant. A local session from any tenant signs in without the form'
+      - method: POST
+        path: /organizations/oauth2/v2.0/token
+        summary: Redeems a code or refresh token at the user's home tenant.
+        status: served
+        behavior: 'For `organizations` or `common`: authenticates the client against the tenant that registers it, then redeems a code or refresh token at the signed-in user''s home tenant'
+      - method: GET
+        path: /organizations/oauth2/v2.0/logout
+        summary: Ends the local session in whichever tenant it signed in.
+        status: served
+        behavior: 'For `organizations` or `common`: ends the local session in whichever tenant it signed in'
+      - method: GET
+        path: /common/discovery/instance
+        summary: Answers instance discovery for this authority or `login.microsoftonline.com`.
+        status: served
+        behavior: 'For api-version 1.0 or 1.1, when `authorization_endpoint` names this authority (with or without its port) or `https://login.microsoftonline.com`: returns the configured authority''s metadata address, v2.0 for `/{tenant}/oauth2/v2.0/authorize` and v1.0 for `/{tenant}/oauth2/authorize`, and its host as the only alias. Another instance returns `invalid_instance` with AADSTS50049, and any other request returns `invalid_request` with AADSTS50050'
+      - anchor: v1-discovery
+        method: GET
+        path: /{tenant}/.well-known/openid-configuration
+        summary: Returns v1.0 metadata, issuer `https://sts.windows.net/{tenant-id}/` by default.
+        status: served
+        behavior: 'Returns the tenant''s v1.0 metadata: issuer `https://sts.windows.net/{tenant-id}/` under the default, or `https://sts.<suffix>/{tenant-id}/` under Azure Double''s own cloud, and the same signing keys as v2.0'
+      - method: GET
+        path: /{tenant}/discovery/keys
+        summary: Returns the same RSA public key as the v2.0 keys route.
+        status: served
+        behavior: Returns the same RSA public key as the v2.0 keys route
+      - method: [GET, POST]
+        path: /{tenant}/oauth2/authorize
+        also:
+          - method: POST
+            path: /{tenant}/oauth2/token
+        summary: Returns `unsupported_operation`; clients use the v2.0 endpoints.
+        status: ❌
+        behavior: Listed in the v1.0 metadata; return `unsupported_operation`. Clients use the v2.0 endpoints
+      - method: POST
+        path: /{tenant}/oauth2/v2.0/devicecode
+        summary: Starts the device code flow.
+        status: ❌
+        behavior: Returns HTTP 501 with the code `NotImplemented`.
+        source: '[Device authorization request](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code#device-authorization-request)'
+      - method: GET
+        path: /{tenant}/v2.0/adminconsent
+        also:
+          - method: GET
+            path: /{tenant}/adminconsent
+        summary: Asks an administrator to consent to an application's permissions.
+        status: ❌
+        behavior: Returns HTTP 501 with the code `NotImplemented`.
+        source: '[Admin consent](https://learn.microsoft.com/en-us/entra/identity-platform/v2-admin-consent) and [Grant tenant-wide admin consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent)'
+      - method: GET
+        path: /{tenant}/saml2
+        summary: Signs a user in or out with SAML 2.0.
+        status: ❌
+        behavior: Returns HTTP 501 with the code `NotImplemented`.
+        source: '[Single sign-on](https://learn.microsoft.com/en-us/entra/identity-platform/single-sign-on-saml-protocol) and [single sign-out](https://learn.microsoft.com/en-us/entra/identity-platform/single-sign-out-saml-protocol)'
+      - method: GET
+        path: /{tenant}/wsfed
+        summary: Signs a user in with WS-Federation.
+        status: ❌
+        behavior: Returns HTTP 501 with the code `NotImplemented`.
+        source: '[Federation metadata](https://learn.microsoft.com/en-us/entra/identity-platform/federation-metadata)'
+      - method: GET
+        path: /{tenant}/FederationMetadata/2007-06/FederationMetadata.xml
+        summary: Returns the tenant's SAML and WS-Federation metadata.
+        status: ❌
+        behavior: Returns HTTP 501 with the code `NotImplemented`.
+        source: '[Federation metadata](https://learn.microsoft.com/en-us/entra/identity-platform/federation-metadata)'
+      - method: GET
+        path: /oidc/userinfo
+        also:
+          - method: POST
+            path: /oidc/userinfo
+        summary: Returns claims about the signed-in user, on the Microsoft Graph host.
+        status: ❌
+        behavior: The Microsoft Graph listener returns HTTP 501 with the code `NotImplemented`.
+        source: '[UserInfo endpoint](https://learn.microsoft.com/en-us/entra/identity-platform/userinfo)'
+      - method: POST
+        path: /{tenant}/kerberos
+        summary: Carries Kerberos messages to Microsoft Entra Kerberos.
+        status: ❌
+        behavior: Returns HTTP 501 with the code `NotImplemented`. The discovery document names the path without a method. `POST` is the method of the Kerberos proxy protocol.
+        source: '[Microsoft Entra Kerberos](https://learn.microsoft.com/en-us/entra/identity/authentication/kerberos) and [Kerberos proxy protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-kkdcp/835af631-9ad7-4647-8281-ab5201ff8716)'
+  grants:
+    heading: Grant type
+    items:
+      - name: '`authorization_code`'
+        summary: Redeems a code from the sign-in page.
+        status: ✅
+        behavior: Released MSAL for Python redeems a code in [own_cloud_sign_in.py](../../../tests/acceptance/entra/own_cloud_sign_in.py).
+        source: '[Authorization code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow)'
+      - name: '`refresh_token`'
+        summary: Returns new tokens for a signed-in user.
+        status: ✅
+        behavior: Released MSAL for Python redeems a refresh token in [own_cloud_sign_in.py](../../../tests/acceptance/entra/own_cloud_sign_in.py).
+        source: '[Refresh the access token](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow#refresh-the-access-token)'
+      - name: '`client_credentials`'
+        summary: Returns an application token, at a tenant-specific endpoint only.
+        status: ✅
+        behavior: Released MSAL for Python gets a token with a client secret in [instance_discovery.py](../../../tests/acceptance/entra/instance_discovery.py).
+        source: '[Client credentials flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow)'
+      - name: '`urn:ietf:params:oauth:grant-type:jwt-bearer`'
+        summary: Exchanges a user's token for another API's token (on-behalf-of).
+        status: ❌
+        behavior: Returns HTTP 400 `unsupported_operation`.
+        source: '[On-behalf-of flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-on-behalf-of-flow)'
+      - name: '`urn:ietf:params:oauth:grant-type:device_code`'
+        summary: Polls for the result of the device code flow.
+        status: ❌
+        behavior: Returns HTTP 400 `unsupported_operation`.
+        source: '[Device code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code)'
+      - name: '`urn:ietf:params:oauth:grant-type:saml2-bearer`'
+        summary: Exchanges a SAML assertion for a token.
+        status: ❌
+        behavior: Returns HTTP 400 `unsupported_operation`.
+        source: '[SAML bearer assertion flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-saml-bearer-assertion)'
+      - name: '`password`'
+        summary: Signs a user in with the application's copy of the password.
+        status: ❌
+        behavior: Returns HTTP 400 `unsupported_operation`.
+        source: '[Resource owner password credentials](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth-ropc)'
