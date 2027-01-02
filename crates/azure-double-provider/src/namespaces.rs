@@ -18,7 +18,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::http::StatusCode;
-use crate::resources::{self, Admission, Holdings, Resources};
+use crate::resources::{Admission, Holding, Holdings, Resources};
 use crate::response::error;
 use crate::{Call, Host, Origins, Response, secret};
 
@@ -82,27 +82,46 @@ impl fmt::Debug for Namespace {
     }
 }
 
-struct Held(Weak<Namespaces>);
+/// The namespaces and the resource provider, such as `Microsoft.ServiceBus`, that types them.
+struct Held(Weak<Namespaces>, &'static str);
 
 impl Holdings for Held {
-    fn under(&self, scope: &str) -> Vec<Admission> {
+    fn held(&self) -> Vec<Holding> {
         self.0.upgrade().map_or_else(Vec::new, |store| {
             store
                 .snapshot()
                 .iter()
-                .filter(|(_, entry)| resources::is_under(&entry.value.id, scope))
-                .map(|(_, entry)| entry.value.admission)
+                .map(|(_, entry)| Holding {
+                    resource: identity(self.1, &entry.value),
+                    admission: entry.value.admission,
+                })
                 .collect()
         })
     }
 }
 
-/// No namespaces, registered with the instance's resource index as `service`, so Resource Manager
-/// sees a namespace in a resource group it's asked to delete.
+/// The fields that identify `namespace` of `provider` in Resource Manager: its `id`, `name`,
+/// `type` and `location`, as [`Service::document`] answers them and the resource inventory lists
+/// them.
+fn identity(provider: &str, namespace: &Namespace) -> Value {
+    json!({
+        "id": namespace.id,
+        "name": namespace.name,
+        "type": format!("{provider}/Namespaces"),
+        "location": namespace.location,
+    })
+}
+
+/// No namespaces, registered with the instance's resource index under the name `service`, so
+/// Resource Manager lists a namespace of `provider` and sees it in a resource group it's asked to
+/// delete.
 #[must_use]
-pub fn register(service: &str, resources: &Resources) -> Arc<Namespaces> {
+pub fn register(service: &str, provider: &'static str, resources: &Resources) -> Arc<Namespaces> {
     let namespaces = Arc::new(Store::new());
-    resources.register(service, Arc::new(Held(Arc::downgrade(&namespaces))));
+    resources.register(
+        service,
+        Arc::new(Held(Arc::downgrade(&namespaces), provider)),
+    );
     namespaces
 }
 
@@ -413,20 +432,15 @@ impl Service {
     pub fn document(&self, namespace: &Namespace, origins: &Origins) -> Value {
         let subscription = namespace.id.split('/').nth(2).unwrap_or_default();
         let host = self.host(namespace, origins);
-        let mut document = json!({
-            "id": namespace.id,
-            "name": namespace.name,
-            "type": format!("{}/Namespaces", self.provider),
-            "location": namespace.location,
-            "sku": {"name": namespace.sku, "tier": namespace.sku},
-            "properties": {
-                "provisioningState": "Succeeded",
-                "status": "Active",
-                "createdAt": date_time(namespace.created),
-                "updatedAt": date_time(namespace.updated),
-                "metricId": format!("{subscription}:{}", namespace.name.to_ascii_lowercase()),
-                "serviceBusEndpoint": format!("https://{host}:443/"),
-            },
+        let mut document = identity(self.provider, namespace);
+        document["sku"] = json!({"name": namespace.sku, "tier": namespace.sku});
+        document["properties"] = json!({
+            "provisioningState": "Succeeded",
+            "status": "Active",
+            "createdAt": date_time(namespace.created),
+            "updatedAt": date_time(namespace.updated),
+            "metricId": format!("{subscription}:{}", namespace.name.to_ascii_lowercase()),
+            "serviceBusEndpoint": format!("https://{host}:443/"),
         });
         if !namespace.tags.is_null() {
             document["tags"] = namespace.tags.clone();

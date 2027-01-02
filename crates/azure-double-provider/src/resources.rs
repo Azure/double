@@ -32,6 +32,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use azure_double_state::{Precondition, Store};
+use serde_json::Value;
 
 use crate::Response;
 use crate::registry::Handle;
@@ -43,7 +44,7 @@ pub const RESOURCES: Handle<Resources> = Handle::new("platform.resources");
 /// confirmed it.
 ///
 /// A provider stores it with the resource it publishes through [`Resources::commit`], and passes it
-/// back in [`Holdings::under`] and [`Resources::reachable`].
+/// back in [`Holdings::held`] and [`Resources::reachable`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Admission {
     /// The incarnation of the scope that admitted the write, as [`Scopes::enter`] returned it,
@@ -98,11 +99,23 @@ impl Admission {
     }
 }
 
-/// What one provider holds under a scope.
+/// One resource a provider holds, as the resource inventory projects it.
+///
+/// It holds the resource's Resource Manager document, or only the fields that identify it, its
+/// `id`, `name`, `type` and `location`, and the admission it was published under.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Holding {
+    /// The resource with at least its `id`, `name`, `type` and `location`, spelled as a Resource
+    /// Manager read answers them.
+    pub resource: Value,
+    /// The admission the provider stored with the resource.
+    pub admission: Admission,
+}
+
+/// What one provider holds.
 pub trait Holdings: Send + Sync {
-    /// The admission of each resource this provider holds, published or confirmed, whose
-    /// resource ID is under `scope`, as [`is_under`] compares them.
-    fn under(&self, scope: &str) -> Vec<Admission>;
+    /// Each resource this provider holds, published or confirmed.
+    fn held(&self) -> Vec<Holding>;
 }
 
 /// What one provider that keeps scopes says about a write to a resource in one of them.
@@ -158,6 +171,13 @@ pub trait Scopes: Send + Sync {
         let _ = (id, admission, resources);
         true
     }
+
+    /// Whether the inventory, [`Resources::list`], lists the resource with ID `id`. It changes
+    /// nothing that reads the resource, which [`Scopes::reachable`] decides. The default is `true`.
+    fn listed(&self, id: &str, resources: &Resources) -> bool {
+        let _ = (id, resources);
+        true
+    }
 }
 
 /// Every provider's [`Holdings`], by the name each registered under. Every clone reads and
@@ -168,16 +188,17 @@ pub trait Scopes: Send + Sync {
 /// ```
 /// use std::sync::Arc;
 ///
-/// use azure_double_provider::resources::{Admission, Holdings, Resources};
+/// use azure_double_provider::resources::{Admission, Holding, Holdings, Resources};
+/// use serde_json::json;
 ///
 /// struct One(&'static str);
 ///
 /// impl Holdings for One {
-///     fn under(&self, scope: &str) -> Vec<Admission> {
-///         azure_double_provider::resources::is_under(self.0, scope)
-///             .then(Admission::default)
-///             .into_iter()
-///             .collect()
+///     fn held(&self) -> Vec<Holding> {
+///         vec![Holding {
+///             resource: json!({"id": self.0, "type": "P/t", "name": "n", "location": "l"}),
+///             admission: Admission::default(),
+///         }]
 ///     }
 /// }
 ///
@@ -229,13 +250,60 @@ impl Resources {
         !self.under(scope).is_empty()
     }
 
-    /// The admission of every resource any registered provider holds under `scope`.
+    /// The admission of every resource any registered provider holds under `scope`, as
+    /// [`is_under`] compares their IDs.
     #[must_use]
     pub fn under(&self, scope: &str) -> Vec<Admission> {
+        self.held()
+            .into_iter()
+            .filter(|holding| {
+                holding.resource["id"]
+                    .as_str()
+                    .is_some_and(|id| is_under(id, scope))
+            })
+            .map(|holding| holding.admission)
+            .collect()
+    }
+
+    /// Every readable resource any registered provider holds, of `resource_type` in any ASCII
+    /// case when it's given, ordered by ID without regard to case. A resource is readable once
+    /// its write confirmed it and while its scopes let it be read, as [`Resources::reachable`]
+    /// answers. A resource that a registered [`Scopes`] doesn't list, as [`Scopes::listed`]
+    /// answers, is left out.
+    #[must_use]
+    pub fn list(&self, resource_type: Option<&str>) -> Vec<Value> {
+        let mut listed: Vec<Value> = self
+            .held()
+            .into_iter()
+            .filter(|holding| {
+                resource_type.is_none_or(|wanted| {
+                    holding.resource["type"]
+                        .as_str()
+                        .is_some_and(|kind| kind.eq_ignore_ascii_case(wanted))
+                })
+            })
+            .filter(|holding| {
+                holding.admission.confirmed
+                    && holding.resource["id"]
+                        .as_str()
+                        .is_some_and(|id| self.reachable(id, &holding.admission) && self.listed(id))
+            })
+            .map(|holding| holding.resource)
+            .collect();
+        listed.sort_by_cached_key(|resource| {
+            resource["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+        });
+        listed
+    }
+
+    fn held(&self) -> Vec<Holding> {
         self.holders
             .snapshot()
             .iter()
-            .flat_map(|(_, holdings)| holdings.value.under(scope))
+            .flat_map(|(_, holdings)| holdings.value.held())
             .collect()
     }
 
@@ -334,6 +402,14 @@ impl Resources {
             .iter()
             .all(|(_, scope)| scope.value.reachable(id, admission, self))
     }
+
+    /// Whether every registered [`Scopes`] lists the resource with ID `id` in the inventory.
+    fn listed(&self, id: &str) -> bool {
+        self.scopes
+            .snapshot()
+            .iter()
+            .all(|(_, scope)| scope.value.listed(id, self))
+    }
 }
 
 /// The subscription and the resource group of a resource under a resource group.
@@ -406,7 +482,96 @@ pub fn is_under(id: &str, scope: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{group_of, is_under};
+    use std::sync::Arc;
+
+    use serde_json::json;
+
+    use super::{Admission, Holding, Holdings, Resources, Scopes, group_of, is_under};
+    use crate::Response;
+
+    struct Held(Vec<(&'static str, &'static str, bool)>);
+
+    impl Holdings for Held {
+        fn held(&self) -> Vec<Holding> {
+            self.0
+                .iter()
+                .map(|&(id, kind, confirmed)| Holding {
+                    resource: json!({"id": id, "type": kind}),
+                    admission: Admission {
+                        confirmed,
+                        ..Admission::default()
+                    },
+                })
+                .collect()
+        }
+    }
+
+    /// A scope that hides every resource in the group named `gone`.
+    struct Gone;
+
+    impl Scopes for Gone {
+        fn refuse_write(&self, _: &str, _: &Resources) -> Option<Response> {
+            None
+        }
+
+        fn reachable(&self, id: &str, _: &Admission, _: &Resources) -> bool {
+            !is_under(id, "/subscriptions/s/resourceGroups/gone")
+        }
+    }
+
+    /// A listing holds only resources a read would answer, of the type in any letter case, in
+    /// the order of their IDs without regard to case.
+    #[test]
+    fn a_listing_holds_only_readable_resources_in_id_order() {
+        let resources = Resources::default();
+        resources.register(
+            "held",
+            Arc::new(Held(vec![
+                (
+                    "/subscriptions/s/resourceGroups/g/providers/P/t/b",
+                    "P/t",
+                    true,
+                ),
+                (
+                    "/subscriptions/s/resourceGroups/g/providers/P/t/A",
+                    "p/T",
+                    true,
+                ),
+                (
+                    "/subscriptions/s/resourceGroups/g/providers/P/t/c",
+                    "P/t",
+                    false,
+                ),
+                (
+                    "/subscriptions/s/resourceGroups/gone/providers/P/t/d",
+                    "P/t",
+                    true,
+                ),
+                (
+                    "/subscriptions/s/resourceGroups/g/providers/P/u/e",
+                    "P/u",
+                    true,
+                ),
+            ])),
+        );
+        resources.govern("gone", Arc::new(Gone));
+        let ids = |kind| -> Vec<String> {
+            resources
+                .list(kind)
+                .iter()
+                .map(|resource| resource["id"].as_str().unwrap_or_default().to_owned())
+                .collect()
+        };
+        assert_eq!(
+            ids(Some("P/T")),
+            [
+                "/subscriptions/s/resourceGroups/g/providers/P/t/A",
+                "/subscriptions/s/resourceGroups/g/providers/P/t/b",
+            ]
+        );
+        assert_eq!(ids(None).len(), 3);
+        assert_eq!(ids(Some("P/v")), Vec::<String>::new());
+    }
 
     #[test]
     fn a_scope_covers_only_ids_below_it() {

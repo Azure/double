@@ -7,7 +7,7 @@ use std::sync::{Arc, Weak};
 
 use azure_double_provider::Access;
 use azure_double_provider::http::{HeaderMap, StatusCode};
-use azure_double_provider::resources::{self, Admission, Holdings, Resources};
+use azure_double_provider::resources::{self, Admission, Holding, Holdings, Resources};
 use azure_double_provider::{
     Ask, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Stage, Verdict,
     response, routes, secret,
@@ -129,13 +129,15 @@ struct Input {
 struct Held(Weak<Store<Created>>);
 
 impl Holdings for Held {
-    fn under(&self, scope: &str) -> Vec<Admission> {
+    fn held(&self) -> Vec<Holding> {
         self.0.upgrade().map_or_else(Vec::new, |store| {
             store
                 .snapshot()
                 .iter()
-                .filter(|(_, entry)| resources::is_under(&entry.value.id, scope))
-                .map(|(_, entry)| entry.value.admission)
+                .map(|(_, entry)| Holding {
+                    resource: Value::clone(&entry.value.document),
+                    admission: entry.value.admission,
+                })
                 .collect()
         })
     }

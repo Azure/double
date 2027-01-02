@@ -59,6 +59,7 @@ pub fn declaration() -> Declaration {
     })
     .listed("Azure Event Hubs", Category::Analytics)
     .hosts(&[Host::ResourceManager])
+    .resource_types(&["Microsoft.EventHub/namespaces"])
     .endpoints(&[Endpoint {
         host: LISTENER,
         label: "Azure Event Hubs",

@@ -26,7 +26,7 @@ use crate::retention;
 const API_VERSION: &str = "2026-01-01";
 const NAMESPACE_TYPE: &str = "Microsoft.EventHub/Namespaces";
 /// What tells an Event Hubs namespace from the namespaces of another service.
-const SERVICE: Service = Service {
+pub(crate) const SERVICE: Service = Service {
     provider: "Microsoft.EventHub",
     rules: "authorizationRules",
     listener: crate::LISTENER,

@@ -70,7 +70,7 @@
 
 use azure_double_ambient::{Progress, Randomness, ServiceClock};
 use azure_double_bearer::{self as bearer, Checked};
-use azure_double_directory::{Collection, Directory};
+use azure_double_directory::{Collection, Directory, Tenant};
 use azure_double_provider::http::{self, StatusCode};
 use azure_double_provider::resources::{Admission, Resources, Scopes, decode, group_of};
 use azure_double_provider::{
@@ -1274,17 +1274,7 @@ pub(crate) fn subscription_state(
         .tenant_id
         .as_deref()
         .and_then(|tenant| directory.tenant(tenant))
-        .and_then(|tenant| {
-            tenant
-                .resource(Collection::Subscriptions, subscription)
-                .map(|held| {
-                    held.graph()
-                        .get("state")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Enabled")
-                        .to_owned()
-                })
-        })
+        .and_then(|tenant| recorded_state(&tenant, subscription))
         .ok_or_else(|| {
             gateway(
                 StatusCode::NOT_FOUND,
@@ -1292,6 +1282,37 @@ pub(crate) fn subscription_state(
                 &format!("The subscription '{subscription}' could not be found."),
             )
         })
+}
+
+/// The state that `tenant` records for `subscription`, `Enabled` when it records none, or `None`
+/// when the tenant doesn't hold the subscription.
+fn recorded_state(tenant: &Tenant, subscription: &str) -> Option<String> {
+    tenant
+        .resource(Collection::Subscriptions, subscription)
+        .map(|held| {
+            held.graph()
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or("Enabled")
+                .to_owned()
+        })
+}
+
+/// Whether `subscription` allows reads of its resources: a tenant holds the subscription and its
+/// state lets a read run, as [`in_state`] decides. It checks nothing about the caller.
+pub(crate) fn readable(directory: &Directory, subscription: &str) -> bool {
+    directory.tenants().into_iter().any(|tenant| {
+        recorded_state(&tenant, subscription).is_some_and(|state| allows(&state, false))
+    })
+}
+
+/// Whether an operation that changes a resource when `writes` is set runs in a subscription in
+/// `state`, as [`in_state`] describes.
+fn allows(state: &str, writes: bool) -> bool {
+    matches!(
+        (state, writes),
+        ("Enabled" | "PastDue", _) | ("Disabled" | "Warned", false)
+    )
 }
 
 /// Whether an operation may run in a subscription in `state`, where `writes` says whether it
@@ -1311,7 +1332,7 @@ pub(crate) fn in_state(
     writes: bool,
 ) -> Result<(), Response> {
     match (state, writes) {
-        ("Enabled" | "PastDue", _) | ("Disabled" | "Warned", false) => Ok(()),
+        _ if allows(state, writes) => Ok(()),
         ("Disabled", true) => Err(json_response(
             StatusCode::CONFLICT,
             &json!({"error": {"code": "ReadOnlyDisabledSubscription", "message": format!(
@@ -1626,7 +1647,7 @@ mod tests {
     use azure_double_directory::Directory;
     use azure_double_provider::http::header::LOCATION;
     use azure_double_provider::http::{Method, StatusCode};
-    use azure_double_provider::resources::{self, Admission, Holdings, Resources};
+    use azure_double_provider::resources::{Admission, Holding, Holdings, Resources};
     use azure_double_provider::{
         Ask, Authorizer, Call, Decision, Gate, Host, Origins, Plane, Principal, Reason, Refusal,
         Request, Response, Standard, Verdict,
@@ -2321,17 +2342,17 @@ mod tests {
     }
 
     /// One resource ID a test provider holds.
-    struct Holding(&'static str);
+    struct Held(&'static str);
 
-    impl Holdings for Holding {
-        fn under(&self, scope: &str) -> Vec<Admission> {
-            resources::is_under(self.0, scope)
-                .then_some(Admission {
+    impl Holdings for Held {
+        fn held(&self) -> Vec<Holding> {
+            vec![Holding {
+                resource: json!({"id": self.0}),
+                admission: Admission {
                     confirmed: true,
                     ..Admission::default()
-                })
-                .into_iter()
-                .collect()
+                },
+            }]
         }
     }
 
@@ -2345,7 +2366,7 @@ mod tests {
         let resources = Resources::default();
         resources.register(
             "test",
-            Arc::new(Holding(
+            Arc::new(Held(
                 "/SUBSCRIPTIONS/aaaaaaaa-0000-4000-8000-000000000001/resourceGroups/G/providers/Test.Provider/things/t",
             )),
         );
@@ -2373,7 +2394,7 @@ mod tests {
         assert_eq!(read.status(), StatusCode::OK);
         assert_eq!(body(&read)["properties"]["provisioningState"], "Succeeded");
 
-        resources.register("test", Arc::new(Holding("/subscriptions/other")));
+        resources.register("test", Arc::new(Held("/subscriptions/other")));
         let deleted = at_holding(&groups, &clock, &resources, request, &Value::Null);
         assert_eq!(deleted.status(), StatusCode::ACCEPTED);
         assert!(
@@ -2544,7 +2565,7 @@ mod tests {
         assert_eq!(deleted.status(), StatusCode::ACCEPTED);
         let link = location(&deleted);
         // The admitted create commits while the delete runs.
-        resources.register("test", Arc::new(Holding(THING)));
+        resources.register("test", Arc::new(Held(THING)));
         assert_eq!(
             poll_holding(&groups, &clock, &resources, &link).status(),
             StatusCode::ACCEPTED
@@ -2583,7 +2604,7 @@ mod tests {
         clock.set(start, None).expect("the clock is set back");
         kept();
 
-        resources.register("test", Arc::new(Holding("/subscriptions/other")));
+        resources.register("test", Arc::new(Held("/subscriptions/other")));
         let refused = poll_holding(&groups, &clock, &resources, &link);
         assert_eq!(
             refused.status(),

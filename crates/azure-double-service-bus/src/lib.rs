@@ -59,6 +59,7 @@ pub fn declaration() -> Declaration {
     })
     .listed("Azure Service Bus", Category::Integration)
     .hosts(&[Host::ResourceManager])
+    .resource_types(&["Microsoft.ServiceBus/namespaces"])
     .endpoints(&[Endpoint {
         host: LISTENER,
         label: "Azure Service Bus",

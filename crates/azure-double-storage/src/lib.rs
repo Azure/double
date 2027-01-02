@@ -54,6 +54,7 @@ pub fn declaration() -> Declaration {
     )
     .listed("Azure Storage", Category::Storage)
     .hosts(&[Host::ResourceManager])
+    .resource_types(&["Microsoft.Storage/storageAccounts"])
     .endpoints(&[
         Endpoint {
             host: Host::Blob,
