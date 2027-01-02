@@ -63,13 +63,13 @@ An offset at or beyond the end gives an empty page without a next offset. Otherw
 
 ### GUID parsing
 
-The [GUID parser](../../crates/azure-double-guid/src/lib.rs#L78-L99) accepts exactly 32 hexadecimal digits in groups of 8, 4, 4, 4 and 12, with one hyphen between groups. The digits (`0` to `9`, `a` to `f` or `A` to `F`) give the 128-bit value, most significant digit first. The parser returns `ParseGuidError` for all other text, including extra spaces, braces and misplaced hyphens.
+The [GUID parser](../../crates/azure-double-guid/src/lib.rs) accepts exactly 32 ASCII hexadecimal digits in groups of 8, 4, 4, 4 and 12, with one hyphen between groups. The digits (`0` to `9`, `a` to `f` or `A` to `F`) give the 128-bit value, most significant digit first. The parser returns `ParseGuidError` for all other text, including non-ASCII digits, extra spaces, braces and misplaced hyphens. The Verus proof package builds this production source and checks `azure_double_guid::parse_guid_bytes` against that contract.
 
 The [repository filter](../../crates/azure-double-devops/src/scenarios.rs#L1646-L1672) uses that result when a client lists pull requests by project in Azure DevOps. The [client test](../../tests/clients/azure-devops/reads.test.js#L86-L121) checks how the service distinguishes unsupported spellings from invalid text. That distinction belongs to the caller.
 
 ### GUID formatting
 
-For every 128-bit value, the text that [`Guid` displays](../../crates/azure-double-guid/src/lib.rs#L63-L76) uses the same groups, lowercase digits and all leading zeros. Parsing that text recovers the value. Formatting any accepted input after parsing changes only uppercase letters to lowercase.
+For every 128-bit value, the text that [`Guid` displays](../../crates/azure-double-guid/src/lib.rs) uses the same groups, lowercase digits and all leading zeros. Parsing that text recovers the value. Formatting any accepted input after parsing changes only uppercase letters to lowercase.
 
 The target covers the text, not identifier generation or writing the text to a stream. For example, Key Vault [formats a request identifier](../../crates/azure-double-keyvault/src/lib.rs#L224-L244) for `x-ms-request-id`. The [client test](../../tests/acceptance/key-vault/dotnet/Scenarios.cs#L90-L99) checks that the header has a value. The [header test](../../crates/azure-double/tests/key_vault_backup.rs#L746-L770) checks the spelling.
 
