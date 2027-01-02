@@ -3,6 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(unix)]
+use crate::scratch::Scratch;
+
 use super::super::{Fixture, Names, Program, Setting, copy_tracked, with_fixture};
 use super::{results, script};
 
@@ -285,18 +288,41 @@ fn a_link_on_the_path_of_a_tracked_file_is_refused() {
     }
 }
 
-/// A shell on this machine runs the script, with a stand-in for the programs it needs.
-#[test]
+#[cfg(unix)]
 #[expect(
     clippy::disallowed_methods,
-    reason = "the test harness owns its scratch directories"
+    reason = "the test harness reads PATH to prepend its private fixtures for the child"
 )]
-fn the_script_starts_the_program_with_its_files_and_prints_the_results() {
-    let folder = std::env::temp_dir().join(format!("xtask-machine-{}", std::process::id()));
-    let suite = folder.join("suite");
-    let bin = folder.join("bin");
+fn machine_shell(folder: &Scratch, out: &Path) -> Command {
+    use std::env;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let suite = folder.path("suite");
+    let bin = folder.path("bin");
+    let tmp = folder.path("tmp");
     fs::create_dir_all(suite.join("python/obj")).expect("a suite");
     fs::create_dir(&bin).expect("a folder for programs");
+    fs::create_dir(&tmp).expect("a folder for shell temporary files");
+    fs::create_dir(out).expect("a folder for Podman output");
+    let canary = bin.join("cloud-init");
+    fs::write(
+        &canary,
+        "#!/bin/sh\nprintf '%s\\n' 'would wait' >\"$CLOUD_INIT_MARKER\"\nexit 124\n",
+    )
+    .expect("a cloud-init canary");
+    fs::set_permissions(&canary, fs::Permissions::from_mode(0o700)).expect("an executable canary");
+    let stubs = folder.path("stubs");
+    fs::create_dir(&stubs).expect("a folder for stubs");
+    let stub = stubs.join("cloud-init");
+    fs::write(&stub, "#!/bin/sh\nexit 1\n").expect("a cloud-init stub");
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).expect("an executable stub");
+    let inherited_path = env::var_os("PATH").expect("a PATH for shell utilities");
+    let path = env::join_paths(
+        [stubs, bin]
+            .into_iter()
+            .chain(env::split_paths(&inherited_path)),
+    )
+    .expect("a child PATH");
     fs::write(suite.join("python/run.py"), "print('$HOME `x` \\')\n").expect("a program");
     fs::write(suite.join("python/lock"), "no line end").expect("a lock file");
     let program = Program::Python {
@@ -305,9 +331,9 @@ fn the_script_starts_the_program_with_its_files_and_prints_the_results() {
     };
     let settings = [("NAME", "it's a value".to_owned())];
     let text = script(&suite, "image", program, &settings).expect("a script");
-    fs::write(folder.join("machine.sh"), text).expect("the script");
+    let machine = folder.path("machine.sh");
+    fs::write(&machine, text).expect("the script");
 
-    // Each stand-in is a function, so this needs no file that can run.
     let podman = r#"podman() {
   printf '%s\n' "$@" >"$OUT/args"
   for arg; do case "$arg" in
@@ -319,18 +345,40 @@ fn the_script_starts_the_program_with_its_files_and_prints_the_results() {
 }
 . "$SCRIPT"
 "#;
-    let start = |status: &str| {
-        let output = Command::new("sh")
-            .args(["-c", podman])
-            .env("OUT", &bin)
+    let mut shell = Command::new("sh");
+    shell
+        .args(["-c", podman])
+        .env("PATH", path)
+        .env("TMPDIR", tmp)
+        .env("OUT", out)
+        .env("SCRIPT", machine);
+    shell
+}
+
+/// A shell on this machine runs the script, with a stand-in for the programs it needs.
+#[cfg(unix)]
+#[test]
+fn the_script_starts_the_program_with_its_files_and_prints_the_results() {
+    let folder = Scratch::new("xtask", "machine");
+    let out = folder.path("out");
+    let mut shell = machine_shell(&folder, &out);
+    let mut start = |status: &str, marker: &Path| {
+        shell
+            .env("CLOUD_INIT_MARKER", marker)
             .env("STATUS", status)
-            .env("SCRIPT", folder.join("machine.sh"))
             .output()
-            .expect("a shell");
-        String::from_utf8(output.stdout).expect("text")
+            .expect("a shell")
     };
-    assert_eq!(start("0").trim_end(), "Results: {\"cases\":[]}");
-    let args = fs::read_to_string(bin.join("args")).expect("the arguments");
+    let success_marker = folder.path("would-wait-success");
+    let success = start("0", &success_marker);
+    assert!(
+        success.status.success(),
+        "Podman exited 0: {:?}",
+        success.status
+    );
+    let printed = String::from_utf8(success.stdout).expect("text");
+    assert_eq!(printed.trim_end(), "Results: {\"cases\":[]}");
+    let args = fs::read_to_string(out.join("args")).expect("the arguments");
     assert!(args.contains("--network\nhost\n"), "{args}");
     assert!(
         args.contains("--env\nDOTNET_CLI_TELEMETRY_OPTOUT=1\n"),
@@ -346,12 +394,26 @@ fn the_script_starts_the_program_with_its_files_and_prints_the_results() {
         ),
         "{args}"
     );
-    let copied = |name| fs::read_to_string(bin.join(name)).expect("a copied file");
+    let copied = |name| fs::read_to_string(out.join(name)).expect("a copied file");
     assert_eq!(copied("run.py"), "print('$HOME `x` \\')\n");
     assert_eq!(copied("lock"), "no line end\n");
     // A failure prints the log instead.
-    let failed = start("1");
+    let failure_marker = folder.path("would-wait-failure");
+    let failure = start("1", &failure_marker);
+    assert!(
+        failure.status.code().is_some_and(|code| code != 0),
+        "Podman exited 1: {:?}",
+        failure.status
+    );
+    let failed = String::from_utf8(failure.stdout).expect("text");
     assert!(failed.ends_with("noise\n"), "{failed}");
     assert!(!failed.contains("Results: "), "{failed}");
-    fs::remove_dir_all(folder).expect("the folder is removed");
+    let reached = [success_marker, failure_marker]
+        .map(|marker| marker.try_exists().expect("check the cloud-init marker"));
+    assert_eq!(
+        reached,
+        [false, false],
+        "cloud-init canary reached for Podman exit codes 0 and 1, respectively"
+    );
+    folder.remove().expect("the folder is removed");
 }
