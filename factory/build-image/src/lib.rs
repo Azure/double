@@ -56,6 +56,7 @@
 
 #[path = "../../../xtask/src/run/ownership.rs"]
 mod ownership;
+mod toolchain;
 
 use std::collections::BTreeSet;
 use std::env;
@@ -64,13 +65,15 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::Value;
+
+use toolchain::toolchain_image;
 
 /// Why a build image couldn't be provisioned or used. Its kind is decided where the error
 /// happens, never from what the message says.
@@ -121,22 +124,21 @@ pub fn output(command: &mut Command) -> Result<String, String> {
 ///
 /// As [`output`], or why the log couldn't be written.
 pub fn logged(command: &mut Command, log: Option<&mut dyn Write>) -> Result<String, String> {
-    run(command, log, None).map_err(|failure| failure.to_string())
+    run(command, log, None, None).map_err(|failure| failure.to_string())
 }
 
-/// Runs a command as [`logged`] does. It failed for want of something this machine provides when
-/// it couldn't connect to the engine, or ended with the status `lacking`.
+/// Runs a command as [`logged`] does, with `input`, when given, on its standard input, which
+/// each attempt writes again in full. It failed for want of something this machine provides
+/// when it couldn't connect to the engine, or ended with the status `lacking`.
 fn run(
     command: &mut Command,
     mut log: Option<&mut dyn Write>,
     lacking: Option<i32>,
+    input: Option<&[u8]>,
 ) -> Result<String, Failure> {
     let mut attempt = 1;
     loop {
-        let out = command
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("{command:?}: {e}"))?;
+        let out = complete(command, input).map_err(|e| format!("{command:?}: {e}"))?;
         if let Some(log) = log.as_mut() {
             let written = writeln!(log, "$ {command:?}")
                 .and_then(|()| log.write_all(&out.stdout))
@@ -166,6 +168,35 @@ fn run(
         thread::sleep(Duration::from_secs(attempt));
         attempt += 1;
     }
+}
+
+/// Runs `command` to its end and collects its output, with `input` on its standard input, or
+/// with none. A thread of its own writes the input while the output is read, so neither pipe
+/// can fill and stall the other, and closes the input once it's written. A command that ends
+/// before it reads all its input closes the pipe, and its exit status then says why, unless it
+/// succeeded, which makes the unread input a failure.
+fn complete(command: &mut Command, input: Option<&[u8]>) -> io::Result<Output> {
+    let Some(input) = input else {
+        return command.stdin(Stdio::null()).output();
+    };
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdin = child.stdin.take();
+    thread::scope(|scope| {
+        let writer = scope.spawn(move || stdin.map_or(Ok(()), |mut pipe| pipe.write_all(input)));
+        let out = child.wait_with_output();
+        let written = writer
+            .join()
+            .unwrap_or_else(|_| Err(io::Error::other("the input writer panicked")));
+        let out = out?;
+        match written {
+            Err(e) if out.status.success() => Err(e),
+            _ => Ok(out),
+        }
+    })
 }
 
 /// Runs `podman` with the given arguments.
@@ -353,21 +384,33 @@ impl Build {
     /// Runs `podman` with `args`, and appends the command, its output, and its exit status to
     /// the provisioning log.
     fn step(&self, args: &[&str]) -> Result<String, Failure> {
-        self.recorded(args, None)
+        self.recorded(args, None, None)
     }
 
     /// Runs, as [`Self::step`] does, an `exec` of `xtask/ci/provision.sh`, whose status says
     /// whether the machine lacks what the script needs.
     fn script(&self, args: &[&str]) -> Result<String, Failure> {
-        self.recorded(args, Some(UNAVAILABLE))
+        self.recorded(args, Some(UNAVAILABLE), None)
     }
 
-    fn recorded(&self, args: &[&str], lacking: Option<i32>) -> Result<String, Failure> {
+    /// Runs, as [`Self::script`] does, a command that reads `input` on its standard input and
+    /// ends with the same status when the machine lacks what it checks.
+    fn fed(&self, args: &[&str], input: &[u8]) -> Result<String, Failure> {
+        self.recorded(args, Some(UNAVAILABLE), Some(input))
+    }
+
+    fn recorded(
+        &self,
+        args: &[&str],
+        lacking: Option<i32>,
+        input: Option<&[u8]>,
+    ) -> Result<String, Failure> {
         let mut record = Vec::new();
         let out = run(
             Command::new("podman").args(args),
             Some(&mut record),
             lacking,
+            input,
         );
         let kept = self.append(&record);
         let out = out?;
@@ -1143,114 +1186,6 @@ fn checkout(root: &Path, scratch: &Path) -> Result<(PathBuf, String, String), St
     Ok((checkout, commit, tree))
 }
 
-/// The engine's description of the local image `image`, which the check never pulls.
-fn inspect(image: &str) -> Option<Value> {
-    let text = podman(&["image", "inspect", image]).ok()?;
-    serde_json::from_str::<Value>(&text).ok()?.get(0).cloned()
-}
-
-/// The IDs of the layers of the image `data` describes, from its base up.
-fn layers(data: &Value) -> Vec<String> {
-    data["RootFS"]["Layers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|layer| layer.as_str().map(str::to_owned))
-        .collect()
-}
-
-/// The ID of the local `toolchain` image and the pinned channel, after checking from facts the engine reports that it
-/// has the base image and Rust toolchain that the clone at `checkout`, of `commit`, pins: the
-/// pinned base image's layers begin its layers, and its `rustc`, run without a network as `dev`
-/// with the pinned channel, reports the pinned version. The check reads no label to decide,
-/// because any image can carry one. The `rustc` container carries the run's label, and `build`
-/// records it for cleanup before it starts. The provisioning log records the probe's command,
-/// output, and exit status, and a line for each fact the check read.
-fn toolchain_image(
-    toolchain: &str,
-    checkout: &Path,
-    commit: &str,
-    build: &mut Build,
-) -> Result<(String, String), Failure> {
-    let id = build.id.clone();
-    let rebuild = "build it from .devcontainer/Containerfile with the arguments \
-                   xtask/ci/build-args.sh prints";
-    let data = inspect(toolchain).ok_or_else(|| {
-        Failure::Environment(format!(
-            "the image {toolchain} that {TOOLCHAIN_IMAGE} names isn't on this machine, and the \
-             check pulls none: {rebuild}"
-        ))
-    })?;
-    let read = |file: &str| {
-        fs::read_to_string(checkout.join(file)).map_err(|e| format!("{commit}:{file}: {e}"))
-    };
-    let pinned: toml::Table = toml::from_str(&read("rust-toolchain.toml")?)
-        .map_err(|e| format!("{commit}:rust-toolchain.toml: {e}"))?;
-    let channel = pinned["toolchain"]["channel"]
-        .as_str()
-        .ok_or_else(|| format!("{commit}:rust-toolchain.toml names no channel"))?
-        .to_owned();
-    let base = read("xtask/ci/azure-linux-image")?.trim().to_owned();
-    let base_layers = inspect(&base).map(|data| layers(&data)).ok_or_else(|| {
-        Failure::Environment(format!(
-            "the base image {base} that commit {commit} pins isn't on this machine, and the \
-             check pulls none: pull it, then {rebuild}"
-        ))
-    })?;
-    if base_layers.is_empty() || !layers(&data).starts_with(&base_layers) {
-        return Err(Failure::Environment(format!(
-            "the image {toolchain} isn't built on the base image {base} that commit {commit} \
-             pins, because its layers don't begin with that image's: {rebuild}"
-        )));
-    }
-    let image = data["Id"]
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| format!("the engine reports no ID for {toolchain}"))?;
-    let name = ownership::resource_name(&id, "container", "acceptance-rustc")?;
-    let label = format!("{LABEL}={id}");
-    let rustup = format!("RUSTUP_TOOLCHAIN={channel}");
-    let mut run = vec![
-        "run",
-        "--pull=never",
-        "--rm",
-        "--network=none",
-        "--name",
-        &name,
-        "--label",
-        &label,
-        "--user",
-        "dev",
-    ];
-    run.extend(dropped());
-    for var in [ENV[0], ENV[1], &rustup, "RUSTUP_AUTO_INSTALL=0"] {
-        run.extend(["--env", var]);
-    }
-    run.extend([image.as_str(), "rustc", "--version"]);
-    build.note(&format!(
-        "Toolchain image: {toolchain} is {image}, whose layers begin with the {} layers of the \
-         base image {base} that commit {commit} pins",
-        base_layers.len()
-    ));
-    build.track("container", &name);
-    let version = build.step(&run).map_err(|e| {
-        Failure::Environment(format!(
-            "the image {toolchain} can't run the Rust toolchain {channel} that commit {commit} \
-             pins: {e}"
-        ))
-    })?;
-    if version.split_whitespace().nth(1) != Some(channel.as_str()) {
-        return Err(Failure::Environment(format!(
-            "the image {toolchain} runs {version}, and commit {commit} pins Rust {channel}: \
-             {rebuild}"
-        )));
-    }
-    build.note(&format!(
-        "Toolchain: {version}, the Rust {channel} that commit {commit} pins"
-    ));
-    Ok((image, channel))
-}
-
 /// A key of what the artifacts of a reuse scope's build cache are compiled with that Cargo's
 /// fingerprints don't name: the toolchain image `image`, the packages `rpm -qa` lists in the
 /// provisioned container `name`, the package source, and the path of the worktree at `root`. The
@@ -1311,7 +1246,7 @@ fn provision(
     build: &mut Build,
 ) -> Result<Provisioned, Failure> {
     let (checkout, commit, tree) = checkout(root, scratch)?;
-    let (verified, channel) = toolchain_image(toolchain, &checkout, &commit, build)?;
+    let (verified, channel) = toolchain_image(toolchain, &checkout, &commit, sources, build)?;
     let inputs = [
         verified.clone().into_bytes(),
         tree.clone().into_bytes(),
@@ -1429,6 +1364,7 @@ fn socket(scratch: &Path, build: &mut Build) -> Result<(String, &'static str), F
     let format = "{{.Host.ServiceIsRemote}} {{.Host.RemoteSocket.Path}}";
     let info = run(
         Command::new("podman").args(["info", "--format", format]),
+        None,
         None,
         None,
     )?;

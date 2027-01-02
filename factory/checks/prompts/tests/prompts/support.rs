@@ -1,6 +1,7 @@
 //! A private copy of the repository files the check reads, the step fixtures, and CLI runs.
 use crate::engine::{
-    ENGINE, LOG, PINS, STAND_IN_IMAGE, STATE, TOOLCHAIN, commands, committed_pins,
+    ENGINE, ENGINE_HOST, LOG, PINS, STAND_IN_IMAGE, STATE, TOOLCHAIN, commands, committed_pins,
+    engine_path,
 };
 use serde_json::{Value, json};
 use std::{
@@ -299,6 +300,37 @@ impl Tree {
     /// commits `rust-toolchain.toml` and `xtask/ci/azure-linux-image` from this repository, so
     /// the image's labels name the pins the copy commits.
     pub(crate) fn install_engine(&self) {
+        let settings = self.root.join("cargo-config.toml");
+        fs::write(
+            &settings,
+            "[source.crates-io]\nreplace-with = \"configured\"\n\n[source.configured]\n\
+             registry = \"sparse+https://packages.example.test/index/\"\n",
+        )
+        .unwrap();
+        self.install_engine_from(vec![("DOUBLE_CARGO_CONFIG", settings.into_os_string())]);
+    }
+
+    /// Installs the stand-in engine as [`Tree::install_engine`] does, with an input cache in place
+    /// of the Cargo settings: every later `prompts` run names in `DOUBLE_INPUT_CACHE` a cache that
+    /// only the stand-in engine's host holds, with nothing but an empty `sha256` folder. The copy
+    /// also holds the provisioning scripts, which the build image reads from the commit.
+    pub(crate) fn install_engine_with_cache(&self) {
+        let (host, cache) = (self.root.join("engine-host"), self.root.join("input-cache"));
+        let held = engine_path(Some(&host), &cache.to_string_lossy());
+        fs::create_dir_all(held.join("sha256")).unwrap();
+        self.install_engine_from(vec![
+            ("DOUBLE_INPUT_CACHE", cache.into_os_string()),
+            (ENGINE_HOST, host.into_os_string()),
+        ]);
+        for script in ["provision.sh", "prepare.sh"] {
+            let file = Path::new("xtask/ci").join(script);
+            fs::copy(repo().join(&file), self.work().join(&file)).unwrap();
+        }
+    }
+
+    /// Puts the stand-ins on the tree's `PATH` and gives every later `prompts` run the settings
+    /// that [`Tree::install_engine`] names, with the package source settings `source`.
+    fn install_engine_from(&self, source: Vec<(&'static str, OsString)>) {
         let executable = env::current_exe().unwrap();
         let bin = executable.with_file_name(format!(
             "{}-engine",
@@ -314,21 +346,14 @@ impl Tree {
             fs::create_dir_all(to.parent().unwrap()).unwrap();
             fs::copy(repo().join(file), to).unwrap();
         }
-        let settings = self.root.join("cargo-config.toml");
-        fs::write(
-            &settings,
-            "[source.crates-io]\nreplace-with = \"configured\"\n\n[source.configured]\n\
-             registry = \"sparse+https://packages.example.test/index/\"\n",
-        )
-        .unwrap();
-        let vars = vec![
+        let mut vars = vec![
             (TOOLCHAIN, OsString::from(STAND_IN_IMAGE)),
-            ("DOUBLE_CARGO_CONFIG", settings.into_os_string()),
             (ENGINE, OsString::from("remote")),
             (LOG, self.root.join("engine.log").into_os_string()),
             (STATE, self.root.join("engine-state").into_os_string()),
             (PINS, OsString::from(committed_pins(&repo()))),
         ];
+        vars.extend(source);
         self.engine.set((bin, vars)).unwrap();
     }
 

@@ -35,10 +35,10 @@ mod scratch;
 use scratch::Scratch;
 
 use engine::{
-    ABSENT, BASH, BREAK, BROKEN, CHECKED, CLEAN_FAILS, EDIT, ENGINE, FAIL_CREATED, FAIL_RM,
-    IMAGE_ID, IN_USE, LABEL, LABELS, LAYERS, LOG, MOVE, NOT_REMOVED, OWNER, PACKAGES, PINS,
-    PROVISIONED, REFUSED, REMOTE, SCRIPTS, SERVICE, STAND_IN_IMAGE, STATE, STEP, TOOLCHAIN,
-    commands, committed_pins, options,
+    ABSENT, BASH, BREAK, BROKEN, CHECKED, CLEAN_FAILS, CRATES_FAIL, EDIT, ENGINE, ENGINE_HOST,
+    FAIL_CREATED, FAIL_RM, IMAGE_ID, IN_USE, LABEL, LABELS, LAYERS, LOG, MOVE, NOT_REMOVED, OWNER,
+    PACKAGES, PINS, PROVISIONED, REFUSED, REMOTE, SCRIPTS, SERVICE, STAND_IN_IMAGE, STATE, STEP,
+    TOOLCHAIN, commands, committed_pins, engine_path, options,
 };
 
 /// A test's name and body.
@@ -108,6 +108,13 @@ fn main() -> ExitCode {
         a_build_cache_in_use_fails_the_check,
         a_build_cache_another_owner_labelled_is_refused,
         a_scope_that_cannot_name_a_volume_is_refused,
+        a_missing_cached_crate_parks_before_any_check_command,
+        a_complete_engine_cache_proceeds_though_the_checker_sees_none,
+        a_missing_engine_client_inventory_parks_before_any_check_command,
+        the_preflight_reads_the_committed_lock_file,
+        later_provisioning_failures_keep_their_classification,
+        an_archive_that_fails_its_checksum_is_still_refused,
+        an_oversized_committed_input_still_runs_the_preflight,
     ];
     tests.extend(unix_only());
     let mut failed = Vec::new();
@@ -289,6 +296,26 @@ impl StandIns {
         self.check_with("remote", "", &all)
     }
 
+    /// Runs the check on a remote stand-in engine in the worktree at `cwd`, with the stand-in
+    /// toolchain image, the input cache that [`engine_cache`] keeps on the stand-in engine's host,
+    /// `vars`, and, given `scripts`, each provisioning step run in that stand-in container.
+    fn check_cached(&self, cwd: &Path, scripts: Option<&Path>, vars: &[(&str, &OsStr)]) -> Checked {
+        let (cache, host) = (self.dir.path("input-cache"), self.dir.path("engine-host"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_acceptance"));
+        command
+            .current_dir(cwd)
+            .env(ENGINE, "remote")
+            .env(SERVICE, "");
+        let mut all = vec![
+            (TOOLCHAIN, OsStr::new(STAND_IN_IMAGE)),
+            ("DOUBLE_INPUT_CACHE", cache.as_os_str()),
+            (ENGINE_HOST, host.as_os_str()),
+        ];
+        all.extend(scripts.map(|dir| (SCRIPTS, dir.as_os_str())));
+        all.extend(vars);
+        self.run(command, &all)
+    }
+
     /// Runs `command`, the check, with `--build-image`, the stand-ins first on `PATH`, a fresh
     /// stand-in engine, and the settings `vars`.
     fn run(&self, command: Command, vars: &[(&str, &OsStr)]) -> Checked {
@@ -318,6 +345,7 @@ impl StandIns {
             .env(LOG, &log)
             .env(STATE, &state)
             .env(PINS, &self.pins)
+            .env(BASH, bash())
             .env_remove(OWNER)
             .env_remove(LAYERS)
             .env_remove(LABELS)
@@ -330,6 +358,8 @@ impl StandIns {
             .env_remove(IMAGE_ID)
             .env_remove(CLEAN_FAILS)
             .env_remove(IN_USE)
+            .env_remove(ENGINE_HOST)
+            .env_remove(CRATES_FAIL)
             .env_remove(SCOPE)
             .env_remove("DOUBLE_INPUT_CACHE")
             .env_remove("DOUBLE_CARGO_CONFIG")
@@ -736,14 +766,26 @@ fn provisioning_reads_the_configured_package_source(stand_ins: &StandIns) {
     );
     let record = stand_ins.dir.path("engine").join("record");
     assert_eq!(parsed(&record.join("config")), parsed(&settings));
+    let runs = checked.starting(&["run"]);
+    assert!(
+        !checked.commands.iter().any(|args| mounts_cache(args))
+            && runs.len() > 1
+            && is(runs[0], "rustc")
+            && is(runs[1], "detach"),
+        "the registry route reads an input cache, or doesn't start the rustc probe and then the \
+         provisioning container: {:?}",
+        checked.commands
+    );
 
     let cache = stand_ins.dir.path("input-cache");
     let image = (TOOLCHAIN, OsStr::new(STAND_IN_IMAGE));
-    let checked = stand_ins.check_with(
-        "remote",
-        "",
-        &[image, ("DOUBLE_INPUT_CACHE", cache.as_os_str())],
+    fill(
+        &stand_ins.root,
+        &engine_cache(stand_ins),
+        &[],
+        Lacks::Nothing,
     );
+    let checked = stand_ins.check_cached(&stand_ins.root, None, &[]);
     checked.reached_the_harness();
     let provision = checked.starting(&["run", "--pull=never", "--detach"]);
     assert_eq!(
@@ -930,24 +972,52 @@ done
 "#;
 
 /// With an input cache, the system step installs the remote engine client from the cache with
-/// every repository off, and no step reaches the image's package repository.
+/// every repository off, and no step reaches the image's package repository. The crates step
+/// still names the first locked crate the cache lacks, with the status the check parks on.
 fn the_engine_client_installs_from_the_input_cache(stand_ins: &StandIns) {
-    let dir = scripted(stand_ins);
-    let cache = stand_ins.dir.path("filled-cache");
-    let _ = fs::remove_dir_all(&cache);
-    let status = Command::new(bash())
-        .args(["-c", FILL, "fill"])
-        .arg(&stand_ins.root)
-        .arg(&cache)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    let checked = stand_ins.check_scripts(&dir, &[("DOUBLE_INPUT_CACHE", cache.as_os_str())]);
+    let (dir, checked) = stand_in_archives(stand_ins);
     let reached = fs::read_to_string(dir.join("sources")).unwrap_or_default();
     assert!(
         reached.is_empty(),
         "with an input cache, provisioning reaches {reached}"
     );
+    installed_then_refused(&dir, &checked);
+    let _ = fs::remove_dir_all(&dir);
+    let cache = engine_cache(stand_ins);
+    fill(&stand_ins.root, &cache, &[0], Lacks::Nothing);
+    let (code, stderr, _) = crates_step_from(stand_ins, &stand_ins.root, (None, None), &cache);
+    let first = &locked_crates(&stand_ins.root)[0].0;
+    assert_eq!(
+        code,
+        Some(69),
+        "classification: the crates step no longer ends with the status the check parks on: \
+         {stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("The input cache lacks crate {first}.")),
+        "identity: the crates step doesn't name the crate the cache lacks: {stderr}"
+    );
+}
+
+/// Runs the check with each provisioning step run in a stand-in container and an input cache on
+/// the engine's host that holds the system packages and an archive with stand-in content for each
+/// locked crate. Returns the container's folder and what the check did.
+fn stand_in_archives(stand_ins: &StandIns) -> (PathBuf, Checked) {
+    let dir = scripted(stand_ins);
+    fill(
+        &stand_ins.root,
+        &engine_cache(stand_ins),
+        &[],
+        Lacks::Nothing,
+    );
+    let checked = stand_ins.check_cached(&stand_ins.root, Some(&dir), &[]);
+    (dir, checked)
+}
+
+/// Asserts that the system step installed the remote engine client from the cache, and that the
+/// crates step, which runs last, then refused the first crate archive, whose content is a
+/// stand-in's, for its checksum, which parks the check.
+fn installed_then_refused(dir: &Path, checked: &Checked) {
     let installed = fs::read_to_string(dir.join("sources.installed")).unwrap_or_default();
     assert!(
         installed
@@ -956,15 +1026,580 @@ fn the_engine_client_installs_from_the_input_cache(stand_ins: &StandIns) {
         "the client isn't installed from the cache: {installed:?}\n{}",
         checked.stderr
     );
-    // The stand-in cache holds no crate, so the crates step, which runs last, fails on the first.
-    assert_eq!(checked.code, Some(6), "{}", checked.stderr);
+    assert_eq!(checked.code, Some(6), "classification: {}", checked.stderr);
     assert!(
-        checked.stderr.contains("The input cache lacks crate"),
-        "{}",
+        checked
+            .stderr
+            .contains("doesn't match the checksum in Cargo.lock"),
+        "identity: the crates step didn't refuse the archive for its checksum: {}",
         checked.stderr
     );
+}
+
+/// The provisioning commands that follow a preflight that passed, in their order, as [`is`]
+/// reads each.
+const ORDER: [&str; 6] = [
+    "rustc",
+    "detach",
+    "system",
+    "engine-client",
+    "crates",
+    "commit",
+];
+
+/// Whether `args` is the provisioning command `step` of [`ORDER`].
+fn is(args: &[String], step: &str) -> bool {
+    match step {
+        "rustc" => args.ends_with(&["rustc".to_owned(), "--version".to_owned()]),
+        "detach" => args.starts_with(&["run", "--pull=never", "--detach"].map(str::to_owned)),
+        "commit" => args[0] == "commit",
+        _ => {
+            args[0] == "exec"
+                && args.iter().any(|arg| arg.ends_with("provision.sh"))
+                && args.iter().any(|arg| arg == step)
+        }
+    }
+}
+
+/// Whether `args` mounts the input cache.
+fn mounts_cache(args: &[String]) -> bool {
+    options(args, "--volume")
+        .iter()
+        .any(|volume| volume.contains(":/input-cache"))
+}
+
+impl Checked {
+    /// Where the check first read the input cache, after asserting that only the engine's
+    /// description, its socket, and image inspections came before, so not the rustc probe, and
+    /// that each preflight container has no network, removes itself, mounts the cache read-only,
+    /// and carries the run's label.
+    fn preflight(&self) -> usize {
+        let Some(first) = self.commands.iter().position(|args| mounts_cache(args)) else {
+            panic!(
+                "ordering: no command mounts the input cache: {:?}\n{}",
+                self.commands, self.stderr
+            );
+        };
+        let before: Vec<_> = self.commands[..first]
+            .iter()
+            .filter(|args| !["info", "system", "image"].contains(&args[0].as_str()))
+            .collect();
+        assert!(
+            before.is_empty(),
+            "ordering: {before:?} ran before the input cache was first read\n{}",
+            self.stderr
+        );
+        let id = self
+            .stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("Build image run ID: "))
+            .unwrap_or_default();
+        for args in self
+            .commands
+            .iter()
+            .filter(|a| mounts_cache(a) && !is(a, "detach"))
+        {
+            let isolated = ["--rm", "--network=none"]
+                .iter()
+                .all(|flag| args.iter().any(|arg| arg == flag))
+                && options(args, "--volume")
+                    .iter()
+                    .filter(|volume| volume.contains(":/input-cache"))
+                    .all(|volume| volume.ends_with(":/input-cache:ro"));
+            assert!(
+                isolated,
+                "isolation: the preflight isn't an offline container that removes itself and \
+                 mounts the cache read-only: {args:?}"
+            );
+            assert_eq!(
+                options(args, "--label"),
+                [format!("{LABEL}={id}")],
+                "identity: the preflight doesn't carry the run's label: {args:?}"
+            );
+        }
+        first
+    }
+
+    /// Asserts that only preflight containers and cleanup followed the preflight at `at`: no
+    /// rustc probe, provisioning container, provisioning step, copy, commit, or cargo container.
+    fn stopped_at(&self, at: usize) {
+        let later: Vec<_> = self.commands[at + 1..]
+            .iter()
+            .filter(|args| {
+                let cleanup = ["rm", "rmi"].contains(&args[0].as_str())
+                    || matches!(
+                        args.get(1).map(String::as_str),
+                        Some("rm" | "inspect" | "exists")
+                    );
+                !(cleanup || mounts_cache(args) && !is(args, "detach"))
+            })
+            .collect();
+        assert!(
+            later.is_empty(),
+            "ordering: {later:?} ran after the preflight failed\n{}",
+            self.stderr
+        );
+    }
+
+    /// Asserts that each of `steps` of [`ORDER`] first ran after the one before it, and the
+    /// first after the preflight.
+    fn ran_in_order(&self, steps: &[&str]) {
+        let mut after = ("the preflight", self.preflight());
+        for &step in steps {
+            let at = self.commands.iter().position(|args| is(args, step));
+            let Some(at) = at.filter(|at| *at > after.1) else {
+                panic!(
+                    "ordering: {step} didn't run after {}: {:?}\n{}",
+                    after.0, self.commands, self.stderr
+                );
+            };
+            after = (step, at);
+        }
+    }
+}
+
+/// What a filled input cache lacks of the system packages.
+#[derive(Clone, Copy)]
+enum Lacks {
+    Nothing,
+    /// The list of system packages under this image's key.
+    List,
+    /// The remote engine client's package, which the list names.
+    Client,
+}
+
+/// Empties the stand-in engine's host and leaves nothing at the path on the checker of the input
+/// cache that [`StandIns::check_cached`] names. Returns where that host keeps the cache.
+fn engine_cache(stand_ins: &StandIns) -> PathBuf {
+    let path = stand_ins.dir.path("input-cache");
+    let _ = fs::remove_dir_all(&path);
+    let host = fresh(stand_ins, "engine-host");
+    engine_path(Some(&host), &path.to_string_lossy())
+}
+
+/// The text of `file` in the commit the worktree at `root` has checked out.
+fn committed(root: &Path, file: &str) -> String {
+    let out = Command::new("git")
+        .current_dir(root)
+        .args(["show", &format!("HEAD:{file}")])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "fixture: git show HEAD:{file}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// The crates with a checksum that the committed `Cargo.lock` of the worktree at `root` pins, in
+/// its order, each as `name version` and its checksum.
+fn locked_crates(root: &Path) -> Vec<(String, String)> {
+    let (mut name, mut crates) = (String::new(), Vec::new());
+    for line in committed(root, "Cargo.lock").lines() {
+        let value = |key: &str| line.strip_prefix(key).map(|v| v.trim_end_matches('"'));
+        if let Some(found) = value("name = \"") {
+            found.clone_into(&mut name);
+        } else if let Some(version) = value("version = \"") {
+            name = format!("{name} {version}");
+        } else if let Some(sum) = value("checksum = \"") {
+            crates.push((name.clone(), sum.to_owned()));
+        }
+    }
+    crates
+}
+
+/// Fills the input cache at `cache` for the worktree at `root`: the system packages as [`FILL`]
+/// does, less what `lacks` says, and an archive with stand-in content for each crate that the
+/// committed `Cargo.lock` pins, but those at the places in it that `gaps` gives. Returns the key
+/// of the system package list.
+fn fill(root: &Path, cache: &Path, gaps: &[usize], lacks: Lacks) -> String {
+    let _ = fs::remove_dir_all(cache);
+    let filled = Command::new(bash())
+        .args(["-c", FILL, "fill"])
+        .arg(root)
+        .arg(cache)
+        .env_remove("PORTAL")
+        .env_remove("CI_TASK")
+        .status();
+    assert!(filled.unwrap().success(), "fixture: FILL failed");
+    let key = fs::read_dir(cache.join("system")).unwrap().next().unwrap();
+    let list = key.unwrap().path();
+    match lacks {
+        Lacks::Nothing => {}
+        Lacks::List => fs::remove_file(&list).unwrap(),
+        Lacks::Client => {
+            let text = fs::read_to_string(&list).unwrap();
+            let sum = text
+                .lines()
+                .find_map(|line| line.strip_suffix(" podman-remote-0.rpm"));
+            fs::remove_file(cache.join("sha256").join(sum.unwrap())).unwrap();
+        }
+    }
+    for (at, (_, sum)) in locked_crates(root).iter().enumerate() {
+        if !gaps.contains(&at) {
+            fs::write(cache.join("sha256").join(sum), "stand-in crate archive\n").unwrap();
+        }
+    }
+    list.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+/// Where `text` names `needle` whole, not as the start of a longer name or version.
+fn whole(text: &str, needle: &str) -> Vec<usize> {
+    text.match_indices(needle)
+        .map(|(at, _)| at)
+        .filter(|at| {
+            let after = &text[at + needle.len()..];
+            !after.starts_with(|c: char| c.is_alphanumeric() || "-+_".contains(c))
+                && !after
+                    .strip_prefix('.')
+                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .collect()
+}
+
+/// Commits everything in the repository at `repo`.
+fn commit_all(repo: &Path, message: &str) {
+    for args in [
+        &["add", "--all"][..],
+        &["-c", "user.name=test", "-c", "user.email=test@example.test"],
+    ] {
+        let mut command = Command::new("git");
+        command.current_dir(repo).args(args);
+        if args[0] == "-c" {
+            command.args(["commit", "--quiet", "-m", message]);
+        }
+        assert!(command.status().unwrap().success(), "fixture: git {args:?}");
+    }
+}
+
+/// When the engine's input cache lacks locked crates, the check names each once, in the lock
+/// file's order, with the remedy, and parks before the rustc probe or any command that checks the
+/// work, although a complete cache sits at the same path on the checker. Its message is the same
+/// from one run to the next, and no preflight container is left.
+fn a_missing_cached_crate_parks_before_any_check_command(stand_ins: &StandIns) {
+    let crates = locked_crates(&stand_ins.root);
+    let gaps = [0, crates.len() / 2, crates.len() - 1];
+    fill(
+        &stand_ins.root,
+        &engine_cache(stand_ins),
+        &gaps,
+        Lacks::Nothing,
+    );
+    let decoy = stand_ins.dir.path("input-cache");
+    fill(&stand_ins.root, &decoy, &[], Lacks::Nothing);
+    let mut said = Vec::new();
+    for _ in 0..2 {
+        let checked = stand_ins.check_cached(&stand_ins.root, None, &[]);
+        checked.stopped_at(checked.preflight());
+        let kept = left(&stand_ins.dir.path("engine"), "container");
+        assert!(kept.is_empty(), "cleanup: the containers {kept:?} are left");
+        assert_eq!(checked.code, Some(6), "classification: {}", checked.stderr);
+        assert_eq!(
+            checked.stderr.matches("The input cache lacks").count(),
+            1,
+            "identity: the gaps aren't named in one message: {}",
+            checked.stderr
+        );
+        let mut last = 0;
+        for &gap in &gaps {
+            let named = format!("crate {}", crates[gap].0);
+            let at = whole(&checked.stderr, &named);
+            assert!(
+                at.len() == 1 && at[0] > last,
+                "identity: {named} isn't named once, after the crate before it in Cargo.lock: {}",
+                checked.stderr
+            );
+            last = at[0];
+        }
+        let hint = "cargo xtask input-cache <directory> crates";
+        assert!(
+            checked.stderr.contains(hint),
+            "identity: {}",
+            checked.stderr
+        );
+        let lines = checked.stderr.lines();
+        said.push(
+            lines
+                .filter(|l| l.contains("crate "))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    }
+    assert_eq!(
+        said[0], said[1],
+        "identity: the message changes between runs"
+    );
+    let _ = fs::remove_dir_all(&decoy);
+}
+
+/// An input cache that is complete on the engine's host passes the preflight although nothing is
+/// at its path on the checker, and provisioning then runs in the order it runs without one.
+fn a_complete_engine_cache_proceeds_though_the_checker_sees_none(stand_ins: &StandIns) {
+    fill(
+        &stand_ins.root,
+        &engine_cache(stand_ins),
+        &[],
+        Lacks::Nothing,
+    );
+    assert!(!stand_ins.dir.path("input-cache").exists(), "fixture");
+    let checked = stand_ins.check_cached(&stand_ins.root, None, &[]);
+    checked.ran_in_order(&ORDER);
+    checked.reached_the_harness();
+}
+
+/// When the engine's input cache lacks the system package list under this image's key, or the
+/// remote engine client's package that the list names, the check names what it lacks and parks
+/// before the rustc probe or any provisioning step.
+fn a_missing_engine_client_inventory_parks_before_any_check_command(stand_ins: &StandIns) {
+    for lacks in [Lacks::List, Lacks::Client] {
+        let key = fill(&stand_ins.root, &engine_cache(stand_ins), &[], lacks);
+        let checked = stand_ins.check_cached(&stand_ins.root, None, &[]);
+        checked.stopped_at(checked.preflight());
+        assert_eq!(checked.code, Some(6), "classification: {}", checked.stderr);
+        let named = match lacks {
+            Lacks::Client => vec!["system package podman-remote-0.rpm".to_owned()],
+            _ => vec![key, "The cache holds: none".to_owned()],
+        };
+        for text in named {
+            assert!(
+                checked.stderr.contains(&text),
+                "identity: the message doesn't name {text:?}: {}",
+                checked.stderr
+            );
+        }
+    }
+}
+
+/// The preflight reads the lock file that the commit holds, not the worktree's: an uncommitted
+/// crate the cache lacks doesn't stop provisioning, and a committed one is named before the probe.
+fn the_preflight_reads_the_committed_lock_file(stand_ins: &StandIns) {
+    let repo = scratch_repo(stand_ins, "committed-lock");
+    for file in ["xtask/ci/provision.sh", "xtask/ci/prepare.sh", "Cargo.lock"] {
+        fs::write(repo.join(file), committed(&stand_ins.root, file)).unwrap();
+    }
+    commit_all(&repo, "lock");
+    fill(&repo, &engine_cache(stand_ins), &[], Lacks::Nothing);
+    let lock = committed(&repo, "Cargo.lock");
+    let with = |name: &str| {
+        format!(
+            "{lock}\n[[package]]\nname = \"{name}\"\nversion = \"9.9.9\"\n\
+             source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+             checksum = \"{}\"\n",
+            "ab".repeat(32)
+        )
+    };
+    fs::write(repo.join("Cargo.lock"), with("uncommitted-crate")).unwrap();
+    let checked = stand_ins.check_cached(&repo, None, &[]);
+    checked.ran_in_order(&ORDER[..2]);
+    assert!(
+        !checked.stderr.contains("uncommitted-crate"),
+        "identity: the preflight read the worktree's lock file: {}",
+        checked.stderr
+    );
+    fs::write(repo.join("Cargo.lock"), with("committed-crate")).unwrap();
+    commit_all(&repo, "a crate the cache lacks");
+    let checked = stand_ins.check_cached(&repo, None, &[]);
+    checked.stopped_at(checked.preflight());
+    assert_eq!(checked.code, Some(6), "classification: {}", checked.stderr);
+    assert_eq!(
+        whole(&checked.stderr, "crate committed-crate 9.9.9").len(),
+        1,
+        "identity: {}",
+        checked.stderr
+    );
+}
+
+/// With a complete input cache, a later provisioning step's failure keeps the kind its cause
+/// gives it: a cache gap the crates step finds parks the check, a stale lock file fails it, and
+/// an engine it can't reach parks it. Each comes after the preflight, the probe, and the steps
+/// before the crates step.
+fn later_provisioning_failures_keep_their_classification(stand_ins: &StandIns) {
+    fill(
+        &stand_ins.root,
+        &engine_cache(stand_ins),
+        &[],
+        Lacks::Nothing,
+    );
+    for (said, code) in [
+        ("The input cache lacks crate diffy 0.5.2.", 6),
+        (
+            "error: the lock file /build/Cargo.lock needs to be updated but --locked was passed",
+            2,
+        ),
+        ("Error: Cannot connect to Podman", 6),
+    ] {
+        let failing = [(CRATES_FAIL, OsStr::new(said))];
+        let checked = stand_ins.check_cached(&stand_ins.root, None, &failing);
+        checked.ran_in_order(&ORDER[..5]);
+        assert_eq!(
+            checked.code,
+            Some(code),
+            "classification: {said}: {}",
+            checked.stderr
+        );
+        assert!(checked.stderr.contains(said), "{}", checked.stderr);
+    }
+}
+
+/// Crate archives that are all there pass the preflight, which checks only that each locked input
+/// is there, and the crates step still refuses one that doesn't match its checksum in Cargo.lock.
+fn an_archive_that_fails_its_checksum_is_still_refused(stand_ins: &StandIns) {
+    let (dir, checked) = stand_in_archives(stand_ins);
+    checked.ran_in_order(&ORDER[..5]);
+    installed_then_refused(&dir, &checked);
     let _ = fs::remove_dir_all(&dir);
-    let _ = fs::remove_dir_all(&cache);
+}
+
+/// The registry crates that the oversized lock file adds, `oversized-0000` to `oversized-0599` at
+/// 0.1.0, each with its checksum.
+fn oversized_crates() -> Vec<(String, String)> {
+    (0..600)
+        .map(|i| (format!("oversized-{i:04}"), format!("{i:064x}")))
+        .collect()
+}
+
+/// A committed lock file too large for a command's arguments still reaches the preflight, on its
+/// standard input: one offline preflight reads the cache after the image is inspected, carries
+/// none of the lock file in its arguments, names the two crates the cache lacks once each, in the
+/// lock file's order, with the remedy, and parks the check before the rustc probe.
+fn an_oversized_committed_input_still_runs_the_preflight(stand_ins: &StandIns) {
+    use std::fmt::Write as _;
+
+    let repo = scratch_repo(stand_ins, "oversized-input");
+    for file in ["xtask/ci/provision.sh", "xtask/ci/prepare.sh"] {
+        fs::write(repo.join(file), committed(&stand_ins.root, file)).unwrap();
+    }
+    let crates = oversized_crates();
+    let mut lock = committed(&stand_ins.root, "Cargo.lock");
+    for (name, sum) in &crates {
+        write!(
+            lock,
+            "\n[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\n\
+             source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+             checksum = \"{sum}\"\n"
+        )
+        .unwrap();
+    }
+    fs::write(repo.join("Cargo.lock"), lock).unwrap();
+    commit_all(&repo, "oversized lock");
+    let locked = locked_crates(&repo);
+    let missing = ["oversized-0000 0.1.0", "oversized-0599 0.1.0"];
+    let gaps: Vec<usize> = missing
+        .iter()
+        .map(|wanted| {
+            let found = locked
+                .iter()
+                .position(|(named, _)| named.as_str() == *wanted);
+            found.unwrap()
+        })
+        .collect();
+    fill(&repo, &engine_cache(stand_ins), &gaps, Lacks::Nothing);
+
+    let checked = stand_ins.check_cached(&repo, None, &[]);
+    let at = checked.preflight();
+    checked.stopped_at(at);
+    let reads = checked
+        .commands
+        .iter()
+        .filter(|args| mounts_cache(args))
+        .count();
+    let inspected = checked.commands[..at]
+        .iter()
+        .any(|args| args.starts_with(&["image".to_owned(), "inspect".to_owned()]));
+    assert!(
+        reads == 1 && inspected,
+        "ordering: the input cache isn't read by one preflight after the image is inspected: {:?}",
+        checked.commands
+    );
+    let preflight = &checked.commands[at];
+    let cache = format!(
+        "{}:/input-cache:ro",
+        stand_ins.dir.path("input-cache").display()
+    );
+    let other_mounts = preflight.iter().any(|arg| {
+        ["-v", "--mount"].contains(&arg.as_str())
+            || ["-v=", "--volume=", "--mount="]
+                .iter()
+                .any(|form| arg.starts_with(*form))
+    });
+    assert!(
+        preflight.iter().any(|arg| arg == "--interactive")
+            && options(preflight, "--volume") == [cache]
+            && !other_mounts,
+        "transport: the preflight doesn't read its standard input with the input cache as its \
+         one read-only mount: {preflight:?}"
+    );
+    let kept = left(&stand_ins.dir.path("engine"), "container");
+    assert!(kept.is_empty(), "cleanup: the containers {kept:?} are left");
+    assert_oversized_stdin(stand_ins, &crates, preflight);
+    assert_oversized_missing(&checked, missing);
+}
+
+fn assert_oversized_stdin(stand_ins: &StandIns, crates: &[(String, String)], preflight: &[String]) {
+    let length: usize = preflight.iter().map(|arg| arg.len() + 1).sum();
+    let carried = crates
+        .iter()
+        .flat_map(|(name, sum)| [name, sum])
+        .filter(|needle| preflight.iter().any(|arg| arg.contains(needle.as_str())))
+        .count();
+    assert!(
+        length < 8192 && carried == 0,
+        "transport: the preflight's {length} bytes of arguments carry {carried} of the oversized \
+         crates' names and checksums"
+    );
+    let recorded = stand_ins
+        .dir
+        .path("engine")
+        .join("record")
+        .join("preflight_input");
+    let input = fs::read(&recorded)
+        .unwrap_or_else(|e| panic!("transport: the preflight got no standard input: {e}"));
+    let text = String::from_utf8_lossy(&input);
+    let lost = crates
+        .iter()
+        .filter(|(_, sum)| !text.contains(sum.as_str()))
+        .count();
+    assert!(
+        input.len() > 32767 && lost == 0,
+        "transport: the preflight's {} bytes of standard input lack {lost} of the oversized \
+         crates' checksums",
+        input.len()
+    );
+}
+
+fn assert_oversized_missing(checked: &Checked, missing: [&str; 2]) {
+    assert_eq!(checked.code, Some(6), "classification: {}", checked.stderr);
+    assert!(
+        !checked.stderr.contains("usage: acceptance"),
+        "transport: the preflight printed its usage: {}",
+        checked.stderr
+    );
+    let lacks: Vec<usize> = checked
+        .stderr
+        .match_indices("The input cache lacks")
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(
+        lacks.len(),
+        1,
+        "identity: the gaps aren't named in one message: {}",
+        checked.stderr
+    );
+    let mut last = lacks[0];
+    for wanted in missing {
+        let found = whole(&checked.stderr, &format!("crate {wanted}"));
+        assert!(
+            found.len() == 1 && found[0] > last,
+            "identity: crate {wanted} isn't named once in the message, after the crate before it \
+             in Cargo.lock: {}",
+            checked.stderr
+        );
+        last = found[0];
+    }
+    let hint = "cargo xtask input-cache <directory> crates";
+    assert!(
+        checked.stderr.matches("crate oversized-").count() == 2
+            && checked.stderr[lacks[0]..].contains(hint),
+        "identity: the message names other oversized crates or gives no remedy: {}",
+        checked.stderr
+    );
 }
 
 /// Each run of the check has its own run ID, and the check removes no resource whose label
@@ -1021,18 +1656,12 @@ fn scratch_repo(stand_ins: &StandIns, name: &str) -> PathBuf {
         format!("[toolchain]\nchannel = \"{channel}\"\n"),
     )
     .unwrap();
-    for args in [
-        &["init", "--quiet"][..],
-        &["add", "."],
-        &["-c", "user.name=test", "-c", "user.email=test@example.test"],
-    ] {
-        let mut command = Command::new("git");
-        command.current_dir(&repo).args(args);
-        if args[0] == "-c" {
-            command.args(["commit", "--quiet", "-m", "pins"]);
-        }
-        assert!(command.status().unwrap().success());
-    }
+    let init = Command::new("git")
+        .current_dir(&repo)
+        .args(["init", "--quiet"])
+        .status();
+    assert!(init.unwrap().success());
+    commit_all(&repo, "pins");
     repo
 }
 
@@ -2558,6 +3187,18 @@ fn crates_step(
     text: Option<&str>,
     channel: Option<&str>,
 ) -> (Option<i32>, String, String) {
+    crates_step_from(stand_ins, build, (text, channel), Path::new(""))
+}
+
+/// Runs `provision.sh crates` as [`crates_step`] does, with the Cargo settings and channel
+/// `given`, from the input cache at `cache`, or from none when `cache` is empty.
+fn crates_step_from(
+    stand_ins: &StandIns,
+    build: &Path,
+    given: (Option<&str>, Option<&str>),
+    cache: &Path,
+) -> (Option<i32>, String, String) {
+    let (text, channel) = given;
     let revision = |rev: &str| {
         let out = Command::new("git")
             .current_dir(build)
@@ -2582,7 +3223,7 @@ fn crates_step(
         .env("SOURCES", dir.join("sources"))
         .env("STAND_IN_BUILD", build)
         .env("STAND_IN_HOME", dir.join("home"))
-        .env("STAND_IN_CACHE", "")
+        .env("STAND_IN_CACHE", cache)
         .env("PORTAL", "false")
         .env_remove("RUSTUP_TOOLCHAIN");
     if let Some(channel) = channel {

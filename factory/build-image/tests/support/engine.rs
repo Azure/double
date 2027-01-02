@@ -28,12 +28,15 @@
 //! the package fails as the engine does when the image has no `cargo`, with status 127. Copied or
 //! linked as `cargo` ahead of every other directory on `PATH`, it records that the host's cargo
 //! ran and fails.
+//! With [`ENGINE_HOST`] set, it finds the source of each input cache mount inside the folder that
+//! stands for the engine's host, never at that path on the checker, and it runs the input cache
+//! preflight, as [`preflight`] says.
 
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::io::{self, Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
 use std::thread;
 use std::time::Duration;
 
@@ -130,6 +133,10 @@ pub(crate) const PACKAGES: &str = "BUILD_IMAGE_TEST_PACKAGES";
 const INSTALLED: &str = "stand-in-package-1";
 /// The running container that mounts the volume a `ps` filter names; unset, none does.
 pub(crate) const IN_USE: &str = "BUILD_IMAGE_TEST_IN_USE";
+/// A folder that stands for the engine's host. Set, the stand-in engine finds the source of each
+/// input cache mount inside it, as [`engine_path`] says, and never reads that path on the checker,
+/// as a remote engine would not.
+pub(crate) const ENGINE_HOST: &str = "BUILD_IMAGE_TEST_ENGINE_HOST";
 
 /// Plays the stand-in this test binary was started as, if any: the engine when its name is
 /// `podman`, or the host's cargo, which records that it ran and fails, when its name is `cargo`.
@@ -231,6 +238,7 @@ fn podman(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         ["exec", _, "rpm", "-qa"] | ["ps", "--filter", ..] => listed(words[0]),
+        ["run", ..] if preflight_cache(args).is_some() => preflight(args),
         ["run", ..] if fails_created(args, &words) => ExitCode::from(125),
         ["run", "--pull=never", "--rm", .., "rustc", "--version"] => rustc(),
         ["run", "--rm", .., _] if args.iter().any(|arg| arg.contains("dotnet restore")) => {
@@ -589,11 +597,137 @@ fn provisioning(args: &[String], words: &[&str]) -> ExitCode {
         let cache = options(args, "--volume");
         if let Some(cache) = cache.first() {
             let cache = cache.strip_suffix(":/input-cache:ro").unwrap();
-            fs::write(Path::new(&dir).join("cache"), cache).unwrap();
+            let host = env::var_os(ENGINE_HOST).map(PathBuf::from);
+            let cache = engine_path(host.as_deref(), cache);
+            fs::write(
+                Path::new(&dir).join("cache"),
+                cache.to_string_lossy().as_bytes(),
+            )
+            .unwrap();
         }
     }
     break_logs("run");
     ExitCode::SUCCESS
+}
+
+/// Where the engine's host keeps `source`, the path a mount names: inside `host`, at the path
+/// below its root, or, without a host, at `source` itself.
+pub(crate) fn engine_path(host: Option<&Path>, source: &str) -> PathBuf {
+    let Some(host) = host else {
+        return PathBuf::from(source);
+    };
+    let below: PathBuf = Path::new(source)
+        .components()
+        .filter(|part| matches!(part, Component::Normal(_)))
+        .collect();
+    host.join(below)
+}
+
+/// The source of the read-only input cache mount of the `run` command `args` when it starts the
+/// input cache preflight: a container that removes itself, has no network, and runs a shell, as
+/// [`shell_at`] finds it.
+fn preflight_cache(args: &[String]) -> Option<&str> {
+    let preflight = args.iter().any(|arg| arg == "--rm")
+        && args.iter().any(|arg| arg == "--network=none")
+        && shell_at(args).is_some();
+    let source = args
+        .windows(2)
+        .filter(|pair| pair[0] == "--volume")
+        .find_map(|pair| pair[1].strip_suffix(":/input-cache:ro"));
+    source.filter(|_| preflight)
+}
+
+/// Where the preflight's shell is in the `run` command `args`: `bash -c` with its script, or
+/// `bash -s`, which reads its script from standard input.
+fn shell_at(args: &[String]) -> Option<usize> {
+    args.windows(2)
+        .position(|pair| pair[0] == "bash" && (pair[1] == "-c" || pair[1] == "-s"))
+}
+
+/// Runs the input cache preflight that `args` describe, as the engine whose host [`ENGINE_HOST`]
+/// names would: its shell, the bash [`BASH`] names or else the first on `PATH`, with the
+/// arguments after it unchanged, in the folder where that host keeps the mount's source. Each
+/// `/input-cache` path in a `bash -c` script names that folder. With `--interactive`, the shell
+/// reads, unchanged, the bytes this stand-in got on standard input, which the stand-in keeps in
+/// its record as `preflight-input`; without it, the shell reads nothing. The container carries
+/// its label while the shell runs and is gone after, as `--rm` leaves it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn preflight(args: &[String]) -> ExitCode {
+    let host = env::var_os(ENGINE_HOST).map(PathBuf::from);
+    let source = engine_path(host.as_deref(), preflight_cache(args).unwrap());
+    let name = options(args, "--name").first().cloned();
+    let label = options(args, "--label").first().cloned();
+    if let (Some(name), Some(label)) = (&name, &label)
+        && label.starts_with(&format!("{LABEL}="))
+    {
+        created("container", name, label);
+    }
+    let at = shell_at(args).unwrap();
+    let mut shell = Command::new(env::var_os(BASH).unwrap_or_else(|| "bash".into()));
+    shell.current_dir(&source);
+    if args[at + 1] == "-c" {
+        shell
+            .arg("-c")
+            .arg(at_cache(&args[at + 2], &posix(&source)))
+            .args(&args[at + 3..]);
+    } else {
+        shell.args(&args[at + 1..]);
+    }
+    let input = args[..at]
+        .iter()
+        .any(|arg| arg == "--interactive")
+        .then(|| {
+            let mut bytes = Vec::new();
+            io::stdin().read_to_end(&mut bytes).unwrap();
+            fs::write(state("record", "preflight-input"), &bytes).unwrap();
+            bytes
+        });
+    shell.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
+    let mut child = shell.spawn().unwrap();
+    if let Some(bytes) = input {
+        // A shell that ends before it reads all its input closes the pipe; its status says why.
+        let _ = child.stdin.take().unwrap().write_all(&bytes);
+    }
+    let status = child.wait().unwrap();
+    if let Some(name) = &name {
+        let _ = fs::remove_file(state("container", name));
+    }
+    ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1))
+}
+
+/// `script` with each whole path `/input-cache` as `cache`, and a longer name that ends or
+/// begins with it, such as `$HOME/.cargo/input-cache`, as it was.
+fn at_cache(script: &str, cache: &str) -> String {
+    const MOUNT: &str = "/input-cache";
+    let word = |c: char| c.is_alphanumeric() || "._-".contains(c);
+    let mut out = String::new();
+    let mut rest = script;
+    while let Some(at) = rest.find(MOUNT) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + MOUNT.len()..];
+        let whole = !out.ends_with(word) && !rest.starts_with(word);
+        out.push_str(if whole { cache } else { MOUNT });
+    }
+    out + rest
+}
+
+/// `path` as the bash that runs the stand-in's scripts reads it: on Windows, Git's bash, in the
+/// form `/c/...`.
+fn posix(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    match text.split_once(":/") {
+        Some((drive, rest)) if cfg!(windows) && drive.len() == 1 => {
+            format!("/{}/{rest}", drive.to_ascii_lowercase())
+        }
+        _ => text,
+    }
 }
 
 /// When [`BREAK`] names `command`, turns each provisioning log in the folder it names, or in a

@@ -1564,6 +1564,46 @@ pub(crate) fn a_missing_locked_input_is_not_the_builds_failure() {
     assert_eq!(sdk_containers(&tree), Vec::<String>::new());
 }
 
+/// An input cache on the engine's host that lacks this image's system package list makes the
+/// check exit 6 with an unprovisioned defect, so the runner parks the run, before the toolchain
+/// probe, any provisioning step, or the package build.
+pub(crate) fn an_incomplete_input_cache_is_unprovisioned_before_the_package_build() {
+    let tree = Tree::new("package-uncached");
+    tree.install_engine_with_cache();
+    let (base, own) = package_graph(&tree, COMPILES);
+    let result = check_claim(&tree, &base, &own, "passed", &[]);
+    let commands = tree.engine_commands();
+    let read = commands
+        .iter()
+        .any(|args| args.iter().any(|arg| arg.ends_with(":/input-cache:ro")));
+    let later: Vec<_> = commands
+        .iter()
+        .filter(|args| {
+            args.ends_with(&["rustc".to_owned(), "--version".to_owned()])
+                || args[0] == "exec" && args.iter().any(|arg| arg.ends_with("provision.sh"))
+        })
+        .collect();
+    assert!(
+        read && later.is_empty(),
+        "ordering: the input cache wasn't read before the rustc probe and provisioning, which \
+         ran: {later:?}\n{}",
+        result.stderr
+    );
+    assert_eq!(package_containers(&tree), Vec::<Vec<String>>::new());
+    assert_eq!(
+        result.code,
+        Some(6),
+        "classification: an incomplete input cache doesn't park the run: {}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains("environment-unprovisioned")
+            && result.stderr.contains("The cache holds: none"),
+        "identity: the defect doesn't name the missing system package list: {}",
+        result.stderr
+    );
+}
+
 /// Package builds of two fixtures whose packages share a name, run with a shared target folder,
 /// such as the `CARGO_TARGET_DIR` that the build image gives its containers, each build in their
 /// own `target` folder and leave the shared folder empty.
