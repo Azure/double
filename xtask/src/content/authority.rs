@@ -208,6 +208,11 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "Records the credential options that the token check runs Azure Identity for .NET with.",
     ),
     test_only(
+        "tests/acceptance/communication-services/Program.cs",
+        1,
+        "Signs Azure Identity for .NET in at the local authority, which it can't validate, to send email with a token. Without the setting the sign-in passes only when its lookup at login.microsoftonline.com fails, and the lookup refuses the authority when it reaches Microsoft.",
+    ),
+    test_only(
         "tests/acceptance/arm/azure-cli-sign-in.sh",
         1,
         "Signs the released Azure CLI in at the local authority, as the Azure CLI page's sample. The variable is the Azure CLI's only switch around instance discovery.",

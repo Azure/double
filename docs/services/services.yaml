@@ -409,3 +409,31 @@ services:
         - Recommender
         - Compute Schedule
         - Compute Limit
+  - short: communication-services
+    name: Azure Communication Services
+    source: https://learn.microsoft.com/en-us/azure/communication-services/overview
+    aliases: []
+    provider_crate: azure-double-communication-services
+    paths:
+      - crates/azure-double/tests/communication_services.rs
+      - docs/services/communication-services/**
+      - tests/acceptance/communication-services/**
+    # The specification's host template `{endpoint}` is the resource's endpoint, and Azure Double
+    # serves each resource path-style under the listener's origin, so each operation's request
+    # path starts with the resource's name.
+    spec:
+      name: Azure Communication Services email
+      commit: 83327afe471d7a2eb923de58b163658d45e0e5a7
+      api_version: "2025-09-01"
+      files:
+        - specification/communication/data-plane/Email/stable/2025-09-01/CommunicationServicesEmail.json
+      unpinned:
+        - Communication Services resource provider
+        - Calling
+        - Chat
+        - Identity
+        - Phone Numbers
+        - Rooms
+        - SMS
+      endpoint_paths:
+        Email: /{resource}

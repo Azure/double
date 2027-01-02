@@ -1,0 +1,37 @@
+name = "communication-services"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["127.0.0.1", "localhost"]
+required = [
+    "email-send-and-poll-access-key",
+    "email-get-send-result-by-id",
+    "email-inbox-delivery",
+    "email-multiple-recipients-bcc-hidden",
+    "email-reply-to-headers-attachment",
+    "email-send-entra-token-credential",
+    "email-wrong-access-key-refused",
+    "email-no-recipient-refused-by-client",
+    "email-same-operation-id-single-delivery",
+    "email-offline-send",
+]
+
+[excluded]
+"email-wrong-access-key-error-code" = "Open (investigation email-wrong-key-error): Microsoft's common error codes (https://learn.microsoft.com/en-us/rest/api/communication/errorcodes) give 401 for Communication Services in general, but no source names the error code Email_Send returns for a signature that doesn't match, and no reference run is authorized. The scenario isn't locked."
+"email-unknown-sender-address" = "Open (investigation email-unknown-sender-error): no accepted source names the status and code for a sender address the resource doesn't have, or whether Email_Send refuses it or the operation fails. The scenario isn't locked."
+"email-malformed-recipient-address" = "Open (investigation email-malformed-recipient-error): no accepted source names the status and code Email_Send returns for a recipient that isn't an email address. The scenario isn't locked."
+"email-repeat-operation-id-answer" = "Open (investigation email-repeat-operation-id-answer): the specification doesn't say what Email_Send answers when an Operation-Id repeats, and no recording shows it. The scenario isn't required or locked."
+
+[product]
+ready = 7410
+args = ["start", "--communication-email-origin", "https://localhost:7410/", "--output", "json"]
+
+[[client]]
+name = "dotnet-email"
+image = "localhost/communication-services-client"
+results = "/tmp/results-communication-email.json"
+args = ["--results", "/tmp/results-communication-email.json"]
+version_command = ["dotnet", "/acceptance/CommunicationAcceptance.dll", "--versions"]
+
+[client.versions]
+"Azure.Communication.Email" = "1.1.0"

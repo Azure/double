@@ -43,6 +43,8 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double mail address list` | `GET /api/management/mail/addresses` | no |
 | `azure-double mail import` | `POST /api/management/mail` | yes |
 | `azure-double mail export` | `GET /api/management/mail` | no |
+| `azure-double communication resource create` | `POST /api/management/communication-services/resources/{name}` | yes |
+| `azure-double communication resource grant` | `POST /api/management/communication-services/resources/{name}/grants/{principal}` | yes |
 | `azure-double monitor activity-log list` | `GET /api/management/monitor/activity-log` | no |
 | `azure-double fault list` | `GET /api/management/faults` | no |
 | `azure-double fault show` | `GET /api/management/faults/{name}` | no |
@@ -722,6 +724,46 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | Field | Type | Description |
 | --- | --- | --- |
 | `inboxes` | array | A JSON array of every inbox with its messages. The whole reply is a mail document, so 'azure-double mail export --output json' output imports as it is, unless it is too large to import: an import takes at most 16 MiB, wrapper included, and an export that would not fit is refused with 413 TooLarge. |
+
+## `azure-double communication resource create`
+
+Create a Communication Services resource with its sender addresses, and return its access keys and connection strings.
+
+- Request: `POST /api/management/communication-services/resources/{name}`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The resource's name: 1 to 63 lowercase letters, digits, and hyphens, such as contoso-email. It doesn't start or end with a hyphen. |
+| `--senders <text>` | `senders` | body | string | yes | The sender addresses the resource can send from, separated by commas, such as donotreply@contoso.example. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The resource's name. |
+| `endpoint` | string | The resource's endpoint on the Communication Services email listener. |
+| `senders` | array | A JSON array of the sender addresses the resource can send from. |
+| `primaryKey` | string | The first access key, in Base64. |
+| `secondaryKey` | string | The second access key, in Base64. |
+| `primaryConnectionString` | string | The connection string with the endpoint and the first access key. |
+| `secondaryConnectionString` | string | The connection string with the endpoint and the second access key. |
+
+## `azure-double communication resource grant`
+
+Grant a user or service principal permission to send email on a Communication Services resource with a Microsoft Entra access token.
+
+- Request: `POST /api/management/communication-services/resources/{name}/grants/{principal}`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The resource's name: 1 to 63 lowercase letters, digits, and hyphens, such as contoso-email. It doesn't start or end with a hyphen. |
+| `--principal <text>` | `principal` | path | string | yes | The object ID of the user or service principal that may send email on the resource with a Microsoft Entra access token: the oid claim of its tokens, such as 00000000-0000-0000-0000-000000000000. |
+
+Returns nothing (`204 No Content`).
 
 ## `azure-double monitor activity-log list`
 

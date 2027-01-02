@@ -16,6 +16,11 @@
       { "pattern": ".", "surface": "control-plane" }
     ]
   },
+  "communication-services": {
+    "rules": [
+      { "pattern": "-entra-|-access-key-refused|^(Token|OpenIdConfiguration|InstanceDiscovery) ", "surface": "cross-cutting" }
+    ]
+  },
   "graph": {
     "rules": [
       { "pattern": "throttl", "surface": "external-trigger" },

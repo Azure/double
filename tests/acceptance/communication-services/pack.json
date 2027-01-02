@@ -1,0 +1,311 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "email-send-and-poll-access-key",
+        "kind": "state-transition",
+        "initial_state": "Azure Double runs with the Communication Services provider. The test has created a Communication Services resource through Azure Double's management API, with sender address donotreply@contoso.example, and has read the resource's connection string with an access key from the response.",
+        "action": "The released .NET client Azure.Communication.Email 1.1.0, constructed as new EmailClient(connectionString) from the connection string with an access key, calls SendAsync(WaitUntil.Completed, message) for an EmailMessage from donotreply@contoso.example with a subject, a plain-text body, an HTML body, and one recipient in To (alex.lee@contoso.example). The client sends POST {endpoint}/emails:send?api-version=2025-09-01 with an Operation-Id header and an HMAC-SHA256 Authorization header, then waits for the long-running operation by polling GET {endpoint}/emails/operations/{operationId}?api-version=2025-09-01.",
+        "expected_result": "POST /emails:send answers 202 with an Operation-Location header and an EmailSendResult body whose id is non-empty and whose status is NotStarted or Running. Each GET /emails/operations/{operationId} answers 200 with an EmailSendResult whose id is the same operation ID. The last one has status Succeeded and error absent or null. The long-running operation completes: EmailSendOperation.HasCompleted is true, its Id is the operation ID from the 202 body, and Value.Status is EmailSendStatus.Succeeded.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/83327afe471d7a2eb923de58b163658d45e0e5a7/specification/communication/data-plane/Email/stable/2025-09-01/CommunicationServicesEmail.json#L9-L157",
+          "license": "MIT",
+          "version": "83327afe471d7a2eb923de58b163658d45e0e5a7"
+        },
+        "comparison_rules": "The operation ID is generated: check that it is non-empty, that the GET path and every EmailSendResult id use the same value, and that EmailSendOperation.Id equals it. Don't compare the Operation-Location value; check only that it is present on the 202. A retry-after header may be present or absent, and when present it is a whole number of seconds. Status codes, status values, and the client's return values are compared exactly. x-ms-request-id, Date, and other service-generated headers aren't compared. The number of status reads isn't compared.",
+        "api_version": "2025-09-01",
+        "conditions": "Default ambient conditions; no injected faults. The service clock runs. The endpoint comes from the connection string that the management API returned.",
+        "client": {
+          "name": "Azure.Communication.Email",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "email-get-send-result-by-id",
+        "kind": "state-transition",
+        "initial_state": "As in email-send-and-poll-access-key: a Communication Services resource with sender address donotreply@contoso.example, and an EmailClient built from its connection string with an access key.",
+        "action": "The test calls SendAsync(WaitUntil.Started, message) for a valid message to alex.lee@contoso.example and reads the returned EmailSendOperation's Id as the operation ID. It then reads the status of a send operation by calling UpdateStatusAsync, which sends GET {endpoint}/emails/operations/{operationId}?api-version=2025-09-01, and calls WaitForCompletionAsync.",
+        "expected_result": "The GET answers 200 with an EmailSendResult whose id equals the operation ID and whose status is one of NotStarted, Running, or Succeeded. After WaitForCompletionAsync returns, the status of the send operation is Succeeded, and EmailSendOperation.Id is still the same operation ID.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/3620d1a5ac0c80d1bd7061c65e7a54583ca53f22/sdk/communication/Azure.Communication.Email/src/Generated/EmailRestClient.cs#L40-L53",
+          "license": "MIT",
+          "version": "1.1.0"
+        },
+        "comparison_rules": "The operation ID is generated: compare it only for equality between the 202 body id, EmailSendOperation.Id, the GET path, and the GET body id. Compare the status code and status values exactly. The intermediate status may be any of the listed values. Service-generated headers aren't compared.",
+        "api_version": "2025-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.Communication.Email",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "email-inbox-delivery",
+        "kind": "state-transition",
+        "initial_state": "A Communication Services resource with sender address donotreply@contoso.example, an EmailClient built from its connection string with an access key, and an empty mailbox.",
+        "action": "The test sends, with SendAsync(WaitUntil.Completed, message), a message from the sender address donotreply@contoso.example with subject \"Order 1001 shipped\", plain-text body \"Your order shipped.\", and HTML body \"<p>Your order shipped.</p>\" to alex.lee@contoso.example. After the operation is Succeeded, it reads the recipient's inbox with GET /api/management/mail/alex.lee@contoso.example/messages and the message with GET /api/management/mail/alex.lee@contoso.example/messages/{id}.",
+        "expected_result": "The recipient's inbox holds exactly one message. Its from is the sender address donotreply@contoso.example, its subject is \"Order 1001 shipped\", and both bodies are as sent: text \"Your order shipped.\" and html \"<p>Your order shipped.</p>\".",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/83327afe471d7a2eb923de58b163658d45e0e5a7/specification/communication/data-plane/Email/stable/2025-09-01/CommunicationServicesEmail.json#L194-L349",
+          "license": "MIT",
+          "version": "83327afe471d7a2eb923de58b163658d45e0e5a7"
+        },
+        "comparison_rules": "Compare from, subject, text, and html exactly. The message id and receivedAt are generated and aren't compared, except that receivedAt is the service clock's instant. source and related aren't compared.",
+        "api_version": "2025-09-01",
+        "conditions": "Default ambient conditions; no injected faults. Azure Double serves the Mail provider's management operations.",
+        "client": {
+          "name": "Azure.Communication.Email",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "email-multiple-recipients-bcc-hidden",
+        "kind": "state-transition",
+        "initial_state": "A Communication Services resource with sender address donotreply@contoso.example, an EmailClient built from its connection string with an access key, and an empty mailbox.",
+        "action": "The test sends, with SendAsync(WaitUntil.Completed, message), one message whose recipients are To alex.lee@contoso.example and blair.ng@contoso.example, Cc casey.diaz@contoso.example, and Bcc drew.kim@contoso.example. After the operation is Succeeded, it reads each of the four recipients' inboxes through GET /api/management/mail/{address}/messages and GET /api/management/mail/{address}/messages/{id}.",
+        "expected_result": "Each recipient's inbox holds the message: alex.lee, blair.ng, casey.diaz, and drew.kim each have exactly one copy with the sent subject. Every copy, including drew.kim's, lists To alex.lee@contoso.example and blair.ng@contoso.example and Cc casey.diaz@contoso.example in mail show's to and cc. The Bcc addresses don't appear in the copies that the To and Cc recipients read: their bcc is empty or absent and no field of those copies contains drew.kim@contoso.example. drew.kim's own copy has bcc holding only drew.kim@contoso.example.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/83327afe471d7a2eb923de58b163658d45e0e5a7/specification/communication/data-plane/Email/stable/2025-09-01/CommunicationServicesEmail.json#L194-L349",
+          "license": "MIT",
+          "version": "83327afe471d7a2eb923de58b163658d45e0e5a7"
+        },
+        "comparison_rules": "Compare the set of addresses with an inbox copy, and the to, cc, and bcc lists of each copy, as sets with addresses compared case-insensitively. Check that the drew.kim address is absent from every field of the To and Cc copies. Message ids and receivedAt aren't compared. The field names to, cc, and bcc are the mailbox's documented message format (docs/mail.md, The mail document), not an Azure response.",
+        "api_version": "2025-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.Communication.Email",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "email-reply-to-headers-attachment",
+        "kind": "state-transition",
+        "initial_state": "A Communication Services resource with sender address donotreply@contoso.example, an EmailClient built from its connection string with an access key, and an empty mailbox.",
+        "action": "The test sends, with SendAsync(WaitUntil.Completed, message), a message to alex.lee@contoso.example with a reply-to address (ReplyTo support@contoso.example), custom headers (Headers {\"x-order-id\": \"1001\"}), and an attachment (EmailAttachment name \"invoice.txt\", content type \"text/plain\", content \"Invoice 1001\"). After the operation is Succeeded, it reads the message with GET /api/management/mail/alex.lee@contoso.example/messages/{id}.",
+        "expected_result": "The message in alex.lee@contoso.example's inbox carries the reply-to address support@contoso.example in replyTo, the custom headers with an entry whose name is x-order-id and value is 1001 in headers, and one attachment in attachments with name invoice.txt, contentType text/plain, and content \"SW52b2ljZSAxMDAx\", the Base64 of \"Invoice 1001\". support@contoso.example's inbox receives no copy.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/83327afe471d7a2eb923de58b163658d45e0e5a7/specification/communication/data-plane/Email/stable/2025-09-01/CommunicationServicesEmail.json#L194-L349",
+          "license": "MIT",
+          "version": "83327afe471d7a2eb923de58b163658d45e0e5a7"
+        },
+        "comparison_rules": "Compare the reply-to address case-insensitively, the custom header name case-insensitively and its value exactly, and the attachment's name, content type, and decoded bytes exactly. The field names replyTo, headers (name, value), and attachments (name, contentType, content in Base64) are the mailbox's documented message format (docs/mail.md, The mail document), not an Azure response. Headers other than x-order-id aren't compared.",
+        "api_version": "2025-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.Communication.Email",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "email-send-entra-token-credential",
+        "kind": "state-transition",
+        "initial_state": "Azure Double runs with the Communication Services email listener on an https origin (--communication-email-origin) whose certificate the test trusts, and serves the local Entra authority. The test has created a Communication Services resource with sender address donotreply@contoso.example and an Entra application with a client secret through Azure Double's management APIs, and has granted that application permission to send email on the resource.",
+        "action": "The test builds a Microsoft Entra ID token credential, ClientSecretCredential from Azure.Identity 1.21.0 with AuthorityHost set to the local Entra authority, and passes it to new EmailClient(endpoint, credential) in place of the connection string. It calls SendAsync(WaitUntil.Completed, message) for a valid message to alex.lee@contoso.example. The client sends POST {endpoint}/emails:send?api-version=2025-09-01 and GET {endpoint}/emails/operations/{operationId}?api-version=2025-09-01 with Authorization: Bearer and a token the credential got for scope https://communication.azure.com//.default.",
+        "expected_result": "Authenticated with the Microsoft Entra ID token credential, POST /emails:send answers 202 with an EmailSendResult whose id is non-empty and whose status is NotStarted or Running. Each GET /emails/operations/{operationId} answers 200, and the last one has status Succeeded. EmailSendOperation.Value.Status is EmailSendStatus.Succeeded, and alex.lee@contoso.example's inbox holds the message.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/3620d1a5ac0c80d1bd7061c65e7a54583ca53f22/sdk/communication/Shared/src/ClientOptionsExtensions.cs#L23-L27",
+          "license": "MIT",
+          "version": "1.1.0"
+        },
+        "comparison_rules": "Compare status codes, status values, and the client's return values exactly. The operation ID is generated and compared only for equality across the 202 body, the GET path, and EmailSendOperation.Id. The token's contents, audience, and lifetime aren't compared. The double accepts the token the local authority issues for the scope the client requests. Token and instance-discovery traffic to the Entra authority isn't compared here.",
+        "api_version": "2025-09-01",
+        "conditions": "Default ambient conditions; no injected faults. The endpoint is https, because the client refuses to send a bearer token over http. The token endpoint and instance discovery are served by the entra service.",
+        "client": {
+          "name": "Azure.Communication.Email",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "email-wrong-access-key-refused",
+        "kind": "negative",
+        "initial_state": "A Communication Services resource with sender address donotreply@contoso.example whose connection string the test read from the management API, and an empty mailbox. The test builds a second connection string with the same endpoint and a wrong access key, a random 32-byte base64 value it generated that the resource never issued.",
+        "action": "An EmailClient built from the connection string with the wrong access key calls SendAsync(WaitUntil.Completed, message) for a valid message to alex.lee@contoso.example. It sends POST {endpoint}/emails:send?api-version=2025-09-01 signed with the wrong access key. The test then lists alex.lee@contoso.example's inbox and the mail addresses.",
+        "expected_result": "The send with the wrong access key is refused: Email_Send answers a non-2xx status with an ErrorResponse body, and SendAsync throws RequestFailedException. Then no inbox receives a message: alex.lee@contoso.example's inbox is empty and GET /api/management/mail/addresses lists no inbox with a message.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/3620d1a5ac0c80d1bd7061c65e7a54583ca53f22/sdk/communication/Azure.Communication.Email/src/Generated/EmailRestClient.cs#L148-L154",
+          "license": "MIT",
+          "version": "1.1.0"
+        },
+        "comparison_rules": "Check that the status is not 2xx and that the client throws RequestFailedException. The exact status, x-ms-error-code, and error message aren't compared: email-wrong-access-key-error-code keeps them open. Compare the mailbox contents exactly: zero messages.",
+        "api_version": "2025-09-01",
+        "conditions": "Default ambient conditions; no injected faults. The wrong key is generated by the test and is no credential of any resource.",
+        "client": {
+          "name": "Azure.Communication.Email",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "email-wrong-access-key-error-code",
+        "kind": "negative",
+        "initial_state": "As in email-wrong-access-key-refused.",
+        "action": "An EmailClient built from a connection string with a wrong access key calls SendAsync(WaitUntil.Completed, message), sending POST {endpoint}/emails:send?api-version=2025-09-01 with an HMAC signature that doesn't match the resource's key.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "email-wrong-key-error"
+        },
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/rest/api/communication/authentication",
+          "license": "Microsoft Learn terms of use",
+          "retrieved_on": "2026-12-27",
+          "content": "The page says that the service validates the HMAC signature and the request timestamp on each request. It names no HTTP status or error code for a signature that doesn't match."
+        },
+        "comparison_rules": "Status code, x-ms-error-code header, and error.code in the ErrorResponse body, once a source settles them.",
+        "api_version": "2025-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.Communication.Email",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "email-unknown-sender-address",
+        "kind": "negative",
+        "initial_state": "A Communication Services resource whose only sender address is donotreply@contoso.example, an EmailClient built from its connection string with an access key, and an empty mailbox.",
+        "action": "The test calls SendAsync(WaitUntil.Completed, message) for a message from a sender address the resource doesn't have, unknown@fabrikam.example, to alex.lee@contoso.example. The client sends POST {endpoint}/emails:send?api-version=2025-09-01.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "email-unknown-sender-error"
+        },
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/83327afe471d7a2eb923de58b163658d45e0e5a7/specification/communication/data-plane/Email/stable/2025-09-01/CommunicationServicesEmail.json#L116-L128",
+          "license": "MIT",
+          "version": "83327afe471d7a2eb923de58b163658d45e0e5a7"
+        },
+        "comparison_rules": "Status code, x-ms-error-code header, error.code, whether the refusal comes from Email_Send or as a Failed operation status, and that no inbox receives a message, once a source settles them.",
+        "api_version": "2025-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.Communication.Email",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "email-no-recipient-refused-by-client",
+        "kind": "negative",
+        "initial_state": "A Communication Services resource with sender address donotreply@contoso.example, an EmailClient built from its connection string with an access key, and an empty mailbox.",
+        "action": "The test builds an EmailMessage from donotreply@contoso.example with a subject and a plain-text body and no recipient: an EmailRecipients with empty To, Cc, and Bcc lists. It calls SendAsync(WaitUntil.Completed, message).",
+        "expected_result": "With no recipient, the client throws ArgumentException before sending. Azure Double receives no Email_Send request, and no inbox receives a message.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/3620d1a5ac0c80d1bd7061c65e7a54583ca53f22/sdk/communication/Azure.Communication.Email/src/Models/EmailRecipients.cs#L40-L46",
+          "license": "MIT",
+          "version": "1.1.0"
+        },
+        "comparison_rules": "Compare the exception type exactly. The exception message isn't compared. Check that the double logged no POST /emails:send and that the mailbox holds no message.",
+        "api_version": "omitted",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.Communication.Email",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "email-malformed-recipient-address",
+        "kind": "negative",
+        "initial_state": "A Communication Services resource with sender address donotreply@contoso.example, an EmailClient built from its connection string with an access key, and an empty mailbox.",
+        "action": "The test calls SendAsync(WaitUntil.Completed, message) for a message from donotreply@contoso.example with a malformed recipient address, \"not-an-address\", as its only To recipient. The client sends POST {endpoint}/emails:send?api-version=2025-09-01.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "email-malformed-recipient-error"
+        },
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/83327afe471d7a2eb923de58b163658d45e0e5a7/specification/communication/data-plane/Email/stable/2025-09-01/CommunicationServicesEmail.json#L116-L128",
+          "license": "MIT",
+          "version": "83327afe471d7a2eb923de58b163658d45e0e5a7"
+        },
+        "comparison_rules": "Status code, x-ms-error-code header, error.code, and that no inbox receives a message, once a source settles them.",
+        "api_version": "2025-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.Communication.Email",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "email-same-operation-id-single-delivery",
+        "kind": "state-transition",
+        "initial_state": "A Communication Services resource with sender address donotreply@contoso.example, an EmailClient built from its connection string with an access key, and an empty mailbox.",
+        "action": "The test calls the SendAsync overload that takes an operationId Guid, with WaitUntil.Completed and a fixed Guid, for a valid message to alex.lee@contoso.example. Then it sends the same request again with the same operation ID, so a second POST {endpoint}/emails:send?api-version=2025-09-01 carries the same Operation-Id header. The test catches any RequestFailedException from the second call and then lists alex.lee@contoso.example's inbox.",
+        "expected_result": "The first send completes with status Succeeded. Sending again with the same operation ID doesn't deliver a second message: alex.lee@contoso.example's inbox holds exactly one copy of the message.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/3620d1a5ac0c80d1bd7061c65e7a54583ca53f22/sdk/communication/Azure.Communication.Email/src/EmailClient.cs#L117-L134",
+          "license": "MIT",
+          "version": "1.1.0"
+        },
+        "comparison_rules": "Compare the first operation's final status and the inbox message count exactly. The second call's status code, body, and whether it throws aren't compared: email-repeat-operation-id-answer keeps them open.",
+        "api_version": "2025-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.Communication.Email",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "email-repeat-operation-id-answer",
+        "kind": "state-transition",
+        "initial_state": "As in email-same-operation-id-single-delivery, after the first send with a fixed operation ID completed Succeeded.",
+        "action": "The test sends the same request again through the SendAsync overload that takes an operationId Guid, with the same Guid, so POST {endpoint}/emails:send?api-version=2025-09-01 repeats the Operation-Id.",
+        "expected_result": {
+          "status": "undetermined",
+          "investigation": "email-repeat-operation-id-answer"
+        },
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/83327afe471d7a2eb923de58b163658d45e0e5a7/specification/communication/data-plane/Email/stable/2025-09-01/CommunicationServicesEmail.json#L85-L92",
+          "license": "MIT",
+          "version": "83327afe471d7a2eb923de58b163658d45e0e5a7"
+        },
+        "comparison_rules": "Status code, body, and the client's result for the repeated send, once a source settles them.",
+        "api_version": "2025-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "Azure.Communication.Email",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "email-offline-send",
+        "kind": "positive",
+        "initial_state": "The test and Azure Double run on the same machine. The machine is offline, with network egress denied to every address except the loopback interface, and no Azure subscription or Azure sign-in is configured. The test has created a Communication Services resource with sender address donotreply@contoso.example through Azure Double's management API and read its connection string.",
+        "action": "On the same machine, offline with network egress denied and No Azure subscription, an EmailClient built from the connection string calls SendAsync(WaitUntil.Completed, message) for a valid message to alex.lee@contoso.example. It sends POST {endpoint}/emails:send?api-version=2025-09-01 and GET {endpoint}/emails/operations/{operationId}?api-version=2025-09-01 to the loopback endpoint. The test then reads alex.lee@contoso.example's inbox.",
+        "expected_result": "With the machine offline and network egress denied, the send completes with status Succeeded and the message is in alex.lee@contoso.example's inbox. No Azure subscription is used, and no connection leaves the same machine: every request goes to the endpoint from the connection string.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/3620d1a5ac0c80d1bd7061c65e7a54583ca53f22/sdk/communication/Shared/src/ClientOptionsExtensions.cs#L11-L21",
+          "license": "MIT",
+          "version": "1.1.0"
+        },
+        "comparison_rules": "Compare the final status and the inbox count exactly. A denied outbound connection attempt fails the case. The operation ID and service-generated headers aren't compared.",
+        "api_version": "2025-09-01",
+        "conditions": "Network egress denied except loopback; no Azure subscription; no injected faults.",
+        "client": {
+          "name": "Azure.Communication.Email",
+          "version": "1.1.0"
+        }
+      }
+    }
+  ]
+}

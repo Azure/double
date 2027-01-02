@@ -115,6 +115,7 @@ dependencies = [
  "azure-double-app-configuration",
  "azure-double-arm",
  "azure-double-bearer",
+ "azure-double-communication-services",
  "azure-double-compute",
  "azure-double-devops",
  "azure-double-directory",
@@ -216,6 +217,22 @@ dependencies = [
 [[package]]
 name = "azure-double-cloud"
 version = "0.1.0"
+
+[[package]]
+name = "azure-double-communication-services"
+version = "0.1.0"
+dependencies = [
+ "azure-double-ambient",
+ "azure-double-bearer",
+ "azure-double-directory",
+ "azure-double-guid",
+ "azure-double-mail",
+ "azure-double-provider",
+ "azure-double-state",
+ "base64 0.23.1",
+ "ring",
+ "serde_json",
+]
 
 [[package]]
 name = "azure-double-compute"
