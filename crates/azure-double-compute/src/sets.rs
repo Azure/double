@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use azure_double_provider::Response;
-use azure_double_provider::resources::{Admission, Holdings, Resources, is_under};
+use azure_double_provider::resources::{Admission, Holding, Holdings, Resources};
 use azure_double_provider::serde_json::Value;
 use azure_double_state::{Precondition, Store, Versioned};
 
@@ -17,12 +17,14 @@ pub(super) struct ScaleSet {
 }
 
 impl Holdings for Sets {
-    fn under(&self, scope: &str) -> Vec<Admission> {
+    fn held(&self) -> Vec<Holding> {
         self.0
             .snapshot()
             .iter()
-            .filter(|(id, _)| is_under(id, scope))
-            .map(|(_, entry)| entry.value.admission)
+            .map(|(_, entry)| Holding {
+                resource: Value::clone(&entry.value.document),
+                admission: entry.value.admission,
+            })
             .collect()
     }
 }

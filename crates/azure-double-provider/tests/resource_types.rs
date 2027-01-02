@@ -2,7 +2,8 @@
 //! Manager resource type, read from the routes test providers declare, with no other declaration.
 
 use azure_double_provider::registry::{
-    Built, Declaration, Handles, Registry, RegistryError, ResourceTypes, Running, Scope, Target,
+    Built, Declaration, Handles, Manifest, ManifestType, Registry, RegistryError, ResourceTypes,
+    Running, Scope, Target,
 };
 use azure_double_provider::{Call, Host, Provider, Response, Route};
 use http::Method;
@@ -403,5 +404,80 @@ fn one_service_may_serve_its_type_at_two_scopes_and_both_targets() {
     assert_eq!(
         owner(Scope::Subscription, Target::Collection),
         Some(("widgets", vec!["list-subscription"]))
+    );
+}
+
+/// While a service isn't running, the roster names it for each resource type its manifest lists,
+/// in any ASCII case, so a request for the type's resources can say how to start it.
+#[test]
+fn a_stopped_service_is_named_for_each_type_its_manifest_lists() {
+    const WIDGETS: Manifest = Manifest {
+        namespace: "Contoso.Widgets",
+        resource_types: &[ManifestType {
+            name: "widgets",
+            locations: &["East US"],
+            capabilities: "SupportsTags, SupportsLocation",
+        }],
+        default_resource: None,
+    };
+    let running = Registry::new(vec![
+        service("widgets", widget_routes()).manifest(WIDGETS),
+        Declaration::new("other", "", |_| Ok(Built::new())),
+    ])
+    .start(&["other"], Handles::new())
+    .expect("other starts alone");
+    let roster = running.roster();
+    assert_eq!(
+        roster
+            .not_started_serving("CONTOSO.WIDGETS/widgets")
+            .map(|service| service.name),
+        Some("widgets")
+    );
+    assert!(
+        roster
+            .not_started_serving("Contoso.Widgets/gadgets")
+            .is_none()
+    );
+    assert!(roster.not_started_serving("Contoso.Widgets").is_none());
+}
+
+/// A service without a manifest that lists a type with `.resource_types()` is named for it while it
+/// isn't running, in any ASCII case.
+#[test]
+fn a_stopped_service_is_named_for_each_type_it_lists_without_a_manifest() {
+    let running = Registry::new(vec![
+        service("widgets", widget_routes()).resource_types(&["Contoso.Widgets/widgets"]),
+        Declaration::new("other", "", |_| Ok(Built::new())),
+    ])
+    .start(&["other"], Handles::new())
+    .expect("other starts alone");
+    let roster = running.roster();
+    assert_eq!(
+        roster
+            .not_started_serving("contoso.widgets/WIDGETS")
+            .map(|service| service.name),
+        Some("widgets")
+    );
+    assert!(
+        roster
+            .not_started_serving("Contoso.Widgets/widgets/parts")
+            .is_none()
+    );
+}
+
+/// A running service refuses to start when it lists a type that its routes don't serve as a
+/// top-level resource in a resource group, such as a nested type.
+#[test]
+fn a_listed_type_that_no_route_serves_in_a_group_is_refused() {
+    let message = start(vec![
+        service("widgets", widget_routes()).resource_types(&["Contoso.Widgets/widgets/parts"]),
+    ])
+    .expect_err("the nested type isn't a top-level type")
+    .message()
+    .to_owned();
+    assert!(message.contains("'widgets'"), "{message}");
+    assert!(
+        message.contains("'Contoso.Widgets/widgets/parts'"),
+        "{message}"
     );
 }

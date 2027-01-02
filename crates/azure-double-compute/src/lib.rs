@@ -51,6 +51,7 @@ pub fn declaration() -> Declaration {
     })
     .listed("Virtual Machine Scale Sets", Category::Compute)
     .hosts(&[Host::ResourceManager])
+    .resource_types(&["Microsoft.Compute/virtualMachineScaleSets"])
     .needs(&RESOURCES)
     .needs(&ADMISSION)
 }

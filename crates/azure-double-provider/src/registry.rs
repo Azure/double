@@ -259,6 +259,7 @@ pub struct Declaration {
     endpoints: &'static [Endpoint],
     management: &'static [&'static str],
     manifest: Option<Manifest>,
+    resource_types: &'static [&'static str],
     needs: Vec<Key>,
     integrates: Vec<Key>,
     offers: Vec<Key>,
@@ -285,6 +286,7 @@ impl Declaration {
             endpoints: &[],
             management: &[],
             manifest: None,
+            resource_types: &[],
             needs: Vec::new(),
             integrates: Vec::new(),
             offers: Vec::new(),
@@ -351,6 +353,17 @@ impl Declaration {
     #[must_use]
     pub fn manifest(mut self, manifest: Manifest) -> Self {
         self.manifest = Some(manifest);
+        self
+    }
+
+    /// The Resource Manager types the service serves in resource groups that its manifest, if it
+    /// has one, doesn't list, such as `Microsoft.Storage/storageAccounts`. A request for the
+    /// resources of a type listed here or in the manifest while the service isn't running gets the
+    /// not-started error, unless a running service serves the type. A running service must serve
+    /// each type it lists here as a top-level type in a resource group.
+    #[must_use]
+    pub fn resource_types(mut self, types: &'static [&'static str]) -> Self {
+        self.resource_types = types;
         self
     }
 
@@ -543,6 +556,8 @@ pub struct NotStarted {
     pub name: &'static str,
     hosts: Vec<Host>,
     management: &'static [&'static str],
+    manifest: Option<Manifest>,
+    resource_types: &'static [&'static str],
 }
 
 impl NotStarted {
@@ -627,6 +642,27 @@ impl Roster {
         self.not_started
             .iter()
             .find(|service| service.management.contains(&root))
+    }
+
+    /// The service that isn't running and lists `resource_type`, such as
+    /// `Microsoft.KeyVault/vaults`, in its [`Manifest`] or with
+    /// [`Declaration::resource_types`], compared without regard to ASCII case.
+    #[must_use]
+    pub fn not_started_serving(&self, resource_type: &str) -> Option<&NotStarted> {
+        let (namespace, name) = resource_type.split_once('/')?;
+        self.not_started.iter().find(|service| {
+            service
+                .resource_types
+                .iter()
+                .any(|declared| declared.eq_ignore_ascii_case(resource_type))
+                || service.manifest.is_some_and(|manifest| {
+                    manifest.namespace.eq_ignore_ascii_case(namespace)
+                        && manifest
+                            .resource_types
+                            .iter()
+                            .any(|listed| listed.name.eq_ignore_ascii_case(name))
+                })
+        })
     }
 
     /// The report: `running`, `integrations`, and `notStarted`, as JSON. Each running service
@@ -939,6 +975,20 @@ impl Registry {
         }
         check_routes(&routes)?;
         let resource_types = ResourceTypes::new(&routes)?;
+        for &index in &order {
+            let declaration = &self.declarations[index];
+            let served = resource_types.in_groups(declaration.name);
+            if let Some(missing) = declaration.resource_types.iter().find(|declared| {
+                !served
+                    .iter()
+                    .any(|kind| kind.eq_ignore_ascii_case(declared))
+            }) {
+                return Err(RegistryError::new(format!(
+                    "The service '{}' lists the resource type '{missing}' with .resource_types(), but doesn't serve it as a top-level type in a resource group. List only the top-level types its routes serve.",
+                    declaration.name
+                )));
+            }
+        }
         manifest::check(&manifests, &resource_types)?;
         published.publish(&manifests, &resource_types, &routes, &providers);
         Ok(Running {
@@ -1179,6 +1229,8 @@ impl Registry {
                 name: declaration.name,
                 hosts: declaration.served_hosts().collect(),
                 management: declaration.management,
+                manifest: declaration.manifest,
+                resource_types: declaration.resource_types,
             })
             .collect();
         let mut listings: Vec<Listing> = self

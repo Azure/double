@@ -288,7 +288,11 @@ impl Bus {
     /// No namespaces, registered with the instance's resource index, so Resource Manager sees a
     /// namespace in a resource group it's asked to delete.
     pub(crate) fn new(clock: ServiceClock, resources: Resources) -> Arc<Self> {
-        let namespaces = namespaces::register("service-bus", &resources);
+        let namespaces = namespaces::register(
+            "service-bus",
+            crate::namespaces::SERVICE.provider,
+            &resources,
+        );
         Arc::new(Self {
             namespaces,
             entities: Store::new(),

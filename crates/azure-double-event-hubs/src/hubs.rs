@@ -92,7 +92,11 @@ impl Hubs {
     /// namespace in a resource group it's asked to delete.
     pub(crate) fn new(clock: ServiceClock, resources: Resources) -> Arc<Self> {
         Arc::new(Self {
-            namespaces: namespaces::register(crate::NAME, &resources),
+            namespaces: namespaces::register(
+                crate::NAME,
+                crate::namespaces::SERVICE.provider,
+                &resources,
+            ),
             entities: Store::new(),
             groups: Store::new(),
             logs: Store::new(),

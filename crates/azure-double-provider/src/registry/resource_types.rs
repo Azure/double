@@ -180,6 +180,29 @@ impl ResourceTypes {
         self.served.iter()
     }
 
+    /// The top-level types `service` serves resources of in resource groups, such as
+    /// `Microsoft.ServiceBus/namespaces` and not its `namespaces/queues`, each once in the ASCII
+    /// case of its first route, in the order its routes are declared. These are the types a
+    /// provider holds in the resource index, which lists the top-level resources providers
+    /// register.
+    #[must_use]
+    pub fn in_groups(&self, service: &str) -> Vec<&str> {
+        let mut kinds: Vec<&str> = Vec::new();
+        for entry in &self.served {
+            if entry.service == service
+                && entry.target == Target::Resource
+                && entry.scope == Scope::ResourceGroup
+                && entry.resource_type.matches('/').count() == 1
+                && !kinds
+                    .iter()
+                    .any(|kind| kind.eq_ignore_ascii_case(&entry.resource_type))
+            {
+                kinds.push(&entry.resource_type);
+            }
+        }
+        kinds
+    }
+
     /// Whether no running service serves a resource type.
     #[must_use]
     pub fn is_empty(&self) -> bool {

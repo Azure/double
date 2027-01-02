@@ -17,7 +17,7 @@ use std::sync::{Arc, Weak};
 
 use azure_double_ambient::Randomness;
 use azure_double_provider::authority::target_name;
-use azure_double_provider::resources::{self, Admission, Holdings, Resources};
+use azure_double_provider::resources::{self, Admission, Holding, Holdings, Resources};
 use azure_double_provider::{
     Access, Bytes, Call, Host, Origins, Response,
     cloud::CloudProfile,
@@ -91,17 +91,15 @@ impl Home {
 struct Held(Weak<Store<Vault>>);
 
 impl Holdings for Held {
-    fn under(&self, scope: &str) -> Vec<Admission> {
+    fn held(&self) -> Vec<Holding> {
         self.0.upgrade().map_or_else(Vec::new, |registry| {
             registry
                 .snapshot()
                 .iter()
-                .filter(|(_, entry)| {
-                    entry.value.resource["id"]
-                        .as_str()
-                        .is_some_and(|id| resources::is_under(id, scope))
+                .map(|(_, entry)| Holding {
+                    resource: entry.value.resource.clone(),
+                    admission: entry.value.admission,
                 })
-                .map(|(_, entry)| entry.value.admission)
                 .collect()
         })
     }
