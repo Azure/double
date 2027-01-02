@@ -34,6 +34,7 @@ human-review wait [--state DIR] [--once] [--interval SECONDS]
 
 It leaves out:
 
+- Dependabot's pull requests, even when they have the label or a comment on them asks you something.
 - A pull request or a comment that you skipped less than a day ago, or for good. A skipped pull request comes back sooner when its diff changes.
 - A pull request that a maintainer already asked for changes on through `human-review`. It waits for its author, and comes back when its diff changes. When the author replies without changing it, ask the agent for that pull request by number.
 - A question that you answered through `human-review`, or for a question to the team, that any maintainer did. The program can't tell an answer that you typed on GitHub from an agent's comment, so the agent reads those and skips them for good.

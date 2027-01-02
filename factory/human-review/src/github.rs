@@ -117,6 +117,13 @@ impl Comment {
 }
 
 impl Open {
+    /// Whether Dependabot opened it.
+    pub(crate) fn by_dependabot(&self) -> bool {
+        self.author
+            .as_ref()
+            .is_some_and(|author| author.kind == "Bot" && author.login == "dependabot")
+    }
+
     /// Whether the pull request has [`LABEL`].
     pub(crate) fn labeled(&self) -> bool {
         labeled(&self.labels.nodes)

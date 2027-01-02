@@ -69,6 +69,7 @@ const TESTS: &[harness::Test] = &[
         "wait_leaves_out_drafts_and_own",
         wait_leaves_out_drafts_and_own,
     ),
+    ("wait_leaves_out_dependabot", wait_leaves_out_dependabot),
     (
         "changes_a_person_asked_for_hide_only_that_head",
         changes_a_person_asked_for_hide_only_that_head,
@@ -382,6 +383,19 @@ fn wait_lists_the_oldest_first() {
     assert_eq!(list[1]["number"], 9);
     assert_eq!(list.as_array().unwrap().len(), 2);
     assert_eq!(case.changes(), [] as [String; 0]);
+}
+
+fn wait_leaves_out_dependabot() {
+    let mut case = Case::new("dependabot");
+    let mut update = labeled(7, HEAD);
+    update["author"] = json!({ "__typename": "Bot", "login": "dependabot" });
+    update["comments"]["nodes"] = json!([comment("issuecomment-1", "other", "@person, take it?")]);
+    let mut other_bot = labeled(8, HEAD);
+    other_bot["author"] = json!({ "__typename": "Bot", "login": "robot" });
+    case.answer(OPEN, &[open(&[update, other_bot])], 0);
+    let list = case.list_at(NOW);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["number"], 8);
 }
 
 fn wait_leaves_out_drafts_and_own() {
