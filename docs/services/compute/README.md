@@ -34,13 +34,13 @@ A `virtualMachineProfile` holds only `storageProfile`, `osProfile` and `networkP
 ## Full Compute Operation Reference
 
 <!-- operations:start -->
-Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, from [azure-rest-api-specs at 3afe65f](https://github.com/Azure/azure-rest-api-specs/tree/3afe65f7239e0e1f26202c75d960266adddb1eeb). `DiskRP.json` at the newer stable version 2026-03-02 isn't pinned. More APIs have no pinned specification and aren't counted: Disks, Galleries, Cloud Services, Resource SKUs, Bulk Actions, Diagnostics, Recommender, Compute Schedule, Compute Limit.
+Azure Double implements 6 of 195 operations of Microsoft.Compute 2026-03-01, from [azure-rest-api-specs at 3afe65f](https://github.com/Azure/azure-rest-api-specs/tree/3afe65f7239e0e1f26202c75d960266adddb1eeb). `DiskRP.json` at the newer stable version 2026-03-02 isn't pinned. More APIs have no pinned specification and aren't counted: Disks, Galleries, Cloud Services, Resource SKUs, Bulk Actions, Diagnostics, Recommender, Compute Schedule, Compute Limit.
 
 ✅ Implemented; the icon links to a test. ❌ Not implemented.
 
 ### In a Resource Group
 
-4 of 161 implemented. In these routes, `...` stands for:
+5 of 161 implemented. In these routes, `...` stands for:
 
 ```text
 /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute
@@ -51,6 +51,7 @@ Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, fro
 | [✅](../../../crates/azure-double/tests/compute.rs "scale_sets_share_group_scope_and_follow_local_operation_links") | [VirtualMachineScaleSets_List](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L5746)<br>`GET .../virtualMachineScaleSets` |
 | [✅](../../../crates/azure-double/tests/compute.rs "scale_sets_share_group_scope_and_follow_local_operation_links") | [VirtualMachineScaleSets_Get](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L5791)<br>`GET .../virtualMachineScaleSets/{vmScaleSetName}` |
 | [✅](../../../crates/azure-double/tests/compute.rs "scale_sets_share_group_scope_and_follow_local_operation_links") | [VirtualMachineScaleSets_CreateOrUpdate](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L5864)<br>`PUT .../virtualMachineScaleSets/{vmScaleSetName}` |
+| [✅](../../../crates/azure-double/tests/compute.rs "a_patch_merges_the_sku_and_replaces_tags_and_refuses_the_rest") | [VirtualMachineScaleSets_Update](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L6132)<br>`PATCH .../virtualMachineScaleSets/{vmScaleSetName}` |
 | [✅](../../../crates/azure-double/tests/compute.rs "scale_sets_share_group_scope_and_follow_local_operation_links") | [VirtualMachineScaleSets_Delete](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L6220)<br>`DELETE .../virtualMachineScaleSets/{vmScaleSetName}` |
 | ❌ | [AvailabilitySets_List](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L1966)<br>`GET .../availabilitySets` |
 | ❌ | [AvailabilitySets_Get](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L2011)<br>`GET .../availabilitySets/{availabilitySetName}` |
@@ -114,7 +115,6 @@ Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, fro
 | ❌ | [SshPublicKeys_Update](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L5580)<br>`PATCH .../sshPublicKeys/{sshPublicKeyName}` |
 | ❌ | [SshPublicKeys_Delete](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L5636)<br>`DELETE .../sshPublicKeys/{sshPublicKeyName}` |
 | ❌ | [SshPublicKeys_GenerateKeyPair](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L5685)<br>`POST .../sshPublicKeys/{sshPublicKeyName}/generateKeyPair` |
-| ❌ | [VirtualMachineScaleSets_Update](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L6132)<br>`PATCH .../virtualMachineScaleSets/{vmScaleSetName}` |
 | ❌ | [VirtualMachineScaleSets_ApproveRollingUpgrade](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L6291)<br>`POST .../virtualMachineScaleSets/{vmScaleSetName}/approveRollingUpgrade` |
 | ❌ | [VirtualMachineScaleSets_ConvertToSinglePlacementGroup](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L6358)<br>`POST .../virtualMachineScaleSets/{vmScaleSetName}/convertToSinglePlacementGroup` |
 | ❌ | [VirtualMachineScaleSets_Deallocate](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L6413)<br>`POST .../virtualMachineScaleSets/{vmScaleSetName}/deallocate` |
@@ -212,7 +212,7 @@ Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, fro
 
 ### In a Subscription
 
-0 of 33 implemented. In these routes, `...` stands for:
+1 of 33 implemented. In these routes, `...` stands for:
 
 ```text
 /subscriptions/{subscriptionId}/providers/Microsoft.Compute
@@ -220,6 +220,7 @@ Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, fro
 
 |  | Operation |
 |---|---|
+| [✅](../../../crates/azure-double/tests/compute.rs "the_subscription_list_pages_over_every_group_and_omits_deleted_sets") | [VirtualMachineScaleSets_ListAll](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L1848)<br>`GET .../virtualMachineScaleSets` |
 | ❌ | [AvailabilitySets_ListBySubscription](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L169)<br>`GET .../availabilitySets` |
 | ❌ | [CapacityReservationGroups_ListBySubscription](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L215)<br>`GET .../capacityReservationGroups` |
 | ❌ | [DedicatedHostGroups_ListBySubscription](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L312)<br>`GET .../hostGroups` |
@@ -250,7 +251,6 @@ Azure Double implements 4 of 195 operations of Microsoft.Compute 2026-03-01, fro
 | ❌ | [ProximityPlacementGroups_ListBySubscription](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L1728)<br>`GET .../proximityPlacementGroups` |
 | ❌ | [RestorePointCollections_ListAll](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L1767)<br>`GET .../restorePointCollections` |
 | ❌ | [SshPublicKeys_ListBySubscription](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L1806)<br>`GET .../sshPublicKeys` |
-| ❌ | [VirtualMachineScaleSets_ListAll](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L1848)<br>`GET .../virtualMachineScaleSets` |
 | ❌ | [VirtualMachines_ListAll](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L1890)<br>`GET .../virtualMachines` |
 | ❌ | [VirtualMachineImages_ListWithProperties](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json#L12948)<br>`GET .../locations/{location}/publishers/{publisherName}/artifacttypes/vmimage/offers`<br>`/{offer}/skus/{skus}/versions?$expand=Properties` |
 

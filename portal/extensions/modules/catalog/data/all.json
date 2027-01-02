@@ -5645,8 +5645,8 @@
         "tests/acceptance/compute/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 10,
-        "passedRecorded": 8,
+        "requiredScenarios": 12,
+        "passedRecorded": 10,
         "clients": [
           "azure-mgmt-resource 26.0.0",
           "azure-mgmt-compute 38.2.0",
@@ -5757,6 +5757,32 @@
           "service": "compute",
           "id": "flexible-local-boundary",
           "name": "Flexible local boundary",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute",
+          "id": "subscription-pages",
+          "name": "Subscription pages",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute",
+          "id": "update-tags-and-capacity",
+          "name": "Update tags and capacity",
           "apiVersion": "2026-03-01",
           "surface": "data-plane",
           "state": "emulated",
