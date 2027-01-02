@@ -127,9 +127,8 @@ pub(crate) fn production_inputs(work: &Path, step: &str) -> String {
 
 /// A workflow with one build step whose inputs and check are the production build-the-fake
 /// step's, as the production workflow runs it, so the dispatch renders every prompt line the
-/// production step gets. The step opts in to being asked again after a commit as the production
-/// step does, and has a single attempt.
-fn workflow(work: &Path) -> String {
+/// production step gets. The step opts in to being asked again after a commit as production does.
+fn workflow(work: &Path, limits: &str) -> String {
     let production = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
     let validation = production
         .lines()
@@ -152,7 +151,7 @@ steps:
     {validation}
     checks: [scenarios]
     transitions: {{ success: complete, failure: build }}
-    limits: {{ attempts: 1, minutes: 5, spending: 5 }}
+    {limits}
     after_interruption: {{ mode: rerun }}
 "
     )
@@ -227,7 +226,8 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
     copy_inputs(&work);
     unpin_graph(&work);
     production_prompt(&work);
-    fs::write(work.join("flow.yaml"), workflow(&work)).unwrap();
+    let limits = "limits: { attempts: 1, minutes: 5, spending: 5 }";
+    fs::write(work.join("flow.yaml"), workflow(&work, limits)).unwrap();
     for path in CHANGED {
         let file = work.join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -1012,38 +1012,54 @@ fn production_contract(flow: &str) -> String {
     rest.split_once('"').unwrap().0.to_owned()
 }
 
-/// Dispatches the production build-the-fake step, with its prompt and inputs, and its check
-/// pinned to `contract` or else at the production contract, once to `agent` under the shipped
-/// agent definitions, and returns the prompt it rendered and the step's contract. The stand-in
-/// agent exits without a reply, so no check runs.
 fn build_prompt(
     scratch: &Scratch,
     run: &str,
     agent: &str,
     contract: Option<&str>,
 ) -> (String, String) {
+    let (order, contract) = dispatch_build_prompt(scratch, run, agent, contract);
+    let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
+    (prompt, contract)
+}
+
+/// Dispatches the shipped build prompt and validation. A pinned run starts under its saved
+/// contract and resumes after the source workflow moves to the current one.
+fn dispatch_build_prompt(
+    scratch: &Scratch,
+    run: &str,
+    agent: &str,
+    pinned: Option<&str>,
+) -> (Value, String) {
     let work = scratch.work.clone();
     copy_inputs(&work);
     copy_agents(&work);
 
     production_prompt(&work);
-    let flow = workflow(&work);
+    let shipped = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
+    let (_, build) = shipped.split_once("\n  - id: build-the-fake\n").unwrap();
+    let limits = build
+        .split("\n  - id: ")
+        .next()
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("limits:"))
+        .unwrap();
+    let flow = workflow(&work, limits).replace("agent: Rowan", &format!("agent: {agent}"));
     let production = production_contract(&flow);
-    let contract = contract.unwrap_or(&production).to_owned();
-    let pinned = flow.replace(
+    let contract = pinned.unwrap_or(&production).to_owned();
+    let saved = flow.replace(
         &format!(", --contract, \"{production}\","),
         &format!(", --contract, \"{contract}\","),
     );
-    fs::write(
-        work.join("flow.yaml"),
-        pinned.replace("agent: Rowan", &format!("agent: {agent}")),
-    )
-    .unwrap();
+    let source = work.join("flow.yaml");
+    fs::write(&source, saved).unwrap();
     let base = commit_all(&work, "Base");
 
     let binary = prompts_binary();
     scratch.use_checks(binary.parent().unwrap());
-    scratch.answers(&json!({ "build": [{ "exit": 1 }] }));
+    scratch.answers(&json!({ "build": [{ "exit": 1, "say": { "started": false } }] }));
     let file = |name: &str, value: &Value| {
         let path = scratch.root.join(name);
         fs::write(&path, value.to_string()).unwrap();
@@ -1066,21 +1082,137 @@ fn build_prompt(
         ("select-scope", scope),
         ("target-base", target),
     ];
-    let mut args = ["--workflow", "flow.yaml", "--budget", "20"]
+    let mut args = ["--workflow", "flow.yaml", "--budget", "60"]
         .map(String::from)
         .to_vec();
     for (name, file) in &given {
         args.extend(["--input".to_owned(), format!("{name}={}", file.display())]);
     }
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = scratch.launch(run, &args);
+    let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = if pinned.is_some() {
+        args.extend(["--stop-before", "build"]);
+        let paused = scratch.launch(run, &args);
+        assert_eq!(paused.status.code(), Some(4), "{}", text(&paused.stderr));
+        assert_eq!(scratch.dispatches(), [] as [Value; 0]);
+        fs::write(source, flow).unwrap();
+        scratch.resume(run)
+    } else {
+        scratch.launch(run, &args)
+    };
     let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
-    assert_eq!(scratch.dispatched_steps(), ["build"], "{shown}");
-    let prompt = scratch.dispatches()[0]["prompt"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    (fs::read_to_string(prompt).unwrap(), contract)
+    let mut orders = scratch.dispatches();
+    assert_eq!(orders.len(), 1, "{shown}");
+    let order = orders.pop().unwrap();
+    assert_eq!(order["step"], "build", "{order}");
+    (order, contract)
+}
+
+fn prompt_sentences(prompt: &str) -> impl Iterator<Item = &str> {
+    prompt.lines().flat_map(|line| line.split(". "))
+}
+
+fn mentions_package_check_owner(prompt: &str, owner: &str) -> bool {
+    prompt_sentences(prompt).any(|sentence| {
+        sentence.contains("package")
+            && sentence.contains("check")
+            && [
+                "own",
+                " run ",
+                " runs ",
+                "responsib",
+                "decid",
+                "determin",
+                "belongs",
+            ]
+            .into_iter()
+            .any(|assignment| sentence.contains(assignment))
+            && sentence
+                .split(|ch: char| !ch.is_ascii_alphabetic())
+                .any(|word| word == owner)
+    })
+}
+
+/// Contract 11 keeps the agent's package check on resume. Canceling while waiting for a slot
+/// supplies no package result; a check that completes can pass or fail.
+pub(crate) fn build_package_check_uses_the_saved_agent_contract() {
+    let run = "shipped-build-package-agent";
+    let scratch = Scratch::new(run);
+    let (prompt, _) = build_prompt(&scratch, run, "Rowan", Some("11"));
+    assert!(!prompt.contains(DRAFT_HEADING), "{prompt}");
+    let prompt = prompt.to_ascii_lowercase();
+    assert!(!mentions_package_check_owner(&prompt, "runner"), "{prompt}");
+    assert!(
+        prompt.split("\n\n").any(|section| {
+            ["cancel", "before", "slot"]
+                .into_iter()
+                .all(|word| section.contains(word))
+                && (section.contains("queue") || section.contains("wait"))
+        }),
+        "The agent needs instructions for canceling before it gets a slot:\n{prompt}"
+    );
+    assert!(
+        prompt_sentences(&prompt).any(|sentence| {
+            (sentence.contains("complet") || sentence.contains("finish"))
+                && sentence.contains("pass")
+                && sentence.contains("fail")
+        }),
+        "The agent needs instructions for reporting a completed pass or fail:\n{prompt}"
+    );
+    assert!(
+        prompt_sentences(&prompt).any(|sentence| {
+            (sentence.contains("queue") || sentence.contains("wait") || sentence.contains("cancel"))
+                && sentence.contains("package")
+                && sentence.contains("fail")
+                && ["don't", "do not", "never", "not a", "cannot", "must not"]
+                    .into_iter()
+                    .any(|negation| sentence.contains(negation))
+        }),
+        "The agent must not report a canceled queue wait as package-failed:\n{prompt}"
+    );
+    assert!(
+        mentions_package_check_owner(&prompt, "agent")
+            || mentions_package_check_owner(&prompt, "you"),
+        "The prompt must identify the agent as responsible for the package check:\n{prompt}"
+    );
+}
+
+/// The shipped contract gives the package verdict to the runner without changing its command
+/// or the time and spending limits sent to the agent.
+pub(crate) fn build_package_check_uses_the_current_runner_contract() {
+    let run = "shipped-build-package-runner";
+    let scratch = Scratch::new(run);
+    let (order, contract) = dispatch_build_prompt(&scratch, run, "Rowan", None);
+    assert_eq!(order["minutes"], 240, "{order}");
+    assert_eq!(order["reserved"], 60, "{order}");
+    let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
+    let draft = prompt
+        .lines()
+        .map(str::trim)
+        .find(|line| line.ends_with(" --draft"))
+        .unwrap_or_else(|| panic!("{prompt}"));
+    assert!(
+        draft.contains(" --workflow factory/workflows/service-build.yaml --step build-the-fake ")
+            && draft.contains(&format!(" --contract {contract} ")),
+        "{draft}"
+    );
+    let prompt = prompt.to_ascii_lowercase();
+    assert!(
+        prompt.contains("cargo test --workspace --locked"),
+        "{prompt}"
+    );
+    assert!(
+        prompt_sentences(&prompt).any(|sentence| {
+            (sentence.contains("don't") || sentence.contains("do not"))
+                && sentence.contains("package")
+                && sentence.contains("run")
+                && sentence.contains("test")
+        }),
+        "The agent must not run its own package check:\n{prompt}"
+    );
+    assert!(
+        mentions_package_check_owner(&prompt, "runner"),
+        "The prompt must identify the runner as responsible for the package check:\n{prompt}"
+    );
 }
 
 /// The production build agent, whose definition grants `shell`, gets the build prompt's draft
