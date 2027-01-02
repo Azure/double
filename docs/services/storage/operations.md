@@ -170,7 +170,7 @@ A released client uploads a large blob in blocks. [Put Block](https://learn.micr
 
 A [service shared access signature](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas) is an address that lets a client use one blob or one container without the account key. Make it with a released client and either key of the account, such as with `generateBlobSASQueryParameters` of `@azure/storage-blob`.
 
-Azure Double checks the signature, its times against [service time](../../management.md#service-time), and its permissions. An accepted request gets the same answer as with Shared Key.
+Azure Double checks the signature, its times against [service time](../../management.md#service-time), and its permissions. An accepted request gets the same answer as with Shared Key, except for the headers that the signature overrides.
 
 | Operation | Permission |
 |---|---|
@@ -188,7 +188,10 @@ Azure Double checks the signature, its times against [service time](../../manage
 | `sr` | `b` for a blob, or `c` for a container |
 | `sp` | Letters of `racwdxltmeop`, each once and [in that order](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-permissions)<br>`l` only for a container, and `t` only for a blob |
 | `st`, `se` | The form `2026-01-02T03:04:05Z`, in 1970 or later; `st` is optional |
+| `rscc`, `rscd`, `rsce`, `rscl`, `rsct` | Optional. Each [overrides a response header](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-query-parameters-to-override-response-headers-blob-storage-and-azure-files-only) |
 | `sig` | The signature |
+
+The header overrides change a successful blob download or properties read, and any other operation ignores them. In their values, a `+` is a space, as the .NET and Go clients write it, and `%2B` is a plus sign.
 
 A request without an `x-ms-version` header [uses the version in `sv`](https://learn.microsoft.com/en-us/rest/api/storageservices/versioning-for-the-azure-storage-services), so a plain HTTP client can use the address.
 
@@ -199,7 +202,9 @@ A request without an `x-ms-version` header [uses the version in `sv`](https://le
 | An upload over a blob with only permission `c` | `403 UnauthorizedBlobOverwrite` |
 | Creating or deleting the container with a signature for it | `403 AuthorizationFailure` |
 | Listing containers, which needs an account signature | `501` |
-| An account or user delegation signature<br>A stored access policy, IP range, protocol, encryption scope, or response header | `501` |
+| An account or user delegation signature<br>A stored access policy, IP range, protocol, or encryption scope<br>A header override with an unsupported value | `501` |
+
+A header override is unsupported when its value is empty, starts or ends with a space, or has characters other than visible ASCII and spaces.
 
 The refusals are as [Azure's recorded answers](../../../tests/acceptance/storage/javascript/azure-exchanges.json) to `@azure/storage-blob` 12.34.0 and 12.31.0. Azure checks the times before the signature, so an expired signature that a wrong key made is refused as expired.
 

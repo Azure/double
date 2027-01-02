@@ -529,6 +529,28 @@
   },
   {
    "case": {
+    "id": "blob-sas-response-headers",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 reads a blob's properties and downloads it with a signature for the blob that sets cacheControl, contentDisposition, contentEncoding, contentLanguage, and contentType, then uploads, stages, commits, lists, and deletes with such a signature for the container. Node's HTTP client gets such an address with its file name changed, with a space written as a plus sign, and after the deletion.",
+    "expected_result": "Both reads, and the one with the plus sign, have the five values instead of the blob's own. The other operations succeed without them, the blob keeps its own, the changed address is refused with 403, and the deleted blob's with 404 and its own content type.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-query-parameters-to-override-response-headers-blob-storage-and-azure-files-only",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-02",
+     "content": "The fields rscc, rscd, rsce, rscl, and rsct override Cache-Control, Content-Disposition, Content-Encoding, Content-Language, and Content-Type of the answer to a request with the signature, and the signature covers them."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
     "id": "blob-sas-write",
     "kind": "positive",
     "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",

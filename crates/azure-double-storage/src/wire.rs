@@ -11,6 +11,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ring::hmac;
 
+use super::sas;
+
 pub(super) type Query = BTreeMap<String, String>;
 pub(super) type Metadata = BTreeMap<String, HeaderValue>;
 
@@ -208,13 +210,14 @@ pub(super) fn query(request: &Request) -> Option<Query> {
         .filter(|part| !part.is_empty())
     {
         let (name, value) = part.split_once('=')?;
-        if fields
-            .insert(
-                resources::decode(name).to_ascii_lowercase(),
-                resources::decode(value),
-            )
-            .is_some()
-        {
+        let name = resources::decode(name).to_ascii_lowercase();
+        // The .NET and Go clients write a space in such a value as `+`, and sign the space.
+        let value = if sas::overrides_header(&name) {
+            resources::decode(&value.replace('+', " "))
+        } else {
+            resources::decode(value)
+        };
+        if fields.insert(name, value).is_some() {
             return None;
         }
     }
