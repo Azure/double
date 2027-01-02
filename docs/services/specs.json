@@ -574,6 +574,7 @@
       "commit": "fa06e2af4f58983b56fcafb486e902eb36601b8d",
       "files": [
         "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+        "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
         "specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json"
       ],
       "newer_stable": [],
@@ -661,6 +662,195 @@
           "line": 564,
           "method": "POST",
           "path": "/secrets/restore"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "GetDeletedKeys",
+          "line": 57,
+          "method": "GET",
+          "path": "/deletedkeys"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "GetDeletedKey",
+          "line": 101,
+          "method": "GET",
+          "path": "/deletedkeys/{key-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "PurgeDeletedKey",
+          "line": 138,
+          "method": "DELETE",
+          "path": "/deletedkeys/{key-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "RecoverDeletedKey",
+          "line": 174,
+          "method": "POST",
+          "path": "/deletedkeys/{key-name}/recover"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "GetKeys",
+          "line": 213,
+          "method": "GET",
+          "path": "/keys"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "ImportKey",
+          "line": 257,
+          "method": "PUT",
+          "path": "/keys/{key-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "DeleteKey",
+          "line": 305,
+          "method": "DELETE",
+          "path": "/keys/{key-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "GetKey",
+          "line": 344,
+          "method": "GET",
+          "path": "/keys/{key-name}/{key-version}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "UpdateKey",
+          "line": 389,
+          "method": "PATCH",
+          "path": "/keys/{key-name}/{key-version}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "GetKeyAttestation",
+          "line": 446,
+          "method": "GET",
+          "path": "/keys/{key-name}/{key-version}/attestation"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "decrypt",
+          "line": 493,
+          "method": "POST",
+          "path": "/keys/{key-name}/{key-version}/decrypt"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "encrypt",
+          "line": 550,
+          "method": "POST",
+          "path": "/keys/{key-name}/{key-version}/encrypt"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "release",
+          "line": 607,
+          "method": "POST",
+          "path": "/keys/{key-name}/{key-version}/release"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "secureunwrapkey",
+          "line": 664,
+          "method": "POST",
+          "path": "/keys/{key-name}/{key-version}/secureunwrapkey"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "securewrapkey",
+          "line": 721,
+          "method": "POST",
+          "path": "/keys/{key-name}/{key-version}/securewrapkey"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "sign",
+          "line": 778,
+          "method": "POST",
+          "path": "/keys/{key-name}/{key-version}/sign"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "unwrapKey",
+          "line": 835,
+          "method": "POST",
+          "path": "/keys/{key-name}/{key-version}/unwrapkey"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "verify",
+          "line": 892,
+          "method": "POST",
+          "path": "/keys/{key-name}/{key-version}/verify"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "wrapKey",
+          "line": 949,
+          "method": "POST",
+          "path": "/keys/{key-name}/{key-version}/wrapkey"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "BackupKey",
+          "line": 1006,
+          "method": "POST",
+          "path": "/keys/{key-name}/backup"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "CreateKey",
+          "line": 1045,
+          "method": "POST",
+          "path": "/keys/{key-name}/create"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "RotateKey",
+          "line": 1095,
+          "method": "POST",
+          "path": "/keys/{key-name}/rotate"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "GetKeyRotationPolicy",
+          "line": 1135,
+          "method": "GET",
+          "path": "/keys/{key-name}/rotationpolicy"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "UpdateKeyRotationPolicy",
+          "line": 1172,
+          "method": "PUT",
+          "path": "/keys/{key-name}/rotationpolicy"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "GetKeyVersions",
+          "line": 1220,
+          "method": "GET",
+          "path": "/keys/{key-name}/versions"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "RestoreKey",
+          "line": 1272,
+          "method": "POST",
+          "path": "/keys/restore"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "id": "GetRandomBytes",
+          "line": 1313,
+          "method": "POST",
+          "path": "/rng"
         },
         {
           "file": "specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",

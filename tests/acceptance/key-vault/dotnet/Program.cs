@@ -56,6 +56,8 @@ static partial class Tests
   internal static readonly List<(Uri Uri, string Method, bool Authenticated, int Status, string? Challenge)> Responses = [];
   internal static readonly List<(int Status, bool Envelope)> ErrorResponses = [];
   internal static readonly List<(string Path, string? Scope)> TokenRequests = [];
+  // Each connection the acceptance transport opened, by the address it reached.
+  internal static readonly List<IPEndPoint> Connections = [];
 
   // The tests that run with every API version.
   static readonly Dictionary<string, Func<SecretClient, Task>> VersionedTests = new()
@@ -95,6 +97,7 @@ static partial class Tests
         try
         {
           await socket.ConnectAsync(IPAddress.Loopback, context.DnsEndPoint.Port, cancellationToken);
+          lock (Connections) Connections.Add((IPEndPoint)socket.RemoteEndPoint!);
           return new NetworkStream(socket, ownsSocket: true);
         }
         catch { socket.Dispose(); throw; }
@@ -124,6 +127,12 @@ static partial class Tests
     options.Retry.MaxRetries = 3;
     var client = new SecretClient(new Uri(server.Vault), credential, options);
     RecordVault(new Uri(server.Vault), Authority.Tenant);
+    if (KeyTests.TryGetValue(test, out var keyTest))
+    {
+      await keyTest(server, http, issuer, credential);
+      Console.WriteLine($"{test}: passed");
+      return;
+    }
     if (VersionedTests.TryGetValue(test, out var versioned))
     {
       await EachVersion(client, version => new SecretClient(new Uri(server.Vault), credential,
@@ -275,7 +284,15 @@ static partial class Tests
             .Select(field => WebUtility.UrlDecode(field[6..]).Split(' ')[0]).SingleOrDefault()));
       }
       var sent = await Sent(request, cancellationToken);
+      // A probe is a request to the observed vault without a token: read the vault's state just before it is sent
+      // and as soon as its response arrives, before the client resends it.
+      var probing = ProbeObserver is { } observer && request.RequestUri.Host == observer.Host
+          && !request.Headers.Contains("Authorization") ? ProbeObserver : null;
+      var before = probing is { } beforeProbe ? await beforeProbe.State() : null;
       var response = await base.SendAsync(request, cancellationToken);
+      if (probing is { } afterProbe)
+        Probes.Add((request.RequestUri, request.Content is not null && request.Content.Headers.ContentLength is not 0,
+            before!, await afterProbe.State()));
       await Record(request, sent, response, cancellationToken);
       Responses.Add((request.RequestUri!, request.Method.Method,
           request.Headers.Contains("Authorization"), (int)response.StatusCode,

@@ -1,4 +1,4 @@
-//! How the Key Vault secrets provider registers itself: it reads the tenant store and the service
+//! How the Key Vault provider registers itself: it reads the tenant store and the service
 //! clock, registers its vaults with the instance's resource index, and needs Resource Manager's
 //! checks for its vault routes.
 
@@ -104,16 +104,20 @@ const MANIFEST: Manifest = Manifest {
 /// offers it.
 #[must_use]
 pub fn declaration() -> Declaration {
-    Declaration::new("key-vault", "Azure Key Vault secrets.", |handles| {
-        let directory = handles.require(&DIRECTORY)?;
-        let clock = handles.require(&CLOCK)?;
-        let resources = handles.require(&RESOURCES)?;
-        let space = handles.require(&SPACE)?;
-        let vault = KeyVault::with_clock(directory, clock)
-            .with_resources(resources)
-            .with_space(space);
-        Ok(Built::new().provider(Box::new(vault)))
-    })
+    Declaration::new(
+        "key-vault",
+        "Azure Key Vault secrets and keys.",
+        |handles| {
+            let directory = handles.require(&DIRECTORY)?;
+            let clock = handles.require(&CLOCK)?;
+            let resources = handles.require(&RESOURCES)?;
+            let space = handles.require(&SPACE)?;
+            let vault = KeyVault::with_clock(directory, clock)
+                .with_resources(resources)
+                .with_space(space);
+            Ok(Built::new().provider(Box::new(vault)))
+        },
+    )
     .needs(&DIRECTORY)
     .needs(&CLOCK)
     .needs(&RESOURCES)

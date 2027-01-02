@@ -9,7 +9,7 @@ Each provider's pages for test authors are its [service guide](services.md), in 
 | Service | Code | In the `azure-double` executable | What it does |
 |---|---|---|---|
 | [Azure DevOps](services/azure-devops/README.md) | [azure-double-devops](../crates/azure-double-devops) | Yes; listener off by default | Runs local project, Git, and PR-extension workflows |
-| [Azure Key Vault](services/key-vault/README.md) | [azure-double-keyvault](../crates/azure-double-keyvault) | Yes | Emulates the Azure Key Vault secrets data plane, and serves each created vault at its own local endpoint |
+| [Azure Key Vault](services/key-vault/README.md) | [azure-double-keyvault](../crates/azure-double-keyvault) | Yes | Emulates the Azure Key Vault secrets and keys data planes, and serves each created vault at its own local endpoint |
 | [Azure Storage](services/storage/README.md) | [azure-double-storage](../crates/azure-double-storage) | Yes; listeners off by default | Serves Blob, Queue, and Table Storage for storage accounts created through Resource Manager |
 | [Microsoft Entra ID](services/entra/README.md) | [azure-double-entra](../crates/azure-double-entra) | Yes | Serves the local sign-in authority's flows and tokens |
 | [Microsoft Graph](services/graph/README.md) | [azure-double graph](../crates/azure-double/src/graph.rs) | Yes | Serves the v1.0 directory reads and membership checks |

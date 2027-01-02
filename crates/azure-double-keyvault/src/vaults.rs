@@ -42,8 +42,8 @@ const SECRET_PERMISSIONS: [&str; 8] = [
     "get", "list", "set", "delete", "backup", "restore", "recover", "purge",
 ];
 
-/// The soft-delete retention every vault here keeps deleted secrets for, in days.
-const RETENTION_DAYS: u64 = 90;
+/// The soft-delete retention every vault here keeps deleted secrets and keys for, in days.
+pub(crate) const RETENTION_DAYS: u64 = 90;
 
 /// The published `VaultProperties` describes `accessPolicies` as "an array of 0 to 1024 identities".
 const MAX_ACCESS_POLICIES: usize = 1024;
@@ -549,6 +549,7 @@ fn same_id(resource: &Value, id: &str) -> bool {
 fn child(parent: &KeyVault, request: &Request<'_>) -> KeyVault {
     KeyVault {
         secrets: Store::new(),
+        keys: Store::new(),
         directory: Arc::clone(&parent.directory),
         configuration: Store::new(),
         authority_cache: Store::new(),
@@ -838,13 +839,13 @@ fn secret_grants(
                     }
                 }
                 ("secrets", _) => return Err("permissions.secrets must be an array.".to_owned()),
-                // The vault serves no keys, certificates or storage accounts, so it can only keep
-                // a policy that grants none of them.
+                // A vault created here grants access to its secrets only, so it can keep only a
+                // policy that grants nothing else.
                 (_, Value::Null) => {}
                 (_, Value::Array(listed)) if listed.is_empty() => {}
                 (family, _) => {
                     return Err(format!(
-                        "This vault serves only secrets, so permissions.{family} must be empty, \
+                        "This vault takes only secret permissions, so permissions.{family} must be empty, \
                          and the vault is unchanged."
                     ));
                 }

@@ -85,5 +85,44 @@
   ],
   "python-wildcard-vault-name": [
     "tests/acceptance/key-vault/run.py::test_python_wildcard_vault_names"
+  ],
+  "keys-create-and-read": [
+    "tests/acceptance/key-vault/dotnet/Keys.cs::test_dotnet_keys_create_and_read"
+  ],
+  "keys-versions": [
+    "tests/acceptance/key-vault/dotnet/Keys.cs::test_dotnet_keys_versions"
+  ],
+  "keys-list-paged": [
+    "tests/acceptance/key-vault/dotnet/Keys.cs::test_dotnet_keys_list_paged"
+  ],
+  "keys-update": [
+    "tests/acceptance/key-vault/dotnet/Keys.cs::test_dotnet_keys_update"
+  ],
+  "crypto-sign-and-verify": [
+    "tests/acceptance/key-vault/dotnet/Keys.cs::test_dotnet_crypto_sign_and_verify"
+  ],
+  "crypto-wrap-and-encrypt": [
+    "tests/acceptance/key-vault/dotnet/Keys.cs::test_dotnet_crypto_wrap_and_encrypt"
+  ],
+  "import-key-and-sign": [
+    "tests/acceptance/key-vault/dotnet/Keys.cs::test_dotnet_import_key_and_sign"
+  ],
+  "soft-delete-lifecycle": [
+    "tests/acceptance/key-vault/dotnet/Keys.cs::test_dotnet_key_soft_delete_lifecycle"
+  ],
+  "key-not-found": [
+    "tests/acceptance/key-vault/dotnet/Keys.cs::test_dotnet_key_not_found"
+  ],
+  "forbidden": [
+    "tests/acceptance/key-vault/dotnet/Keys.cs::test_dotnet_key_forbidden"
+  ],
+  "disabled-and-not-permitted": [
+    "tests/acceptance/key-vault/dotnet/Keys.cs::test_dotnet_key_disabled_and_not_permitted"
+  ],
+  "challenge-probe-without-token": [
+    "tests/acceptance/key-vault/dotnet/Keys.cs::test_dotnet_key_challenge_probe"
+  ],
+  "bearer-after-challenge": [
+    "tests/acceptance/key-vault/dotnet/Keys.cs::test_dotnet_key_bearer_after_challenge"
   ]
 }

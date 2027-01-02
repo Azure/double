@@ -1407,9 +1407,10 @@
         "tests/acceptance/key-vault/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 27,
+        "requiredScenarios": 40,
         "passedRecorded": 0,
         "clients": [
+          "Azure.Security.KeyVault.Keys 4.11.0",
           "Azure.Security.KeyVault.Secrets 4.12.0",
           "Azure.Identity 1.21.0",
           "Azure.Core 1.64.0",
@@ -1918,6 +1919,678 @@
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "CreateKey@7.4",
+          "name": "CreateKey",
+          "request": "POST /keys/{key-name}/create",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "CreateKey@7.5",
+          "name": "CreateKey",
+          "request": "POST /keys/{key-name}/create",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "CreateKey@2026-04-01",
+          "name": "CreateKey",
+          "request": "POST /keys/{key-name}/create",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "ImportKey@7.4",
+          "name": "ImportKey",
+          "request": "PUT /keys/{key-name}",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "ImportKey@7.5",
+          "name": "ImportKey",
+          "request": "PUT /keys/{key-name}",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "ImportKey@2026-04-01",
+          "name": "ImportKey",
+          "request": "PUT /keys/{key-name}",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetKey@7.4",
+          "name": "GetKey",
+          "request": "GET /keys/{key-name}/{key-version}",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetKey@7.5",
+          "name": "GetKey",
+          "request": "GET /keys/{key-name}/{key-version}",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetKey@2026-04-01",
+          "name": "GetKey",
+          "request": "GET /keys/{key-name}/{key-version}",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetKeys@7.4",
+          "name": "GetKeys",
+          "request": "GET /keys",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetKeys@7.5",
+          "name": "GetKeys",
+          "request": "GET /keys",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetKeys@2026-04-01",
+          "name": "GetKeys",
+          "request": "GET /keys",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetKeyVersions@7.4",
+          "name": "GetKeyVersions",
+          "request": "GET /keys/{key-name}/versions",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetKeyVersions@7.5",
+          "name": "GetKeyVersions",
+          "request": "GET /keys/{key-name}/versions",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetKeyVersions@2026-04-01",
+          "name": "GetKeyVersions",
+          "request": "GET /keys/{key-name}/versions",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "UpdateKey@7.4",
+          "name": "UpdateKey",
+          "request": "PATCH /keys/{key-name}/{key-version}",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "UpdateKey@7.5",
+          "name": "UpdateKey",
+          "request": "PATCH /keys/{key-name}/{key-version}",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "UpdateKey@2026-04-01",
+          "name": "UpdateKey",
+          "request": "PATCH /keys/{key-name}/{key-version}",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "DeleteKey@7.4",
+          "name": "DeleteKey",
+          "request": "DELETE /keys/{key-name}",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "DeleteKey@7.5",
+          "name": "DeleteKey",
+          "request": "DELETE /keys/{key-name}",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "DeleteKey@2026-04-01",
+          "name": "DeleteKey",
+          "request": "DELETE /keys/{key-name}",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetDeletedKey@7.4",
+          "name": "GetDeletedKey",
+          "request": "GET /deletedkeys/{key-name}",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetDeletedKey@7.5",
+          "name": "GetDeletedKey",
+          "request": "GET /deletedkeys/{key-name}",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetDeletedKey@2026-04-01",
+          "name": "GetDeletedKey",
+          "request": "GET /deletedkeys/{key-name}",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "RecoverDeletedKey@7.4",
+          "name": "RecoverDeletedKey",
+          "request": "POST /deletedkeys/{key-name}/recover",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "RecoverDeletedKey@7.5",
+          "name": "RecoverDeletedKey",
+          "request": "POST /deletedkeys/{key-name}/recover",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "RecoverDeletedKey@2026-04-01",
+          "name": "RecoverDeletedKey",
+          "request": "POST /deletedkeys/{key-name}/recover",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "PurgeDeletedKey@7.4",
+          "name": "PurgeDeletedKey",
+          "request": "DELETE /deletedkeys/{key-name}",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "PurgeDeletedKey@7.5",
+          "name": "PurgeDeletedKey",
+          "request": "DELETE /deletedkeys/{key-name}",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "PurgeDeletedKey@2026-04-01",
+          "name": "PurgeDeletedKey",
+          "request": "DELETE /deletedkeys/{key-name}",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "sign@7.4",
+          "name": "sign",
+          "request": "POST /keys/{key-name}/{key-version}/sign",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "sign@7.5",
+          "name": "sign",
+          "request": "POST /keys/{key-name}/{key-version}/sign",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "sign@2026-04-01",
+          "name": "sign",
+          "request": "POST /keys/{key-name}/{key-version}/sign",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "verify@7.4",
+          "name": "verify",
+          "request": "POST /keys/{key-name}/{key-version}/verify",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "verify@7.5",
+          "name": "verify",
+          "request": "POST /keys/{key-name}/{key-version}/verify",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "verify@2026-04-01",
+          "name": "verify",
+          "request": "POST /keys/{key-name}/{key-version}/verify",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "wrapKey@7.4",
+          "name": "wrapKey",
+          "request": "POST /keys/{key-name}/{key-version}/wrapkey",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "wrapKey@7.5",
+          "name": "wrapKey",
+          "request": "POST /keys/{key-name}/{key-version}/wrapkey",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "wrapKey@2026-04-01",
+          "name": "wrapKey",
+          "request": "POST /keys/{key-name}/{key-version}/wrapkey",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "unwrapKey@7.4",
+          "name": "unwrapKey",
+          "request": "POST /keys/{key-name}/{key-version}/unwrapkey",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "unwrapKey@7.5",
+          "name": "unwrapKey",
+          "request": "POST /keys/{key-name}/{key-version}/unwrapkey",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "unwrapKey@2026-04-01",
+          "name": "unwrapKey",
+          "request": "POST /keys/{key-name}/{key-version}/unwrapkey",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "encrypt@7.4",
+          "name": "encrypt",
+          "request": "POST /keys/{key-name}/{key-version}/encrypt",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "encrypt@7.5",
+          "name": "encrypt",
+          "request": "POST /keys/{key-name}/{key-version}/encrypt",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "encrypt@2026-04-01",
+          "name": "encrypt",
+          "request": "POST /keys/{key-name}/{key-version}/encrypt",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "decrypt@7.4",
+          "name": "decrypt",
+          "request": "POST /keys/{key-name}/{key-version}/decrypt",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "decrypt@7.5",
+          "name": "decrypt",
+          "request": "POST /keys/{key-name}/{key-version}/decrypt",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "decrypt@2026-04-01",
+          "name": "decrypt",
+          "request": "POST /keys/{key-name}/{key-version}/decrypt",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -2540,6 +3213,175 @@
         },
         {
           "service": "key-vault",
+          "id": "keys-create-and-read",
+          "name": "Keys create and read",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "keys-versions",
+          "name": "Keys versions",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "keys-list-paged",
+          "name": "Keys list paged",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "keys-update",
+          "name": "Keys update",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "crypto-sign-and-verify",
+          "name": "Crypto sign and verify",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "crypto-wrap-and-encrypt",
+          "name": "Crypto wrap and encrypt",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "import-key-and-sign",
+          "name": "Import key and sign",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "soft-delete-lifecycle",
+          "name": "Soft delete lifecycle",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "key-not-found",
+          "name": "Key not found",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "forbidden",
+          "name": "forbidden",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "disabled-and-not-permitted",
+          "name": "Disabled and not permitted",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "challenge-probe-without-token",
+          "name": "Challenge probe without token",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "bearer-after-challenge",
+          "name": "Bearer after challenge",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
           "id": "authority-key-selection-and-audience-alias",
           "name": "Authority key selection and audience alias",
           "apiVersion": "2026-04-01",
@@ -2693,7 +3535,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "Secrets are visible only through the data-plane API. The provider adds no portal page, and its only commands, azure-double key vault configure and azure-double key vault show, manage the vault configuration.",
+          "reason": "Secrets and keys are visible only through the data-plane API. The provider adds no portal page, and its only commands, azure-double key vault configure and azure-double key vault show, manage the vault configuration.",
           "source": "https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview#supporting-interfaces",
           "acceptance": {
             "result": "none",
@@ -2702,12 +3544,12 @@
         },
         {
           "service": "key-vault",
-          "id": "manage-cryptographic-keys-or-certificates",
-          "name": "Manage cryptographic keys or certificates.",
+          "id": "manage-certificates",
+          "name": "Manage certificates.",
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The provider serves no keys or certificates routes, so those requests get 501.",
+          "reason": "The provider serves no certificates routes, so those requests get 501.",
           "source": "https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#developer-scenarios",
           "acceptance": {
             "result": "none",

@@ -10,7 +10,8 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use serde_json::{Value, json};
 
-use crate::routing::SecretRoute;
+use crate::keys;
+use crate::routing::{DataRoute, SecretRoute};
 use crate::{KeyVault, authority};
 
 pub(crate) fn challenge(vault: &KeyVault, call: &Call<'_>, configuration: &Value) -> Response {
@@ -55,11 +56,14 @@ pub(crate) fn challenge(vault: &KeyVault, call: &Call<'_>, configuration: &Value
 pub(crate) fn judge(
     vault: &KeyVault,
     call: &Call<'_>,
-    route: SecretRoute<'_>,
+    route: DataRoute<'_>,
     configuration: &Value,
     now: i64,
 ) -> (&'static str, Verdict, Option<String>) {
-    let action = permission_for(route);
+    let action = match route {
+        DataRoute::Secret(route) => permission_for(route),
+        DataRoute::Key(route) => keys::permission_for(route),
+    };
     let Some(caller) = validate(vault, call, configuration, now) else {
         let response = challenge(vault, call, configuration);
         return (
@@ -110,7 +114,7 @@ fn refused(configuration: &Value, response: Response, stage: Stage) -> Verdict {
     })
 }
 
-/// The permission that a vault grant names for `route`.
+/// The permission that a vault grant names for the secret route `route`.
 fn permission_for(route: SecretRoute<'_>) -> &'static str {
     match route {
         SecretRoute::Set { .. }

@@ -644,6 +644,280 @@
           "version": "4.12.0"
         }
       }
+    },
+    {
+      "case": {
+        "id": "keys-create-and-read",
+        "kind": "positive",
+        "initial_state": "An empty vault with soft delete, created through Azure Double's existing vault fixture inputs as the existing Key Vault acceptance suite does. A principal whose grant permits key create and get. The vault host's challenge is already cached in the process, because an earlier request in this process answered it.",
+        "action": "On the same machine as Azure Double, offline, with network egress denied and No Azure subscription, the released .NET client Azure.Security.KeyVault.Keys 4.11.0 runs in a vault served by Azure Double's existing vaults behavior. It sends CreateRsaKey (kty RSA, key_size 2048, key_ops sign, verify, wrapKey, unwrapKey, encrypt, decrypt) and CreateEcKey (kty EC, crv P-256, key_ops sign, verify) as POST /keys/{name}/create?api-version=2026-04-01, then GetKey for each by name (GET /keys/{name}/ with an empty version segment).",
+        "expected_result": "Each CreateKey and GetKey returns 200 with a KeyBundle. key.kid is the key ID {vault-uri}/keys/{name}/{version}, and KeyVaultKey.Properties.Version equals the kid's last segment. The GetKey response for the RSA key returns the same kid as its create. The key type (kty) is RSA for the RSA key, with n of 256 bytes, the size or curve for key_size 2048, and e. For the elliptic curve key it is EC, with crv P-256, x, and y. key_ops lists exactly the permitted operations that were requested. attributes holds enabled true and created and updated as Unix seconds. No private key material appears: the JSON Web Key carries none of d, p, q, dp, dq, or qi, and KeyVaultKey.Key.HasPrivateKey is false. No request leaves the machine.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "The version segment of kid is service-generated: compare its presence and that GetKey returns the same value as its create, not its text. created and updated are server times: require integers, with updated >= created. n, x, and y are random key material: compare their byte lengths (n 256 bytes, x and y 32 bytes each) and that GetKey returns the same values as its create. Compare key_ops as a set. Ignore tags, recoveryLevel, and recoverableDays here.",
+        "api_version": "2026-04-01",
+        "conditions": "Default KeyClientOptions (service version 2026-04-01). Azure.Identity 1.21.0 ClientSecretCredential, whose token request goes to the entra double. Vault, principal, and grant come from fixture inputs. Egress is denied at the network layer.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Keys",
+          "version": "4.11.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "keys-versions",
+        "kind": "state-transition",
+        "initial_state": "The vault from keys-create-and-read holds no key named versioned-key. The principal's grant permits key create, get, and list. The vault host's challenge is cached in the process.",
+        "action": "KeyClient creates RSA key versioned-key twice (POST /keys/versioned-key/create), so the second create makes a second version. It reads the latest version by name (GET /keys/versioned-key/), then reads the earlier version by its version (GET /keys/versioned-key/{first-version}). Then it lists the key's versions with GetPropertiesOfKeyVersions (GET /keys/versioned-key/versions, following nextLink until it is absent or null).",
+        "expected_result": "Both creates return 200 with different version segments in kid. The latest version by name returns 200 with the second create's kid and n. The earlier version by its version returns 200 with the first create's kid and n, and its n differs from the second's. Listing the key's versions returns 200 pages whose value items together hold exactly the two kids, each with attributes and no key material.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Version identifiers are service-generated: compare them only for equality between create and read, and for the two versions being distinct. Compare the listed versions as a set and ignore their order, page sizes, and nextLink text. Timestamps as in keys-create-and-read.",
+        "api_version": "2026-04-01",
+        "conditions": "As keys-create-and-read.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Keys",
+          "version": "4.11.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "keys-list-paged",
+        "kind": "positive",
+        "initial_state": "A vault holding exactly 26 keys created through KeyClient, named paged-00 to paged-25. The principal's grant permits key list. The vault host's challenge is cached in the process.",
+        "action": "KeyClient lists the keys of a vault in pages: GetPropertiesOfKeys().AsPages() sends GET /keys/?api-version=2026-04-01 with no maxresults, then GETs each nextLink as returned until it is absent, null, or empty.",
+        "expected_result": "Every page returns 200 with a value array of KeyItem entries and nextLink. There are at least two pages, because a page holds at most 25 results, and every page but the last has a non-empty nextLink. Together the pages list each of the 26 kids ({vault-uri}/keys/{name}, with no version) exactly once, each with attributes. No item carries key material.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "nextLink is an opaque continuation: compare only that the client can follow it, not its text or skiptoken. Compare the union of listed kids as a set; ignore item order and individual page sizes beyond the at-most-25 bound. Timestamps as in keys-create-and-read.",
+        "api_version": "2026-04-01",
+        "conditions": "As keys-create-and-read.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Keys",
+          "version": "4.11.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "keys-update",
+        "kind": "state-transition",
+        "initial_state": "An enabled RSA key update-key with no expiry and no tags. The principal's grant permits key create, update, and get. The vault host's challenge is cached in the process.",
+        "action": "KeyClient.UpdateKeyProperties sets the enabled flag to false, the expiry (ExpiresOn) to 2030-01-01T00:00:00Z, and tags {\"purpose\": \"scenario\"}, sent as PATCH /keys/update-key/ with attributes {enabled, exp} and tags. The test then reads the changes back with GetKey (GET /keys/update-key/).",
+        "expected_result": "UpdateKey returns 200 with a KeyBundle whose attributes.enabled is false, attributes.exp is 1893456000, and tags equal {\"purpose\": \"scenario\"}. Reading the changes back with GetKey returns 200 with the same enabled flag, expiry, and tags, the same kid, and attributes.updated >= the create's updated.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare enabled, exp (Unix seconds), and tags exactly. created and updated are server times: require integers with updated >= created. Version segment as in keys-versions.",
+        "api_version": "2026-04-01",
+        "conditions": "As keys-create-and-read.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Keys",
+          "version": "4.11.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "crypto-sign-and-verify",
+        "kind": "positive",
+        "initial_state": "An RSA 2048 key and an elliptic curve P-256 key, each with key_ops including sign and verify. An owner principal created them with KeyClient and kept the public key parameters (n, e and crv, x, y) from the CreateKey responses. A second principal's grant permits the cryptographic operations but not reading the key. The vault host's challenge is cached in the process.",
+        "action": "As the second principal, the released cryptography client (CryptographyClient in Azure.Security.KeyVault.Keys 4.11.0) is built for each key's kid. Its first call sends GET to the key URI, which returns 403, so the client sends every later operation to the service. It signs a digest, the SHA-256 of a fixed message: RS256 for the RSA key and ES256 for the elliptic curve key (POST /keys/{name}/{version}/sign). Then it verifies the signature through the service (POST /keys/{name}/{version}/verify) with the original digest and again with a digest of a different message. The test also verifies locally against the public key from the CreateKey response, with .NET RSA (PKCS#1 v1.5, SHA-256) and ECDsa (P-256, SHA-256).",
+        "expected_result": "GetKey returns 403 for the second principal. Sign returns 200 with kid and value for the RSA key and for the elliptic curve key. With the original digest, verify returns 200 with value true and VerifyResult.IsValid true. With the other digest, it returns 200 with value false. Each signature verifies locally against the public key that the service returned.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/dc4e478610ecbcf10a7235664a3000d770f9d7d9/sdk/keyvault/Azure.Security.KeyVault.Keys/src/Cryptography/CryptographyClient.cs",
+          "license": "MIT",
+          "version": "4.11.0"
+        },
+        "comparison_rules": "ES256 signatures are randomized: never compare signature bytes, only verification results. An RS256 signature is deterministic for a key and digest, but it is still compared only by verification. kid in each operation result equals the key's versioned kid. Ignore the 403 body except its status.",
+        "api_version": "2026-04-01",
+        "conditions": "As keys-create-and-read. The grants that give the second principal the cryptographic operations without key read are fixture inputs, as tests/acceptance/key-vault/pack.json configures grants.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Keys",
+          "version": "4.11.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "crypto-wrap-and-encrypt",
+        "kind": "positive",
+        "initial_state": "An RSA 2048 key with key_ops including wrapKey, unwrapKey, encrypt, and decrypt, created by the owner principal. A second principal's grant permits the cryptographic operations but not reading the key. The vault host's challenge is cached in the process.",
+        "action": "As the second principal, CryptographyClient 4.11.0 is built for the key's kid. Its GetKey returns 403, so it sends every operation to the service. The test wraps and unwraps a symmetric key, then encrypts and decrypts a short plaintext. It wraps a random 32-byte symmetric key with RSA-OAEP (POST /keys/{name}/{version}/wrapKey), then unwraps the result (POST .../unwrapKey). It encrypts the short plaintext \"azure-double\" with RSA-OAEP (POST .../encrypt), then decrypts the ciphertext (POST .../decrypt).",
+        "expected_result": "GetKey returns 403. Each wrapKey, unwrapKey, encrypt, and decrypt returns 200 with kid and value. Wrapping and unwrapping the symmetric key gives back the original 32 bytes, and the wrapped value is 256 bytes. Encrypting and decrypting gives back \"azure-double\", and the ciphertext is 256 bytes. For an RSA key the RSA-OAEP algorithm is reported back in WrapResult.Algorithm and EncryptResult.Algorithm.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/dc4e478610ecbcf10a7235664a3000d770f9d7d9/sdk/keyvault/Azure.Security.KeyVault.Keys/src/Cryptography/RemoteCryptographyClient.cs",
+          "license": "MIT",
+          "version": "4.11.0"
+        },
+        "comparison_rules": "RSA-OAEP output is randomized: compare wrapped keys and ciphertexts only by length and by a successful round trip, never by bytes. The symmetric key is random per run. kid equals the key's versioned kid. The client sends the paths as wrapKey and unwrapKey (capital K), while the specification writes them lower case: the double accepts the client's spelling.",
+        "api_version": "2026-04-01",
+        "conditions": "As crypto-sign-and-verify.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Keys",
+          "version": "4.11.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "import-key-and-sign",
+        "kind": "positive",
+        "initial_state": "A 2048-bit RSA key pair generated locally by the test, held as a JSON Web Key with n, e, d, p, q, dp, dq, and qi. The principal's grant permits key import and sign. The vault host's challenge is cached in the process.",
+        "action": "KeyClient.ImportKey imports an RSA key: PUT /keys/imported-key with key holding the private parameters and key_ops sign and verify. Then CryptographyClient 4.11.0 signs with it, sending RS256 over the SHA-256 digest of a fixed message (sign always reaches the service).",
+        "expected_result": "ImportKey returns 200 with a KeyBundle whose key has kty RSA and n and e equal to the imported values, and none of d, p, q, dp, dq, or qi. Its kid is {vault-uri}/keys/imported-key/{version}. Sign returns 200 with value equal to the RS256 signature the test computes locally with the imported private key, and that signature verifies against the imported public key.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "The key pair is generated per run. Compare n and e byte-for-byte with the imported values, and the RS256 signature byte-for-byte with the local signature, since PKCS#1 v1.5 is deterministic. Version segment and timestamps as in keys-create-and-read.",
+        "api_version": "2026-04-01",
+        "conditions": "As keys-create-and-read. The private key never leaves the test process except in the ImportKey request body, and it is never written to disk or output.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Keys",
+          "version": "4.11.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "soft-delete-lifecycle",
+        "kind": "state-transition",
+        "initial_state": "A vault with soft delete holding RSA key lifecycle-key. The principal's grant permits key delete, get, recover, and purge. The vault host's challenge is cached in the process.",
+        "action": "In the vault with soft delete, KeyClient.StartDeleteKey (DELETE /keys/lifecycle-key) and WaitForCompletion, which polls GET /deletedkeys/lifecycle-key. Then it reads the deleted key with GetDeletedKey, recovers it with StartRecoverDeletedKey (POST /deletedkeys/lifecycle-key/recover) and WaitForCompletion, which polls GET /keys/lifecycle-key, and reads it with GetKey. It deletes it again and waits. Then it purges it with PurgeDeletedKey (DELETE /deletedkeys/lifecycle-key) and calls GetDeletedKey once more.",
+        "expected_result": "DeleteKey returns 200 with a DeletedKeyBundle whose recoveryId is {vault-uri}/deletedkeys/lifecycle-key, with deletedDate and scheduledPurgeDate. Reading the deleted key returns 200 with the same kid and recoveryId. Recovering it returns 200 with a KeyBundle with the original kid, the recover poll succeeds, and GetKey returns 200. Deleting it again returns 200 with a new deletedDate. Purging it returns 204. Afterwards GetDeletedKey returns 404 and the key is gone.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "deletedDate and scheduledPurgeDate are server times: require integers with scheduledPurgeDate > deletedDate. Ignore how many polls each operation takes, because the double completes at once. Compare kid and recoveryId exactly, apart from the version segment as in keys-create-and-read. For the final GetDeletedKey, compare only the 404 status.",
+        "api_version": "2026-04-01",
+        "conditions": "As keys-create-and-read. The vault has soft delete with purge permitted.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Keys",
+          "version": "4.11.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "key-not-found",
+        "kind": "negative",
+        "initial_state": "A vault with no key or deleted key named missing-key. The principal's grant permits key get. The vault host's challenge is cached in the process.",
+        "action": "KeyClient.GetKey(\"missing-key\") sends GET /keys/missing-key/?api-version=2026-04-01.",
+        "expected_result": "404 with a KeyVaultError body whose error.code is KeyNotFound and which has an error.message. The client throws RequestFailedException with Status 404 and ErrorCode KeyNotFound.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/blob/cc9d54ed836f9129df63e6c73f02aedac8c20d61/net/sdk/keyvault/Azure.Security.KeyVault.Keys/tests/SessionRecords/KeyClientLiveTests/GetKeyNonExisting.json",
+          "license": "MIT",
+          "version": "cc9d54ed836f9129df63e6c73f02aedac8c20d61"
+        },
+        "comparison_rules": "Compare status and error.code exactly. Require error.message to be present, but don't compare its text.",
+        "api_version": "2026-04-01",
+        "conditions": "As keys-create-and-read.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Keys",
+          "version": "4.11.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "forbidden",
+        "kind": "negative",
+        "initial_state": "An RSA key forbidden-key. An authenticated principal whose vault grant doesn't permit reading keys. The vault host's challenge is cached in the process.",
+        "action": "As that principal, KeyClient.GetKey(\"forbidden-key\") sends GET /keys/forbidden-key/ with a valid Bearer token.",
+        "expected_result": "403 Forbidden with a KeyVaultError body holding error.code and error.message. The client throws RequestFailedException with Status 403. The key is unchanged when a permitted principal reads it afterwards.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/key-vault/general/rest-error-codes",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "HTTP 403 Forbidden is returned when the caller is authenticated but not authorized for the operation on the vault."
+        },
+        "comparison_rules": "Compare the 403 status and the presence of error.code and error.message. Compare no error.code value beyond the status, because no source read shows the 403 body for a key operation.",
+        "api_version": "2026-04-01",
+        "conditions": "As keys-create-and-read. Grants are fixture inputs, as in tests/acceptance/key-vault/pack.json.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Keys",
+          "version": "4.11.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "disabled-and-not-permitted",
+        "kind": "negative",
+        "initial_state": "Two RSA keys. disabled-key is disabled (attributes.enabled false) with key_ops sign and verify. verify-only-key is enabled with key_ops verify only. The calling principal can sign and can't read keys. The vault host's challenge is cached in the process.",
+        "action": "As that principal, CryptographyClient 4.11.0 sends sign (RS256 over a SHA-256 digest) to disabled-key, then to verify-only-key. The client can't read either key, so it sends both operations to the service.",
+        "expected_result": "Each call gets 403 with error.code Forbidden, and the client throws RequestFailedException with Status 403 and ErrorCode Forbidden. For disabled-key, error.message is \"Operation sign is not allowed on a disabled key.\" and error.innererror.code is KeyDisabled. For verify-only-key, error.message is \"Operation sign is not permitted on this key.\" and error.innererror.code is KeyOperationForbidden. A principal that can read keys still reads disabled-key.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/beb3c185ad8170f7459f53e51564f755995965d0/sdk/keyvault/TROUBLESHOOTING.md#L107-L119",
+          "license": "MIT",
+          "version": "beb3c185ad8170f7459f53e51564f755995965d0"
+        },
+        "comparison_rules": "Compare the HTTP status, error.code, error.message and error.innererror.code exactly.",
+        "api_version": "2026-04-01",
+        "conditions": "As keys-create-and-read.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Keys",
+          "version": "4.11.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "challenge-probe-without-token",
+        "kind": "positive",
+        "initial_state": "Each KeyClient operation targets its own fresh vault host, so no request from the process has reached that host and port, and ChallengeBasedAuthenticationPolicy's static challenge cache holds nothing for it. The CryptographyClient flow also uses a fresh host, where the key exists, and the principal's grant permits get and the cryptographic operations.",
+        "action": "KeyClient 4.11.0, with an Azure.Identity 1.21.0 ClientSecretCredential, sends each of CreateKey, ImportKey, GetKey, GetKeyVersions, GetKeys, UpdateKey, DeleteKey, GetDeletedKey, RecoverDeletedKey, and PurgeDeletedKey as the first request to its fresh vault host. A CryptographyClient built for a key's kid on a fresh host then sends sign, verify, wrapKey, unwrapKey, encrypt, and decrypt. Its first request is the GetKey that CryptographyClient always sends first, so the probe reaches that GetKey. The crypto requests that follow on the same host carry the cached token.",
+        "expected_result": "Each probe, which is the first request to the host, arrives without an Authorization header and without a body. The vault answers 401 with WWW-Authenticate: Bearer, whose authorization names the tenant's authority and whose resource is a host the vault host ends with. The client accepts the challenge without throwing: its resource check passes, and it requests a token and resends. No probe reaches the vault's operation logic, and none changes vault state.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/dc4e478610ecbcf10a7235664a3000d770f9d7d9/sdk/keyvault/Azure.Security.KeyVault.Shared/src/ChallengeBasedAuthenticationPolicy.cs",
+          "license": "MIT",
+          "version": "4.11.0"
+        },
+        "comparison_rules": "Compare the 401 status and that WWW-Authenticate is a Bearer challenge with authorization and resource parameters. The tenant in authorization comes from the fixture, so compare it with the fixture's tenant, not a literal. Compare state before and after each probe. In the CryptographyClient flow, the probe is asserted on its first request (GetKey). The crypto operations of that flow are named in covers because they run in it, but their own requests carry the cached token.",
+        "api_version": "2026-04-01",
+        "conditions": "As keys-create-and-read, except that no challenge is cached for the target host when the flow starts.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Keys",
+          "version": "4.11.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "bearer-after-challenge",
+        "kind": "positive",
+        "initial_state": "As challenge-probe-without-token: a fresh vault host for each KeyClient operation and for the CryptographyClient flow, with the entra double issuing tokens for the fixture's tenant and client.",
+        "action": "After the 401 Bearer challenge, Azure.Identity 1.21.0's ClientSecretCredential requests a token for the challenge resource plus /.default from the tenant in the challenge's authorization URI. That token request goes to the entra double. KeyClient 4.11.0 resends each of CreateKey, ImportKey, GetKey, GetKeyVersions, GetKeys, UpdateKey, DeleteKey, GetDeletedKey, RecoverDeletedKey, and PurgeDeletedKey with its original body and Authorization: Bearer {token}. In the CryptographyClient flow, the resend after the challenge is its initial GetKey. Then sign, verify, wrapKey, unwrapKey, encrypt, and decrypt follow on that host.",
+        "expected_result": "The vault accepts each resent request's Bearer token, whose audience is the challenge resource and whose tenant is the challenge's tenant, and answers with the operation's response. It returns neither 401 nor 403. CreateKey and ImportKey return 200 with a KeyBundle. GetKeys returns 200 with an empty value on an empty vault. The restored request body arrives intact, so the CreateKey resend creates the key with the requested kty and key_ops. The CryptographyClient flow's GetKey returns 200, and its crypto operations then succeed as crypto-sign-and-verify and crypto-wrap-and-encrypt lock them.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/dc4e478610ecbcf10a7235664a3000d770f9d7d9/sdk/keyvault/Azure.Security.KeyVault.Shared/src/ChallengeBasedAuthenticationPolicy.cs",
+          "license": "MIT",
+          "version": "4.11.0"
+        },
+        "comparison_rules": "Tokens are generated by the entra double: never compare or record token text. Compare only that the resend is not 401 or 403 and that it matches the operation's success response from the locked scenarios. For operations on names the fresh host doesn't hold (GetKey, UpdateKey, DeleteKey, GetDeletedKey, RecoverDeletedKey, PurgeDeletedKey), compare only that the status isn't 401 or 403. In the CryptographyClient flow, the resend after the challenge is asserted on its GetKey. The crypto operations of that flow are named in covers because they run in it, but their own requests carry the cached token.",
+        "api_version": "2026-04-01",
+        "conditions": "As challenge-probe-without-token. The token request goes to the entra double, which this build doesn't change.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Keys",
+          "version": "4.11.0"
+        }
+      }
     }
   ]
 }

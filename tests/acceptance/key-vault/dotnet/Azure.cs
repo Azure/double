@@ -25,6 +25,7 @@ static partial class Tests
 
   const string OwnTokens = "The case signs its own tokens, and Azure accepts only the tokens it issues.";
   const string OwnCertificates = "The case signs in at Azure Double with a certificate that Azure Double issued.";
+  const string NoKeyPermissions = "The application of the Azure run can use only secrets, so it can't create a key.";
 
   // Every .NET case the suite requires. run_azure.py has the Python cases. The challenge case comes first, because
   // the client remembers a vault's challenge for the life of the process, and the case needs a request that has
@@ -63,6 +64,19 @@ static partial class Tests
         OwnCertificates),
     Skips("unregistered-certificate-refused", "Certificates.cs::test_dotnet_unregistered_certificate",
         OwnCertificates),
+    Skips("keys-create-and-read", "Keys.cs::test_dotnet_keys_create_and_read", NoKeyPermissions),
+    Skips("keys-versions", "Keys.cs::test_dotnet_keys_versions", NoKeyPermissions),
+    Skips("keys-list-paged", "Keys.cs::test_dotnet_keys_list_paged", NoKeyPermissions),
+    Skips("keys-update", "Keys.cs::test_dotnet_keys_update", NoKeyPermissions),
+    Skips("crypto-sign-and-verify", "Keys.cs::test_dotnet_crypto_sign_and_verify", NoKeyPermissions),
+    Skips("crypto-wrap-and-encrypt", "Keys.cs::test_dotnet_crypto_wrap_and_encrypt", NoKeyPermissions),
+    Skips("import-key-and-sign", "Keys.cs::test_dotnet_import_key_and_sign", NoKeyPermissions),
+    Skips("soft-delete-lifecycle", "Keys.cs::test_dotnet_key_soft_delete_lifecycle", NoKeyPermissions),
+    Skips("key-not-found", "Keys.cs::test_dotnet_key_not_found", NoKeyPermissions),
+    Skips("forbidden", "Keys.cs::test_dotnet_key_forbidden", NoKeyPermissions),
+    Skips("disabled-and-not-permitted", "Keys.cs::test_dotnet_key_disabled_and_not_permitted", NoKeyPermissions),
+    Skips("challenge-probe-without-token", "Keys.cs::test_dotnet_key_challenge_probe", NoKeyPermissions),
+    Skips("bearer-after-challenge", "Keys.cs::test_dotnet_key_bearer_after_challenge", NoKeyPermissions),
   ];
 
   static AzureCase Runs(string id, string test, Func<AzureClients, Task> run) => new(id, test, run, null);

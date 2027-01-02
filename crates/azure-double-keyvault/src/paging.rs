@@ -1,4 +1,4 @@
-//! Pagination for the secrets and deleted-secrets listing operations: `maxresults` bounds,
+//! Pagination for the operations that list secrets, deleted secrets and keys: `maxresults` bounds,
 //! `continuation` offsets and the `nextLink` the published REST spec's examples carry.
 
 use azure_double_provider::{Call, Response, http::StatusCode};
