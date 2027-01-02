@@ -287,12 +287,26 @@ fn selected(source: &str, requested: &str) -> Result<Vec<&'static Step>, Box<dyn
         .collect())
 }
 
+/// A step's Cargo gets this task's environment without the variables that `cargo run` set to
+/// describe this package. Cargo reruns a build script that reads them when they change, so a
+/// step would rebuild this task's running executable, which Windows can't replace.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling passes its own environment on to the Cargo it runs"
+)]
 fn command(step: &Step) -> Command {
     let mut command = Command::new(cargo());
     command
         .args(step.args)
         .env("CARGO_BUILD_WARNINGS", "deny")
         .current_dir(workspace_root());
+    for (name, _) in env::vars_os() {
+        if name.to_str().is_some_and(|name| {
+            name.starts_with("CARGO_MANIFEST_") || name.starts_with("CARGO_PKG_")
+        }) {
+            command.env_remove(name);
+        }
+    }
     command
 }
 
@@ -355,6 +369,7 @@ mod tests {
     use std::ffi::OsStr;
 
     use super::*;
+    use crate::scratch::Scratch;
 
     #[test]
     fn every_step_denies_warnings() {
@@ -367,6 +382,51 @@ mod tests {
 
             assert_eq!(warnings, Some(OsStr::new("deny")), "{}", step.name);
         }
+    }
+
+    /// The test's own environment describes this package, as a task's does under `cargo run`.
+    #[test]
+    fn a_step_leaves_a_build_from_a_shell_fresh() {
+        let package = Scratch::new("xtask-ci", "fresh");
+        std::fs::create_dir(package.path("src")).unwrap();
+        for (file, text) in [
+            (
+                "Cargo.toml",
+                "[package]\nname = \"fixture\"\nedition = \"2024\"\n\n[workspace]\n",
+            ),
+            (
+                "build.rs",
+                "fn main() {\n    println!(\"cargo:rerun-if-env-changed=CARGO_MANIFEST_DIR\");\n    println!(\"cargo:rerun-if-env-changed=CARGO_PKG_NAME\");\n}\n",
+            ),
+            ("src/lib.rs", ""),
+        ] {
+            std::fs::write(package.path(file), text).unwrap();
+        }
+        let build = Step {
+            name: "build",
+            args: &["build", "--offline", "--verbose"],
+            group: Group::Tests,
+        };
+        let output = |mut command: Command| {
+            let output = command
+                .current_dir(&package.0)
+                .env("CARGO_TARGET_DIR", package.path("target"))
+                .output()
+                .unwrap();
+            let text = String::from_utf8(output.stderr).unwrap();
+            assert!(output.status.success(), "{text}");
+            text
+        };
+        let mut shell = Command::new(cargo());
+        shell
+            .args(build.args)
+            .env_remove("CARGO_MANIFEST_DIR")
+            .env_remove("CARGO_PKG_NAME");
+        output(shell);
+
+        let report = output(command(&build));
+
+        assert!(report.contains("Fresh fixture"), "{report}");
     }
 
     /// Cargo's `--package` and `--exclude` with one pattern are opposites, so every package's
