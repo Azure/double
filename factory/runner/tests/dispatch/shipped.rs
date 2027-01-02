@@ -1138,6 +1138,14 @@ pub(crate) fn build_package_check_uses_the_saved_agent_contract() {
     let run = "shipped-build-package-agent";
     let scratch = Scratch::new(run);
     let (prompt, _) = build_prompt(&scratch, run, "Rowan", Some("11"));
+    assert!(
+        prompt
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("Saved contract:"))
+            .map(|contract| contract.trim().trim_matches(['`', '.']))
+            .eq(["11"]),
+        "The resumed build prompt must display saved contract 11:\n{prompt}"
+    );
     assert!(!prompt.contains(DRAFT_HEADING), "{prompt}");
     let prompt = prompt.to_ascii_lowercase();
     assert!(!mentions_package_check_owner(&prompt, "runner"), "{prompt}");
@@ -1168,6 +1176,24 @@ pub(crate) fn build_package_check_uses_the_saved_agent_contract() {
                     .any(|negation| sentence.contains(negation))
         }),
         "The agent must not report a canceled queue wait as package-failed:\n{prompt}"
+    );
+    assert!(
+        prompt.split("\n\n").any(|section| {
+            ["cancel", "before", "slot"]
+                .into_iter()
+                .all(|word| section.contains(word))
+                && prompt_sentences(section).any(|sentence| {
+                    let Some((before, after)) = sentence.split_once("submit") else {
+                        return false;
+                    };
+                    ["don't ", "do not ", "never "]
+                        .into_iter()
+                        .any(|negation| before.trim_start().starts_with(negation))
+                        && !before.contains(" but ")
+                        && after.contains("completed build result")
+                })
+        }),
+        "The agent must not submit a completed build result for a canceled queue wait:\n{prompt}"
     );
     assert!(
         mentions_package_check_owner(&prompt, "agent")
