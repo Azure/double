@@ -5645,8 +5645,8 @@
         "tests/acceptance/compute/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 10,
-        "passedRecorded": 8,
+        "requiredScenarios": 16,
+        "passedRecorded": 14,
         "clients": [
           "azure-mgmt-resource 26.0.0",
           "azure-mgmt-compute 38.2.0",
@@ -5757,6 +5757,84 @@
           "service": "compute",
           "id": "flexible-local-boundary",
           "name": "Flexible local boundary",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute",
+          "id": "machine-create-read-zones",
+          "name": "Machine create read zones",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute",
+          "id": "machine-power-cycle",
+          "name": "Machine power cycle",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute",
+          "id": "machine-delete-and-confirm",
+          "name": "Machine delete and confirm",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute",
+          "id": "machine-never-created",
+          "name": "Machine never created",
+          "apiVersion": "2026-03-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute",
+          "id": "machine-newer-version",
+          "name": "Machine newer version",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute",
+          "id": "machine-unsupported-field",
+          "name": "Machine unsupported field",
           "apiVersion": "2026-03-01",
           "surface": "data-plane",
           "state": "emulated",
