@@ -464,11 +464,11 @@ impl Run {
         }
         if let Some(caller) = self.called_by(path) {
             let routed = self.routing(&caller);
-            if let Some(output) = routed.and_then(|result| result.output.clone()) {
+            if let Some(output) = routed.and_then(StepResult::route_input) {
                 let id = caller
                     .rsplit_once('/')
                     .map_or(caller.as_str(), |(_, id)| id);
-                inputs.insert(id.to_owned(), output);
+                inputs.insert(id.to_owned(), output.to_owned());
             }
             // The workflow check makes a route back's target an input of the step that routes
             // back, so its result records the output of the target it read.

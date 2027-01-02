@@ -83,6 +83,7 @@ impl Run {
             attempt: pending.attempt,
             inputs: pending.inputs,
             output: None,
+            recovery: None,
             validation: Vec::new(),
             passed: false,
             next: pending.step.clone(),

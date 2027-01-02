@@ -4,6 +4,7 @@ use super::calls::{beside, caller};
 use super::pins::Program;
 use super::reask::{OWN_OUTPUT, UNLISTED, UNPROVISIONED, expected};
 use super::{CANNOT_START, Run};
+use crate::pointer;
 use crate::run::record::{
     Block, Cause, Checking, Hold, Pending, Repair, Route, Status, StepResult, Transition,
 };
@@ -13,6 +14,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
 };
+
+type BackMove = (String, Option<String>, Option<Route>);
 
 impl Run {
     /// Settles spending, runs the validation command on the retained output, and takes the
@@ -68,30 +71,28 @@ impl Run {
         let asked = failure
             .as_ref()
             .and_then(|_| self.ask_again(pending, unlisted));
-        let halt = match (&failure, &asked) {
-            (Some((_, detail)), None) => {
+        let recovery = self.recovery_move(step, &pending.step, validated.recovery)?;
+        // A checked recovery request brings new evidence, so it doesn't halt the step.
+        let halt = match (&failure, &asked, &recovery) {
+            (Some((_, detail)), None, None) => {
                 self.halt(step, pending, output.as_deref(), (status, detail), &named)
             }
             _ => None,
         };
-        let (next, exhausted, route, holds) = match (&asked, &halt) {
-            (Some(_), _) => (pending.step.clone(), None, None, None),
-            (None, Some(_)) => (BLOCKED.to_owned(), None, None, None),
-            (None, None) => {
-                self.settled_move(step, &pending.step, failure.is_some(), own_output, &bytes)
+        let (recovery, (next, exhausted, route, holds)) = match (recovery, &asked, &halt) {
+            (Some((cited, (next, exhausted, route))), ..) => {
+                (Some(cited), (next, exhausted, route, None))
             }
+            (None, Some(_), _) => (None, (pending.step.clone(), None, None, None)),
+            (None, None, Some(_)) => (None, (BLOCKED.to_owned(), None, None, None)),
+            (None, None, None) => (
+                None,
+                self.settled_move(step, &pending.step, failure.is_some(), own_output, &bytes),
+            ),
         };
-        if let Some((program, actual)) = &failure {
+        if let Some(failure) = &failure {
             let role = self.role(step, &next);
-            self.record.repairs.push(Repair {
-                step: pending.step.clone(),
-                attempt: pending.attempt,
-                inputs: pending.inputs.clone(),
-                expected: expected(program, asked.as_deref()),
-                actual: actual.clone(),
-                artifacts: output.iter().cloned().collect(),
-                role,
-            });
+            self.record_repair(pending, failure, asked.as_deref(), output.as_deref(), role);
         }
         self.record.budget.settle(pending.reserved, spent);
         self.record.results.push(StepResult {
@@ -99,6 +100,7 @@ impl Run {
             attempt: pending.attempt,
             inputs: pending.inputs.clone(),
             output,
+            recovery,
             validation,
             passed: failure.is_none(),
             next: next.clone(),
@@ -130,6 +132,46 @@ impl Run {
             .filter(|detail| detail.starts_with(CANNOT_START));
         let why = unstarted.map(Why::Unstarted).or(holds);
         self.advance(&pending.step, next, passed, false, why, route)
+    }
+
+    fn record_repair(
+        &mut self,
+        pending: &Pending,
+        (program, actual): &(Vec<String>, String),
+        asked: Option<&str>,
+        output: Option<&str>,
+        role: String,
+    ) {
+        self.record.repairs.push(Repair {
+            step: pending.step.clone(),
+            attempt: pending.attempt,
+            inputs: pending.inputs.clone(),
+            expected: expected(program, asked),
+            actual: actual.clone(),
+            artifacts: output.map(str::to_owned).into_iter().collect(),
+            role,
+        });
+    }
+
+    fn recovery_move(
+        &self,
+        step: &Step,
+        id: &str,
+        request: Option<Value>,
+    ) -> Result<Option<(String, BackMove)>, String> {
+        let Some(request) = request else {
+            return Ok(None);
+        };
+        let Some(branch) = recovery_branch(step, &request) else {
+            return Ok(None);
+        };
+        if self.called_by(id).is_some() {
+            return Ok(None);
+        }
+        let cited =
+            self.store
+                .keep_recovery(id, self.location(id), request.to_string().as_bytes())?;
+        Ok(Some((cited, self.route_back(step, id, branch, &request))))
     }
 
     /// The step a settled result moves to, as `next_step` decides it, and why the run waits when
@@ -184,38 +226,41 @@ impl Run {
             return (next, None, Some(route), None);
         }
         let checked: Option<Value> = serde_json::from_slice(bytes).ok();
-        let asked = |when: &str| {
-            checked
-                .as_ref()
-                .and_then(|value| value.pointer(when))
-                .cloned()
-        };
         let branch = taken(step, checked.as_ref(), true);
-        match branch.map(|branch| (branch, branch.route_back)) {
-            Some((_, Some(limit))) if self.routed_back(id) >= limit => {
-                let open: Vec<String> = step
-                    .transitions
-                    .branches
-                    .iter()
-                    .filter(|branch| branch.route_back.is_some())
-                    .filter_map(|branch| {
-                        let value = asked(&branch.when).filter(chosen)?;
-                        Some(format!("from `{}`: {}", branch.to, questions(&value)))
-                    })
-                    .collect();
-                let when = format!(
-                    "answers to what `{id}` still needs after {limit} route backs, {}",
-                    open.join("; ")
-                );
-                (BLOCKED.to_owned(), Some(when), None, None)
-            }
-            Some((branch, Some(_))) => {
-                let first = self.targets(id, bytes).into_iter().next();
-                let first = first.unwrap_or_else(|| beside(id, &branch.to));
-                (first, None, Some(Route::Back), None)
-            }
-            _ => (beside(id, &destination(step, branch)), None, None, branch),
+        if let (Some(branch), Some(checked)) = (branch, checked.as_ref())
+            && branch.route_back.is_some()
+        {
+            let (next, exhausted, route) = self.route_back(step, id, branch, checked);
+            return (next, exhausted, route, None);
         }
+        (beside(id, &destination(step, branch)), None, None, branch)
+    }
+
+    fn route_back(&self, step: &Step, id: &str, branch: &Branch, request: &Value) -> BackMove {
+        if let Some(limit) = branch.route_back
+            && self.routed_back(id) >= limit
+        {
+            let open: Vec<String> = step
+                .transitions
+                .branches
+                .iter()
+                .filter(|branch| branch.route_back.is_some())
+                .filter_map(|branch| {
+                    let value = request
+                        .pointer(&branch.when)
+                        .filter(|value| chosen(value))?;
+                    Some(format!("from `{}`: {}", branch.to, questions(value)))
+                })
+                .collect();
+            let when = format!(
+                "answers to what `{id}` still needs after {limit} route backs, {}",
+                open.join("; ")
+            );
+            return (BLOCKED.to_owned(), Some(when), None);
+        }
+        let first = self.targets(id, request).into_iter().next();
+        let first = first.unwrap_or_else(|| beside(id, &branch.to));
+        (first, None, Some(Route::Back))
     }
 
     /// The transitions of the current walk: those since the latest changed input restarted the
@@ -247,7 +292,8 @@ impl Run {
     pub(super) fn answered(&self, id: &str, caller: String) -> (String, Route) {
         let asked = self
             .asking(&caller)
-            .map(|bytes| self.targets(&caller, &bytes))
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .map(|request| self.targets(&caller, &request))
             .unwrap_or_default();
         let later = asked.into_iter().skip_while(|target| target != id).nth(1);
         match later {
@@ -258,12 +304,10 @@ impl Run {
 
     /// The steps that the output of step `path` asks through a chosen `route_back` branch, in
     /// the order of the workflow that defines the step, each as a path.
-    fn targets(&self, path: &str, bytes: &[u8]) -> Vec<String> {
+    fn targets(&self, path: &str, request: &Value) -> Vec<String> {
         let Ok((workflow, step)) = self.located(path) else {
             return Vec::new();
         };
-        let checked: Option<Value> = serde_json::from_slice(bytes).ok();
-        let asked = |when: &str| checked.as_ref().and_then(|value| value.pointer(when));
         workflow
             .steps
             .iter()
@@ -271,27 +315,39 @@ impl Run {
                 step.transitions.branches.iter().any(|branch| {
                     branch.route_back.is_some()
                         && branch.to == target.id
-                        && asked(&branch.when).is_some_and(chosen)
+                        && request.pointer(&branch.when).is_some_and(chosen)
                 })
             })
             .map(|target| beside(path, &target.id))
             .collect()
     }
 
-    /// The output of the result of `caller` that took its active route back.
+    /// The questions of the result of `caller` that took its active route back.
     pub(super) fn asking(&self, caller: &str) -> Option<Vec<u8>> {
         let result = self.routing(caller)?;
-        fs::read(self.store.path(result.output.as_ref()?)).ok()
+        fs::read(self.store.path(result.route_input()?)).ok()
     }
 
     /// The result of `caller` that took a route back: the one the current walk ran or reused, or
     /// else `caller`'s latest such result.
     pub(super) fn routing(&self, caller: &str) -> Option<&StepResult> {
-        let back = |result: &&StepResult| result.passed && result.route == Some(Route::Back);
-        self.walked_result(caller).filter(back).or_else(|| {
-            let mut results = self.record.results.iter().rev();
-            results.find(|result| result.step == caller && back(result))
-        })
+        let reused = self
+            .walked()
+            .iter()
+            .rev()
+            .find(|transition| transition.from == caller && transition.route == Some(Route::Back))
+            .is_some_and(|transition| transition.reused);
+        let back = |result: &&StepResult| {
+            result.route == Some(Route::Back) && result.route_input().is_some()
+        };
+        if reused {
+            return self.walked_result(caller).filter(back);
+        }
+        self.record
+            .results
+            .iter()
+            .rev()
+            .find(|result| result.step == caller && back(result))
     }
 
     /// How many times `id` has taken a `route_back` branch in this run, not counting a walk
@@ -567,6 +623,31 @@ fn taken<'a>(step: &'a Step, checked: Option<&Value>, route_backs: bool) -> Opti
                 .and_then(|value| value.pointer(&branch.when))
                 .is_some_and(chosen)
         })
+}
+
+/// A checked recovery request can choose only route backs in the run's pinned workflow.
+fn recovery_branch<'a>(step: &'a Step, request: &Value) -> Option<&'a Branch> {
+    let envelope = request.as_object()?;
+    if envelope.len() != 1 {
+        return None;
+    }
+    let needs = envelope.get("needs_evidence")?.as_object()?;
+    let branches = || {
+        step.transitions
+            .branches
+            .iter()
+            .filter(|branch| branch.route_back.is_some())
+    };
+    if needs.iter().any(|(name, questions)| {
+        !questions.is_array()
+            || !branches().any(|branch| {
+                pointer::tokens(&branch.when)
+                    .is_some_and(|tokens| tokens == ["needs_evidence", name])
+            })
+    }) {
+        return None;
+    }
+    branches().find(|branch| request.pointer(&branch.when).is_some_and(chosen))
 }
 
 /// The block at the branch's `hold` pointer in `checked`, the checked output, or why it can't
