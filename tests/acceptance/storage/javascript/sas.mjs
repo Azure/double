@@ -54,6 +54,49 @@ export const tests = {
       assert.strictEqual(answer.headers["x-ms-version"], "2026-10-06");
     }),
 
+  // A browser saves the download under the name in Content-Disposition.
+  "blob-sas-response-headers": () =>
+    withBlob(async ({ containerClient, blob }) => {
+      const overrides = {
+        cacheControl: "no-store",
+        contentDisposition: 'attachment; filename="a report"',
+        contentEncoding: "identity",
+        contentLanguage: "en",
+        contentType: "text/html",
+      };
+      const headers = (answer) => Object.fromEntries(Object.keys(overrides).map((name) => [name, answer[name]]));
+      const signed = await signedBlob(containerClient, blob.name, "r", overrides);
+      assert.deepStrictEqual(headers(await signed.getProperties()), overrides);
+      assert.deepStrictEqual(headers(await signed.download()), overrides);
+      assert.strictEqual(await text(signed), CONTENT);
+      // The values change no other answer, and a write doesn't keep them.
+      const container = await signedContainer(containerClient, { permissions: "rwdl", ...overrides });
+      const written = container.getBlockBlobClient(blob.name);
+      const unchanged = (answer) =>
+        assert.strictEqual(answer._response.headers.get("content-disposition"), undefined);
+      const block = Buffer.from("1").toString("base64");
+      unchanged(await written.upload(CONTENT, CONTENT.length));
+      unchanged(await written.stageBlock(block, CONTENT, CONTENT.length));
+      unchanged(await written.commitBlockList([block]));
+      const { value } = await container.listBlobsFlat().byPage().next();
+      assert.deepStrictEqual(value.segment.blobItems.map((item) => item.name), [blob.name]);
+      const { contentDisposition, contentType } = await blob.getProperties();
+      assert.deepStrictEqual([contentDisposition, contentType], [undefined, "application/octet-stream"]);
+      const url = await sasUrl(containerClient, { blobName: blob.name, permissions: "r", ...overrides });
+      const changed = url.replace("a%20report", "another");
+      assert.notStrictEqual(changed, url);
+      assert.strictEqual((await get(changed)).status, 403);
+      // The .NET and Go clients write a space as a plus sign, and sign the space.
+      const plus = url.replace("a%20report", "a+report");
+      assert.notStrictEqual(plus, url);
+      const answer = await get(plus);
+      assert.deepStrictEqual([answer.status, answer.headers["content-disposition"]], [200, overrides.contentDisposition]);
+      unchanged(await written.delete());
+      const missing = await get(url);
+      assert.deepStrictEqual([missing.status, missing.headers["content-type"]], [404, "application/xml"]);
+      assert.strictEqual(missing.headers["content-disposition"], undefined);
+    }),
+
   "blob-sas-write": () =>
     withContainer(async (containerClient) => {
       const name = uniqueName("blob");

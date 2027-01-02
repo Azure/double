@@ -29,6 +29,7 @@ required = [
     "blockblob-upload-file",
     "blob-sas-read",
     "blob-sas-read-without-version",
+    "blob-sas-response-headers",
     "blob-sas-write",
     "blob-sas-create",
     "blob-sas-delete",

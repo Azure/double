@@ -461,7 +461,14 @@ fn a_signature_that_is_not_emulated_is_not_implemented() {
         format!("{valid}&sip=127.0.0.1"),
         format!("{valid}&spr=https"),
         format!("{valid}&ses=scope"),
-        format!("{valid}&rscd=attachment"),
+        format!("{valid}&rscd="),
+        format!("{valid}&rscd=%20"),
+        format!("{valid}&rscd=+a"),
+        format!("{valid}&rscd=a%20"),
+        format!("{valid}&rscd=a%09b"),
+        format!("{valid}&rscd=a%0Ab"),
+        format!("{valid}&rscd=a%7Fb"),
+        format!("{valid}&rsct=caf%C3%A9"),
         format!("{valid}&skoid=fixture"),
         format!("{valid}&snapshot=2026-01-02T03:04:05.0000000Z"),
         format!("{valid}&sp=r"),
@@ -482,4 +489,47 @@ fn a_signature_that_is_not_emulated_is_not_implemented() {
     let signature = sas(&fixture.keys[0], "/blobfixture", &fields("c", "l"));
     let answer = fixture.signed("GET", containers, &signature);
     assert_error(&answer, 501, "NotImplemented");
+}
+
+#[test]
+fn a_signature_overrides_the_headers_of_a_read() {
+    let fixture = Fixture::start();
+    let overrides = "rscc=no-store&rscd=attachment%3B%20filename%3D%22a%20b.txt%22&rsce=identity\
+                     &rscl=en&rsct=text%2Fhtml";
+    let signed = format!("{}&{overrides}", fields("b", "r"));
+    let signature = sas(&fixture.keys[0], BLOB, &signed);
+    for method in ["GET", "HEAD"] {
+        let answer = fixture.signed(method, BLOB, &signature);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        for (header, value) in [
+            ("cache-control", "no-store"),
+            ("content-disposition", "attachment; filename=\"a b.txt\""),
+            ("content-encoding", "identity"),
+            ("content-language", "en"),
+            ("content-type", "text/html"),
+        ] {
+            assert_eq!(answer.header(header), Some(value), "{method}: {header}");
+        }
+    }
+    // The .NET and Go clients write a space as `+`, and a plus sign as `%2B`.
+    let plus = format!("{}&rscd=a%20b%2Bc", fields("b", "r"));
+    let plus = sas(&fixture.keys[0], BLOB, &plus).replace("a%20b", "a+b");
+    assert!(plus.contains("rscd=a+b%2Bc"), "{plus}");
+    let answer = fixture.signed("GET", BLOB, &plus);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(answer.header("content-disposition"), Some("a b+c"));
+    // The blob keeps its own headers, and the values are signed.
+    let read = fixture.signed("GET", BLOB, &sas(&fixture.keys[0], BLOB, &fields("b", "r")));
+    assert_eq!(read.header("content-disposition"), None);
+    let changed = signature.replace("a%20b.txt", "c.txt");
+    assert_error(
+        &fixture.signed("GET", BLOB, &changed),
+        403,
+        "AuthenticationFailed",
+    );
+    let refused = fixture.signed("GET", "/blobfixture/reports/none.txt", &{
+        sas(&fixture.keys[0], "/blobfixture/reports/none.txt", &signed)
+    });
+    assert_error(&refused, 404, "BlobNotFound");
+    assert_eq!(refused.header("content-type"), Some("application/xml"));
 }

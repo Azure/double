@@ -2874,8 +2874,8 @@
         "tests/acceptance/storage/update/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 142,
-        "passedRecorded": 51,
+        "requiredScenarios": 143,
+        "passedRecorded": 52,
         "clients": [
           "Azure.Storage.Common 12.29.1",
           "Azure.Storage.Queues 12.28.2",
@@ -3178,6 +3178,19 @@
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-signed-resource-field-blob-storage-only",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-sas-response-headers",
+          "name": "Blob sas response headers",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-query-parameters-to-override-response-headers-blob-storage-and-azure-files-only",
           "acceptance": {
             "result": "scenario-only",
             "clients": []

@@ -2788,6 +2788,464 @@
         }
       }
     ],
+    "blob-sas-response-headers": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container{unique}?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "Hello World",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "11",
+            "content-type": "application/octet-stream",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container{unique}/blob{unique}"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "content-md5": "sQqNsWTgdUEFt6mb5y4/5Q==",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "YeJLfssylmU=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "HEAD",
+          "target": "/container{unique}/blob{unique}?sv=2026-10-06&se={seconds}&sr=b&sp=r&rscc=no-store&rscd=attachment%3B%20filename%3D%22a%20report%22&rsce=identity&rscl=en&rsct=text%2Fhtml&sig={signature}"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "accept-ranges": "bytes",
+            "cache-control": "no-store",
+            "content-disposition": "attachment; filename=\"a report\"",
+            "content-encoding": "identity",
+            "content-language": "en",
+            "content-length": "11",
+            "content-md5": "sQqNsWTgdUEFt6mb5y4/5Q==",
+            "content-type": "text/html",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/container{unique}/blob{unique}?sv=2026-10-06&se={seconds}&sr=b&sp=r&rscc=no-store&rscd=attachment%3B%20filename%3D%22a%20report%22&rsce=identity&rscl=en&rsct=text%2Fhtml&sig={signature}"
+        },
+        "response": {
+          "body": "Hello World",
+          "headers": {
+            "accept-ranges": "bytes",
+            "cache-control": "no-store",
+            "content-disposition": "attachment; filename=\"a report\"",
+            "content-encoding": "identity",
+            "content-language": "en",
+            "content-length": "11",
+            "content-md5": "sQqNsWTgdUEFt6mb5y4/5Q==",
+            "content-type": "text/html",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/container{unique}/blob{unique}?sv=2026-10-06&se={seconds}&sr=b&sp=r&rscc=no-store&rscd=attachment%3B%20filename%3D%22a%20report%22&rsce=identity&rscl=en&rsct=text%2Fhtml&sig={signature}"
+        },
+        "response": {
+          "body": "Hello World",
+          "headers": {
+            "accept-ranges": "bytes",
+            "cache-control": "no-store",
+            "content-disposition": "attachment; filename=\"a report\"",
+            "content-encoding": "identity",
+            "content-language": "en",
+            "content-length": "11",
+            "content-md5": "sQqNsWTgdUEFt6mb5y4/5Q==",
+            "content-type": "text/html",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "Hello World",
+          "headers": {
+            "accept": "application/xml",
+            "content-length": "11",
+            "content-type": "application/octet-stream",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container{unique}/blob{unique}?sv=2026-10-06&se={seconds}&sr=c&sp=rwdl&rscc=no-store&rscd=attachment%3B%20filename%3D%22a%20report%22&rsce=identity&rscl=en&rsct=text%2Fhtml&sig={signature}"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "content-md5": "sQqNsWTgdUEFt6mb5y4/5Q==",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "YeJLfssylmU=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "Hello World",
+          "headers": {
+            "accept": "application/xml",
+            "content-length": "11",
+            "content-type": "application/octet-stream",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container{unique}/blob{unique}?sv=2026-10-06&se={seconds}&sr=c&sp=rwdl&rscc=no-store&rscd=attachment%3B%20filename%3D%22a%20report%22&rsce=identity&rscl=en&rsct=text%2Fhtml&sig={signature}&comp=block&blockid=MQ%3D%3D"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "YeJLfssylmU=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><BlockList><Latest>MQ==</Latest></BlockList>",
+          "headers": {
+            "accept": "application/xml",
+            "content-length": "99",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container{unique}/blob{unique}?sv=2026-10-06&se={seconds}&sr=c&sp=rwdl&rscc=no-store&rscd=attachment%3B%20filename%3D%22a%20report%22&rsce=identity&rscl=en&rsct=text%2Fhtml&sig={signature}&comp=blocklist"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "EM2NjpR6IGk=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/container{unique}?sv=2026-10-06&se={seconds}&sr=c&sp=rwdl&rscc=no-store&rscd=attachment%3B%20filename%3D%22a%20report%22&rsce=identity&rscl=en&rsct=text%2Fhtml&sig={signature}&comp=list&restype=container"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ServiceEndpoint=\"{blob}/\" ContainerName=\"container{unique}\"><Blobs><Blob><Name>blob{unique}</Name><Properties><Creation-Time>{date}</Creation-Time><Last-Modified>{date}</Last-Modified><Etag>{etag}</Etag><Content-Length>11</Content-Length><Content-Type>application/octet-stream</Content-Type><Content-Encoding /><Content-Language /><Content-CRC64 /><Content-MD5 /><Cache-Control /><Content-Disposition /><BlobType>BlockBlob</BlobType><AccessTier>Hot</AccessTier><AccessTierInferred>true</AccessTierInferred><LeaseStatus>unlocked</LeaseStatus><LeaseState>available</LeaseState><ServerEncrypted>true</ServerEncrypted></Properties><OrMetadata /></Blob></Blobs><NextMarker /></EnumerationResults>",
+          "headers": {
+            "content-type": "application/xml",
+            "date": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "HEAD",
+          "target": "/container{unique}/blob{unique}"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "accept-ranges": "bytes",
+            "content-length": "11",
+            "content-type": "application/octet-stream",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {},
+          "method": "GET",
+          "target": "/container{unique}/blob{unique}?sv=2026-10-06&se={seconds}&sr=b&sp=r&rscc=no-store&rscd=attachment%3B%20filename%3D%22another%22&rsce=identity&rscl=en&rsct=text%2Fhtml&sig={signature}"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>AuthenticationFailed</Code><Message>Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.\nRequestId:{guid}\nTime:{time}</Message><AuthenticationErrorDetail>Signature did not match. String to sign used was r\n\n{seconds}\n/blob/{account}/container{unique}/blob{unique}\n\n\n\n2026-10-06\nb\n\n\nno-store\nattachment; filename=\"another\"\nidentity\nen\ntext/html</AuthenticationErrorDetail></Error>",
+          "headers": {
+            "content-length": "511",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "x-ms-error-code": "AuthenticationFailed",
+            "x-ms-request-id": "{guid}"
+          },
+          "status": 403
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {},
+          "method": "GET",
+          "target": "/container{unique}/blob{unique}?sv=2026-10-06&se={seconds}&sr=b&sp=r&rscc=no-store&rscd=attachment%3B%20filename%3D%22a+report%22&rsce=identity&rscl=en&rsct=text%2Fhtml&sig={signature}"
+        },
+        "response": {
+          "body": "Hello World",
+          "headers": {
+            "accept-ranges": "bytes",
+            "cache-control": "no-store",
+            "content-disposition": "attachment; filename=\"a report\"",
+            "content-encoding": "identity",
+            "content-language": "en",
+            "content-length": "11",
+            "content-type": "text/html",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/container{unique}/blob{unique}?sv=2026-10-06&se={seconds}&sr=c&sp=rwdl&rscc=no-store&rscd=attachment%3B%20filename%3D%22a%20report%22&rsce=identity&rscl=en&rsct=text%2Fhtml&sig={signature}"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-delete-type-permanent": "true",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 202
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {},
+          "method": "GET",
+          "target": "/container{unique}/blob{unique}?sv=2026-10-06&se={seconds}&sr=b&sp=r&rscc=no-store&rscd=attachment%3B%20filename%3D%22a%20report%22&rsce=identity&rscl=en&rsct=text%2Fhtml&sig={signature}"
+        },
+        "response": {
+          "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>BlobNotFound</Code><Message>The specified blob does not exist.\nRequestId:{guid}\nTime:{time}</Message></Error>",
+          "headers": {
+            "content-length": "163",
+            "content-type": "application/xml",
+            "date": "{date}",
+            "x-ms-error-code": "BlobNotFound",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 404
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/container{unique}?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 202
+        }
+      }
+    ],
     "blob-sas-version-2026-02-06": [
       {
         "request": {
@@ -10660,7 +11118,7 @@
             "x-ms-version": "2026-04-06"
           },
           "method": "GET",
-          "target": "/queue{unique}6?comp=metadata&timeout=30"
+          "target": "/queue{unique}8?comp=metadata&timeout=30"
         },
         "response": {
           "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>QueueNotFound</Code><Message>The specified queue does not exist.\nRequestId:{guid}\nTime:{time}</Message></Error>",

@@ -23,7 +23,8 @@
     {"pattern": "^azsdk-js-(azure-)?storage-(blob|queue)/.*$", "placeholder": "{user-agent}"}
   ],
   "headers": [
-    "accept", "accept-ranges", "cache-control", "content-length", "content-md5", "content-type", "etag", "if-none-match",
+    "accept", "accept-ranges", "cache-control", "content-disposition", "content-encoding", "content-language",
+    "content-length", "content-md5", "content-type", "etag", "if-none-match",
     "www-authenticate", "x-ms-access-tier", "x-ms-access-tier-inferred", "x-ms-approximate-messages-count",
     "x-ms-blob-content-type", "x-ms-blob-type", "x-ms-content-crc64", "x-ms-delete-type-permanent", "x-ms-error-code", "x-ms-lease-state",
     "x-ms-lease-status", "x-ms-meta-1invalid", "x-ms-meta-invalid-name", "x-ms-meta-invalid.name", "x-ms-meta-key",
