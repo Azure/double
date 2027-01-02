@@ -376,7 +376,7 @@ fn unsupported_change(changes: &Value) -> Option<String> {
                 _ => true,
             })
             .map(|(name, _)| format!("sku.{name}")),
-        Value::Object(properties) if field == "properties" => properties
+        Value::Object(properties) if field == "properties" && !properties.is_empty() => properties
             .keys()
             .next()
             .map(|name| format!("properties.{name}")),
