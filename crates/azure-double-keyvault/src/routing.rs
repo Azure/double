@@ -1,17 +1,20 @@
-//! Route declarations and request dispatch for the secrets data plane: maps each [`SecretRoute`]
-//! to the [`crate::store`], [`crate::paging`] or [`crate::backup`] function that serves it, after
-//! it checks that the request names the instance's vault, [`crate::authentication`] authorizes the
-//! call, and its `api-version` is one the provider serves.
+//! Route declarations and request dispatch for the secrets and keys data plane: maps each
+//! [`SecretRoute`] to the [`crate::store`], [`crate::paging`] or [`crate::backup`] function that
+//! serves it, and each [`KeyRoute`] to [`crate::keys`], after it checks that the request names the
+//! instance's vault, [`crate::authentication`] authorizes the call, and its `api-version` is one
+//! the provider serves.
 
 use azure_double_provider::authority::{misdirected, misdirected_serving, target_name};
 use azure_double_provider::http::StatusCode;
 use azure_double_provider::{Ask, Call, Decision, Host, Plane, Response, Route, routes};
 
+use crate::keys::KeyRoute;
 use crate::vaults::VaultRoute;
-use crate::{KeyVault, authentication, backup, paging, store, vault_origin, vaults, wire};
+use crate::{KeyVault, authentication, backup, keys, paging, store, vault_origin, vaults, wire};
 
 pub(crate) fn routes() -> Vec<Route> {
     let mut routes = SecretRoute::routes();
+    routes.extend(KeyRoute::routes());
     routes.extend(VaultRoute::routes());
     routes.sort_by_key(|route| route.path.matches('{').count());
     routes
@@ -62,11 +65,27 @@ routes! {
     }
 }
 
+/// A request to a vault's data plane.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum DataRoute<'a> {
+    Secret(SecretRoute<'a>),
+    Key(KeyRoute<'a>),
+}
+
+impl<'a> DataRoute<'a> {
+    /// The data-plane route that `call` matched, or `None` when it matched another one.
+    fn of(call: &Call<'a>) -> Option<Self> {
+        SecretRoute::of(call)
+            .map(Self::Secret)
+            .or_else(|| KeyRoute::of(call).map(Self::Key))
+    }
+}
+
 pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
     if let Some(route) = VaultRoute::of(call) {
         return vaults::handle(vault, call, route);
     }
-    let Some(route) = SecretRoute::of(call) else {
+    let Some(route) = DataRoute::of(call) else {
         return vault.response(
             StatusCode::NOT_FOUND,
             &serde_json::json!({"error":{"code":"NotFound"}}),
@@ -81,8 +100,8 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
     serve(vault, call, route)
 }
 
-/// Answers a request to `vault`'s secrets, with the headers every such answer carries.
-fn serve(vault: &KeyVault, call: &Call<'_>, route: SecretRoute<'_>) -> Response {
+/// Answers a request to `vault`'s secrets and keys, with the headers every such answer carries.
+fn serve(vault: &KeyVault, call: &Call<'_>, route: DataRoute<'_>) -> Response {
     // One snapshot serves the vault-name check, authorization and the response, so a configuration
     // change during the request can't pair one configuration's name with another's grants.
     let configuration = vault.settings().unwrap_or_default();
@@ -103,7 +122,7 @@ fn serve(vault: &KeyVault, call: &Call<'_>, route: SecretRoute<'_>) -> Response 
 fn answer(
     vault: &KeyVault,
     call: &Call<'_>,
-    route: SecretRoute<'_>,
+    route: DataRoute<'_>,
     configuration: &serde_json::Value,
 ) -> Response {
     // A created vault answers only at its own name, which `vaults::created` already matched.
@@ -126,13 +145,15 @@ fn answer(
     }) {
         return response;
     }
-    let mut response = unsupported_version(vault, call)
-        .unwrap_or_else(|| dispatch(vault, call, route, configuration));
+    let mut response = unsupported_version(vault, call).unwrap_or_else(|| match route {
+        DataRoute::Secret(route) => dispatch(vault, call, route, configuration),
+        DataRoute::Key(route) => keys::serve(vault, call, route, configuration),
+    });
     wire::allowed_by(grant.as_deref(), &mut response);
     response
 }
 
-/// Answers a request the vault allowed, by its route.
+/// Answers a request for secrets that the vault allowed, by its route.
 fn dispatch(
     vault: &KeyVault,
     call: &Call<'_>,

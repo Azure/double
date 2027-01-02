@@ -456,7 +456,7 @@ exit 1
 
 ## Choose the caller's address that services report
 
-Key Vault's secrets answers report the caller's IPv4 address in `x-ms-keyvault-network-info`. By default, it is the address the request's connection comes from. Set `AZURE_DOUBLE_NETWORK_ADDRESS` to an IP address to report that address for every request instead:
+Key Vault's secrets and keys answers report the caller's IPv4 address in `x-ms-keyvault-network-info`. By default, it is the address the request's connection comes from. Set `AZURE_DOUBLE_NETWORK_ADDRESS` to an IP address to report that address for every request instead:
 
 ```console
 $ AZURE_DOUBLE_NETWORK_ADDRESS=203.0.113.7 azure-double start

@@ -390,50 +390,77 @@ fn a_call_to_an_undeclared_route_is_not_found() {
 }
 
 /// Each route names the operation of the pinned specification that its method and path answer:
-/// the secrets routes, including the trailing-slash and versioned aliases of `GetSecret` and
-/// `UpdateSecret`, and the vault routes on the Resource Manager.
+/// the secrets and keys routes, including the trailing-slash and versioned aliases of `GetSecret`,
+/// `UpdateSecret`, `GetKey` and `UpdateKey`, and the vault routes on the Resource Manager. A route
+/// for a shape the released client sends but no pinned file defines names no operation.
 #[test]
 fn each_route_names_the_operation_of_its_method_and_path() {
-    let mut named: Vec<(String, &str, &str)> = super::routes()
+    let mut named: Vec<(String, &str, Option<&str>)> = super::routes()
         .iter()
-        .map(|route| {
-            (
-                route.method.to_string(),
-                route.path,
-                route
-                    .operation
-                    .expect("each Key Vault route names its operation"),
-            )
-        })
+        .map(|route| (route.method.to_string(), route.path, route.operation))
         .collect();
     named.sort();
     let vault = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}";
     let mut expected = vec![
-        ("DELETE", vault, "Vaults_Delete"),
-        ("GET", vault, "Vaults_Get"),
-        ("PUT", vault, "Vaults_CreateOrUpdate"),
-        ("DELETE", "/deletedsecrets/{name}", "PurgeDeletedSecret"),
-        ("DELETE", "/secrets/{name}", "DeleteSecret"),
-        ("GET", "/deletedsecrets", "GetDeletedSecrets"),
-        ("GET", "/deletedsecrets/{name}", "GetDeletedSecret"),
-        ("GET", "/secrets", "GetSecrets"),
-        ("GET", "/secrets/{name}", "GetSecret"),
-        ("GET", "/secrets/{name}/", "GetSecret"),
-        ("GET", "/secrets/{name}/versions", "GetSecretVersions"),
-        ("GET", "/secrets/{name}/{version}", "GetSecret"),
-        ("PATCH", "/secrets/{name}/", "UpdateSecret"),
-        ("PATCH", "/secrets/{name}/{version}", "UpdateSecret"),
+        ("DELETE", vault, Some("Vaults_Delete")),
+        ("GET", vault, Some("Vaults_Get")),
+        ("PUT", vault, Some("Vaults_CreateOrUpdate")),
+        (
+            "DELETE",
+            "/deletedsecrets/{name}",
+            Some("PurgeDeletedSecret"),
+        ),
+        ("DELETE", "/secrets/{name}", Some("DeleteSecret")),
+        ("GET", "/deletedsecrets", Some("GetDeletedSecrets")),
+        ("GET", "/deletedsecrets/{name}", Some("GetDeletedSecret")),
+        ("GET", "/secrets", Some("GetSecrets")),
+        ("GET", "/secrets/{name}", Some("GetSecret")),
+        ("GET", "/secrets/{name}/", Some("GetSecret")),
+        ("GET", "/secrets/{name}/versions", Some("GetSecretVersions")),
+        ("GET", "/secrets/{name}/{version}", Some("GetSecret")),
+        ("PATCH", "/secrets/{name}/", Some("UpdateSecret")),
+        ("PATCH", "/secrets/{name}/{version}", Some("UpdateSecret")),
         (
             "POST",
             "/deletedsecrets/{name}/recover",
-            "RecoverDeletedSecret",
+            Some("RecoverDeletedSecret"),
         ),
-        ("POST", "/secrets/restore", "RestoreSecret"),
-        ("POST", "/secrets/{name}/backup", "BackupSecret"),
-        ("PUT", "/secrets/{name}", "SetSecret"),
+        ("POST", "/secrets/restore", Some("RestoreSecret")),
+        ("POST", "/secrets/{name}/backup", Some("BackupSecret")),
+        ("PUT", "/secrets/{name}", Some("SetSecret")),
+        ("POST", "/keys/{name}/create", Some("CreateKey")),
+        ("PUT", "/keys/{name}", Some("ImportKey")),
+        ("GET", "/keys/{name}/", Some("GetKey")),
+        ("GET", "/keys/{name}", None),
+        ("GET", "/keys/{name}/{version}", Some("GetKey")),
+        ("PATCH", "/keys/{name}/", Some("UpdateKey")),
+        ("PATCH", "/keys/{name}/{version}", Some("UpdateKey")),
+        ("GET", "/keys", Some("GetKeys")),
+        ("GET", "/keys/", None),
+        ("GET", "/keys/{name}/versions", Some("GetKeyVersions")),
+        ("DELETE", "/keys/{name}", Some("DeleteKey")),
+        ("GET", "/deletedkeys/{name}", Some("GetDeletedKey")),
+        (
+            "POST",
+            "/deletedkeys/{name}/recover",
+            Some("RecoverDeletedKey"),
+        ),
+        ("DELETE", "/deletedkeys/{name}", Some("PurgeDeletedKey")),
+        ("POST", "/keys/{name}/{version}/sign", Some("sign")),
+        ("POST", "/keys/{name}/{version}/verify", Some("verify")),
+        ("POST", "/keys/{name}/{version}/wrapkey", Some("wrapKey")),
+        ("POST", "/keys/{name}/{version}/wrapKey", None),
+        (
+            "POST",
+            "/keys/{name}/{version}/unwrapkey",
+            Some("unwrapKey"),
+        ),
+        ("POST", "/keys/{name}/{version}/unwrapKey", None),
+        ("POST", "/keys/{name}/{version}/encrypt", Some("encrypt")),
+        ("POST", "/keys/{name}/{version}/decrypt", Some("decrypt")),
     ];
     expected.sort_unstable();
-    let expected: Vec<(String, &str, &str)> = expected
+    let expected: Vec<(String, &str, Option<&str>)> = expected
         .into_iter()
         .map(|(method, path, operation)| (method.to_owned(), path, operation))
         .collect();

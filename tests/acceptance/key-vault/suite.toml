@@ -32,6 +32,19 @@ required = [
     "certificate-client-credentials",
     "unregistered-certificate-refused",
     "python-certificate-needs-instance-discovery",
+    "keys-create-and-read",
+    "keys-versions",
+    "keys-list-paged",
+    "keys-update",
+    "crypto-sign-and-verify",
+    "crypto-wrap-and-encrypt",
+    "import-key-and-sign",
+    "soft-delete-lifecycle",
+    "key-not-found",
+    "forbidden",
+    "disabled-and-not-permitted",
+    "challenge-probe-without-token",
+    "bearer-after-challenge",
 ]
 
 [excluded]
@@ -48,7 +61,7 @@ image = "localhost/key-vault-client"
 results = "/tmp/results-dotnet.json"
 args = ["--client", "dotnet", "--results", "/tmp/results-dotnet.json"]
 exchanges = true
-versions = { "Azure.Security.KeyVault.Secrets" = "4.12.0", "Azure.Identity" = "1.21.0", "Azure.Core" = "1.64.0" }
+versions = { "Azure.Security.KeyVault.Keys" = "4.11.0", "Azure.Security.KeyVault.Secrets" = "4.12.0", "Azure.Identity" = "1.21.0", "Azure.Core" = "1.64.0" }
 version_command = ["/locked/bin/python", "-c", '''
 import json, sys
 from pathlib import Path

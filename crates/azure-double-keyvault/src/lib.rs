@@ -1,9 +1,9 @@
-//! The Azure Key Vault secrets data-plane provider.
+//! The Azure Key Vault secrets and keys data-plane provider.
 //!
-//! The [Key Vault secrets provider](https://github.com/Azure/double/blob/main/docs/services/key-vault/README.md) keeps versioned secret
-//! state and serves local authority discovery and bearer validation. It reads the runtime's shared
-//! directory to resolve callers and declares its listener configuration through the management
-//! contract.
+//! The [Key Vault provider](https://github.com/Azure/double/blob/main/docs/services/key-vault/README.md)
+//! keeps versioned secret and key state, performs the cryptographic operations of its keys, and
+//! serves local authority discovery and bearer validation. It reads the runtime's shared directory
+//! to resolve callers and declares its listener configuration through the management contract.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -25,6 +25,7 @@ mod authentication;
 mod authority;
 mod backup;
 mod declaration;
+mod keys;
 mod paging;
 mod routing;
 mod store;
@@ -77,10 +78,12 @@ enum SecretState {
     Deleted(DeletedSecret),
 }
 
-/// A stateful Key Vault secrets provider.
+/// A stateful Key Vault secrets and keys provider.
 #[derive(Debug)]
 pub struct KeyVault {
     secrets: Store<SecretState>,
+    /// The vault's keys, live or deleted, by name.
+    keys: Store<keys::KeyState>,
     directory: Arc<Directory>,
     configuration: Store<Value>,
     /// Cached OIDC discovery documents and JWKS, keyed by their metadata URL, alongside the
@@ -144,6 +147,7 @@ impl KeyVault {
     pub fn with_clock(directory: Arc<Directory>, clock: ServiceClock) -> Self {
         Self {
             secrets: Store::new(),
+            keys: Store::new(),
             directory,
             configuration: Store::new(),
             authority_cache: Store::new(),
@@ -185,7 +189,7 @@ impl KeyVault {
             .replace('-', "")
     }
 
-    /// The `recoveryLevel` of every secret in a response, from `configuration`, the vault settings
+    /// The `recoveryLevel` of every secret and key in a response, from `configuration`, the vault settings
     /// the request was authorized with.
     fn recovery_level(configuration: &Value) -> &'static str {
         if configuration["purgeProtection"].as_bool() == Some(true) {
@@ -526,7 +530,9 @@ impl Provider for KeyVault {
                                                 | "backup"
                                                 | "restore"
                                         )
-                                    )
+                                    ) || permission
+                                        .as_str()
+                                        .is_some_and(|name| keys::PERMISSIONS.contains(&name))
                                 })
                             })
                         })
@@ -536,7 +542,7 @@ impl Provider for KeyVault {
                     .is_none_or(Value::is_boolean);
             if !valid {
                 return Err(ManagementError::invalid_input(
-                    "The vault configuration is invalid. Supply an imported tenant, an authority origin at localhost, 127.0.0.1 or the sign-in authority Azure Double serves, and operation grants.",
+                    "The vault configuration is invalid. Supply an imported tenant, an authority origin at localhost, 127.0.0.1 or the sign-in authority Azure Double serves, and operation grants: secret permissions such as get, and key permissions such as keys/get.",
                 ));
             }
             if !vault_origin::accepts_vault_name(

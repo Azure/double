@@ -2,7 +2,7 @@
 
 [Azure Key Vault](README.md) / Operations
 
-What each request does and what it answers. The Key Vault listener serves the secrets data plane, and the Azure Resource Manager listener creates, reads, and deletes vaults at api-version `2026-05-15`.
+What each request does and what it answers. The Key Vault listener serves the secrets and keys data planes, and the Azure Resource Manager listener creates, reads, and deletes vaults at api-version `2026-05-15`.
 
 ## Secrets data plane
 
@@ -55,13 +55,13 @@ Backup bytes use an opaque local format. Restoring them into the same vault pres
 | List | `maxresults` | 25 | 1 to 25 |
 | Deleted secret | `recoverableDays` | 90 | 90 only |
 | Deleted secret | `recoveryLevel` | `Recoverable+Purgeable` | `Recoverable` with purge protection |
-| Vault | `purgeProtection` | Off | While on, deleted secrets can't be purged |
+| Vault | `purgeProtection` | Off | While on, deleted secrets and keys can't be purged |
 
 [Configure the vault](connect.md#configure-the-vault) lists the configured vault's fields.
 
 ### Tokens
 
-A request carries a bearer token that the configured authority signs, and the vault's grants decide which secret operations each caller may run.
+A request carries a bearer token that the configured authority signs, and the vault's grants decide which secret and key operations each caller may run.
 
 | Check | Accepted |
 |---|---|
@@ -121,7 +121,7 @@ For a supported route at the configured vault name or a created vault's name, th
 |---|---|
 | A name that no vault on the listener serves | `421`, plain text, before the token check |
 | An unsupported method | `405 Method Not Allowed` |
-| A keys, certificates, or unknown path | `501 Not Implemented` |
+| A certificates or unknown path | `501 Not Implemented` |
 | No valid token | `401` with a bearer challenge and no `scope` |
 | A caller without the permission | `403` |
 | Any caller of a vault that uses Azure RBAC | `403` |
@@ -135,7 +135,7 @@ For a supported route at the configured vault name or a created vault's name, th
 
 - An authorized request at another API version, or without one, gets Azure Double's own `400` before any operation runs, so it reads and changes nothing. Its code is `BadParameter`, and its message names the requested version and the served ones, such as `Azure Double doesn't serve api-version 7.1. It serves 7.4, 7.5 and 2026-04-01, the newest.`
 - The `409` for a recoverable deleted secret follows [the .NET error-response sample](https://github.com/Azure/azure-sdk-for-net/blob/main/sdk/keyvault/Azure.Security.KeyVault.Secrets/samples/Sample4_ErrorResponse.md).
-- For requests routed to Key Vault, an unsupported method gets `405` and an unknown path gets `501` before Key Vault checks the configured vault name, and neither reaches the vault. Keys and certificates requests get the `501` that every unrouted request gets.
+- For requests routed to Key Vault, an unsupported method gets `405` and an unknown path gets `501` before Key Vault checks the configured vault name, and neither reaches the vault. Certificates requests get the `501` that every unrouted request gets.
 
 ### Misdirected requests
 
@@ -147,6 +147,63 @@ Two parts can answer a request for a supported route that names another host, ea
 - **The vault answers** a request that reaches it for another vault name before the request is authorized, so it reads and changes nothing. Its body names the requested host and the vault host the instance serves, so the client knows which URL to use, such as `Misdirected request: this listener doesn't serve fabrikam.vault.azure-double.localhost. It serves contoso.vault.azure-double.localhost.`
 - Under a wildcard origin, every name under the wildcard gets the vault's answer until the configuration names the vault, and the body then names only the requested host.
 - A request that targets an IP address reaches the vault only through a concrete-origin listener, and the vault serves it.
+
+## Keys data plane
+
+The vault implements these operations of the pinned [keys contract](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json) at API versions `7.4`, `7.5`, and `2026-04-01`. Tokens, the challenge, answer headers, and misdirected requests work as they do for secrets. Keys and secrets have separate names, so a key and a secret can share one.
+
+| Operation | What it does |
+|---|---|
+| [Create Key](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/create-key/create-key?view=rest-keyvault-keys-2025-07-01) | Creates an RSA or elliptic curve key, or a new version of one. |
+| [Import Key](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/import-key/import-key?view=rest-keyvault-keys-2025-07-01) | Stores an RSA key that the caller sends, as a new version. |
+| [Get Key](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/get-key/get-key?view=rest-keyvault-keys-2025-07-01) | Reads the public part of the latest or a named version. |
+| [Get Keys](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/get-keys/get-keys?view=rest-keyvault-keys-2025-07-01) | Lists the keys' properties, without key material. |
+| [Get Key Versions](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/get-key-versions/get-key-versions?view=rest-keyvault-keys-2025-07-01) | Lists a key's versions, without key material. |
+| [Update Key](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/update-key/update-key?view=rest-keyvault-keys-2025-07-01) | Changes a version's allowed operations, attributes, and tags. |
+| [Delete Key](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/delete-key/delete-key?view=rest-keyvault-keys-2025-07-01) | Soft-deletes a key and keeps every version. |
+| [Get Deleted Key](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/get-deleted-key/get-deleted-key?view=rest-keyvault-keys-2025-07-01) | Reads a deleted key. |
+| [Recover Deleted Key](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/recover-deleted-key/recover-deleted-key?view=rest-keyvault-keys-2025-07-01) | Restores every version of a deleted key. |
+| [Purge Deleted Key](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/purge-deleted-key/purge-deleted-key?view=rest-keyvault-keys-2025-07-01) | Removes a deleted key, so its name can be used again. |
+| [Sign](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/sign/sign?view=rest-keyvault-keys-2025-07-01) | Signs a digest with the private key. |
+| [Verify](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/verify/verify?view=rest-keyvault-keys-2025-07-01) | Checks a signature of a digest. |
+| [Wrap Key](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/wrap-key/wrap-key?view=rest-keyvault-keys-2025-07-01) | Encrypts a symmetric key. |
+| [Unwrap Key](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/unwrap-key/unwrap-key?view=rest-keyvault-keys-2025-07-01) | Decrypts a wrapped symmetric key. |
+| [Encrypt](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/encrypt/encrypt?view=rest-keyvault-keys-2025-07-01) | Encrypts one block of data. |
+| [Decrypt](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/decrypt/decrypt?view=rest-keyvault-keys-2025-07-01) | Decrypts one block of data. |
+
+### Keys and versions
+
+- Create takes `RSA` with a `key_size` of 2048, 3072, or 4096, and `EC` with the curve `P-256`. The defaults are 2048 and `P-256`. Another type, size, or curve gets `400 BadParameter`.
+- Import takes an `RSA` key of those sizes, with `n`, `e`, `d`, `p`, `q`, `dp`, `dq`, and `qi`. Anything else gets `400 BadParameter`.
+- A create without `key_ops` allows `encrypt`, `decrypt`, `sign`, `verify`, `wrapKey`, and `unwrapKey` for RSA, and `sign` and `verify` for an elliptic curve.
+- `key_ops` may name only those six operations. An update with an empty list gets `400 BadParameter`.
+- A request for an HSM-protected or exportable key, a release policy, an external key, a public exponent other than 65537, a `crv` on an RSA key, or a `key_size` other than 256 on an elliptic curve key gets `400 BadParameter`.
+- Answers carry the public key only. No operation returns a private key.
+- Creating or importing a key that exists adds a version. A read without a version gets the latest. An update changes the version it names, or the latest, and keeps the key material.
+- Lists return 25 items a page by default. Listing the versions of a key that doesn't exist gets `200` and an empty list.
+- Deletion, recovery, and purge work as they do for [deleted secrets](#deleted-secrets), with the key's versions kept for 90 days.
+
+### Cryptography
+
+| Key | Sign and verify | Encrypt, decrypt, wrap, and unwrap |
+|---|---|---|
+| RSA | `RS256` | `RSA-OAEP` |
+| Elliptic curve `P-256` | `ES256`, with a 64-byte signature | None |
+
+- Sign and verify take a 32-byte SHA-256 digest, not the message. Another algorithm gets `400 BadParameter`.
+- The .NET `CryptographyClient` reads the key first, then verifies, encrypts, and wraps in the client when it can. Only the other operations reach the vault. When the caller can't read the key, the client sends every operation to the vault.
+
+### Refused key requests
+
+| Request | Answer |
+|---|---|
+| A key, version, or deleted key that the vault doesn't have | `404 KeyNotFound` |
+| A cryptographic operation with a disabled key | `403 Forbidden`, `innererror.code` `KeyDisabled` |
+| A cryptographic operation that `key_ops` doesn't list | `403 Forbidden`, `innererror.code` `KeyOperationForbidden` |
+| A create or import of a name whose deleted key is recoverable | `409 Conflict`, `innererror.code` `ObjectIsDeletedButRecoverable` |
+| A purge that purge protection refuses | `403 Forbidden`, no inner code |
+
+The form of a key, the default operations, and the `KeyNotFound` message follow [sessions that the Azure SDK recorded against Azure](https://github.com/Azure/azure-sdk-assets/blob/cc9d54ed836f9129df63e6c73f02aedac8c20d61/net/sdk/keyvault/Azure.Security.KeyVault.Keys/tests/SessionRecords/KeyClientLiveTests). The `KeyOperationForbidden` answer follows [the SDK's troubleshooting guide](https://github.com/Azure/azure-sdk-for-net/blob/beb3c185ad8170f7459f53e51564f755995965d0/sdk/keyvault/TROUBLESHOOTING.md#L107-L119).
 
 ## Vaults through Resource Manager
 
@@ -206,7 +263,7 @@ A vault keeps only settings whose behavior Azure Double provides. A create or up
 - Every policy's `tenantId` must be the vault's tenant, and each `objectId` may appear in only one policy, as the published `AccessPolicyEntry` requires. A policy that breaks either rule is refused, even while `enableRbacAuthorization` is `true`.
 - Object IDs are GUIDs, so two spellings that differ only in letter case name the same object, and a policy grants its object whichever case the directory uses.
 - `permissions.secrets` can be left out, but `null` is refused. When sent, it's an array that may name `all`, `get`, `list`, `set`, `delete`, `backup`, `restore`, `recover`, and `purge`, in any letter case, the values of the published `SecretPermissions` enum. Secret permissions apply while `enableRbacAuthorization` is `false`.
-- A vault here serves only secrets, so `permissions.keys`, `permissions.certificates`, and `permissions.storage` must be left out, `null`, or an empty array. Any other entry is refused rather than stored, so the policy a `GET` returns grants exactly what the vault applies.
+- A created vault grants only secret permissions, so `permissions.keys`, `permissions.certificates`, and `permissions.storage` must be left out, `null`, or an empty array. Any other entry is refused rather than stored, so the policy a `GET` returns grants exactly what the vault applies.
 - `networkAcls` takes `ipRules` and `virtualNetworkRules` each left out, `null`, or an empty array. Any `bypass` is accepted, because no rule applies.
 - The vault reports its own `vaultUri` and `provisioningState` and leaves the other read-only properties out. `vaultUri` is a name under `vault.azure-double.localhost`, or `vault.<suffix>`, on the Key Vault listener's scheme and port.
 - `tags` can be left out. When sent, they must be an object whose values are strings. Any other `tags`, or a body that isn't JSON, answers `400 BadRequest` with a message that says what to send, and an existing vault stays as it was.

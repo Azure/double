@@ -141,6 +141,134 @@ operations:
         plane: Data
         source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Secrets 4.12.0: sdk/keyvault/Azure.Security.KeyVault.Secrets/src/Generated/KeyVaultSecretsClient.RestClient.cs#L320, Azure SDK azure-keyvault-secrets 4.12.0: sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/_operations/_operations.py#L326, Azure SDK azure-keyvault-secrets 4.7.0: sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py#L313, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json), [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json), [Published specification](https://github.com/Azure/azure-sdk-for-python/blob/azure-keyvault-secrets_4.7.0/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py)'
         evidence: test `test_backup_restore_stable` in [Program.cs](../../../tests/acceptance/key-vault/dotnet/Program.cs); test `test_access_policy_secret_permissions` in [Permissions.cs](../../../tests/acceptance/key-vault/dotnet/Permissions.cs); test `test_dotnet_malformed_backup_error` in [Scenarios.cs](../../../tests/acceptance/key-vault/dotnet/Scenarios.cs)
+      - method: POST
+        path: /keys/{key-name}/create
+        name: CreateKey
+        summary: Creates a key, or a new version of one.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/KeyClient.cs#L109, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_keys_create_and_read` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs); test `test_dotnet_keys_versions` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: PUT
+        path: /keys/{key-name}
+        name: ImportKey
+        summary: Imports an RSA key.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/KeyClient.cs#L1225, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_import_key_and_sign` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: GET
+        path: /keys/{key-name}/{key-version}
+        name: GetKey
+        summary: Reads the public part of a key.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/KeyClient.cs#L493, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_keys_create_and_read` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs); test `test_dotnet_key_not_found` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: GET
+        path: /keys
+        name: GetKeys
+        summary: Lists the keys' properties.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/KeyClient.cs#L623, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_keys_list_paged` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: GET
+        path: /keys/{key-name}/versions
+        name: GetKeyVersions
+        summary: Lists a key's versions.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/KeyClient.cs#L667, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_keys_versions` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: PATCH
+        path: /keys/{key-name}/{key-version}
+        name: UpdateKey
+        summary: Updates a version's properties.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/KeyClient.cs#L422, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_keys_update` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: DELETE
+        path: /keys/{key-name}
+        name: DeleteKey
+        summary: Deletes a key and keeps it recoverable.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/KeyClient.cs#L790, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_key_soft_delete_lifecycle` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: GET
+        path: /deletedkeys/{key-name}
+        name: GetDeletedKey
+        summary: Reads a deleted key.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/KeyClient.cs#L717, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_key_soft_delete_lifecycle` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: POST
+        path: /deletedkeys/{key-name}/recover
+        name: RecoverDeletedKey
+        summary: Recovers a deleted key.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/KeyClient.cs#L976, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_key_soft_delete_lifecycle` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: DELETE
+        path: /deletedkeys/{key-name}
+        name: PurgeDeletedKey
+        summary: Purges a deleted key.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/KeyClient.cs#L906, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_key_soft_delete_lifecycle` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: POST
+        path: /keys/{key-name}/{key-version}/sign
+        name: sign
+        summary: Signs a digest.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/Cryptography/RemoteCryptographyClient.cs#L321, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_crypto_sign_and_verify` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: POST
+        path: /keys/{key-name}/{key-version}/verify
+        name: verify
+        summary: Verifies a signature.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/Cryptography/RemoteCryptographyClient.cs#L368, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_crypto_sign_and_verify` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: POST
+        path: /keys/{key-name}/{key-version}/wrapkey
+        name: wrapKey
+        summary: Wraps a symmetric key.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/Cryptography/RemoteCryptographyClient.cs#L137, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_crypto_wrap_and_encrypt` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: POST
+        path: /keys/{key-name}/{key-version}/unwrapkey
+        name: unwrapKey
+        summary: Unwraps a symmetric key.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/Cryptography/RemoteCryptographyClient.cs#L183, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_crypto_wrap_and_encrypt` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: POST
+        path: /keys/{key-name}/{key-version}/encrypt
+        name: encrypt
+        summary: Encrypts data.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/Cryptography/RemoteCryptographyClient.cs#L59, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_crypto_wrap_and_encrypt` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: POST
+        path: /keys/{key-name}/{key-version}/decrypt
+        name: decrypt
+        summary: Decrypts data.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/Cryptography/RemoteCryptographyClient.cs#L97, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
+        evidence: test `test_dotnet_crypto_wrap_and_encrypt` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
       - method: PUT
         path: …/vaults/{vaultName}
         name: Vaults_CreateOrUpdate
@@ -376,6 +504,71 @@ behaviors:
         status: Supported
         coverage: Supported
         evidence: 'Required. Acceptance: not run. [Details](clients.md#coverage-details)'
+      - behavior: '`keys-create-and-read`'
+        summary: 'Creates RSA and `P-256` keys and reads back the public key only.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`keys-versions`'
+        summary: 'Creating a key again adds a version; older versions stay readable.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`keys-list-paged`'
+        summary: 'Lists keys across pages, without key material.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`keys-update`'
+        summary: 'Updates allowed operations, dates, tags, and enabled state.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`crypto-sign-and-verify`'
+        summary: 'Signs and verifies with `RS256` and `ES256`.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`crypto-wrap-and-encrypt`'
+        summary: 'Wraps, unwraps, encrypts, and decrypts with `RSA-OAEP`.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`import-key-and-sign`'
+        summary: 'Imports an RSA key and signs with it.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`soft-delete-lifecycle`'
+        summary: 'Deletes, reads, recovers, and purges a key.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`key-not-found`'
+        summary: 'A missing key gets `404` `KeyNotFound`.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`forbidden`'
+        summary: 'A caller without the key permission gets `403`.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`disabled-and-not-permitted`'
+        summary: 'A disabled key, or an operation outside `key_ops`, gets `403`.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`challenge-probe-without-token`'
+        summary: 'A keys request without a token gets a bearer challenge.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`bearer-after-challenge`'
+        summary: 'The client signs in after the challenge and resends the request.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
       - behavior: '`authority-key-selection-and-audience-alias`'
         summary: Key Vault's own v1 metadata selection isn't documented.
         status: Not implemented
@@ -474,15 +667,15 @@ behaviors:
         coverage: Unsupported
         evidence: 'The vault doesn''t call Microsoft Graph or issue tokens. It resolves callers and direct group membership through the shared tenant directory that `azure-double tenant import` seeds, and it validates tokens from the configured authority. Sources: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow; https://learn.microsoft.com/en-us/azure/key-vault/general/assign-access-policy; https://learn.microsoft.com/en-us/azure/key-vault/general/rbac-guide'
       - behavior: Inspect the same vault and secret state through the portal, CLI and API.
-        summary: Secrets are visible only through the data-plane API.
+        summary: Secrets and keys are visible only through the data-plane API.
         status: Unsupported
         coverage: Unsupported
-        evidence: 'Secrets are visible only through the data-plane API. The provider adds no portal page, and its only commands, `azure-double key vault configure` and `azure-double key vault show`, manage the vault configuration. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview#supporting-interfaces; https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#create-and-manage-key-vaults'
-      - behavior: Manage cryptographic keys or certificates.
-        summary: The provider serves no keys or certificates routes.
+        evidence: 'Secrets and keys are visible only through the data-plane API. The provider adds no portal page, and its only commands, `azure-double key vault configure` and `azure-double key vault show`, manage the vault configuration. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview#supporting-interfaces; https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#create-and-manage-key-vaults'
+      - behavior: Manage certificates.
+        summary: The provider serves no certificates routes.
         status: Unsupported
         coverage: Unsupported
-        evidence: 'The provider serves no keys or certificates routes, so those requests get `501`. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#developer-scenarios'
+        evidence: 'The provider serves no certificates routes, so those requests get `501`. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#developer-scenarios'
       - behavior: '`Vaults_List`'
         summary: The Resource Manager listener answers `501`.
         status: Unsupported

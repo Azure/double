@@ -1066,10 +1066,10 @@ fn a_malformed_vault_body_is_refused_and_leaves_the_vault_unchanged() {
     assert_eq!((status, body), (200, created), "the vault is unchanged");
 }
 
-/// A vault here serves only secrets, so an access policy that names a key, certificate or storage
+/// A vault here takes only secret permissions, so an access policy that names a key, certificate or storage
 /// permission, or a secret permission the published enum doesn't have, would report access the
 /// vault never applies. It's refused and leaves the vault unchanged. Empty lists or null for
-/// the families the vault doesn't serve grant nothing, so they're accepted.
+/// the other families grant nothing, so they're accepted.
 #[test]
 fn an_access_policy_naming_a_permission_the_vault_doesnt_apply_is_refused() {
     let server = Server::start();

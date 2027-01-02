@@ -12,25 +12,41 @@ use azure_double_provider::{Call, Peer, Response};
 use serde_json::Value;
 
 /// The members Azure writes in a fixed order, in that order. A deleted secret's own members come
-/// before the secret's, a list's `value` before its `nextLink`, and an error's `code` before its
-/// `message`. A member with another name follows these, in name order.
-const ORDER: [&str; 19] = [
+/// before the secret's, a deleted key's before the key's, a list's `value` before its `nextLink`,
+/// and an error's `code` before its `message`. The order of a key's members is the one in the
+/// recorded `KeyClientLiveTests` and `CryptographyClientLiveTests` exchanges of
+/// `Azure.Security.KeyVault.Keys` (Azure/azure-sdk-assets at commit
+/// `cc9d54ed836f9129df63e6c73f02aedac8c20d61`). A member with another name follows these, in name
+/// order.
+const ORDER: [&str; 31] = [
     "recoveryId",
     "deletedDate",
     "scheduledPurgeDate",
+    "key",
+    "kid",
     "value",
     "contentType",
     "id",
     "attributes",
     "tags",
     "nextLink",
+    "kty",
+    "key_ops",
+    "n",
+    "e",
+    "crv",
+    "x",
+    "y",
     "enabled",
+    "key_size",
     "nbf",
     "exp",
     "created",
     "updated",
     "recoveryLevel",
     "recoverableDays",
+    "exportable",
+    "hsmPlatform",
     "code",
     "message",
     "innererror",

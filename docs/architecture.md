@@ -24,7 +24,7 @@ graph LR
         directory["azure-double-directory<br/>shared Microsoft Entra tenant store"]
         mail["azure-double-mail<br/>fake email system"]
         entra["azure-double-entra<br/>authority provider"]
-        keyvault["azure-double-keyvault<br/>Key Vault secrets provider"]
+        keyvault["azure-double-keyvault<br/>Key Vault secrets and keys provider"]
         devops["azure-double-devops<br/>experimental DevOps provider"]
         storage["azure-double-storage<br/>Blob, Queue, and Table Storage, and storage accounts"]
         embedded["Embedded Portal assets"]
@@ -128,7 +128,7 @@ The table gives each crate's role from the `description` in the crate's `Cargo.t
 | `azure-double-event-hubs` | [crates/azure-double-event-hubs](../crates/azure-double-event-hubs) | Azure Event Hubs provider for Azure Double |
 | `azure-double-flags` | [crates/azure-double-flags](../crates/azure-double-flags) | The feature flag declarations and their state in one instance. |
 | `azure-double-guid` | [crates/azure-double-guid](../crates/azure-double-guid) | The parser and formatter of the GUID text that Azure uses. |
-| `azure-double-keyvault` | [crates/azure-double-keyvault](../crates/azure-double-keyvault) | The Key Vault secrets provider. |
+| `azure-double-keyvault` | [crates/azure-double-keyvault](../crates/azure-double-keyvault) | The Key Vault secrets and keys provider. |
 | `azure-double-mail` | [crates/azure-double-mail](../crates/azure-double-mail) | The fake email system, with an inbox for each address. |
 | `azure-double-managed-identity` | [crates/azure-double-managed-identity](../crates/azure-double-managed-identity) | The managed identity provider, which serves no route. |
 | `azure-double-markdown` | [crates/azure-double-markdown](../crates/azure-double-markdown) | Reads a Markdown page for the checks of its links, tables, and wording. |
