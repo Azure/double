@@ -950,7 +950,7 @@ A changed tracked file adds `.dirty`, such as `<version>-dev+3f2c9a1b4d5e.dirty`
 
 ## cargo xtask verus
 
-This task checks each listed executable function against its current `ensures` clause. The task cannot tell whether a clause is correct or strong enough to specify the intended behavior. Compare the state store's clause with the [precondition proof](design/state-store.md#precondition-proof), and the Graph page range's clause with the [Graph page contract](services/graph/routes.md#routes-and-queries).
+This task checks each listed executable function against its current `ensures` clause. The task cannot tell whether a clause is correct or strong enough to specify the intended behavior. Compare the state store's clause with the [precondition proof](design/state-store.md#precondition-proof), the Graph page range's clause with the [Graph page contract](services/graph/routes.md#routes-and-queries), and the API version selection clause with the [subscription API version contract](design/verus-verification.md#subscription-api-versions).
 
 The [CI workflow](continuous-integration.md#verus-proofs) runs it separately from `cargo xtask ci`. Ordinary builds and tests need no Verus installation. [Prepare the pinned tools and run the proofs offline](local-checks.md#verify-the-verus-proofs).
 
@@ -975,11 +975,11 @@ The task reads module declarations as Rust tokens, as the [cloud name rule](#car
 
 `cargo xtask verus --list-manifests` prints each listed proof's manifest, one per line, read with the same parser as the check, and verifies nothing. Because the list is one path per line, the parser rejects a manifest path that contains a line feed or carriage return, and both the listing and the check stop with an error that names the proof's package. [Preparation](continuous-integration.md#verus-proofs) fetches the proofs' locked crates from that list.
 
-The task checks each proof's own locked dependencies with [cargo xtask deny](#cargo-xtask-deny), then runs Verus on each proof package, the **root**, in turn. The roots share one fresh build folder, so the first one compiles and verifies `vstd` and the others reuse that build: in one local run the state store root took 77,250 milliseconds and the Graph root 1,851. No root reuses a result from an earlier run. The task rejects a root's partial or empty result or a verifier error. Each listed function needs exactly one successful result in executable mode in its own root's report. A missing, duplicate or failed result, or a result from another root, fails the task even when every other function passes. The separate `vstd` result and generated methods cannot establish a proof.
+The task checks each proof's own locked dependencies with [cargo xtask deny](#cargo-xtask-deny), then runs Verus on each proof package, the **root**, in turn. The roots share one fresh build folder, so the first one compiles and verifies `vstd` and the others reuse that build. No root reuses a result from an earlier run. The task rejects a root's partial or empty result or a verifier error. Each listed function needs exactly one successful result in executable mode in its own root's report. A missing, duplicate or failed result, or a result from another root, fails the task even when every other function passes. The separate `vstd` result and generated methods cannot establish a proof.
 
 Keep the checkout unchanged during verification. The task reads the manifests, the listed sources and the module files that reach them, the proof lockfiles, the tool pins and the dependency policy before and after the check. It fails if those reads differ. It cannot detect an edit that another process undoes between the two reads.
 
-On success the task exits with status 0. After the dependency reports, the last line is JSON, shown here on several lines:
+On success the task exits with status 0. After the dependency reports, the last line is JSON. This earlier report from the two-root state-store and Graph run illustrates its shape:
 
 ```json
 {

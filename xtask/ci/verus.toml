@@ -18,3 +18,10 @@ package = "azure-double-graph-proof"
 production = "azure-double"
 source = "crates/azure-double/src/graph/range.rs"
 functions = ["azure_double::graph::range::page"]
+
+[[proofs]]
+manifest = "crates/azure-double-arm/verus/Cargo.toml"
+package = "azure-double-arm-api-version-proof"
+production = "azure-double-arm"
+source = "crates/azure-double-arm/src/api_version.rs"
+functions = ["azure_double_arm::api_version::select"]

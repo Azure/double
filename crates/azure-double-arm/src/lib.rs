@@ -10,6 +10,7 @@
 //! read as gone, until then. The provider doesn't implement other resource operations.
 
 mod admission;
+mod api_version;
 mod locations;
 mod resource_groups;
 
@@ -457,29 +458,32 @@ fn shape(mut subscription: Map<String, Value>, version: &str) -> Value {
 /// or refuses the request.
 fn check_version(call: &Call<'_>, supported: &[&'static str]) -> Result<&'static str, Response> {
     let versions = api_versions(call.request.uri().query().unwrap_or_default());
-    if versions.is_empty() {
-        return Err(gateway(
+    match api_version::select(supported, &versions) {
+        api_version::Selection::Missing => Err(gateway(
             StatusCode::BAD_REQUEST,
             "MissingApiVersionParameter",
             "The api-version query parameter (?api-version=) is required for all requests.",
-        ));
+        )),
+        api_version::Selection::Selected => supported
+            .iter()
+            .copied()
+            .find(|supported| *supported == versions[0])
+            .ok_or_else(|| invalid_version(supported, &versions)),
+        api_version::Selection::Invalid => Err(invalid_version(supported, &versions)),
     }
-    // A repeated api-version names every value the request sent, joined with a comma.
+}
+
+/// The gateway refusal for an unsupported or repeated api-version, naming values in request order.
+fn invalid_version(supported: &[&str], versions: &[&str]) -> Response {
     let version = versions.join(",");
-    supported
-        .iter()
-        .copied()
-        .find(|supported| *supported == version)
-        .ok_or_else(|| {
-            gateway(
-                StatusCode::BAD_REQUEST,
-                "InvalidApiVersionParameter",
-                &format!(
-                    "The api-version '{version}' is invalid. The supported versions are '{}'.",
-                    supported.join(",")
-                ),
-            )
-        })
+    gateway(
+        StatusCode::BAD_REQUEST,
+        "InvalidApiVersionParameter",
+        &format!(
+            "The api-version '{version}' is invalid. The supported versions are '{}'.",
+            supported.join(",")
+        ),
+    )
 }
 
 /// The values of the `api-version` fields in `query`, in the order sent, as [`fields`] reads
