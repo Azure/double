@@ -368,8 +368,20 @@ fn crates(root: &Path, package: &Value, name: &str) -> Result<(Vec<Crate>, Vec<S
 /// The features that Cargo resolves for a default build of a package, without dev-dependencies.
 struct DefaultBuild {
     features: BTreeSet<String>,
-    /// Each direct dependency's package, as `cargo tree` prints it, and features.
-    dependencies: Vec<(String, BTreeSet<String>)>,
+    dependencies: Vec<DependencyRow>,
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum DependencyKind {
+    Normal,
+    Build,
+}
+
+struct DependencyRow {
+    kind: DependencyKind,
+    /// The package as `cargo tree` prints it.
+    printed: String,
+    features: BTreeSet<String>,
 }
 
 impl DefaultBuild {
@@ -386,17 +398,24 @@ impl DefaultBuild {
             name,
             "--edges=normal,build",
             "--depth=1",
-            "--prefix=depth",
-            "--format=|{p}|{f}",
+            "--prefix=indent",
+            "--charset=ascii",
+            "--format=:{p}|{f}",
         ]))?;
         let mut build = Self {
             features: BTreeSet::new(),
             dependencies: Vec::new(),
         };
+        let mut kind = DependencyKind::Normal;
         for line in tree.lines() {
-            let Some((depth, (package, features))) = line
-                .split_once('|')
-                .and_then(|(depth, rest)| Some((depth, rest.rsplit_once('|')?)))
+            if line == "[build-dependencies]" {
+                kind = DependencyKind::Build;
+                continue;
+            }
+            // The ASCII branches can contain `|`, so the first separator is `:`.
+            let Some((prefix, (package, features))) = line
+                .split_once(':')
+                .and_then(|(prefix, row)| Some((prefix, row.rsplit_once('|')?)))
             else {
                 continue;
             };
@@ -406,10 +425,14 @@ impl DefaultBuild {
                 .split(',')
                 .map(str::to_owned)
                 .collect();
-            if depth == "0" {
+            if prefix.is_empty() {
                 build.features = features;
             } else {
-                build.dependencies.push((package.to_owned(), features));
+                build.dependencies.push(DependencyRow {
+                    kind,
+                    printed: package.to_owned(),
+                    features,
+                });
             }
         }
         Ok(build)
@@ -422,18 +445,18 @@ impl DefaultBuild {
             return Ok(self.features.contains(required));
         };
         let named = named_packages(root, package, dependency)?;
-        let mut found = self
-            .dependencies
-            .iter()
-            .filter(|(printed, _)| named.iter().any(|named| named.is_printed_as(printed)))
-            .peekable();
-        // A package that is both a normal and a build dependency is listed once for each.
-        Ok(found.peek().is_some() && found.all(|(_, features)| features.contains(feature)))
+        Ok(self.dependencies.iter().any(|row| {
+            row.features.contains(feature)
+                && named.iter().any(|named| {
+                    named.kinds.contains(&row.kind) && named.is_printed_as(&row.printed)
+                })
+        }))
     }
 }
 
 /// A resolved package, told apart from others as far as `cargo tree` tells them apart.
 struct Resolved {
+    kinds: BTreeSet<DependencyKind>,
     /// The name and version, as in `serde v1.0.0`.
     release: String,
     /// The directory of a path package.
@@ -457,9 +480,9 @@ impl Resolved {
     }
 }
 
-/// The packages that `package`'s normal and build dependencies called `dependency` resolve to.
-/// The name is the one the manifest gives, so a renamed dependency's is its alias. An inactive
-/// optional dependency resolves to none.
+/// The resolved packages and kinds for the normal and build declarations called `dependency`
+/// in `package`. A renamed dependency uses its alias. An inactive optional dependency resolves
+/// to none.
 fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<Resolved>> {
     let metadata: Value =
         serde_json::from_str(&output(Command::new(cargo()).current_dir(root).args([
@@ -494,9 +517,8 @@ fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<
         if own.peek().is_none() {
             continue;
         }
-        if declarations.len() > 1
-            && !own.any(|entry| entry["optional"] == false && entry["target"].is_null())
-        {
+        let unconditional = |entry: &Value| entry["optional"] == false && entry["target"].is_null();
+        if declarations.len() > 1 && !own.clone().any(unconditional) {
             let quoted: Vec<_> = declarations.into_iter().collect();
             return Err(format!(
                 "the declarations `{}` share one resolved dependency, so the check can't tell \
@@ -505,12 +527,29 @@ fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<
             )
             .into());
         }
+        // An unconditional declaration in one kind can't settle competing names in another.
+        let kinds = own
+            .filter(|entry| {
+                unconditional(entry)
+                    || !claimed.iter().any(|other| {
+                        other["kind"] == entry["kind"] && declared_name(other) != Some(dependency)
+                    })
+            })
+            .map(|entry| {
+                if entry["kind"] == "build" {
+                    DependencyKind::Build
+                } else {
+                    DependencyKind::Normal
+                }
+            })
+            .collect();
         let directory = found["manifest_path"]
             .as_str()
             .filter(|_| found["source"].is_null())
             .and_then(|manifest| Path::new(manifest).parent())
             .map(|directory| directory.display().to_string());
         named.push(Resolved {
+            kinds,
             release: format!("{} v{version}", found["name"].as_str().unwrap_or_default()),
             directory,
         });

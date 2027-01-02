@@ -996,6 +996,165 @@ fn a_normal_and_build_dependency_of_one_name_is_not_ambiguous() {
     assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
 }
 
+fn listing_a_tool_with_support_roles(name: &str, dependencies: &str) -> Scratch {
+    let pair = listing_a_tool_copy(name, r#"["support/extra"]"#);
+    write_support(&pair, "crates/proof-sample/support", "0.1.0");
+    lock_supports(&pair, &["0.1.0"], "");
+    add_to_sample_manifest(&pair, dependencies);
+    pair.write("crates/proof-sample/build.rs", "fn main() {}\n");
+    pair
+}
+
+fn assert_support_role_features(pair: &Scratch, normal: (&str, bool), build: (&str, bool)) {
+    let mut both = [normal, build];
+    both.sort_unstable();
+    for (edges, expected) in [
+        ("normal,build", both.as_slice()),
+        ("normal", std::slice::from_ref(&normal)),
+        ("build", std::slice::from_ref(&build)),
+    ] {
+        let output = std::process::Command::new(env!("CARGO"))
+            .current_dir(pair)
+            .args([
+                "tree",
+                "--locked",
+                "--offline",
+                "--manifest-path",
+                "Cargo.toml",
+                "--package",
+                "proof-sample",
+                "--edges",
+                edges,
+                "--depth=1",
+                "--prefix=depth",
+                "--no-dedupe",
+                "--format=|{p}|{f}",
+            ])
+            .output()
+            .expect("run Cargo tree");
+        let tree = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{edges}:\n{tree}{stderr}");
+        let mut rows: Vec<_> = tree
+            .lines()
+            .filter_map(|line| line.strip_prefix("1|"))
+            .map(|row| {
+                let (package, features) = row
+                    .rsplit_once('|')
+                    .unwrap_or_else(|| panic!("missing feature column for {edges}:\n{tree}"));
+                let (release, _) = package
+                    .split_once(" (")
+                    .unwrap_or_else(|| panic!("missing package path for {edges}:\n{tree}"));
+                (
+                    release,
+                    features.split(',').any(|feature| feature == "extra"),
+                )
+            })
+            .collect();
+        rows.sort_unstable();
+        assert_eq!(rows.as_slice(), expected, "{edges}:\n{tree}{stderr}");
+    }
+}
+
+fn assert_role_binary_is_production(pair: &Scratch, production: bool) {
+    let output = pair
+        .command()
+        .env("CARGO", env!("CARGO"))
+        .env_remove("VERUS_Z3_PATH")
+        .output()
+        .expect("run the check");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if production {
+        assert!(stderr.contains("set VERUS_Z3_PATH"), "{stderr}");
+        assert!(!stderr.contains("only through binary"), "{stderr}");
+    } else {
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains(
+                "crates/proof-sample/src/copy.rs is a module of proof-sample only through binary \
+                 sample-tool, whose required-features [\"support/extra\"] a default build doesn't enable"
+            ),
+            "{stderr}"
+        );
+        assert!(
+            !stderr.contains("share one resolved dependency"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_feature_only_the_normal_role_enables_is_production() {
+    let pair = listing_a_tool_with_support_roles(
+        "binary-normal-role-extra",
+        "[dependencies]\nsupport = { path = \"support\", features = [\"extra\"] }\n\
+         [build-dependencies]\nsupport = { path = \"support\" }\n",
+    );
+    assert_support_role_features(&pair, ("support v0.1.0", true), ("support v0.1.0", false));
+    assert_role_binary_is_production(&pair, true);
+}
+
+#[test]
+fn a_feature_only_the_build_role_enables_is_production() {
+    let pair = listing_a_tool_with_support_roles(
+        "binary-build-role-extra",
+        "[dependencies]\nsupport = { path = \"support\" }\n\
+         [build-dependencies]\nsupport = { path = \"support\", features = [\"extra\"] }\n",
+    );
+    assert_support_role_features(&pair, ("support v0.1.0", false), ("support v0.1.0", true));
+    assert_role_binary_is_production(&pair, true);
+}
+
+#[test]
+fn a_feature_neither_role_enables_is_not_production() {
+    let pair = listing_a_tool_with_support_roles(
+        "binary-neither-role-extra",
+        "[dependencies]\nsupport = { path = \"support\" }\n\
+         [build-dependencies]\nsupport = { path = \"support\" }\n",
+    );
+    assert_support_role_features(&pair, ("support v0.1.0", false), ("support v0.1.0", false));
+    assert_role_binary_is_production(&pair, false);
+}
+
+#[test]
+fn a_build_role_alias_of_the_same_package_does_not_lend_its_features() {
+    let pair = listing_a_tool_with_support_roles(
+        "binary-build-role-alias",
+        "[dependencies]\nsupport = { path = \"support\" }\n\
+         [build-dependencies]\n\
+         secondary = { package = \"support\", path = \"support\", features = [\"extra\"] }\n",
+    );
+    assert_support_role_features(&pair, ("support v0.1.0", false), ("support v0.1.0", true));
+    let output = pair
+        .command()
+        .env("CARGO", env!("CARGO"))
+        .env_remove("VERUS_Z3_PATH")
+        .output()
+        .expect("run the check");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("multiple times with different names"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("set VERUS_Z3_PATH"), "{stderr}");
+    assert!(!stderr.contains("only through binary"), "{stderr}");
+}
+
+#[test]
+fn a_build_role_alias_of_another_version_does_not_lend_its_features() {
+    let pair = aliasing_two_supports(
+        "binary-build-role-alias-other-version",
+        "support/extra",
+        "[dependencies]\nsupport = { path = \"support\" }\n\
+         [build-dependencies]\n\
+         secondary = { package = \"support\", path = \"support-next\", features = [\"extra\"] }\n",
+    );
+    pair.write("crates/proof-sample/build.rs", "fn main() {}\n");
+    assert_support_role_features(&pair, ("support v0.1.0", false), ("support v0.2.0", true));
+    assert_role_binary_is_production(&pair, false);
+}
+
 #[test]
 fn a_pre_release_dependency_without_a_version_requirement_is_found() {
     let pair = listing_a_tool_copy("binary-pre-release", "[\"support/extra\"]");
