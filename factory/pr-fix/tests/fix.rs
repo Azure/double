@@ -1,5 +1,5 @@
 //! The fixer reads the author's pull requests through GitHub CLI, reruns the jobs that failed on
-//! infrastructure, and says what else each needs.
+//! infrastructure, and starts one bounded agent run for what else each needs.
 //!
 //! This test binary also plays `gh`. Before any test starts, `main` copies it under that name into
 //! a folder of its own, with the built fixer beside it, and each test runs that copy with the
@@ -7,7 +7,8 @@
 //! `calls` in the folder that `PR_FIX_TEST_ANSWERS` names and answers from `<program>.json` there:
 //! a list of `[prefix, output, exit code]`, of which it uses the first whose prefix starts the
 //! call's arguments joined by spaces. It writes the output to standard output, or to standard error,
-//! without the mark, when it starts with `!`. The fixer's clock is fixed at `NOW`.
+//! without the mark, when it starts with `!`, and sleeps for the seconds after `~` when it starts with
+//! that. It also plays the agent, Copilot. The fixer's clock is fixed at `NOW`.
 #![expect(
     clippy::unwrap_used,
     clippy::print_stdout,
@@ -28,13 +29,15 @@ use std::{
     io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
     process::{Command, ExitCode, Output, Stdio},
+    thread,
+    time::Duration,
 };
 
 /// Names the test's folder, where the stand-ins find their answers and record their calls.
 const ANSWERS: &str = "PR_FIX_TEST_ANSWERS";
 
 /// The programs this binary plays.
-const STAND_INS: [&str; 1] = ["gh"];
+const STAND_INS: [&str; 2] = ["gh", "copilot"];
 
 /// The time the fixer's clock reads, 2027-01-15T08:00:00Z.
 const NOW: u64 = 1_800_000_000;
@@ -92,6 +95,22 @@ const TESTS: &[harness::Test] = &[
         an_infrastructure_failure_beside_a_real_one_is_rerun_and_needs_a_fix,
     ),
     ("a_dry_run_reruns_nothing", a_dry_run_reruns_nothing),
+    (
+        "one_agent_run_per_head_and_work_without_the_denied_commands",
+        one_agent_run_per_head_and_work_without_the_denied_commands,
+    ),
+    (
+        "a_failed_ci_tried_at_the_head_reads_no_runs",
+        a_failed_ci_tried_at_the_head_reads_no_runs,
+    ),
+    (
+        "agent_runs_stop_at_the_cap_until_a_person_acts",
+        agent_runs_stop_at_the_cap_until_a_person_acts,
+    ),
+    (
+        "an_agent_run_past_its_time_limit_is_stopped",
+        an_agent_run_past_its_time_limit_is_stopped,
+    ),
 ];
 
 /// A test's folder: the stand-ins' answers and calls.
@@ -146,14 +165,21 @@ impl Case {
         self.answer("gh", &answers);
     }
 
-    /// Runs the fixer once with `args`.
+    /// Runs the fixer once with `args`, the state folder `state`, and Copilot.
     fn fix(&self, args: &[&str]) -> Output {
+        self.fix_with(&[], args)
+    }
+
+    /// Runs the fixer once with the environment variables `vars` and `args`.
+    fn fix_with(&self, vars: &[(&str, &str)], args: &[&str]) -> Output {
         Command::new(programs().join(exe("pr-fix")))
             .current_dir(&self.dir)
             .env("PR_FIX_CLOCK", NOW.to_string())
             .env("PR_FIX_SEED", "7")
-            .args(["watch", "--once"])
+            .envs(vars.iter().copied())
+            .args(["watch", "--once", "--state", "state"])
             .args(args)
+            .args(["--", "copilot"])
             .env("PATH", programs())
             .env(ANSWERS, self.answers())
             .stdin(Stdio::null())
@@ -172,6 +198,38 @@ impl Case {
 
     fn called(&self, prefix: &str) -> bool {
         self.calls().iter().any(|call| call.starts_with(prefix))
+    }
+
+    /// The agent runs the state folder records for pull request `number`, as `(head, work, start)`.
+    fn recorded(&self, number: u64) -> Option<Vec<(String, String, u64)>> {
+        let text = fs::read_to_string(self.attempts().join(format!("{number}.json"))).ok()?;
+        let runs: Vec<Value> = serde_json::from_str(&text).unwrap();
+        Some(
+            runs.iter()
+                .map(|run| {
+                    let text = |key: &str| run[key].as_str().unwrap().to_owned();
+                    (text("head"), text("work"), run["start"].as_u64().unwrap())
+                })
+                .collect(),
+        )
+    }
+
+    /// Records agent runs for pull request `number`, each `(head, work, start)` and ten minutes long.
+    fn record(&self, number: u64, runs: &[(&str, &str, u64)]) {
+        let runs: Vec<Value> = runs
+            .iter()
+            .map(|(head, work, start)| json!({ "head": head, "work": work, "start": start, "end": start + 600 }))
+            .collect();
+        fs::create_dir_all(self.attempts()).unwrap();
+        fs::write(
+            self.attempts().join(format!("{number}.json")),
+            Value::Array(runs).to_string(),
+        )
+        .unwrap();
+    }
+
+    fn attempts(&self) -> PathBuf {
+        self.dir.join("state").join("attempts")
     }
 }
 
@@ -269,9 +327,9 @@ fn a_conflict_needs_a_fix_without_reading_checks() {
     pulled["mergeable"] = json!("CONFLICTING");
     pulled["mergeStateStatus"] = json!("DIRTY");
     case.github(&[pulled], &[]);
-    let log = succeeds(&case.fix(&[]));
+    let log = succeeds(&case.fix(&["--dry-run"]));
     assert!(
-        log.contains(&format!("#7: conflict: needs a fix at {HEAD}")),
+        log.contains(&format!("#7: conflict: would start an agent for {HEAD}")),
         "{log}"
     );
     assert!(!case.called("gh pr checks"));
@@ -288,10 +346,10 @@ fn a_failed_or_cancelled_check_needs_a_fix() {
             1,
         )],
     );
-    let log = succeeds(&case.fix(&[]));
+    let log = succeeds(&case.fix(&["--dry-run"]));
     assert!(
         log.contains(&format!(
-            "#7: failed-ci (Test, Docs): needs a fix at {HEAD}"
+            "#7: failed-ci (Test, Docs): would start an agent for {HEAD}"
         )),
         "{log}"
     );
@@ -326,9 +384,9 @@ fn a_trusted_report_asking_for_changes_needs_a_fix() {
         &report("changes needed"),
     );
     case.github(&[pulled], &[("pr checks", "[]", 0)]);
-    let log = succeeds(&case.fix(&[]));
+    let log = succeeds(&case.fix(&["--dry-run"]));
     assert!(
-        log.contains(&format!("#7: findings: needs a fix at {HEAD}")),
+        log.contains(&format!("#7: findings: would start an agent for {HEAD}")),
         "{log}"
     );
 }
@@ -346,6 +404,7 @@ fn a_strangers_forged_report_is_ignored() {
     case.github(&[pulled], &[("pr checks", "[]", 0)]);
     let log = succeeds(&case.fix(&[]));
     assert!(log.contains("#7: ok"), "{log}");
+    assert!(!case.called("copilot"));
 }
 
 fn a_pull_request_with_recent_activity_waits() {
@@ -473,14 +532,16 @@ fn an_infrastructure_failure_beside_a_real_one_is_rerun_and_needs_a_fix() {
             ("run rerun 12 --repo Azure/double --failed", "", 0),
         ],
     );
+    case.answer("copilot", &[("-p", "", 0)]);
     let log = succeeds(&case.fix(&[]));
     assert!(
         log.contains(&format!(
             "#7: failed-ci: reruns run 12, which failed on infrastructure (Lint); \
-             failed-ci (Sign, Test): needs a fix at {HEAD}\n"
+             failed-ci (Sign, Test): starts an agent for {HEAD}\n"
         )),
         "{log}"
     );
+    assert!(log.contains("#7: the agent run ended with exit"), "{log}");
     assert!(!case.called("gh run rerun 13"));
 }
 
@@ -502,6 +563,116 @@ fn a_dry_run_reruns_nothing() {
         "{log}"
     );
     assert!(!case.called("gh run rerun"));
+}
+
+fn conflicted() -> Value {
+    let mut pulled = pull(7, false, QUIET);
+    pulled["mergeable"] = json!("CONFLICTING");
+    pulled
+}
+
+fn one_agent_run_per_head_and_work_without_the_denied_commands() {
+    let case = Case::new("agent");
+    case.github(&[conflicted()], &[]);
+    case.answer("copilot", &[("-p", "", 0)]);
+    let log = succeeds(&case.fix(&[]));
+    assert!(
+        log.contains(&format!("#7: conflict: starts an agent for {HEAD}\n")),
+        "{log}"
+    );
+    assert!(log.contains("#7: the agent run ended with exit"), "{log}");
+    let runs: Vec<String> = case
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("copilot "))
+        .collect();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert!(runs[0].starts_with("copilot -p Fix pull request #7 in Azure/double."));
+    for denied in ["--deny-tool=shell(gh api)", "--deny-tool=shell(gh auth)"] {
+        assert!(runs[0].contains(denied), "{denied}");
+    }
+    assert_eq!(
+        case.recorded(7),
+        Some(vec![(HEAD.to_owned(), "conflict".to_owned(), NOW)])
+    );
+    let log = succeeds(&case.fix(&[]));
+    assert!(
+        log.contains(&format!(
+            "#7: conflict: an agent run tried {HEAD} already, so a person looks"
+        )),
+        "{log}"
+    );
+    let again = case
+        .calls()
+        .iter()
+        .filter(|call| call.starts_with("copilot "))
+        .count();
+    assert_eq!(again, 1);
+}
+
+fn a_failed_ci_tried_at_the_head_reads_no_runs() {
+    let case = Case::new("tried");
+    let listed = linked(&[("Test", "fail", 12)]);
+    case.github(&[pull(7, false, QUIET)], &[("pr checks 7 ", &listed, 1)]);
+    case.record(7, &[(HEAD, "failed-ci", NOW - 600)]);
+    let log = succeeds(&case.fix(&[]));
+    assert!(
+        log.contains(&format!(
+            "#7: failed-ci: an agent run tried {HEAD} already, so a person looks"
+        )),
+        "{log}"
+    );
+    assert!(!case.called("gh run"));
+}
+
+fn agent_runs_stop_at_the_cap_until_a_person_acts() {
+    let case = Case::new("cap");
+    let other = "0000000000000000000000000000000000000001";
+    case.github(&[conflicted()], &[]);
+    case.record(
+        7,
+        &[
+            (other, "conflict", NOW - 1800),
+            (BASE, "conflict", NOW - 1200),
+        ],
+    );
+    case.record(9, &[(other, "conflict", NOW - 1800)]);
+    let log = succeeds(&case.fix(&[]));
+    assert!(
+        log.contains("#7: conflict: needs a person after 2 agent run(s)"),
+        "{log}"
+    );
+    assert!(
+        case.recorded(9).is_none(),
+        "a closed pull request's runs are removed"
+    );
+    let mut pulled = conflicted();
+    comment(
+        &mut pulled,
+        "reviewer",
+        "MEMBER",
+        "2027-01-15T07:55:00Z",
+        "Try again.",
+    );
+    case.github(&[pulled], &[]);
+    let log = succeeds(&case.fix(&[]));
+    assert!(
+        log.contains("#7: conflict: waits for 15 quiet minutes"),
+        "{log}"
+    );
+    assert!(case.recorded(7).is_none(), "{log}");
+    assert!(!case.called("copilot"));
+}
+
+fn an_agent_run_past_its_time_limit_is_stopped() {
+    let case = Case::new("timeout");
+    case.github(&[conflicted()], &[]);
+    case.answer("copilot", &[("-p", "~60", 0)]);
+    let log = succeeds(&case.fix_with(&[("FACTORY_RUNNER_MINUTE", "1")], &["--timeout", "1"]));
+    assert!(
+        log.contains("#7: the agent run ended with a stop after 1 minute\n"),
+        "{log}"
+    );
 }
 
 /// Creates a directory that didn't exist before, so the test removes only what it created.
@@ -604,10 +775,12 @@ fn play(program: &str) -> ExitCode {
         eprintln!("the stand-in {program} has no answer for `{joined}`");
         return ExitCode::from(9);
     };
-    match output.strip_prefix('!') {
-        Some(error) => io::stderr().write_all(error.as_bytes()),
-        None => io::stdout().write_all(output.as_bytes()),
+    if let Some(seconds) = output.strip_prefix('~') {
+        thread::sleep(Duration::from_secs(seconds.parse().unwrap()));
+    } else if let Some(error) = output.strip_prefix('!') {
+        io::stderr().write_all(error.as_bytes()).unwrap();
+    } else {
+        io::stdout().write_all(output.as_bytes()).unwrap();
     }
-    .unwrap();
     ExitCode::from(code)
 }

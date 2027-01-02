@@ -54,11 +54,11 @@ impl Work {
 }
 
 /// The time GitHub gives `note`, in seconds since the Unix epoch, or 0.
-fn at(note: &Comment) -> u64 {
+pub(crate) fn at(note: &Comment) -> u64 {
     clock::instant(&note.created_at).unwrap_or(0)
 }
 
-fn by(note: &Comment, login: &str) -> bool {
+pub(crate) fn by(note: &Comment, login: &str) -> bool {
     note.user
         .as_ref()
         .is_some_and(|user| user.login.eq_ignore_ascii_case(login))
@@ -66,7 +66,7 @@ fn by(note: &Comment, login: &str) -> bool {
 
 impl Pull {
     /// The comments and submitted reviews of trusted authors.
-    fn trusted<'a>(&'a self, trust: &'a Trust) -> impl Iterator<Item = &'a Comment> {
+    pub(crate) fn trusted<'a>(&'a self, trust: &'a Trust) -> impl Iterator<Item = &'a Comment> {
         self.notes.iter().filter(|note| {
             note.state.as_deref() != Some("PENDING")
                 && trust.trusts_author(note.user.as_ref(), &note.author_association)

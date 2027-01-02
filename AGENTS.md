@@ -54,6 +54,7 @@ Read the instructions for your task before you start it. When a task spans rows,
 | Record a terminal session | [Terminal recording instructions](.github/instructions/documentation.instructions.md#record-terminal-sessions) |
 | Review a contribution or triage a feature request | [Contribution review](.github/skills/contribution-review/SKILL.md) |
 | Help a maintainer decide the pull requests that need a human review | [Human review](factory/skills/human-review/SKILL.md) |
+| Fix your own pull request that the pull request fixer started you on | [PR fix](factory/skills/pr-fix/SKILL.md) |
 
 ## Agent routing
 
