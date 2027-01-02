@@ -1,0 +1,24 @@
+name = "storage-cache"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["127.0.0.1", "localhost"]
+required = [
+    "cache-130-mib",
+    "cache-20-mib",
+    "cache-compressed-files",
+    "cache-expired-address-refused",
+]
+
+[product]
+ready = 7407
+args = ["start", "--blob-port", "7407", "--output", "json"]
+
+[[client]]
+name = "actions-cache"
+image = "localhost/storage-cache-client"
+results = "/tmp/results-cache.json"
+args = ["--results", "/tmp/results-cache.json"]
+env = { BLOB_ENDPOINT = "http://127.0.0.1:7407/cacheacceptance" }
+versions = { "@actions/cache" = "6.3.0", "@azure/storage-blob" = "12.31.0" }
+version_command = ["node", "/acceptance/run.mjs", "--versions"]
