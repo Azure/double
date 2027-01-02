@@ -1,4 +1,5 @@
-//! The fixer reads the author's pull requests through GitHub CLI and says what each needs.
+//! The fixer reads the author's pull requests through GitHub CLI, reruns the jobs that failed on
+//! infrastructure, and says what else each needs.
 //!
 //! This test binary also plays `gh`. Before any test starts, `main` copies it under that name into
 //! a folder of its own, with the built fixer beside it, and each test runs that copy with the
@@ -73,6 +74,24 @@ const TESTS: &[harness::Test] = &[
         "drafts_and_skipped_pull_requests_are_left_alone",
         drafts_and_skipped_pull_requests_are_left_alone,
     ),
+    (
+        "an_infrastructure_failure_is_rerun_without_a_fix",
+        an_infrastructure_failure_is_rerun_without_a_fix,
+    ),
+    (
+        "a_run_rerun_twice_is_left_to_a_person",
+        a_run_rerun_twice_is_left_to_a_person,
+    ),
+    ("a_run_in_progress_waits", a_run_in_progress_waits),
+    (
+        "a_cancelled_check_is_rerun_without_reading_its_log",
+        a_cancelled_check_is_rerun_without_reading_its_log,
+    ),
+    (
+        "an_infrastructure_failure_beside_a_real_one_is_rerun_and_needs_a_fix",
+        an_infrastructure_failure_beside_a_real_one_is_rerun_and_needs_a_fix,
+    ),
+    ("a_dry_run_reruns_nothing", a_dry_run_reruns_nothing),
 ];
 
 /// A test's folder: the stand-ins' answers and calls.
@@ -200,14 +219,43 @@ fn report(result: &str) -> String {
     )
 }
 
-/// The checks of a pull request, as `gh pr checks --json name,bucket` gives them.
+/// The checks of a pull request, as `gh pr checks --json name,bucket,link` gives them, with no
+/// workflow run behind them.
 fn checks(buckets: &[(&str, &str)]) -> String {
-    let checks: Vec<Value> = buckets
+    let checks: Vec<(&str, &str, u64)> = buckets
         .iter()
-        .map(|(name, bucket)| json!({ "name": name, "bucket": bucket }))
+        .map(|(name, bucket)| (*name, *bucket, 0))
+        .collect();
+    linked(&checks)
+}
+
+/// The checks of a pull request, each reported by a job of workflow run `run`, or by no workflow
+/// run when `run` is 0.
+fn linked(checks: &[(&str, &str, u64)]) -> String {
+    let checks: Vec<Value> = checks
+        .iter()
+        .map(|(name, bucket, run)| {
+            let link = if *run == 0 {
+                "https://example.com/status".to_owned()
+            } else {
+                format!("https://github.com/Azure/double/actions/runs/{run}/job/9{run}")
+            };
+            json!({ "name": name, "bucket": bucket, "link": link })
+        })
         .collect();
     Value::Array(checks).to_string()
 }
+
+/// A workflow run's status and attempt, as `gh run view --json status,attempt` gives them.
+fn run(status: &str, attempt: u32) -> String {
+    json!({ "status": status, "attempt": attempt }).to_string()
+}
+
+/// A line of the log of a failed job that ran out of mirrors.
+const MIRRORS: &str = "Lint\tInstall\t2027-01-15T07:00:00Z E: All mirrors were tried\n";
+
+/// A line of the log of a failed job whose test failed.
+const FAILED: &str = "Test\tRun\t2027-01-15T07:00:00Z test thing ... FAILED\n";
 
 fn succeeds(out: &Output) -> String {
     let log = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -320,6 +368,140 @@ fn drafts_and_skipped_pull_requests_are_left_alone() {
     let log = succeeds(&case.fix(&["--skip", "7"]));
     assert!(log.is_empty(), "{log}");
     assert!(!case.called("gh pr checks"));
+}
+
+fn an_infrastructure_failure_is_rerun_without_a_fix() {
+    let case = Case::new("rerun");
+    let listed = linked(&[("Lint", "fail", 12), ("Test", "pass", 12)]);
+    let completed = run("completed", 1);
+    case.github(
+        &[pull(7, false, QUIET)],
+        &[
+            ("pr checks 7 ", &listed, 1),
+            (
+                "run view 12 --repo Azure/double --json status,attempt",
+                &completed,
+                0,
+            ),
+            ("run view 12 --repo Azure/double --log-failed", MIRRORS, 0),
+            ("run rerun 12 --repo Azure/double --failed", "", 0),
+        ],
+    );
+    let log = succeeds(&case.fix(&[]));
+    assert!(
+        log.contains("#7: failed-ci: reruns run 12, which failed on infrastructure (Lint)\n"),
+        "{log}"
+    );
+    assert!(case.called("gh run rerun 12"));
+}
+
+fn a_run_rerun_twice_is_left_to_a_person() {
+    let case = Case::new("exhausted");
+    let listed = linked(&[("Lint", "fail", 12)]);
+    let third = run("completed", 3);
+    case.github(
+        &[pull(7, false, QUIET)],
+        &[
+            ("pr checks 7 ", &listed, 1),
+            ("run view 12 --repo Azure/double --json", &third, 0),
+            ("run view 12 --repo Azure/double --log-failed", MIRRORS, 0),
+        ],
+    );
+    let log = succeeds(&case.fix(&[]));
+    assert!(
+        log.contains(
+            "#7: failed-ci: run 12 failed on infrastructure after 2 reruns, so a person looks\n"
+        ),
+        "{log}"
+    );
+    assert!(!case.called("gh run rerun"));
+}
+
+fn a_run_in_progress_waits() {
+    let case = Case::new("in-progress");
+    let listed = linked(&[("Test", "fail", 12)]);
+    let running = run("in_progress", 1);
+    case.github(
+        &[pull(7, false, QUIET)],
+        &[
+            ("pr checks 7 ", &listed, 1),
+            ("run view 12 --repo Azure/double --json", &running, 0),
+        ],
+    );
+    let log = succeeds(&case.fix(&[]));
+    assert!(
+        log.contains("#7: failed-ci: waits for run 12 to end\n"),
+        "{log}"
+    );
+    assert!(!case.called("gh run view 12 --repo Azure/double --log-failed"));
+    assert!(!case.called("gh run rerun"));
+}
+
+fn a_cancelled_check_is_rerun_without_reading_its_log() {
+    let case = Case::new("cancelled");
+    let listed = linked(&[("Lint", "cancel", 12)]);
+    let completed = run("completed", 1);
+    case.github(
+        &[pull(7, false, QUIET)],
+        &[
+            ("pr checks 7 ", &listed, 1),
+            ("run view 12 --repo Azure/double --json", &completed, 0),
+            ("run rerun 12 --repo Azure/double --failed", "", 0),
+        ],
+    );
+    let log = succeeds(&case.fix(&[]));
+    assert!(log.contains("#7: failed-ci: reruns run 12"), "{log}");
+    assert!(!case.called("gh run view 12 --repo Azure/double --log-failed"));
+}
+
+fn an_infrastructure_failure_beside_a_real_one_is_rerun_and_needs_a_fix() {
+    let case = Case::new("mixed");
+    let listed = linked(&[
+        ("Lint", "fail", 12),
+        ("Test", "fail", 13),
+        ("Sign", "fail", 0),
+    ]);
+    let completed = run("completed", 1);
+    case.github(
+        &[pull(7, false, QUIET)],
+        &[
+            ("pr checks 7 ", &listed, 1),
+            ("run view 12 --repo Azure/double --json", &completed, 0),
+            ("run view 12 --repo Azure/double --log-failed", MIRRORS, 0),
+            ("run view 13 --repo Azure/double --json", &completed, 0),
+            ("run view 13 --repo Azure/double --log-failed", FAILED, 0),
+            ("run rerun 12 --repo Azure/double --failed", "", 0),
+        ],
+    );
+    let log = succeeds(&case.fix(&[]));
+    assert!(
+        log.contains(&format!(
+            "#7: failed-ci: reruns run 12, which failed on infrastructure (Lint); \
+             failed-ci (Sign, Test): needs a fix at {HEAD}\n"
+        )),
+        "{log}"
+    );
+    assert!(!case.called("gh run rerun 13"));
+}
+
+fn a_dry_run_reruns_nothing() {
+    let case = Case::new("dry-run");
+    let listed = linked(&[("Lint", "fail", 12)]);
+    let completed = run("completed", 1);
+    case.github(
+        &[pull(7, false, QUIET)],
+        &[
+            ("pr checks 7 ", &listed, 1),
+            ("run view 12 --repo Azure/double --json", &completed, 0),
+            ("run view 12 --repo Azure/double --log-failed", MIRRORS, 0),
+        ],
+    );
+    let log = succeeds(&case.fix(&["--dry-run"]));
+    assert!(
+        log.contains("#7: failed-ci: would rerun run 12 (Lint)\n"),
+        "{log}"
+    );
+    assert!(!case.called("gh run rerun"));
 }
 
 /// Creates a directory that didn't exist before, so the test removes only what it created.

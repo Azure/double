@@ -6,6 +6,7 @@
 //! collaborators, and the signed-in author.
 use crate::claim::{Comment, Trust};
 use crate::clock;
+use std::collections::BTreeMap;
 
 /// How long a pull request goes without a commit, or a comment or review by a trusted author,
 /// before the fixer takes it, so it doesn't race its author or another agent.
@@ -128,6 +129,68 @@ pub(crate) fn last_activity(pull: &Pull, trust: &Trust) -> u64 {
         .chain([pull.committed])
         .max()
         .unwrap_or(0)
+}
+
+/// How many times the fixer reruns a workflow run whose jobs failed on infrastructure, after
+/// which a person looks.
+pub(crate) const RERUNS: u32 = 2;
+
+/// Lines of a failed job's log that show a failure of the network or the runner, not the change.
+/// A line with both parts of a pair matches.
+const INFRASTRUCTURE: [(&str, &str); 7] = [
+    ("Status code: 429", ""),
+    ("All mirrors were tried", ""),
+    ("Usable URL not found", ""),
+    ("Failed to download metadata", ""),
+    ("Cannot download Packages", ""),
+    ("failed to write", "os error 2"),
+    ("could not write", "os error 2"),
+];
+
+/// Whether every job in the log of a run's failed jobs, as `gh run view --log-failed` gives it,
+/// failed on the network or the runner. Each line starts with the job's name and a tab.
+pub(crate) fn infrastructure(log: &str) -> bool {
+    let mut jobs: BTreeMap<&str, bool> = BTreeMap::new();
+    for line in log.lines() {
+        let Some((job, _)) = line.split_once('\t') else {
+            continue;
+        };
+        let matched = INFRASTRUCTURE
+            .iter()
+            .any(|(first, second)| line.contains(first) && line.contains(second));
+        *jobs.entry(job).or_default() |= matched;
+    }
+    !jobs.is_empty() && jobs.values().all(|matched| *matched)
+}
+
+/// The workflow run in the link of a check, such as
+/// `https://github.com/Azure/double/actions/runs/12/job/34`, or `None` for a check that no
+/// workflow run reports.
+pub(crate) fn run_id(link: &str) -> Option<u64> {
+    let (_, rest) = link.split_once("/actions/runs/")?;
+    rest.split('/').next()?.parse().ok()
+}
+
+/// What to do about a workflow run that failed on infrastructure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rerun {
+    /// Rerun its failed jobs.
+    Start,
+    /// Wait until it ends.
+    Wait,
+    /// It ran `RERUNS` more times, so a person looks.
+    Exhausted,
+}
+
+/// What to do about a run whose status and attempt GitHub gives.
+pub(crate) fn rerun(status: &str, attempt: u32) -> Rerun {
+    if status != "completed" {
+        Rerun::Wait
+    } else if attempt > RERUNS {
+        Rerun::Exhausted
+    } else {
+        Rerun::Start
+    }
 }
 
 #[cfg(test)]
@@ -311,5 +374,53 @@ mod tests {
         let latest = clock::instant("2027-01-01T00:30:00Z").unwrap();
         assert_eq!(last_activity(&pull, &trust), latest);
         assert_eq!(latest - pull.committed, QUIET / 2);
+    }
+
+    #[test]
+    fn network_and_runner_failures_are_recognized() {
+        for line in [
+            "Status code: 429",
+            "E: All mirrors were tried",
+            "Usable URL not found",
+            "Error: Failed to download metadata for repo",
+            "E: Cannot download Packages",
+            "error: failed to write file (os error 2)",
+            "fatal: could not write index: os error 2",
+        ] {
+            assert!(infrastructure(&format!("Lint\tstep\t{line}\n")), "{line}");
+        }
+        for log in [
+            "",
+            "no tab Status code: 429\n",
+            "Test\tstep\ttest thing ... FAILED\n",
+            "Test\tstep\tfailed to write file: permission denied\n",
+            "Lint\tstep\tStatus code: 429\nTest\tstep\ttest thing ... FAILED\n",
+        ] {
+            assert!(!infrastructure(log), "{log}");
+        }
+        let both =
+            "Lint\tstep\tretrying\nLint\tstep\tStatus code: 429\nTest\tx\tUsable URL not found\n";
+        assert!(infrastructure(both));
+    }
+
+    #[test]
+    fn a_run_id_comes_from_a_workflow_runs_link() {
+        let link = "https://github.com/Azure/double/actions/runs/12/job/34";
+        assert_eq!(run_id(link), Some(12));
+        assert_eq!(
+            run_id("https://github.com/Azure/double/actions/runs/12"),
+            Some(12)
+        );
+        assert_eq!(run_id("https://example.com/status/12"), None);
+        assert_eq!(run_id(""), None);
+    }
+
+    #[test]
+    fn a_run_is_rerun_twice_once_it_ends() {
+        assert_eq!(rerun("in_progress", 1), Rerun::Wait);
+        assert_eq!(rerun("queued", 3), Rerun::Wait);
+        assert_eq!(rerun("completed", 1), Rerun::Start);
+        assert_eq!(rerun("completed", RERUNS), Rerun::Start);
+        assert_eq!(rerun("completed", RERUNS + 1), Rerun::Exhausted);
     }
 }

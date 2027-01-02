@@ -1,6 +1,6 @@
 # Keep your pull requests passing and answered
 
-The pull request fixer watches your own open pull requests in `Azure/double` and logs what each one needs to keep passing CI and answer its reviews. Its code is in [factory/pr-fix](../../factory/pr-fix).
+The pull request fixer watches your own open pull requests in `Azure/double` and logs what each one needs to keep passing CI and answer its reviews. It reruns jobs that failed on infrastructure itself. Its code is in [factory/pr-fix](../../factory/pr-fix).
 
 The fixer never approves or merges. Approvals and merges stay with the maintainers and the [pull request watcher](pr-watch.md).
 
@@ -23,25 +23,32 @@ Anyone can comment on a pull request, so the fixer counts only the comments and 
 
 For any work, the fixer waits until the pull request has gone 20 minutes without a commit, or a comment or review by a trusted author, so it doesn't race you or another agent. Then it logs that the pull request needs a fix at its head.
 
+## Infrastructure failures
+
+Some jobs fail because of the network or the runner, not the change. Before the fixer counts a failed check, it reads the workflow run in the check's link. When every failed job in that run's log, from `gh run view RUN --log-failed`, has one of these lines, the fixer reruns the run's failed jobs with `gh run rerun RUN --failed` and counts none of its checks: `Status code: 429`, `All mirrors were tried`, `Usable URL not found`, `Failed to download metadata`, `Cannot download Packages`, and `failed to write` or `could not write` with `os error 2` on the same line. A run whose checks were only cancelled is rerun without reading its log.
+
+The fixer reruns a run only once it ends, and twice at most: a run on its third attempt that fails on infrastructure again is left to a person, and the fixer logs so. A check whose link names no workflow run, such as an external status, and a run with a job that failed another way, count as failed. The fixer reruns the runs that failed on infrastructure even when another check of the pull request failed another way.
+
 ## The loop stays cheap
 
-The fixer's loop never calls a model, so its memory doesn't grow while it runs. Each look reads the pull requests from GitHub again. Between looks, the fixer keeps only the last line it logged about each open pull request, so a look that finds nothing new logs nothing, and it forgets a pull request once it's closed or merged. Keep it that way: a change that gives the loop a model, or carries what one look read into the next, doesn't belong in the fixer.
+The fixer's loop never calls a model, so its memory doesn't grow while it runs. Each look reads the pull requests, checks, and runs from GitHub again. Between looks, the fixer keeps only the last line it logged about each open pull request, so a look that finds nothing new logs nothing, and it forgets a pull request once it's closed or merged. Keep it that way: a change that gives the loop a model, or carries what one look read into the next, doesn't belong in the fixer.
 
 ## Run it
 
 The fixer needs [GitHub CLI](https://cli.github.com/) signed in to `github.com` as the author of the pull requests. Build it with `cargo build --locked -p factory-pr-fix`, and run it:
 
 ```text
-pr-fix watch [--skip NUMBER]... [--once] [--interval SECONDS]
+pr-fix watch [--skip NUMBER]... [--dry-run] [--once] [--interval SECONDS]
 ```
 
 | Option | Meaning |
 |---|---|
 | `--skip NUMBER` | A pull request to leave alone. Give it once for each. |
+| `--dry-run` | Log the reruns the fixer would start, and start none. |
 | `--once` | Look once, then exit. It fails when the pull requests can't be read. |
 | `--interval SECONDS` | How long to wait between looks, 300 by default and 30 at least. Each wait adds a random tenth of it. |
 
-The fixer logs one line for each pull request when what it found changes.
+The fixer logs one line for each pull request when what it found or did changes.
 
 ## Limits
 

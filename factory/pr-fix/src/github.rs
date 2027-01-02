@@ -124,6 +124,16 @@ pub(crate) struct Check {
     pub(crate) name: String,
     /// `pass`, `fail`, `pending`, `skipping`, or `cancel`.
     pub(crate) bucket: String,
+    /// The job's page, in the workflow run that reports the check, or another page.
+    #[serde(default)]
+    pub(crate) link: String,
+}
+
+/// A workflow run's status and how many times it ran.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Run {
+    pub(crate) status: String,
+    pub(crate) attempt: u32,
 }
 
 /// The open pull requests of `login` in the repository.
@@ -161,7 +171,7 @@ pub(crate) fn failed(number: u64) -> Result<Vec<Check>, String> {
         "--repo",
         gh::REPOSITORY,
         "--json",
-        "name,bucket",
+        "name,bucket,link",
     ];
     let out = gh::output(Path::new("gh"), &args, Stdio::piped())?;
     let listed: Result<Vec<Check>, String> = gh::parse(&out.stdout);
@@ -179,4 +189,31 @@ pub(crate) fn failed(number: u64) -> Result<Vec<Check>, String> {
         .into_iter()
         .filter(|check| check.bucket == "fail" || check.bucket == "cancel")
         .collect())
+}
+
+/// The status and the attempt of workflow run `id`.
+pub(crate) fn run(id: u64) -> Result<Run, String> {
+    let id = id.to_string();
+    gh::json(&[
+        "run",
+        "view",
+        &id,
+        "--repo",
+        gh::REPOSITORY,
+        "--json",
+        "status,attempt",
+    ])
+}
+
+/// The logs of the failed jobs of workflow run `id`.
+pub(crate) fn failed_log(id: u64) -> Result<String, String> {
+    let id = id.to_string();
+    let out = gh::run(&["run", "view", &id, "--repo", gh::REPOSITORY, "--log-failed"])?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Reruns the failed and cancelled jobs of workflow run `id`.
+pub(crate) fn rerun(id: u64) -> Result<(), String> {
+    let id = id.to_string();
+    gh::run(&["run", "rerun", &id, "--repo", gh::REPOSITORY, "--failed"]).map(drop)
 }

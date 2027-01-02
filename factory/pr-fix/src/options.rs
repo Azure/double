@@ -1,7 +1,7 @@
 //! The fixer's command line.
 
 pub(crate) const USAGE: &str =
-    "usage: pr-fix watch [--skip NUMBER]... [--once] [--interval SECONDS]";
+    "usage: pr-fix watch [--skip NUMBER]... [--dry-run] [--once] [--interval SECONDS]";
 
 /// The shortest `--interval`, so the fixer doesn't call GitHub in a tight loop.
 const SHORTEST: u64 = 30;
@@ -11,6 +11,8 @@ const SHORTEST: u64 = 30;
 pub(crate) struct Options {
     /// Pull requests the fixer leaves alone.
     pub(crate) skip: Vec<u64>,
+    /// Log the reruns and fixes without starting them.
+    pub(crate) dry_run: bool,
     pub(crate) once: bool,
     pub(crate) interval: u64,
 }
@@ -23,6 +25,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, String> {
     }
     let mut options = Options {
         skip: Vec::new(),
+        dry_run: false,
         once: false,
         interval: 300,
     };
@@ -34,6 +37,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, String> {
         };
         match arg.as_str() {
             "--skip" => options.skip.push(number(arg, &value()?)?),
+            "--dry-run" => options.dry_run = true,
             "--once" => options.once = true,
             "--interval" => {
                 options.interval = number(arg, &value()?)?;
@@ -63,11 +67,16 @@ mod tests {
 
     #[test]
     fn watch_takes_its_options() {
-        let options = parse(&args("watch --skip 1129 --skip 7 --once --interval 60")).unwrap();
+        let options = parse(&args(
+            "watch --skip 1129 --skip 7 --dry-run --once --interval 60",
+        ))
+        .unwrap();
         assert_eq!(options.skip, [1129, 7]);
         assert_eq!((options.once, options.interval), (true, 60));
+        assert!(options.dry_run);
         let options = parse(&args("watch")).unwrap();
         assert_eq!((options.once, options.interval), (false, 300));
+        assert!(!options.dry_run);
     }
 
     #[test]

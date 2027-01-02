@@ -1,5 +1,6 @@
 //! Watches the open pull requests of the signed-in author in Azure Double and says what each one
-//! needs to keep passing CI and answer its reviews: docs/factory/pr-fix.md.
+//! needs to keep passing CI and answer its reviews, and reruns the jobs that failed on
+//! infrastructure: docs/factory/pr-fix.md.
 //!
 //! The loop never calls a model, so what it holds doesn't grow while it runs. Each look reads the
 //! pull requests from GitHub again, and the fixer remembers only the last line it logged about
@@ -25,7 +26,8 @@ mod options;
 mod world;
 
 use claim::Trust;
-use classify::{Pull, Work};
+use classify::{Pull, Rerun, Work};
+use github::Check;
 use options::Options;
 use std::{
     collections::BTreeMap,
@@ -115,25 +117,33 @@ impl Fixer {
             if pull.is_draft || self.options.skip.contains(&pull.number) {
                 continue;
             }
-            if let Err(error) = self.tend(pull) {
-                self.say(pull.number, &error);
+            match self.tend(pull) {
+                Ok(line) | Err(line) => self.say(pull.number, &line),
             }
         }
         Ok(())
     }
 
-    /// Says what the pull request needs, once it's quiet.
-    fn tend(&mut self, pull: &Pull) -> Result<(), String> {
-        let number = pull.number;
+    /// Reruns the pull request's jobs that failed on infrastructure, and says what else it needs,
+    /// once it's quiet.
+    fn tend(&self, pull: &Pull) -> Result<String, String> {
+        let mut notes = Vec::new();
         let failed = if classify::conflict(pull) {
             Vec::new()
         } else {
-            github::failed(number)?
+            self.reruns(github::failed(pull.number)?, &mut notes)?
         };
         let work = classify::classify(pull, &self.login, &self.trust, !failed.is_empty());
+        if work != Work::Ok || notes.is_empty() {
+            notes.push(self.need(pull, work, &failed));
+        }
+        Ok(notes.join("; "))
+    }
+
+    /// Says what the pull request needs, once it's quiet.
+    fn need(&self, pull: &Pull, work: Work, failed: &[Check]) -> String {
         if work == Work::Ok {
-            self.say(number, "ok");
-            return Ok(());
+            return "ok".to_owned();
         }
         let name = match work {
             Work::FailedCi => {
@@ -146,14 +156,52 @@ impl Fixer {
         let now = self.world.now();
         if now < quiet {
             let minutes = (quiet - now).div_ceil(60);
-            self.say(
-                number,
-                &format!("{name}: waits for {minutes} quiet minutes"),
-            );
-            return Ok(());
+            let unit = if minutes == 1 { "minute" } else { "minutes" };
+            return format!("{name}: waits for {minutes} quiet {unit}");
         }
-        self.say(number, &format!("{name}: needs a fix at {}", pull.head));
-        Ok(())
+        format!("{name}: needs a fix at {}", pull.head)
+    }
+
+    /// Reruns the failed and cancelled jobs of each workflow run behind `failed` whose failed jobs
+    /// all failed on infrastructure, once the run ends, and returns the checks that failed for
+    /// another reason. A run whose checks were only cancelled is rerun without reading its log. A
+    /// check that no workflow run reports failed for another reason. It adds what it did to `notes`.
+    fn reruns(&self, failed: Vec<Check>, notes: &mut Vec<String>) -> Result<Vec<Check>, String> {
+        let mut real = Vec::new();
+        let mut runs: BTreeMap<u64, Vec<Check>> = BTreeMap::new();
+        for check in failed {
+            match classify::run_id(&check.link) {
+                Some(id) => runs.entry(id).or_default().push(check),
+                None => real.push(check),
+            }
+        }
+        for (id, checks) in runs {
+            let run = github::run(id)?;
+            let decision = classify::rerun(&run.status, run.attempt);
+            if decision == Rerun::Wait {
+                notes.push(format!("failed-ci: waits for run {id} to end"));
+                continue;
+            }
+            let cancelled = checks.iter().all(|check| check.bucket == "cancel");
+            if !cancelled && !classify::infrastructure(&github::failed_log(id)?) {
+                real.extend(checks);
+                continue;
+            }
+            let names: Vec<&str> = checks.iter().map(|check| check.name.as_str()).collect();
+            let names = names.join(", ");
+            notes.push(match decision {
+                Rerun::Exhausted => format!(
+                    "failed-ci: run {id} failed on infrastructure after {} reruns, so a person looks",
+                    classify::RERUNS
+                ),
+                _ if self.options.dry_run => format!("failed-ci: would rerun run {id} ({names})"),
+                _ => {
+                    github::rerun(id)?;
+                    format!("failed-ci: reruns run {id}, which failed on infrastructure ({names})")
+                }
+            });
+        }
+        Ok(real)
     }
 
     /// Logs `line` about pull request `number` unless it's the last line logged about it.
