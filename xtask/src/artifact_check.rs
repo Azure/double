@@ -8,6 +8,9 @@
 //! compiler, and no container-engine socket. The checks add a `dev` account to the Azure Linux 4
 //! container, as a first login on a new machine finds it, and run the installer and the CLI as
 //! `dev`. In the other images, they run as root.
+//!
+//! A directory with only the macOS or Windows archive needs no container: a machine of that system
+//! extracts the archive and runs its executable.
 
 use std::collections::hash_map::{DefaultHasher, RandomState};
 use std::error::Error;
@@ -27,6 +30,7 @@ use crate::release;
 use crate::workspace_root;
 
 mod image;
+mod native;
 
 const USAGE: &str = "Usage: cargo xtask artifact-check [--dir <directory>] [--version <version>]";
 /// The container engine the check runs.
@@ -57,7 +61,8 @@ type Check = Result<(), String>;
 
 /// Checks the release in `--dir`, or in `target/package` by default. The files and the installed
 /// CLI must have the version after `--version`, or the build version of the checkout by default. A
-/// release sets `AZURE_DOUBLE_VERSION`, so its default is the version it built.
+/// release sets `AZURE_DOUBLE_VERSION`, so its default is the version it built. When the macOS or
+/// Windows archive is the only file, its executable runs on this machine.
 ///
 /// # Errors
 ///
@@ -70,6 +75,9 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     let dir = dir.unwrap_or_else(|| package::default_out_dir(&metadata));
     let version = version.unwrap_or_else(|| metadata.version.clone());
     let listing = read_listing(&dir, &version)?;
+    if let Some(target) = native::only_target(&listing.listed, &version) {
+        return native::run(&listing, &version, target, &metadata.target_dir);
+    }
     let engine = ENGINE;
     if !Command::new(engine)
         .arg("--version")
@@ -202,12 +210,17 @@ fn regular_file(path: &Path) -> Result<(), String> {
     }
 }
 
-/// The files of the static build of `version` for `target`, in the order the build jobs write
-/// them: its installer, archive, and image.
-fn static_build_files(version: &str, target: &str) -> [String; 3] {
-    [
+/// The files of the build of `version` for the release target `target`, in the order the build
+/// jobs write them: the installer, archive, and image of a static build, or the archive of a
+/// macOS or Windows one. A build has at least the first.
+fn build_files(version: &str, target: &str) -> Vec<String> {
+    let archive = package::archive_name(version, target);
+    if package::is_native(target) {
+        return vec![archive];
+    }
+    vec![
         package::installer_name(version, target),
-        package::archive_name(version, target),
+        archive,
         package::image_name(version, target),
     ]
 }
@@ -219,10 +232,10 @@ fn read_sums(dir: &Path, version: &str) -> Result<(String, Listed), Box<dyn Erro
     regular_file(&dir.join(SUMS))?;
     let sums = fs::read_to_string(dir.join(SUMS))
         .map_err(|error| format!("could not read {}: {error}", dir.join(SUMS).display()))?;
-    // Each static build's files, and the local build's installer and archive, which has no image.
-    let known: Vec<String> = release::STATIC_TARGETS
+    // Each release build's files, and the local build's installer and archive, which has no image.
+    let known: Vec<String> = release::RELEASE_TARGETS
         .iter()
-        .flat_map(|target| static_build_files(version, target))
+        .flat_map(|target| build_files(version, target))
         .chain([
             package::installer_name(version, release::LOCAL_TARGET),
             package::archive_name(version, release::LOCAL_TARGET),
@@ -266,14 +279,18 @@ fn read_sums(dir: &Path, version: &str) -> Result<(String, Listed), Box<dyn Erro
 
 /// Reads the release of `version` from `dir` and checks it against `SHA256SUMS`, before any
 /// container starts. `SHA256SUMS` lists every file in `dir`: the installer and the archive of each
-/// Linux build, and any image of a static build. The Linux builds are the static ones of
+/// Linux build, any image of a static build, and any archive of a macOS or Windows build. The Linux builds are the static ones of
 /// [`release::STATIC_TARGETS`], or one local build, and one of them must be for `arch`, the
 /// architecture of the engine's machine, so the checks run it. Each listed file has its listed
 /// checksum, each archive holds the files of its target, with the same license and notices as the
 /// first, each installer is the one for the files of its archive, and each image is the image
 /// around its build's executable.
 fn read_release(listing: Listing, version: String, arch: &str) -> Result<Release, Box<dyn Error>> {
-    let (target, others) = linux_builds(&listing.listed, &version, arch)?;
+    let (target, mut others) = linux_builds(&listing.listed, &version, arch)?;
+    others.extend(release::NATIVE_TARGETS.iter().filter(|target| {
+        let archive = package::archive_name(&version, target);
+        listing.listed.iter().any(|(name, _)| *name == archive)
+    }));
     let mut files = Vec::new();
     let mut images = Vec::new();
     let mut image_files = Vec::new();
@@ -322,6 +339,10 @@ fn read_release(listing: Listing, version: String, arch: &str) -> Result<Release
                 .into());
             }
         }
+        if package::is_native(archive_target) {
+            files.push((name, bytes, hash));
+            continue;
+        }
         let installer = package::installer_name(&version, archive_target);
         let (installer_bytes, installer_hash) = listing
             .file(&installer)
@@ -362,11 +383,12 @@ fn read_release(listing: Listing, version: String, arch: &str) -> Result<Release
 /// The files of a merged release, each with its bytes, and its `SHA256SUMS`.
 pub(crate) type Merged = (Vec<(String, Vec<u8>)>, String);
 
-/// Reads the checked files of each of `dirs`, which each hold one static build of `version`, its
-/// optional image, and the `SHA256SUMS` that its job checked, and nothing else, and returns them as one release with one `SHA256SUMS`.
+/// Reads the checked files of each of `dirs`, which each hold the build of `version` for one
+/// release target, its optional image, and the `SHA256SUMS` that its job checked, and nothing
+/// else, and returns them as one release with one `SHA256SUMS`.
 /// Each directory's files must have the checksums its `SHA256SUMS` lists, so the release holds
-/// exactly the bytes that each build's own `artifact-check` checked. The release must hold every
-/// static build, and may hold each build's image, and the files must pass the file checks that
+/// exactly the bytes that each build's own job checked. The release must hold the build for every
+/// release target, and may hold each build's image, and the files must pass the file checks that
 /// this task runs before it starts a container: each archive holds its target's files, with the same license and
 /// notices as the others, each installer is the one for its archive's files, and each image is the
 /// image around its build's executable.
@@ -374,23 +396,23 @@ pub(crate) type Merged = (Vec<(String, Vec<u8>)>, String);
 /// # Errors
 ///
 /// Returns an error naming the problem when a directory's files don't match its `SHA256SUMS`, a
-/// directory doesn't hold exactly one build's files, two directories hold the same file, a static build is missing, or a check fails.
+/// directory doesn't hold exactly one build's files, two directories hold the same file, a build is missing, or a check fails.
 pub(crate) fn merge(dirs: &[PathBuf], version: &str) -> Result<Merged, Box<dyn Error>> {
     let mut files: Vec<(String, Vec<u8>, String)> = Vec::new();
     for dir in dirs {
         let listing = read_listing(dir, version)?;
-        let builds: Vec<&str> = release::STATIC_TARGETS
+        let builds: Vec<&str> = release::RELEASE_TARGETS
             .into_iter()
             .filter(|target| {
                 listing
                     .listed
                     .iter()
-                    .any(|(name, _)| *name == package::installer_name(version, target))
+                    .any(|(name, _)| *name == build_files(version, target)[0])
             })
             .collect();
         let [target] = builds[..] else {
             return Err(format!(
-                "{} must hold one static build, not {}.",
+                "{} must hold the build for one release target, not {}.",
                 dir.display(),
                 if builds.is_empty() {
                     "none".to_owned()
@@ -400,7 +422,7 @@ pub(crate) fn merge(dirs: &[PathBuf], version: &str) -> Result<Merged, Box<dyn E
             )
             .into());
         };
-        let own = static_build_files(version, target);
+        let own = build_files(version, target);
         for (name, _) in &listing.listed {
             if !own.contains(name) {
                 return Err(format!(
@@ -422,11 +444,10 @@ pub(crate) fn merge(dirs: &[PathBuf], version: &str) -> Result<Merged, Box<dyn E
             files.push(file);
         }
     }
-    // The files in the order the package task writes them: each static build's installer,
-    // archive, and image.
-    let order: Vec<String> = release::STATIC_TARGETS
+    // The files in the order of the release targets, and of each target's files.
+    let order: Vec<String> = release::RELEASE_TARGETS
         .iter()
-        .flat_map(|target| static_build_files(version, target))
+        .flat_map(|target| build_files(version, target))
         .collect();
     files.sort_by_key(|(name, ..)| order.iter().position(|known| known == name));
     let mut sums = String::new();
@@ -451,11 +472,11 @@ pub(crate) fn merge(dirs: &[PathBuf], version: &str) -> Result<Merged, Box<dyn E
         version.to_owned(),
         arch,
     )?;
-    for target in release::STATIC_TARGETS {
+    for target in release::RELEASE_TARGETS {
         if target != release.target && !release.others.contains(&target) {
             return Err(format!(
                 "The directories hold no {} for {target}.",
-                package::installer_name(version, target)
+                build_files(version, target)[0]
             )
             .into());
         }
@@ -541,7 +562,7 @@ fn linux_builds(
     }
     for other in release::BUILD_TARGETS {
         let name = package::archive_name(version, other);
-        if !linux.contains(&other) && is_listed(&name) {
+        if !package::is_native(other) && !linux.contains(&other) && is_listed(&name) {
             return Err(format!(
                 "{SUMS} lists {name} but not {}.",
                 package::installer_name(version, other)
@@ -836,6 +857,14 @@ fn listening(sockets: &str, port: u16) -> Vec<String> {
                 .then(|| address.to_owned())
         })
         .collect()
+}
+
+/// The body of the `501` that every service answers a GET of [`UNROUTED`] with.
+fn unrouted_answer() -> Value {
+    json!({ "error": {
+        "code": "NotImplemented",
+        "message": format!("Azure Double doesn't emulate GET /{UNROUTED}."),
+    }})
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -1379,13 +1408,9 @@ impl Target<'_> {
             for (key, scheme, host, port) in &ENDPOINTS[1..] {
                 let url = format!("{scheme}://{host}:{port}/{UNROUTED}?probe=1");
                 let response = self.get(&url)?;
-                let expected = json!({ "error": {
-                    "code": "NotImplemented",
-                    "message": format!("Azure Double doesn't emulate GET /{UNROUTED}."),
-                }});
                 if response.status != "501"
                     || response.content_type != "application/json"
-                    || serde_json::from_str::<Value>(&response.body).ok() != Some(expected)
+                    || serde_json::from_str::<Value>(&response.body).ok() != Some(unrouted_answer())
                 {
                     return Err(format!(
                         "GET {url} ({key}) gave {} {} {:?}, not 501 NotImplemented",
@@ -1567,17 +1592,21 @@ mod tests {
             format!("{}  {name}\n", package::sha256_hex(bytes))
         }
 
-        /// Writes the files of version 1.2.3 for `target` with `notices`, the installer first,
-        /// and returns their `SHA256SUMS` lines.
+        /// Writes the files of version 1.2.3 for `target` with `notices`, the installer of a
+        /// Linux build first, and returns their `SHA256SUMS` lines.
         fn build(&self, target: &str, notices: &[u8]) -> String {
             let executable = test_executable(target);
+            let archive = self.write(
+                &package::archive_name("1.2.3", target),
+                &test_archive("1.2.3", target, &executable, b"license", notices),
+            );
+            if package::is_native(target) {
+                return archive;
+            }
             self.write(
                 &package::installer_name("1.2.3", target),
                 &test_installer("1.2.3", target, &executable, b"license", notices),
-            ) + &self.write(
-                &package::archive_name("1.2.3", target),
-                &test_archive("1.2.3", target, &executable, b"license", notices),
-            )
+            ) + &archive
         }
 
         fn sums(&self, sums: &str) {
@@ -1786,6 +1815,28 @@ mod tests {
             ]
         );
         assert_eq!((release.target, release.others), (ARM64, vec![MUSL]));
+
+        // The checks read the macOS and Windows archives without running them.
+        let native = release::NATIVE_TARGETS
+            .iter()
+            .map(|target| scratch.build(target, b"n"))
+            .collect::<String>();
+        scratch.sums(&(sums + &native));
+        let release = scratch.read("aarch64");
+        assert_eq!(
+            names(&release)[4..],
+            [
+                "azure-double-1.2.3-aarch64-apple-darwin.tar.gz",
+                "azure-double-1.2.3-x86_64-pc-windows-msvc.tar.gz",
+            ]
+        );
+        assert_eq!(
+            (release.target, release.others),
+            (
+                ARM64,
+                vec![MUSL, release::MACOS_TARGET, release::WINDOWS_TARGET]
+            )
+        );
 
         // The arm64 build alone runs on arm64, and has nothing for x86-64 to run.
         let arm64 = Scratch::new("arm64");
@@ -2041,11 +2092,11 @@ mod tests {
         fs::remove_file(scratch.0.join(package::archive_name("1.2.3", ARM64)))
             .expect("the archive is removed");
 
-        // An archive of another version, or of this version for the macOS target that releases no
-        // longer ship, is refused.
+        // An archive of another version, or of this version for a target that releases don't ship,
+        // is refused.
         for old in [
             package::archive_name("1.2.2", ARM64),
-            package::archive_name("1.2.3", "aarch64-apple-darwin"),
+            package::archive_name("1.2.3", "x86_64-apple-darwin"),
         ] {
             let old_line = scratch.write(&old, b"old");
             scratch.sums(&(base.clone() + &old_line));
@@ -2073,13 +2124,29 @@ mod tests {
         );
     }
 
+    /// Merges `dirs` with a checked macOS build and a checked Windows one, given first.
     fn merged(dirs: &[&Scratch]) -> Result<Merged, String> {
+        let caller = dirs[0].0.file_name().expect("a name").to_string_lossy();
+        let native = release::NATIVE_TARGETS.map(|target| {
+            let scratch = Scratch::new(&format!("{caller}-{target}"));
+            scratch.sums(&scratch.build(target, b"n"));
+            scratch
+        });
+        merge_only(
+            &native
+                .iter()
+                .chain(dirs.iter().copied())
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    fn merge_only(dirs: &[&Scratch]) -> Result<Merged, String> {
         let dirs: Vec<PathBuf> = dirs.iter().map(|dir| dir.0.clone()).collect();
         merge(&dirs, "1.2.3").map_err(|error| error.to_string())
     }
 
     #[test]
-    fn merges_the_checked_files_of_each_static_build_into_one_release() {
+    fn merges_the_checked_files_of_each_build_into_one_release() {
         let (x86_64, arm64) = (Scratch::new("merge-x86-64"), Scratch::new("merge-arm64"));
         checked_build(&x86_64, MUSL, b"n");
         checked_build(&arm64, ARM64, b"n");
@@ -2098,6 +2165,8 @@ mod tests {
                 "azure-double-1.2.3-aarch64-unknown-linux-musl-install.sh",
                 "azure-double-1.2.3-aarch64-unknown-linux-musl.tar.gz",
                 "azure-double-1.2.3-linux-arm64.tar.gz",
+                "azure-double-1.2.3-aarch64-apple-darwin.tar.gz",
+                "azure-double-1.2.3-x86_64-pc-windows-msvc.tar.gz",
             ]
         );
         // Each file keeps the bytes and the checksum that its own directory's SHA256SUMS lists.
@@ -2107,10 +2176,21 @@ mod tests {
             .collect::<String>();
         for (name, bytes) in &files {
             let line = format!("{}  {name}", package::sha256_hex(bytes));
-            assert!(listed.lines().any(|listed| listed == line), "{line}");
             assert!(sums.lines().any(|merged| merged == line), "{line}");
         }
-        assert_eq!(files.len(), 6);
+        let linux = files.iter().filter(|(name, _)| name.contains("linux"));
+        for (name, bytes) in linux {
+            let line = format!("{}  {name}", package::sha256_hex(bytes));
+            assert!(listed.lines().any(|listed| listed == line), "{line}");
+        }
+        assert_eq!(files.len(), 8);
+
+        // A release without the macOS and Windows builds is refused.
+        assert_eq!(
+            merge_only(&[&x86_64, &arm64]).expect_err("the missing builds are refused"),
+            "The directories hold no azure-double-1.2.3-aarch64-apple-darwin.tar.gz for \
+             aarch64-apple-darwin."
+        );
     }
 
     #[test]
@@ -2147,7 +2227,7 @@ mod tests {
         assert_eq!(
             merged(&[&x86_64, &empty]).expect_err("the missing build is refused"),
             format!(
-                "{} must hold one static build, not none.",
+                "{} must hold the build for one release target, not none.",
                 empty.0.display()
             )
         );
@@ -2158,7 +2238,7 @@ mod tests {
         assert_eq!(
             merged(&[&both, &empty]).expect_err("two builds in one directory are refused"),
             format!(
-                "{} must hold one static build, not x86_64-unknown-linux-musl and \
+                "{} must hold the build for one release target, not x86_64-unknown-linux-musl and \
                  aarch64-unknown-linux-musl.",
                 both.0.display()
             )
@@ -2208,7 +2288,7 @@ mod tests {
         arm64.sums(&arm64.build(ARM64, b"n"));
         let (files, _) = merged(&[&x86_64, &arm64]).expect("the release without the arm64 image");
         assert!(files.iter().all(|(name, _)| *name != image));
-        assert_eq!(files.len(), 5);
+        assert_eq!(files.len(), 7);
 
         // A build that ships other notices than the other one.
         checked_build(&arm64, ARM64, b"other notices");

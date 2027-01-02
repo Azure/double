@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "build-dependency",
  "dev-only-dependency",
+ "freebsd-only-dependency",
  "licensed-dependency",
  "musl-only-dependency",
  "proc-macro-dependency",
@@ -27,6 +28,10 @@ dependencies = [
 
 [[package]]
 name = "feature-only-dependency"
+version = "0.1.0"
+
+[[package]]
+name = "freebsd-only-dependency"
 version = "0.1.0"
 
 [[package]]

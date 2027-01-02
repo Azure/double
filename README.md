@@ -23,11 +23,11 @@ Run the latest stable image from the GitHub Container Registry (GHCR) with [Podm
 podman run -d --name double --read-only --pull=newer -p 127.0.0.1:7400-7404:7400-7404 ghcr.io/azure/double:latest
 ```
 
-Use the [Docker instructions](docs/docker.md) if you prefer Docker. On Linux x86-64 or arm64, you can [download the latest stable release](https://github.com/Azure/double/releases/latest) and [install the CLI](docs/install-cli.md#install-the-cli) without a container.
+Use the [Docker instructions](docs/docker.md) if you prefer Docker. On Linux x86-64 or arm64, you can [download the latest stable release](https://github.com/Azure/double/releases/latest) and [install the CLI](docs/install-cli.md#install-the-cli) without a container. Stable releases after 0.2.0 and recent `next` pre-releases also have an executable for [macOS arm64](docs/install-cli.md#install-on-macos) and for [Windows x86-64](docs/install-cli.md#install-on-windows).
 
 ## Usage
 
-If you installed the Linux CLI, run `azure-double start`. The [startup guide](docs/start-azure-double.md#read-startup-output) explains the addresses it prints.
+If you installed the CLI, run `azure-double start`. The [startup guide](docs/start-azure-double.md#read-startup-output) explains the addresses it prints.
 
 Open the [local portal](http://127.0.0.1:7400/). If you started Azure Double in a container, follow [Getting Started](docs/getting-started.md) to sign in and list a test subscription. To remove the Podman container and its test state, run `podman rm -f double`.
 

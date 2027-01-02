@@ -22,7 +22,7 @@ use super::{Measurements, Owned};
 use crate::moment::Moment;
 
 /// How long the executable may take to print its ready line.
-const READY_LIMIT: Duration = Duration::from_secs(10);
+pub(crate) const READY_LIMIT: Duration = Duration::from_secs(10);
 /// How long one request may take, from connecting until the listener closes the connection.
 const EXCHANGE_LIMIT: Duration = Duration::from_secs(10);
 
@@ -129,14 +129,14 @@ const SIGNED_IN: [Request<'static>; 4] = [
 
 /// The status and body of a complete response, and the moment the listener closed its
 /// connection.
-struct Response {
-    status: u16,
-    body: Vec<u8>,
+pub(crate) struct Response {
+    pub(crate) status: u16,
+    pub(crate) body: Vec<u8>,
     ended: Moment,
 }
 
 /// A running `azure-double start` on free ports. Dropping it ends the process.
-struct Instance {
+pub(crate) struct Instance {
     _process: Owned,
     hosts: Vec<Value>,
     /// The moment the whole ready line, with its line terminator, arrived.
@@ -150,20 +150,26 @@ impl Instance {
     }
 
     fn start_with(executable: &Path, args: &[&str]) -> Result<Self, Box<dyn Error>> {
+        let mut command = Self::command(executable);
+        command.args(args);
+        Self::ready(command, READY_LIMIT)
+    }
+
+    /// The command that starts the executable on free ports, without a seed.
+    pub(crate) fn command(executable: &Path) -> Command {
         let mut command = Command::new(executable);
         command
             .arg("start")
             .args(["--portal-port", "0", "--resource-manager-port", "0"])
             .args(["--authority-port", "0", "--graph-port", "0"])
             .args(["--key-vault-port", "0", "--output", "json"])
-            .args(args)
             .env_remove("AZURE_DOUBLE_SEED");
-        Self::ready(command, READY_LIMIT)
+        command
     }
 
     /// Starts the command and waits up to `limit` for its ready line, a line that ends with a
     /// line terminator. The process has ended when this returns an error.
-    fn ready(mut command: Command, limit: Duration) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn ready(mut command: Command, limit: Duration) -> Result<Self, Box<dyn Error>> {
         let child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -223,7 +229,7 @@ impl Instance {
     }
 
     /// Sends one request to a listener and returns its complete response.
-    fn send(
+    pub(crate) fn send(
         &self,
         service: &str,
         method: &str,

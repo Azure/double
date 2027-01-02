@@ -6,7 +6,7 @@
 //! taken, never because one is slow. Continuous integration doesn't run it, because shared
 //! runners give timings too noisy to compare.
 
-mod server;
+pub(crate) mod server;
 
 use std::error::Error;
 use std::ffi::{OsStr, OsString};

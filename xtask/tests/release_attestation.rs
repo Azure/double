@@ -33,10 +33,12 @@ fn config() -> toml::Table {
 /// inventory after them.
 fn check(name: &str, extra: &[&str]) -> Output {
     let released = [
+        "azure-double-1.2.3-aarch64-apple-darwin.tar.gz",
         "azure-double-1.2.3-aarch64-unknown-linux-musl-install.sh",
         "azure-double-1.2.3-aarch64-unknown-linux-musl.tar.gz",
         "azure-double-1.2.3-linux-amd64.tar.gz",
         "azure-double-1.2.3-linux-arm64.tar.gz",
+        "azure-double-1.2.3-x86_64-pc-windows-msvc.tar.gz",
         "azure-double-1.2.3-x86_64-unknown-linux-musl-install.sh",
         "azure-double-1.2.3-x86_64-unknown-linux-musl.tar.gz",
     ];

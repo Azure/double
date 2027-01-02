@@ -129,3 +129,38 @@ jobs:
           if podman container exists "$PREPARE"; then podman rm --force --time 0 "$PREPARE"; fi
           if podman volume exists "$HOME_VOLUME"; then podman volume rm --force "$HOME_VOLUME"; fi
           if podman image exists "$IMAGE"; then podman rmi "$IMAGE"; fi
+
+  native-archives:
+    name: runtime (${{ matrix.entry.name }})
+    runs-on: ${{ matrix.entry.runner }}
+    timeout-minutes: ${{ matrix.entry.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # docs/continuous-integration.md says how to set each entry's timeout.
+        entry:
+          - { name: 'release artifacts, macOS', timeout: 15, runner: macos-26, target: aarch64-apple-darwin }
+          - { name: 'release artifacts, Windows', timeout: 20, runner: windows-2025, target: x86_64-pc-windows-msvc }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its first parent, the base, tell which files a pull request changes.
+          fetch-depth: 2
+
+      - name: Decide whether the change can affect the artifacts
+        id: scope
+        run: bash xtask/ci/artifact-scope.sh "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_OUTPUT"
+
+      # The release workflow runs the same two tasks.
+      - name: Build the archive
+        if: steps.scope.outputs.run == 'true'
+        run: cargo xtask package --target "${{ matrix.entry.target }}" --out-dir target/release-files
+
+      - name: Extract the archive and run its executable
+        if: steps.scope.outputs.run == 'true'
+        run: cargo xtask artifact-check --dir target/release-files

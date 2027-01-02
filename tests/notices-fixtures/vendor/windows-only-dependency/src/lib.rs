@@ -1,1 +1,1 @@
-//! A crate used only on Windows, which the release targets exclude
+//! A crate used only on Windows, which only the Windows target links

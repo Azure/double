@@ -375,9 +375,10 @@ fn only_normal_dependencies_of_the_release_package_ship() {
         [
             "licensed-dependency",
             "musl-only-dependency",
-            "transitive-dependency"
+            "transitive-dependency",
+            "windows-only-dependency"
         ],
-        "a dependency of the static Linux target ships, and a build dependency, a \
+        "a dependency of the static Linux or Windows target ships, and a build dependency, a \
          procedural macro, the crates only they use, a development dependency, a feature \
          only a development dependency turns on, and a dependency of another target \
          don't:\n{notices}"
