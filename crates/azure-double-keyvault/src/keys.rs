@@ -26,6 +26,8 @@ use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use base64::{Engine as _, alphabet};
 use serde_json::{Map, Value, json};
 
+use crate::certificates::{KeyKind, Refusal, managed};
+use crate::der::{self, Reader};
 use crate::vaults::RETENTION_DAYS;
 use crate::{KeyVault, paging};
 
@@ -79,23 +81,25 @@ pub(crate) enum Material {
 /// One version of a key.
 #[derive(Debug, Clone)]
 pub(crate) struct KeyVersion {
-    version: String,
-    material: Material,
+    pub(crate) version: String,
+    pub(crate) material: Material,
     /// The operations the key permits, its `key_ops`.
-    operations: Vec<String>,
-    enabled: bool,
-    not_before: Option<i64>,
-    expires: Option<i64>,
-    created: i64,
-    updated: i64,
-    tags: BTreeMap<String, String>,
+    pub(crate) operations: Vec<String>,
+    pub(crate) enabled: bool,
+    pub(crate) not_before: Option<i64>,
+    pub(crate) expires: Option<i64>,
+    pub(crate) created: i64,
+    pub(crate) updated: i64,
+    pub(crate) tags: BTreeMap<String, String>,
 }
 
 /// A key and its versions, oldest first.
 #[derive(Debug, Clone)]
 pub(crate) struct Key {
-    name: String,
-    versions: Vec<KeyVersion>,
+    pub(crate) name: String,
+    pub(crate) versions: Vec<KeyVersion>,
+    /// Whether a certificate manages the key.
+    pub(crate) managed: bool,
 }
 
 /// A key that is live, or deleted and kept until it is recovered or purged.
@@ -107,6 +111,8 @@ pub(crate) enum KeyState {
         deleted_date: i64,
         scheduled_purge_date: i64,
     },
+    /// The name belongs to a certificate, whose key [`managed::key`] reads.
+    Certificate,
 }
 
 routes! {
@@ -288,7 +294,7 @@ fn not_found(vault: &KeyVault, identifier: &str) -> Response {
 
 /// How a request names version `version` of key `name`: the name alone without a version, or with
 /// the empty one that a client sends for the latest.
-fn identifier(name: &str, version: Option<&str>) -> String {
+pub(crate) fn identifier(name: &str, version: Option<&str>) -> String {
     match version {
         None | Some("") => name.to_owned(),
         Some(version) => format!("{name}/{version}"),
@@ -359,10 +365,14 @@ fn without_leading_zeros(bytes: &[u8]) -> Vec<u8> {
 /// aws-lc-rs encodes as the key pair's public key.
 fn rsa_material(pkcs8: Vec<u8>) -> Result<Material, String> {
     let pair = RsaKeyPair::from_pkcs8(&pkcs8).map_err(|error| error.to_string())?;
-    let mut public = pair.public_key().as_ref();
-    let mut sequence = der_value(&mut public, 0x30)?;
-    let n = der_value(&mut sequence, 0x02)?;
-    let e = der_value(&mut sequence, 0x02)?;
+    let parameters = || {
+        let mut sequence = Reader::new(pair.public_key().as_ref()).nested(der::SEQUENCE)?;
+        Some((
+            sequence.expect(der::INTEGER)?,
+            sequence.expect(der::INTEGER)?,
+        ))
+    };
+    let (n, e) = parameters().ok_or_else(|| "The RSA public key isn't valid DER.".to_owned())?;
     let (n, e) = (without_leading_zeros(n), without_leading_zeros(e));
     Ok(Material::Rsa {
         private: Private(pkcs8),
@@ -371,30 +381,98 @@ fn rsa_material(pkcs8: Vec<u8>) -> Result<Material, String> {
     })
 }
 
-/// The contents of the DER value with `tag` at the start of `input`, which then moves past it.
-fn der_value<'a>(input: &mut &'a [u8], tag: u8) -> Result<&'a [u8], String> {
-    let invalid = || "The RSA public key isn't valid DER.".to_owned();
-    let (&actual, rest) = input.split_first().ok_or_else(invalid)?;
-    if actual != tag {
-        return Err(invalid());
-    }
-    let (&first, rest) = rest.split_first().ok_or_else(invalid)?;
-    let (length, rest) = if first < 0x80 {
-        (usize::from(first), rest)
-    } else {
-        let count = usize::from(first & 0x7f);
-        if count == 0 || count > 4 {
-            return Err(invalid());
-        }
-        let bytes = rest.get(..count).ok_or_else(invalid)?;
-        let length = bytes
-            .iter()
-            .fold(0_usize, |total, byte| (total << 8) | usize::from(*byte));
-        (length, rest.get(count..).ok_or_else(invalid)?)
+/// The material of a private key that a certificate's import brings, by its algorithm. The RFC 5208
+/// `PrivateKeyInfo` is `SEQUENCE { version, algorithm SEQUENCE { OID, parameters }, key }`.
+pub(crate) fn material(pkcs8: Vec<u8>) -> Result<Material, Refusal> {
+    const RSA: [u64; 7] = [1, 2, 840, 113_549, 1, 1, 1];
+    const EC: [u64; 6] = [1, 2, 840, 10045, 2, 1];
+    const P_256: [u64; 7] = [1, 2, 840, 10045, 3, 1, 7];
+    let invalid = || Refusal::invalid("The private key isn't an unencrypted PKCS #8 key.");
+    let algorithm = |document: &[u8]| {
+        let mut key = Reader::new(document).nested(der::SEQUENCE)?;
+        key.expect(der::INTEGER)?;
+        let mut algorithm = key.nested(der::SEQUENCE)?;
+        let name = algorithm.expect(der::OID)?.to_vec();
+        let parameters = algorithm
+            .optional(der::OID)
+            .map(|element| element.content.to_vec());
+        Some((name, parameters))
     };
-    let value = rest.get(..length).ok_or_else(invalid)?;
-    *input = rest.get(length..).ok_or_else(invalid)?;
-    Ok(value)
+    let (name, parameters) = algorithm(&pkcs8).ok_or_else(invalid)?;
+    if name == der::oid_content(&RSA) {
+        let material = rsa_material(pkcs8).map_err(|_message| invalid())?;
+        return match material.kind() {
+            KeyKind::Rsa(2048 | 3072 | 4096) => Ok(material),
+            _ => Err(Refusal::unserved(
+                "Azure Double serves RSA keys of 2048, 3072 or 4096 bits.",
+            )),
+        };
+    }
+    if name != der::oid_content(&EC) {
+        return Err(Refusal::invalid(
+            "The private key must be an RSA or EC key.",
+        ));
+    }
+    if parameters != Some(der::oid_content(&P_256)) {
+        return Err(Refusal::unserved(
+            "Azure Double serves elliptic curve keys on P-256.",
+        ));
+    }
+    let pair = EcdsaKeyPair::from_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, &pkcs8)
+        .map_err(|_error| invalid())?;
+    ec_material(&pair).map_err(|_message| invalid())
+}
+
+/// A new key of `kind`, or why there is none.
+pub(crate) fn generate(kind: KeyKind) -> Result<Material, String> {
+    match kind {
+        KeyKind::Rsa(2048) => generate_rsa(KeySize::Rsa2048),
+        KeyKind::Rsa(3072) => generate_rsa(KeySize::Rsa3072),
+        KeyKind::Rsa(4096) => generate_rsa(KeySize::Rsa4096),
+        KeyKind::Rsa(bits) => Err(format!("The vault makes no RSA key of {bits} bits.")),
+        KeyKind::Ec => generate_ec(),
+    }
+}
+
+impl Material {
+    /// The type and size of the key.
+    pub(crate) fn kind(&self) -> KeyKind {
+        match self {
+            Self::Rsa { n, .. } => {
+                KeyKind::Rsa(u32::try_from(n.len().saturating_mul(8)).unwrap_or(u32::MAX))
+            }
+            Self::Ec { .. } => KeyKind::Ec,
+        }
+    }
+
+    /// The private key as a PKCS #8 document.
+    pub(crate) fn private_key(&self) -> &[u8] {
+        match self {
+            Self::Rsa { private, .. } | Self::Ec { private, .. } => &private.0,
+        }
+    }
+
+    /// The public key as the bits of an X.509 `SubjectPublicKeyInfo`: the RFC 8017 `RSAPublicKey`,
+    /// or the uncompressed point.
+    pub(crate) fn public(&self) -> Vec<u8> {
+        match self {
+            Self::Rsa { n, e, .. } => der::sequence(&[&der::unsigned(n), &der::unsigned(e)]),
+            Self::Ec { x, y, .. } => [&[4], x.as_slice(), y].concat(),
+        }
+    }
+
+    /// Signs a SHA-256 digest as an X.509 certificate carries the signature: for an EC key, the
+    /// RFC 3279 `Ecdsa-Sig-Value`, `SEQUENCE { r, s }`.
+    pub(crate) fn sign_x509(&self, hashed: &[u8]) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Rsa { .. } => sign(self, "RS256", hashed),
+            Self::Ec { .. } => {
+                let signed = sign(self, "ES256", hashed)?;
+                let (r, s) = signed.split_at(signed.len() / 2);
+                Ok(der::sequence(&[&der::unsigned(r), &der::unsigned(s)]))
+            }
+        }
+    }
 }
 
 /// A new RSA key of `size`.
@@ -409,9 +487,13 @@ fn generate_rsa(size: KeySize) -> Result<Material, String> {
 fn generate_ec() -> Result<Material, String> {
     let pair = EcdsaKeyPair::generate(&signature::ECDSA_P256_SHA256_FIXED_SIGNING)
         .map_err(|error| error.to_string())?;
+    ec_material(&pair)
+}
+
+fn ec_material(pair: &EcdsaKeyPair) -> Result<Material, String> {
     let point = pair.public_key().as_ref();
     let (Some(x), Some(y)) = (point.get(1..33), point.get(33..65)) else {
-        return Err("The generated public point isn't uncompressed P-256.".to_owned());
+        return Err("The public point isn't uncompressed P-256.".to_owned());
     };
     let (x, y) = (x.to_vec(), y.to_vec());
     let pkcs8 = pair.to_pkcs8v1().map_err(|error| error.to_string())?;
@@ -653,7 +735,7 @@ fn key_id(vault: &KeyVault, call: &Call<'_>, name: &str, version: &str) -> Strin
 
 /// The `KeyAttributes` of `item`. The recorded exchanges show `key_size` for an RSA key only, and
 /// `exportable` and `hsmPlatform` with these values for a key that the vault's software protects.
-fn attributes(configuration: &Value, item: &KeyVersion) -> Value {
+fn attributes(configuration: &Value, item: &KeyVersion, managed: bool) -> Value {
     let mut attributes = Map::new();
     attributes.insert("enabled".to_owned(), json!(item.enabled));
     if let Material::Rsa { n, .. } = &item.material {
@@ -672,7 +754,9 @@ fn attributes(configuration: &Value, item: &KeyVersion) -> Value {
         json!(KeyVault::recovery_level(configuration)),
     );
     attributes.insert("recoverableDays".to_owned(), json!(RETENTION_DAYS));
-    attributes.insert("exportable".to_owned(), json!(false));
+    if !managed {
+        attributes.insert("exportable".to_owned(), json!(false));
+    }
     attributes.insert("hsmPlatform".to_owned(), json!("0"));
     Value::Object(attributes)
 }
@@ -682,13 +766,13 @@ fn bundle(
     vault: &KeyVault,
     call: &Call<'_>,
     configuration: &Value,
-    name: &str,
+    owner: &Key,
     item: &KeyVersion,
 ) -> Map<String, Value> {
     let mut key = Map::new();
     key.insert(
         "kid".to_owned(),
-        json!(key_id(vault, call, name, &item.version)),
+        json!(key_id(vault, call, &owner.name, &item.version)),
     );
     match &item.material {
         Material::Rsa { n, e, .. } => {
@@ -706,9 +790,15 @@ fn bundle(
     key.insert("key_ops".to_owned(), json!(item.operations));
     let mut bundle = Map::new();
     bundle.insert("key".to_owned(), Value::Object(key));
-    bundle.insert("attributes".to_owned(), attributes(configuration, item));
+    bundle.insert(
+        "attributes".to_owned(),
+        attributes(configuration, item, owner.managed),
+    );
     if !item.tags.is_empty() {
         bundle.insert("tags".to_owned(), json!(item.tags));
+    }
+    if owner.managed {
+        bundle.insert("managed".to_owned(), json!(true));
     }
     bundle
 }
@@ -723,7 +813,7 @@ fn deleted_bundle(
     scheduled_purge_date: i64,
 ) -> Option<Value> {
     let latest = key.versions.last()?;
-    let mut item = bundle(vault, call, configuration, &key.name, latest);
+    let mut item = bundle(vault, call, configuration, key, latest);
     item.insert(
         "recoveryId".to_owned(),
         json!(format!("{}deletedkeys/{}", vault.origin(call), key.name)),
@@ -740,30 +830,40 @@ fn list_item(
     vault: &KeyVault,
     call: &Call<'_>,
     configuration: &Value,
-    name: &str,
+    key: &Key,
     item: &KeyVersion,
     versioned: bool,
 ) -> Value {
     let kid = if versioned {
-        key_id(vault, call, name, &item.version)
+        key_id(vault, call, &key.name, &item.version)
     } else {
-        format!("{}keys/{name}", vault.origin(call))
+        format!("{}keys/{}", vault.origin(call), key.name)
     };
     let mut listed = Map::new();
     listed.insert("kid".to_owned(), json!(kid));
-    listed.insert("attributes".to_owned(), attributes(configuration, item));
+    listed.insert(
+        "attributes".to_owned(),
+        attributes(configuration, item, key.managed),
+    );
     if !item.tags.is_empty() {
         listed.insert("tags".to_owned(), json!(item.tags));
+    }
+    if key.managed {
+        listed.insert("managed".to_owned(), json!(true));
     }
     Value::Object(listed)
 }
 
 /// The live key `name`, if the vault holds one.
 fn live(vault: &KeyVault, name: &str) -> Option<Key> {
-    vault.keys.get(name).and_then(|entry| match &*entry.value {
-        KeyState::Live(key) => Some(key.clone()),
-        KeyState::Deleted { .. } => None,
-    })
+    vault
+        .keys
+        .get(&KeyVault::stored(name))
+        .and_then(|entry| match &*entry.value {
+            KeyState::Live(key) => Some(key.clone()),
+            KeyState::Deleted { .. } => None,
+            KeyState::Certificate => managed::key(vault, name),
+        })
 }
 
 /// `409` for a name whose key is deleted but recoverable, as the vault answers for a secret.
@@ -783,30 +883,35 @@ fn add_version(
     item: &KeyVersion,
 ) -> Response {
     loop {
-        let entry = vault.keys.get(name);
-        let mut versions = match entry.as_ref().map(|entry| &*entry.value) {
-            Some(KeyState::Live(key)) => key.versions.clone(),
+        let entry = vault.keys.get(&KeyVault::stored(name));
+        let mut key = match entry.as_ref().map(|entry| &*entry.value) {
+            Some(KeyState::Live(key)) => key.clone(),
             Some(KeyState::Deleted { .. }) => return recoverable_conflict(vault),
-            None => Vec::new(),
+            Some(KeyState::Certificate) => return managed::refused(vault, "key", name, "create"),
+            None => Key {
+                name: name.to_owned(),
+                versions: Vec::new(),
+                managed: false,
+            },
         };
         let precondition = entry.as_ref().map_or(Precondition::Absent, |entry| {
             Precondition::Matches(entry.version)
         });
-        versions.push(item.clone());
-        let key = Key {
-            name: name.to_owned(),
-            versions,
-        };
+        key.versions.push(item.clone());
         if vault
             .keys
-            .put(name, KeyState::Live(key), precondition)
+            .put(
+                &KeyVault::stored(name),
+                KeyState::Live(key.clone()),
+                precondition,
+            )
             .is_err()
         {
             continue;
         }
         return vault.response(
             StatusCode::OK,
-            &Value::Object(bundle(vault, call, configuration, name, item)),
+            &Value::Object(bundle(vault, call, configuration, &key, item)),
         );
     }
 }
@@ -873,7 +978,10 @@ fn import(vault: &KeyVault, call: &Call<'_>, configuration: &Value, name: &str) 
 /// client that sends the empty segment asks for.
 fn find<'a>(key: &'a Key, version: Option<&str>) -> Option<&'a KeyVersion> {
     match version.filter(|version| !version.is_empty()) {
-        Some(version) => key.versions.iter().find(|item| item.version == version),
+        Some(version) => key
+            .versions
+            .iter()
+            .find(|item| item.version.eq_ignore_ascii_case(version)),
         None => key.versions.last(),
     }
 }
@@ -893,7 +1001,7 @@ fn get(
     };
     vault.response(
         StatusCode::OK,
-        &Value::Object(bundle(vault, call, configuration, name, item)),
+        &Value::Object(bundle(vault, call, configuration, &key, item)),
     )
 }
 
@@ -923,14 +1031,19 @@ fn update(
     }
     let missing = || not_found(vault, &identifier(name, version));
     loop {
-        let Some(entry) = vault.keys.get(name) else {
+        let Some(entry) = vault.keys.get(&KeyVault::stored(name)) else {
             return missing();
         };
-        let KeyState::Live(mut key) = (*entry.value).clone() else {
-            return missing();
+        let mut key = match &*entry.value {
+            KeyState::Live(key) => key.clone(),
+            KeyState::Deleted { .. } => return missing(),
+            KeyState::Certificate => return managed::refused(vault, "key", name, "update"),
         };
         let found = match version.filter(|version| !version.is_empty()) {
-            Some(version) => key.versions.iter_mut().find(|item| item.version == version),
+            Some(version) => key
+                .versions
+                .iter_mut()
+                .find(|item| item.version.eq_ignore_ascii_case(version)),
             None => key.versions.last_mut(),
         };
         let Some(item) = found else {
@@ -957,8 +1070,8 @@ fn update(
         if vault
             .keys
             .put(
-                name,
-                KeyState::Live(key),
+                &KeyVault::stored(name),
+                KeyState::Live(key.clone()),
                 Precondition::Matches(entry.version),
             )
             .is_err()
@@ -967,7 +1080,7 @@ fn update(
         }
         return vault.response(
             StatusCode::OK,
-            &Value::Object(bundle(vault, call, configuration, name, &updated)),
+            &Value::Object(bundle(vault, call, configuration, &key, &updated)),
         );
     }
 }
@@ -980,30 +1093,23 @@ fn list(vault: &KeyVault, call: &Call<'_>, configuration: &Value, name: Option<&
         .keys
         .snapshot()
         .iter()
-        .flat_map(|(_, entry)| {
-            let KeyState::Live(key) = &*entry.value else {
+        .flat_map(|(stored, _)| {
+            if name.is_some_and(|name| !stored.eq_ignore_ascii_case(name)) {
+                return Vec::new();
+            }
+            let Some(key) = live(vault, stored) else {
                 return Vec::new();
             };
             match name {
-                Some(name) if name != key.name => Vec::new(),
                 Some(_) => key
                     .versions
                     .iter()
-                    .map(|item| list_item(vault, call, configuration, &key.name, item, true))
+                    .map(|item| list_item(vault, call, configuration, &key, item, true))
                     .collect::<Vec<_>>(),
                 None => key
                     .versions
                     .last()
-                    .map(|item| {
-                        vec![list_item(
-                            vault,
-                            call,
-                            configuration,
-                            &key.name,
-                            item,
-                            false,
-                        )]
-                    })
+                    .map(|item| vec![list_item(vault, call, configuration, &key, item, false)])
                     .unwrap_or_default(),
             }
         })
@@ -1015,11 +1121,13 @@ fn list(vault: &KeyVault, call: &Call<'_>, configuration: &Value, name: Option<&
 /// deletion at once.
 fn delete(vault: &KeyVault, call: &Call<'_>, configuration: &Value, name: &str) -> Response {
     loop {
-        let Some(entry) = vault.keys.get(name) else {
+        let Some(entry) = vault.keys.get(&KeyVault::stored(name)) else {
             return not_found(vault, name);
         };
-        let KeyState::Live(key) = (*entry.value).clone() else {
-            return not_found(vault, name);
+        let key = match &*entry.value {
+            KeyState::Live(key) => key.clone(),
+            KeyState::Deleted { .. } => return not_found(vault, name),
+            KeyState::Certificate => return managed::refused(vault, "key", name, "delete"),
         };
         let deleted_date = vault.now();
         let scheduled_purge_date = deleted_date.saturating_add_unsigned(RETENTION_DAYS * 86_400);
@@ -1040,7 +1148,11 @@ fn delete(vault: &KeyVault, call: &Call<'_>, configuration: &Value, name: &str) 
         };
         if vault
             .keys
-            .put(name, state, Precondition::Matches(entry.version))
+            .put(
+                &KeyVault::stored(name),
+                state,
+                Precondition::Matches(entry.version),
+            )
             .is_ok()
         {
             return vault.response(StatusCode::OK, &body);
@@ -1049,21 +1161,24 @@ fn delete(vault: &KeyVault, call: &Call<'_>, configuration: &Value, name: &str) 
 }
 
 fn deleted(vault: &KeyVault, call: &Call<'_>, configuration: &Value, name: &str) -> Response {
-    let body = vault.keys.get(name).and_then(|entry| match &*entry.value {
-        KeyState::Deleted {
-            key,
-            deleted_date,
-            scheduled_purge_date,
-        } => deleted_bundle(
-            vault,
-            call,
-            configuration,
-            key,
-            *deleted_date,
-            *scheduled_purge_date,
-        ),
-        KeyState::Live(_) => None,
-    });
+    let body = vault
+        .keys
+        .get(&KeyVault::stored(name))
+        .and_then(|entry| match &*entry.value {
+            KeyState::Deleted {
+                key,
+                deleted_date,
+                scheduled_purge_date,
+            } => deleted_bundle(
+                vault,
+                call,
+                configuration,
+                key,
+                *deleted_date,
+                *scheduled_purge_date,
+            ),
+            KeyState::Live(_) | KeyState::Certificate => None,
+        });
     match body {
         Some(body) => vault.response(StatusCode::OK, &body),
         None => not_found(vault, name),
@@ -1073,21 +1188,22 @@ fn deleted(vault: &KeyVault, call: &Call<'_>, configuration: &Value, name: &str)
 /// Makes the deleted key `name` live again with all its versions, and returns its latest version.
 fn recover(vault: &KeyVault, call: &Call<'_>, configuration: &Value, name: &str) -> Response {
     loop {
-        let Some(entry) = vault.keys.get(name) else {
+        let Some(entry) = vault.keys.get(&KeyVault::stored(name)) else {
             return not_found(vault, name);
         };
-        let KeyState::Deleted { key, .. } = &*entry.value else {
-            return not_found(vault, name);
+        let key = match &*entry.value {
+            KeyState::Deleted { key, .. } => key.clone(),
+            KeyState::Live(_) => return not_found(vault, name),
+            KeyState::Certificate => return managed::refused(vault, "key", name, "recover"),
         };
-        let key = key.clone();
         let Some(latest) = key.versions.last().cloned() else {
             return not_found(vault, name);
         };
         if vault
             .keys
             .put(
-                name,
-                KeyState::Live(key),
+                &KeyVault::stored(name),
+                KeyState::Live(key.clone()),
                 Precondition::Matches(entry.version),
             )
             .is_err()
@@ -1096,7 +1212,7 @@ fn recover(vault: &KeyVault, call: &Call<'_>, configuration: &Value, name: &str)
         }
         return vault.response(
             StatusCode::OK,
-            &Value::Object(bundle(vault, call, configuration, name, &latest)),
+            &Value::Object(bundle(vault, call, configuration, &key, &latest)),
         );
     }
 }
@@ -1112,16 +1228,20 @@ fn purge(vault: &KeyVault, configuration: &Value, name: &str) -> Response {
         );
     }
     loop {
-        let Some(entry) = vault
-            .keys
-            .get(name)
-            .filter(|entry| matches!(&*entry.value, KeyState::Deleted { .. }))
-        else {
+        let Some(entry) = vault.keys.get(&KeyVault::stored(name)) else {
             return not_found(vault, name);
         };
+        match &*entry.value {
+            KeyState::Deleted { .. } => {}
+            KeyState::Live(_) => return not_found(vault, name),
+            KeyState::Certificate => return managed::refused(vault, "key", name, "purge"),
+        }
         if vault
             .keys
-            .delete(name, Precondition::Matches(entry.version))
+            .delete(
+                &KeyVault::stored(name),
+                Precondition::Matches(entry.version),
+            )
             .is_ok()
         {
             return KeyVault::empty(StatusCode::NO_CONTENT);
@@ -1268,7 +1388,7 @@ fn operate(
     match result {
         Ok(bytes) => vault.response(
             StatusCode::OK,
-            &json!({"kid": key_id(vault, call, name, &item.version), "value": encode(&bytes)}),
+            &json!({"kid": key_id(vault, call, &key.name, &item.version), "value": encode(&bytes)}),
         ),
         Err(message) => bad_parameter(vault, &message),
     }

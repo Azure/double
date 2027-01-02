@@ -1,13 +1,14 @@
-//! Route declarations and request dispatch for the secrets and keys data plane: maps each
+//! Route declarations and request dispatch for the secrets, keys and certificates data plane: maps each
 //! [`SecretRoute`] to the [`crate::store`], [`crate::paging`] or [`crate::backup`] function that
-//! serves it, and each [`KeyRoute`] to [`crate::keys`], after it checks that the request names the
-//! instance's vault, [`crate::authentication`] authorizes the call, and its `api-version` is one
+//! serves it, each [`KeyRoute`] to [`crate::keys`] and each [`CertificateRoute`] to
+//! [`crate::certificates`], after it checks that the request names the instance's vault, [`crate::authentication`] authorizes the call, and its `api-version` is one
 //! the provider serves.
 
 use azure_double_provider::authority::{misdirected, misdirected_serving, target_name};
 use azure_double_provider::http::StatusCode;
 use azure_double_provider::{Ask, Call, Decision, Host, Plane, Response, Route, routes};
 
+use crate::certificates::{self, CertificateRoute};
 use crate::keys::KeyRoute;
 use crate::vaults::VaultRoute;
 use crate::{KeyVault, authentication, backup, keys, paging, store, vault_origin, vaults, wire};
@@ -15,6 +16,7 @@ use crate::{KeyVault, authentication, backup, keys, paging, store, vault_origin,
 pub(crate) fn routes() -> Vec<Route> {
     let mut routes = SecretRoute::routes();
     routes.extend(KeyRoute::routes());
+    routes.extend(CertificateRoute::routes());
     routes.extend(VaultRoute::routes());
     routes.sort_by_key(|route| route.path.matches('{').count());
     routes
@@ -70,6 +72,7 @@ routes! {
 pub(crate) enum DataRoute<'a> {
     Secret(SecretRoute<'a>),
     Key(KeyRoute<'a>),
+    Certificate(CertificateRoute<'a>),
 }
 
 impl<'a> DataRoute<'a> {
@@ -78,6 +81,7 @@ impl<'a> DataRoute<'a> {
         SecretRoute::of(call)
             .map(Self::Secret)
             .or_else(|| KeyRoute::of(call).map(Self::Key))
+            .or_else(|| CertificateRoute::of(call).map(Self::Certificate))
     }
 }
 
@@ -100,7 +104,7 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
     serve(vault, call, route)
 }
 
-/// Answers a request to `vault`'s secrets and keys, with the headers every such answer carries.
+/// Answers a request to `vault`'s secrets, keys and certificates, with the headers every such answer carries.
 fn serve(vault: &KeyVault, call: &Call<'_>, route: DataRoute<'_>) -> Response {
     // One snapshot serves the vault-name check, authorization and the response, so a configuration
     // change during the request can't pair one configuration's name with another's grants.
@@ -148,6 +152,7 @@ fn answer(
     let mut response = unsupported_version(vault, call).unwrap_or_else(|| match route {
         DataRoute::Secret(route) => dispatch(vault, call, route, configuration),
         DataRoute::Key(route) => keys::serve(vault, call, route, configuration),
+        DataRoute::Certificate(route) => certificates::serve(vault, call, route, configuration),
     });
     wire::allowed_by(grant.as_deref(), &mut response);
     response

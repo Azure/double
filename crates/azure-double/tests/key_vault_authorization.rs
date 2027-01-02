@@ -15,7 +15,7 @@ use std::net::{Ipv4Addr, TcpStream};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 const TENANT: &str = "11111111-1111-4111-8111-111111111111";
-const PRINCIPAL: &str = "3333cccc-3333-4333-8333-33333333cccc";
+pub(crate) const PRINCIPAL: &str = "3333cccc-3333-4333-8333-33333333cccc";
 const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
 const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 const SECRET: &str = "synthetic-client-secret";
@@ -23,13 +23,18 @@ const SECRET: &str = "synthetic-client-secret";
 /// Starts an instance whose tenant holds an application with a client secret and the Key Vault
 /// service principal, and whose vault grants `grants`. It returns the instance and a Key Vault
 /// token for the application.
-fn start(grants: &Value) -> (Instance, String) {
+pub(crate) fn start(grants: &Value) -> (Instance, String) {
     start_with(grants, &[])
 }
 
 /// Configures the vault of `server` with `grants` and with or without purge protection. `if_match`
 /// is the version of the configuration to replace, or `None` for the first one.
-fn configure(server: &Instance, if_match: Option<&str>, grants: &Value, purge_protection: bool) {
+pub(crate) fn configure(
+    server: &Instance,
+    if_match: Option<&str>,
+    grants: &Value,
+    purge_protection: bool,
+) {
     let configuration = json!({
         "document": {"tenant": TENANT, "authority": server.endpoint("authority"),
             "purgeProtection": purge_protection, "grants": grants}
@@ -439,7 +444,7 @@ fn a_disabled_version_is_refused_as_azure_refuses_it() {
 
 /// Every key permission a vault grant can name, as the pinned Keys specification names the
 /// permission each operation requires.
-const KEY_PERMISSIONS: [&str; 14] = [
+pub(crate) const KEY_PERMISSIONS: [&str; 14] = [
     "keys/create",
     "keys/import",
     "keys/get",
@@ -456,12 +461,12 @@ const KEY_PERMISSIONS: [&str; 14] = [
     "keys/decrypt",
 ];
 
-fn encode(bytes: &[u8]) -> String {
+pub(crate) fn encode(bytes: &[u8]) -> String {
     use base64::Engine as _;
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
-fn decode(value: &Value) -> Vec<u8> {
+pub(crate) fn decode(value: &Value) -> Vec<u8> {
     use base64::Engine as _;
     base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(value.as_str().expect("base64url text"))

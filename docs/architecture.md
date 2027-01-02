@@ -24,7 +24,7 @@ graph LR
         directory["azure-double-directory<br/>shared Microsoft Entra tenant store"]
         mail["azure-double-mail<br/>fake email system"]
         entra["azure-double-entra<br/>authority provider"]
-        keyvault["azure-double-keyvault<br/>Key Vault secrets and keys provider"]
+        keyvault["azure-double-keyvault<br/>Key Vault secrets, keys<br/>and certificates provider"]
         devops["azure-double-devops<br/>experimental DevOps provider"]
         storage["azure-double-storage<br/>Blob, Queue, and Table Storage, and storage accounts"]
         embedded["Embedded Portal assets"]
@@ -61,7 +61,8 @@ graph LR
     entra -- "keeps signing keys and grants in" --> state
     keyvault -- "reads tenant snapshots from" --> directory
     keyvault -- "implements" --> contract
-    keyvault -- "keeps secrets and deleted secrets in" --> state
+    keyvault -- "keeps secrets, keys and certificates in" --> state
+    keyvault -- "encodes certificate times with" --> tls
     keyvault -- "reads the service clock from" --> ambient
     devops -- "implements" --> contract
     devops -- "keeps projects and Git state in" --> state
@@ -128,7 +129,7 @@ The table gives each crate's role from the `description` in the crate's `Cargo.t
 | `azure-double-event-hubs` | [crates/azure-double-event-hubs](../crates/azure-double-event-hubs) | Azure Event Hubs provider for Azure Double |
 | `azure-double-flags` | [crates/azure-double-flags](../crates/azure-double-flags) | The feature flag declarations and their state in one instance. |
 | `azure-double-guid` | [crates/azure-double-guid](../crates/azure-double-guid) | The parser and formatter of the GUID text that Azure uses. |
-| `azure-double-keyvault` | [crates/azure-double-keyvault](../crates/azure-double-keyvault) | The Key Vault secrets and keys provider. |
+| `azure-double-keyvault` | [crates/azure-double-keyvault](../crates/azure-double-keyvault) | The Key Vault secrets, keys and certificates provider. |
 | `azure-double-mail` | [crates/azure-double-mail](../crates/azure-double-mail) | The fake email system, with an inbox for each address. |
 | `azure-double-managed-identity` | [crates/azure-double-managed-identity](../crates/azure-double-managed-identity) | The managed identity provider, which serves no route. |
 | `azure-double-markdown` | [crates/azure-double-markdown](../crates/azure-double-markdown) | Reads a Markdown page for the checks of its links, tables, and wording. |
@@ -364,4 +365,4 @@ Azure Double uses this stack:
 - A [dev container](dev-container.md) based on Azure Linux 4, run as the `dev` account, is the development environment for building and checking Azure Double. It's also the planned environment for running the complete local end-to-end experience.
 - [OpenTelemetry](https://opentelemetry.io/) is the planned instrumentation. The [design principles](design/principles.md#p2-no-telemetry-leaves-the-machine) require Azure Double's logs, traces, and metrics to stay on the machine.
 - The standalone `azure-double-state` crate keeps state in process memory, as an immutable map behind an atomic pointer from [arc-swap](https://docs.rs/arc-swap). The example provider, the shared Microsoft Entra tenant store in `azure-double-directory`, and the fault rules keep their data in it. The [state-store design](design/state-store.md) records the SQLite comparison and the decision.
-- [rustls](https://github.com/rustls/rustls), [rcgen](https://github.com/rustls/rcgen), and [ring](https://github.com/briansmith/ring) create and select the certificates Azure Double uses for HTTPS. The [certificates design](design/certificates.md) describes them.
+- [rustls](https://github.com/rustls/rustls), [rcgen](https://github.com/rustls/rcgen), and [ring](https://github.com/briansmith/ring) create and select the certificates Azure Double uses for HTTPS. Key Vault also signs its certificates with `rcgen`. The [certificates design](design/certificates.md) describes them.

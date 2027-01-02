@@ -214,22 +214,24 @@ services:
     paths:
       - crates/azure-double/tests/key_vault_authorization.rs
       - crates/azure-double/tests/key_vault_backup.rs
+      - crates/azure-double/tests/key_vault_certificates.rs
       - crates/azure-double/tests/key_vault_endpoint.rs
       - crates/azure-double/tests/key_vault_service_time.rs
       - crates/azure-double/tests/key_vault_wildcard_origin.rs
       - docs/services/key-vault/**
       - tests/acceptance/key-vault/**
     # The provider also serves 7.4 and 7.5; the pin names the newest version it serves.
-    # The keys file pins the key operations, whose tests send 2026-04-01. The
+    # The keys and certificates files pin their operations, whose tests send 2026-04-01. The
     # resource-manager file pins the vault operations the Resource Manager listener answers
     # at 2026-05-15, as crates/azure-double-keyvault/src/vaults.rs explains.
     spec:
-      name: Key Vault secrets, keys and vaults
+      name: Key Vault secrets, keys, certificates and vaults
       commit: fa06e2af4f58983b56fcafb486e902eb36601b8d
       api_version: "2026-04-01"
       files:
         - specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json
         - specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json
+        - specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json
         - specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json
       # A route may leave out the final version of these operations, or leave it empty, and then
       # reads the latest version. Azure.Security.KeyVault.Secrets 4.12.0 leaves out the segment
@@ -238,8 +240,11 @@ services:
       # crates/azure-double-keyvault/src/routing.rs explains. Azure.Security.KeyVault.Keys 4.11.0
       # sends GetKey and UpdateKey without a version as `/keys/{name}/`, with the segment empty
       # (KeyClient.cs#L493 and #L422 at commit dc4e478610ecbcf10a7235664a3000d770f9d7d9).
-      optional_version: [GetSecret, UpdateSecret, GetKey, UpdateKey]
-      unpinned: [Certificates, Managed Storage Accounts, Administration, Security Domain]
+      # Azure.Security.KeyVault.Certificates 4.10.0 sends GetCertificate without a version as
+      # `/certificates/{name}/`, and UpdateCertificate the same when its properties name none.
+      optional_version:
+        [GetSecret, UpdateSecret, GetKey, UpdateKey, GetCertificate, UpdateCertificate]
+      unpinned: [Managed Storage Accounts, Administration, Security Domain]
   - short: managed-identity
     name: Managed identities for Azure resources
     source: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview

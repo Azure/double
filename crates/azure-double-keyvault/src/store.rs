@@ -6,6 +6,7 @@ use azure_double_provider::{Call, Response, http::StatusCode};
 use azure_double_state::Precondition;
 use serde_json::{Value, json};
 
+use crate::certificates::managed;
 use crate::{DeletedSecret, KeyVault, Secret, SecretState, SecretVersion, paging};
 
 pub(crate) fn set(
@@ -35,20 +36,26 @@ pub(crate) fn set(
     // both read the same snapshot would race: the later unconditional write would silently
     // discard the version the other call just appended, rather than losing only the response.
     loop {
-        let entry = vault.secrets.get(name);
-        let current = match entry.as_ref().map(|entry| &*entry.value) {
-            Some(SecretState::Live(secret)) => Some(secret),
+        let entry = vault.secrets.get(&KeyVault::stored(name));
+        let mut secret = match entry.as_ref().map(|entry| &*entry.value) {
+            Some(SecretState::Live(secret)) => secret.clone(),
             Some(SecretState::Deleted(_)) => return vault.recoverable_conflict(),
-            None => None,
+            Some(SecretState::Certificate) => {
+                return managed::refused(vault, "secret", name, "set");
+            }
+            None => Secret {
+                name: name.to_owned(),
+                versions: Vec::new(),
+                managed: false,
+            },
         };
         let precondition = entry.as_ref().map_or(Precondition::Absent, |entry| {
             Precondition::Matches(entry.version)
         });
         let version = vault.version_identifier();
-        let mut versions = current.map_or_else(Vec::new, |secret| secret.versions.clone());
         let attributes = input.get("attributes");
         let now = vault.now();
-        versions.push(SecretVersion {
+        secret.versions.push(SecretVersion {
             version,
             value: value.to_owned(),
             content_type: input
@@ -69,13 +76,13 @@ pub(crate) fn set(
             updated: now,
             tags: KeyVault::tags(input.get("tags")),
         });
-        let secret = Secret {
-            name: name.to_owned(),
-            versions,
-        };
         if vault
             .secrets
-            .put(name, SecretState::Live(secret.clone()), precondition)
+            .put(
+                &KeyVault::stored(name),
+                SecretState::Live(secret.clone()),
+                precondition,
+            )
             .is_err()
         {
             continue;
@@ -90,7 +97,10 @@ pub(crate) fn set(
 
 fn find<'a>(secret: &'a Secret, version: Option<&str>) -> Option<&'a SecretVersion> {
     match version {
-        Some(version) => secret.versions.iter().find(|item| item.version == version),
+        Some(version) => secret
+            .versions
+            .iter()
+            .find(|item| item.version.eq_ignore_ascii_case(version)),
         None => secret.versions.last(),
     }
 }
@@ -151,12 +161,15 @@ pub(crate) fn update(
     // read and the unconditional write would have its own version silently discarded by this
     // write, which replaces the whole secret including every other version's state.
     loop {
-        let Some(entry) = vault.secrets.get(name) else {
+        let Some(entry) = vault.secrets.get(&KeyVault::stored(name)) else {
             return vault.response(
                 StatusCode::NOT_FOUND,
                 &json!({"error":{"code":"SecretNotFound","message":format!("UpdateSecret: secret '{name}' was not found.")}}),
             );
         };
+        if matches!(&*entry.value, SecretState::Certificate) {
+            return managed::refused(vault, "secret", name, "update");
+        }
         let SecretState::Live(mut secret) = (*entry.value).clone() else {
             return vault.response(
                 StatusCode::NOT_FOUND,
@@ -175,7 +188,7 @@ pub(crate) fn update(
         let Some(item) = secret
             .versions
             .iter_mut()
-            .find(|item| item.version == version)
+            .find(|item| item.version.eq_ignore_ascii_case(&version))
         else {
             return vault.response(
                 StatusCode::NOT_FOUND,
@@ -206,7 +219,7 @@ pub(crate) fn update(
         if vault
             .secrets
             .put(
-                name,
+                &KeyVault::stored(name),
                 SecretState::Live(secret.clone()),
                 Precondition::Matches(entry.version),
             )
@@ -230,12 +243,15 @@ pub(crate) fn delete(
     name: &str,
 ) -> Response {
     loop {
-        let Some(entry) = vault.secrets.get(name) else {
+        let Some(entry) = vault.secrets.get(&KeyVault::stored(name)) else {
             return vault.response(
                 StatusCode::NOT_FOUND,
                 &json!({"error":{"code":"SecretNotFound","message":format!("DeleteSecret: live secret '{name}' was not found.")}}),
             );
         };
+        if matches!(&*entry.value, SecretState::Certificate) {
+            return managed::refused(vault, "secret", name, "delete");
+        }
         let SecretState::Live(secret) = (*entry.value).clone() else {
             return vault.response(
                 StatusCode::NOT_FOUND,
@@ -250,7 +266,7 @@ pub(crate) fn delete(
         if vault
             .secrets
             .put(
-                name,
+                &KeyVault::stored(name),
                 SecretState::Deleted(deleted.clone()),
                 Precondition::Matches(entry.version),
             )
@@ -323,7 +339,7 @@ pub(crate) fn deleted(
     if let Some(name) = name {
         return vault
             .secrets
-            .get(name)
+            .get(&KeyVault::stored(name))
             .filter(|entry| matches!(&*entry.value, SecretState::Deleted(_)))
             .map_or_else(
                 || {
@@ -356,7 +372,7 @@ pub(crate) fn deleted(
                 false,
                 false,
             )),
-            SecretState::Live(_) => None,
+            SecretState::Live(_) | SecretState::Certificate => None,
         })
         .collect();
     paging::page(vault, call, items)
@@ -371,12 +387,15 @@ pub(crate) fn recover(
     name: &str,
 ) -> Response {
     loop {
-        let Some(entry) = vault.secrets.get(name) else {
+        let Some(entry) = vault.secrets.get(&KeyVault::stored(name)) else {
             return vault.response(
                 StatusCode::NOT_FOUND,
                 &json!({"error":{"code":"SecretNotFound","message":format!("RecoverDeletedSecret: deleted secret '{name}' was not found.")}}),
             );
         };
+        if matches!(&*entry.value, SecretState::Certificate) {
+            return managed::refused(vault, "secret", name, "recover");
+        }
         let SecretState::Deleted(deleted) = &*entry.value else {
             return vault.live_secret_conflict();
         };
@@ -388,7 +407,7 @@ pub(crate) fn recover(
         if vault
             .secrets
             .put(
-                name,
+                &KeyVault::stored(name),
                 SecretState::Live(secret.clone()),
                 Precondition::Matches(entry.version),
             )
@@ -414,16 +433,20 @@ pub(crate) fn purge(vault: &KeyVault, configuration: &Value, name: &str) -> Resp
         );
     }
     loop {
-        let Some(entry) = vault
-            .secrets
-            .get(name)
-            .filter(|entry| matches!(&*entry.value, SecretState::Deleted(_)))
-        else {
+        let Some(entry) = vault.secrets.get(&KeyVault::stored(name)) else {
             return missing(vault, name);
         };
+        match &*entry.value {
+            SecretState::Deleted(_) => {}
+            SecretState::Live(_) => return missing(vault, name),
+            SecretState::Certificate => return managed::refused(vault, "secret", name, "purge"),
+        }
         if vault
             .secrets
-            .delete(name, Precondition::Matches(entry.version))
+            .delete(
+                &KeyVault::stored(name),
+                Precondition::Matches(entry.version),
+            )
             .is_ok()
         {
             return KeyVault::empty(StatusCode::NO_CONTENT);

@@ -127,7 +127,7 @@ static partial class Tests
     options.Retry.MaxRetries = 3;
     var client = new SecretClient(new Uri(server.Vault), credential, options);
     RecordVault(new Uri(server.Vault), Authority.Tenant);
-    if (KeyTests.TryGetValue(test, out var keyTest))
+    if (KeyTests.TryGetValue(test, out var keyTest) || CertificateTests.TryGetValue(test, out keyTest))
     {
       await keyTest(server, http, issuer, credential);
       Console.WriteLine($"{test}: passed");

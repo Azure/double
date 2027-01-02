@@ -124,5 +124,74 @@
   ],
   "bearer-after-challenge": [
     "tests/acceptance/key-vault/dotnet/Keys.cs::test_dotnet_key_bearer_after_challenge"
+  ],
+  "kvc-create-self-signed": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_create_self_signed"
+  ],
+  "kvc-x509-public-part": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_x509_public_part"
+  ],
+  "kvc-download-pkcs12": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_download_pkcs12"
+  ],
+  "kvc-download-pem-versioned": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_download_pem_versioned"
+  ],
+  "kvc-existing-keeps-working": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_existing_keeps_working"
+  ],
+  "kvc-second-version": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_second_version"
+  ],
+  "kvc-list-pages": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_list_pages"
+  ],
+  "kvc-policy-read-update": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_policy_read_update"
+  ],
+  "kvc-update-properties": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_update_properties"
+  ],
+  "kvc-import-pfx": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_import_pfx"
+  ],
+  "kvc-import-pem": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_import_pem"
+  ],
+  "kvc-pending-read": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_pending_read"
+  ],
+  "kvc-pending-cancel": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_pending_cancel"
+  ],
+  "kvc-pending-delete": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_pending_delete"
+  ],
+  "kvc-soft-delete-cycle": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_soft_delete_cycle"
+  ],
+  "kvc-not-found": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_not_found"
+  ],
+  "kvc-forbidden-status": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_forbidden_status"
+  ],
+  "kvc-merge": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_merge"
+  ],
+  "kvc-mixed-case-name": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_mixed_case_name"
+  ],
+  "kvc-key-signs": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_key_signs"
+  ],
+  "kvc-deleted-name-conflict": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_deleted_name_conflict"
+  ],
+  "kvc-challenge-probe": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_challenge_probe"
+  ],
+  "kvc-bearer-after-challenge": [
+    "tests/acceptance/key-vault/dotnet/CertificateScenarios.cs::test_kvc_bearer_after_challenge"
   ]
 }

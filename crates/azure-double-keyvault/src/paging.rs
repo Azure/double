@@ -5,6 +5,7 @@ use azure_double_provider::{Call, Response, http::StatusCode};
 use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
 
+use crate::certificates::managed;
 use crate::{KeyVault, SecretState};
 
 /// The value of the query parameter `name`, percent-decoded. The parameter's name is decoded before
@@ -73,13 +74,22 @@ pub(crate) fn list(
         .secrets
         .snapshot()
         .iter()
-        .flat_map(|(_, entry)| {
-            let SecretState::Live(secret) = &*entry.value else {
-                return Vec::new();
-            };
-            if versions && name != Some(secret.name.as_str()) {
+        .flat_map(|(stored, entry)| {
+            if versions && !name.is_some_and(|name| stored.eq_ignore_ascii_case(name)) {
                 return Vec::new();
             }
+            let certificate;
+            let secret = match &*entry.value {
+                SecretState::Live(secret) => secret,
+                SecretState::Deleted(_) => return Vec::new(),
+                SecretState::Certificate => {
+                    certificate = managed::secret(vault, stored, false);
+                    match &certificate {
+                        Some(secret) => secret,
+                        None => return Vec::new(),
+                    }
+                }
+            };
             if versions {
                 secret
                     .versions

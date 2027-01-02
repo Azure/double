@@ -129,6 +129,7 @@ fn record(vault: &KeyVault) -> Option<(bool, Vec<String>)> {
         let (deleted, secret) = match &*entry.value {
             SecretState::Live(secret) => (false, secret),
             SecretState::Deleted(deleted) => (true, &deleted.secret),
+            SecretState::Certificate => panic!("no certificate has the name"),
         };
         let versions = secret
             .versions

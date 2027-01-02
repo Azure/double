@@ -389,8 +389,105 @@ fn a_call_to_an_undeclared_route_is_not_found() {
     assert_eq!(body, json!({"error": {"code": "NotFound"}}));
 }
 
+/// The certificate routes, each with the operation it answers. The contacts, issuers, backup and
+/// restore routes name none, because Azure Double refuses them.
+const CERTIFICATE_ROUTES: [(&str, &str, Option<&str>); 32] = [
+    ("GET", "/certificates/contacts", None),
+    ("PUT", "/certificates/contacts", None),
+    ("DELETE", "/certificates/contacts", None),
+    ("GET", "/certificates/issuers", None),
+    ("GET", "/certificates/issuers/{issuer}", None),
+    ("PUT", "/certificates/issuers/{issuer}", None),
+    ("PATCH", "/certificates/issuers/{issuer}", None),
+    ("DELETE", "/certificates/issuers/{issuer}", None),
+    ("POST", "/certificates/restore", None),
+    ("POST", "/certificates/{name}/backup", None),
+    ("GET", "/certificates", Some("GetCertificates")),
+    ("GET", "/certificates/", None),
+    (
+        "POST",
+        "/certificates/{name}/create",
+        Some("CreateCertificate"),
+    ),
+    (
+        "POST",
+        "/certificates/{name}/import",
+        Some("ImportCertificate"),
+    ),
+    (
+        "GET",
+        "/certificates/{name}/versions",
+        Some("GetCertificateVersions"),
+    ),
+    (
+        "GET",
+        "/certificates/{name}/policy",
+        Some("GetCertificatePolicy"),
+    ),
+    (
+        "PATCH",
+        "/certificates/{name}/policy",
+        Some("UpdateCertificatePolicy"),
+    ),
+    (
+        "GET",
+        "/certificates/{name}/pending",
+        Some("GetCertificateOperation"),
+    ),
+    (
+        "PATCH",
+        "/certificates/{name}/pending",
+        Some("UpdateCertificateOperation"),
+    ),
+    (
+        "DELETE",
+        "/certificates/{name}/pending",
+        Some("DeleteCertificateOperation"),
+    ),
+    (
+        "POST",
+        "/certificates/{name}/pending/merge",
+        Some("MergeCertificate"),
+    ),
+    ("GET", "/certificates/{name}/", Some("GetCertificate")),
+    ("GET", "/certificates/{name}", None),
+    (
+        "GET",
+        "/certificates/{name}/{version}",
+        Some("GetCertificate"),
+    ),
+    ("PATCH", "/certificates/{name}/", Some("UpdateCertificate")),
+    ("PATCH", "/certificates/{name}", None),
+    (
+        "PATCH",
+        "/certificates/{name}/{version}",
+        Some("UpdateCertificate"),
+    ),
+    ("DELETE", "/certificates/{name}", Some("DeleteCertificate")),
+    (
+        "GET",
+        "/deletedcertificates",
+        Some("GetDeletedCertificates"),
+    ),
+    (
+        "GET",
+        "/deletedcertificates/{name}",
+        Some("GetDeletedCertificate"),
+    ),
+    (
+        "POST",
+        "/deletedcertificates/{name}/recover",
+        Some("RecoverDeletedCertificate"),
+    ),
+    (
+        "DELETE",
+        "/deletedcertificates/{name}",
+        Some("PurgeDeletedCertificate"),
+    ),
+];
+
 /// Each route names the operation of the pinned specification that its method and path answer:
-/// the secrets and keys routes, including the trailing-slash and versioned aliases of `GetSecret`,
+/// the secrets, keys and certificates routes, including the trailing-slash and versioned aliases of `GetSecret`,
 /// `UpdateSecret`, `GetKey` and `UpdateKey`, and the vault routes on the Resource Manager. A route
 /// for a shape the released client sends but no pinned file defines names no operation.
 #[test]
@@ -459,6 +556,7 @@ fn each_route_names_the_operation_of_its_method_and_path() {
         ("POST", "/keys/{name}/{version}/encrypt", Some("encrypt")),
         ("POST", "/keys/{name}/{version}/decrypt", Some("decrypt")),
     ];
+    expected.extend(CERTIFICATE_ROUTES);
     expected.sort_unstable();
     let expected: Vec<(String, &str, Option<&str>)> = expected
         .into_iter()

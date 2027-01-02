@@ -575,6 +575,7 @@
       "files": [
         "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
         "specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json",
+        "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
         "specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json"
       ],
       "newer_stable": [],
@@ -851,6 +852,195 @@
           "line": 1313,
           "method": "POST",
           "path": "/rng"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "GetCertificates",
+          "line": 57,
+          "method": "GET",
+          "path": "/certificates"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "DeleteCertificate",
+          "line": 108,
+          "method": "DELETE",
+          "path": "/certificates/{certificate-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "GetCertificate",
+          "line": 147,
+          "method": "GET",
+          "path": "/certificates/{certificate-name}/{certificate-version}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "UpdateCertificate",
+          "line": 192,
+          "method": "PATCH",
+          "path": "/certificates/{certificate-name}/{certificate-version}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "BackupCertificate",
+          "line": 249,
+          "method": "POST",
+          "path": "/certificates/{certificate-name}/backup"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "CreateCertificate",
+          "line": 288,
+          "method": "POST",
+          "path": "/certificates/{certificate-name}/create"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "ImportCertificate",
+          "line": 338,
+          "method": "POST",
+          "path": "/certificates/{certificate-name}/import"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "GetCertificateOperation",
+          "line": 388,
+          "method": "GET",
+          "path": "/certificates/{certificate-name}/pending"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "UpdateCertificateOperation",
+          "line": 425,
+          "method": "PATCH",
+          "path": "/certificates/{certificate-name}/pending"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "DeleteCertificateOperation",
+          "line": 472,
+          "method": "DELETE",
+          "path": "/certificates/{certificate-name}/pending"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "MergeCertificate",
+          "line": 511,
+          "method": "POST",
+          "path": "/certificates/{certificate-name}/pending/merge"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "GetCertificatePolicy",
+          "line": 560,
+          "method": "GET",
+          "path": "/certificates/{certificate-name}/policy"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "UpdateCertificatePolicy",
+          "line": 597,
+          "method": "PATCH",
+          "path": "/certificates/{certificate-name}/policy"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "GetCertificateVersions",
+          "line": 645,
+          "method": "GET",
+          "path": "/certificates/{certificate-name}/versions"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "GetCertificateContacts",
+          "line": 697,
+          "method": "GET",
+          "path": "/certificates/contacts"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "SetCertificateContacts",
+          "line": 726,
+          "method": "PUT",
+          "path": "/certificates/contacts"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "DeleteCertificateContacts",
+          "line": 764,
+          "method": "DELETE",
+          "path": "/certificates/contacts"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "GetCertificateIssuers",
+          "line": 795,
+          "method": "GET",
+          "path": "/certificates/issuers"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "GetCertificateIssuer",
+          "line": 839,
+          "method": "GET",
+          "path": "/certificates/issuers/{issuer-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "SetCertificateIssuer",
+          "line": 876,
+          "method": "PUT",
+          "path": "/certificates/issuers/{issuer-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "UpdateCertificateIssuer",
+          "line": 923,
+          "method": "PATCH",
+          "path": "/certificates/issuers/{issuer-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "DeleteCertificateIssuer",
+          "line": 970,
+          "method": "DELETE",
+          "path": "/certificates/issuers/{issuer-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "RestoreCertificate",
+          "line": 1009,
+          "method": "POST",
+          "path": "/certificates/restore"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "GetDeletedCertificates",
+          "line": 1050,
+          "method": "GET",
+          "path": "/deletedcertificates"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "GetDeletedCertificate",
+          "line": 1101,
+          "method": "GET",
+          "path": "/deletedcertificates/{certificate-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "PurgeDeletedCertificate",
+          "line": 1138,
+          "method": "DELETE",
+          "path": "/deletedcertificates/{certificate-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "id": "RecoverDeletedCertificate",
+          "line": 1174,
+          "method": "POST",
+          "path": "/deletedcertificates/{certificate-name}/recover"
         },
         {
           "file": "specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",

@@ -25,6 +25,7 @@ static partial class Tests
 
   const string OwnTokens = "The case signs its own tokens, and Azure accepts only the tokens it issues.";
   const string OwnCertificates = "The case signs in at Azure Double with a certificate that Azure Double issued.";
+  const string NoCertificatePermissions = "The application of the Azure run can use only secrets, so it can't create a certificate.";
   const string NoKeyPermissions = "The application of the Azure run can use only secrets, so it can't create a key.";
 
   // Every .NET case the suite requires. run_azure.py has the Python cases. The challenge case comes first, because
@@ -77,6 +78,29 @@ static partial class Tests
     Skips("disabled-and-not-permitted", "Keys.cs::test_dotnet_key_disabled_and_not_permitted", NoKeyPermissions),
     Skips("challenge-probe-without-token", "Keys.cs::test_dotnet_key_challenge_probe", NoKeyPermissions),
     Skips("bearer-after-challenge", "Keys.cs::test_dotnet_key_bearer_after_challenge", NoKeyPermissions),
+    Skips("kvc-create-self-signed", "CertificateScenarios.cs::test_kvc_create_self_signed", NoCertificatePermissions),
+    Skips("kvc-x509-public-part", "CertificateScenarios.cs::test_kvc_x509_public_part", NoCertificatePermissions),
+    Skips("kvc-download-pkcs12", "CertificateScenarios.cs::test_kvc_download_pkcs12", NoCertificatePermissions),
+    Skips("kvc-download-pem-versioned", "CertificateScenarios.cs::test_kvc_download_pem_versioned", NoCertificatePermissions),
+    Skips("kvc-existing-keeps-working", "CertificateScenarios.cs::test_kvc_existing_keeps_working", NoCertificatePermissions),
+    Skips("kvc-second-version", "CertificateScenarios.cs::test_kvc_second_version", NoCertificatePermissions),
+    Skips("kvc-list-pages", "CertificateScenarios.cs::test_kvc_list_pages", NoCertificatePermissions),
+    Skips("kvc-policy-read-update", "CertificateScenarios.cs::test_kvc_policy_read_update", NoCertificatePermissions),
+    Skips("kvc-update-properties", "CertificateScenarios.cs::test_kvc_update_properties", NoCertificatePermissions),
+    Skips("kvc-import-pfx", "CertificateScenarios.cs::test_kvc_import_pfx", NoCertificatePermissions),
+    Skips("kvc-import-pem", "CertificateScenarios.cs::test_kvc_import_pem", NoCertificatePermissions),
+    Skips("kvc-pending-read", "CertificateScenarios.cs::test_kvc_pending_read", NoCertificatePermissions),
+    Skips("kvc-pending-cancel", "CertificateScenarios.cs::test_kvc_pending_cancel", NoCertificatePermissions),
+    Skips("kvc-pending-delete", "CertificateScenarios.cs::test_kvc_pending_delete", NoCertificatePermissions),
+    Skips("kvc-soft-delete-cycle", "CertificateScenarios.cs::test_kvc_soft_delete_cycle", NoCertificatePermissions),
+    Skips("kvc-not-found", "CertificateScenarios.cs::test_kvc_not_found", NoCertificatePermissions),
+    Skips("kvc-forbidden-status", "CertificateScenarios.cs::test_kvc_forbidden_status", NoCertificatePermissions),
+    Skips("kvc-merge", "CertificateScenarios.cs::test_kvc_merge", NoCertificatePermissions),
+    Skips("kvc-mixed-case-name", "CertificateScenarios.cs::test_kvc_mixed_case_name", NoCertificatePermissions),
+    Skips("kvc-key-signs", "CertificateScenarios.cs::test_kvc_key_signs", NoCertificatePermissions),
+    Skips("kvc-deleted-name-conflict", "CertificateScenarios.cs::test_kvc_deleted_name_conflict", NoCertificatePermissions),
+    Skips("kvc-challenge-probe", "CertificateScenarios.cs::test_kvc_challenge_probe", NoCertificatePermissions),
+    Skips("kvc-bearer-after-challenge", "CertificateScenarios.cs::test_kvc_bearer_after_challenge", NoCertificatePermissions),
   ];
 
   static AzureCase Runs(string id, string test, Func<AzureClients, Task> run) => new(id, test, run, null);

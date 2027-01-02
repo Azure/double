@@ -135,7 +135,7 @@ The response body includes the provider roster:
       {"name": "arm", "reason": "asked", "summary": "Azure Resource Manager cloud metadata, subscription reads, the tenant list and resource groups."},
       {"name": "authority", "reason": "asked", "summary": "The Microsoft Entra sign-in authority."},
       {"name": "devops", "reason": "asked", "summary": "The Azure DevOps emulator."},
-      {"name": "key-vault", "reason": "asked", "summary": "Azure Key Vault secrets and keys."},
+      {"name": "key-vault", "reason": "asked", "summary": "Azure Key Vault secrets, keys and certificates."},
       {"name": "mail", "reason": "asked", "summary": "The fake mail system."},
       {"name": "managed-identity", "reason": "asked", "summary": "Managed identities for Azure resources."},
       {"name": "monitor", "reason": "asked", "summary": "The request view and the Activity Log."},
