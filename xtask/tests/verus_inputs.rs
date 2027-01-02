@@ -1226,7 +1226,12 @@ fn a_normal_dependency_does_not_borrow_features_from_the_same_version_at_another
 
     let cargo = || git_source_command(&fixture, Command::new(env!("CARGO")), workspace.as_ref());
     let version = git_source_stdout(cargo().arg("--version"));
-    assert_eq!(version.split_whitespace().nth(1), Some("1.100.1"));
+    let pin: toml::Table = workspace
+        .read("rust-toolchain.toml")
+        .parse()
+        .expect("the toolchain pin is TOML");
+    let channel = pin["toolchain"]["channel"].as_str().expect("a channel");
+    assert_eq!(version.split_whitespace().nth(1), Some(channel));
     git_source_stdout(
         cargo()
             .env("CARGO_NET_OFFLINE", "false")
