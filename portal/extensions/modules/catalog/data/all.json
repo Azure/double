@@ -2827,8 +2827,8 @@
         "tests/acceptance/storage/update/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 136,
-        "passedRecorded": 45,
+        "requiredScenarios": 138,
+        "passedRecorded": 47,
         "clients": [
           "Azure.Storage.Common 12.29.1",
           "Azure.Storage.Queues 12.28.2",
@@ -3389,6 +3389,32 @@
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-error-codes",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-upload-17-mib",
+          "name": "Blob upload 17 mib",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blocks-17-mib",
+          "name": "Blocks 17 mib",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks",
           "acceptance": {
             "result": "scenario-only",
             "clients": []

@@ -3405,6 +3405,172 @@
         }
       }
     ],
+    "blob-upload-17-mib": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container{unique}?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "{17825792 bytes, SHA-256 9EBAD977BD5A920E86DAE05AA8EC46C5D28D4917459FF2DFA4CB007CF1704CDA}",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "17825792",
+            "content-type": "application/octet-stream",
+            "user-agent": "{user-agent}",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container{unique}/blob{unique}"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "content-md5": "0p2U871D8sIRyNQGxOE/WQ==",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "B0IXzLgkC2M=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "HEAD",
+          "target": "/container{unique}/blob{unique}"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "accept-ranges": "bytes",
+            "content-length": "17825792",
+            "content-md5": "0p2U871D8sIRyNQGxOE/WQ==",
+            "content-type": "application/octet-stream",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/container{unique}/blob{unique}"
+        },
+        "response": {
+          "body": "{17825792 bytes, SHA-256 9EBAD977BD5A920E86DAE05AA8EC46C5D28D4917459FF2DFA4CB007CF1704CDA}",
+          "headers": {
+            "accept-ranges": "bytes",
+            "content-length": "17825792",
+            "content-md5": "0p2U871D8sIRyNQGxOE/WQ==",
+            "content-type": "application/octet-stream",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/container{unique}?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 202
+        }
+      }
+    ],
     "blob-version-2026-02-06": [
       {
         "request": {
@@ -5401,6 +5567,161 @@
             "accept-ranges": "bytes",
             "content-length": "20",
             "content-md5": "{md5}",
+            "content-type": "application/octet-stream",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-access-tier": "Hot",
+            "x-ms-access-tier-inferred": "true",
+            "x-ms-blob-type": "BlockBlob",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-creation-time": "{date}",
+            "x-ms-lease-state": "available",
+            "x-ms-lease-status": "unlocked",
+            "x-ms-request-id": "{guid}",
+            "x-ms-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 200
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "DELETE",
+          "target": "/container{unique}?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 202
+        }
+      }
+    ],
+    "blocks-17-mib": [
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container{unique}?restype=container"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-request-id": "{guid}",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "{17825792 bytes, SHA-256 9EBAD977BD5A920E86DAE05AA8EC46C5D28D4917459FF2DFA4CB007CF1704CDA}",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "17825792",
+            "content-type": "application/octet-stream",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container{unique}/blob{unique}?comp=block&blockid=MQ%3D%3D"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "B0IXzLgkC2M=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><BlockList><Latest>MQ==</Latest></BlockList>",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "content-length": "99",
+            "content-type": "application/xml",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "PUT",
+          "target": "/container{unique}/blob{unique}?comp=blocklist"
+        },
+        "response": {
+          "body": "",
+          "headers": {
+            "content-length": "0",
+            "date": "{date}",
+            "etag": "\"{etag}\"",
+            "last-modified": "{date}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-content-crc64": "EM2NjpR6IGk=",
+            "x-ms-request-id": "{guid}",
+            "x-ms-request-server-encrypted": "true",
+            "x-ms-version": "2026-10-06"
+          },
+          "status": 201
+        }
+      },
+      {
+        "request": {
+          "body": "",
+          "headers": {
+            "accept": "application/xml",
+            "authorization": "{redacted}",
+            "user-agent": "{user-agent}",
+            "x-ms-client-request-id": "{guid}",
+            "x-ms-date": "{date}",
+            "x-ms-version": "2026-10-06"
+          },
+          "method": "GET",
+          "target": "/container{unique}/blob{unique}"
+        },
+        "response": {
+          "body": "{17825792 bytes, SHA-256 9EBAD977BD5A920E86DAE05AA8EC46C5D28D4917459FF2DFA4CB007CF1704CDA}",
+          "headers": {
+            "accept-ranges": "bytes",
+            "content-length": "17825792",
             "content-type": "application/octet-stream",
             "date": "{date}",
             "etag": "\"{etag}\"",
@@ -10339,7 +10660,7 @@
             "x-ms-version": "2026-04-06"
           },
           "method": "GET",
-          "target": "/queue{unique}2?comp=metadata&timeout=30"
+          "target": "/queue{unique}6?comp=metadata&timeout=30"
         },
         "response": {
           "body": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>QueueNotFound</Code><Message>The specified queue does not exist.\nRequestId:{guid}\nTime:{time}</Message></Error>",
