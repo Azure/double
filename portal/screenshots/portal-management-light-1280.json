@@ -3,5 +3,5 @@
   "doc": "docs/portal.md",
   "page": "management.html",
   "script": "portal/scripts/capture-management-screenshots.mjs",
-  "fingerprint": "3b0b24af0776aa36ec0a7e3a27720d1c"
+  "fingerprint": "4b3c0a92a85885883e8616954b94bd36"
 }
