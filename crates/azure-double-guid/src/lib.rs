@@ -64,6 +64,9 @@ impl From<Guid> for u128 {
 }
 
 /// The length of a GUID's text: 32 digits and 4 hyphens.
+#[cfg_attr(feature = "verus", vstd::prelude::verus_verify)]
+const TEXT_LENGTH: usize = 36;
+
 /// Continues parsing a fixed-length GUID after the accepted prefix.
 #[cfg_attr(
     feature = "verus",
@@ -119,7 +122,7 @@ fn parse_guid_bytes_from(bytes: &[u8], index: usize, value: u128) -> Option<u128
         },
 ))]
 fn parse_guid_bytes(bytes: &[u8]) -> Option<u128> {
-    if bytes.len() != 36 {
+    if bytes.len() != TEXT_LENGTH {
         return None;
     }
     parse_guid_bytes_from(bytes, 0, 0)
@@ -269,6 +272,7 @@ mod tests {
             "96105bea-7666-4165-8e4e2-20407addb9b",
             "+6105bea-7666-4165-8e4e-220407addb9b",
             "\u{e9}6105be-7666-4165-8e4e-220407addb9b",
+            "96105bea-7666-4165-8e4e-220407addb\u{e9}",
         ] {
             assert_eq!(text.parse::<Guid>(), Err(ParseGuidError), "{text:?}");
         }

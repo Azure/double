@@ -54,7 +54,7 @@ The same job fetches the [Graph proof's lockfile](../crates/azure-double/verus/C
 
 ### GUID parsing proof
 
-The same job fetches the [GUID proof's lockfile](../crates/azure-double-guid/verus/Cargo.lock) and verifies `azure_double_guid::parse_guid_bytes` under the `azure-double-guid-proof` root. A fault control changes a decimal digit conversion and requires Verus to reject the resulting false value. The [GUID parsing contract](design/verus-verification.md#guid-parsing) and [local check](local-checks.md#guid-parsing-proof) describe the boundary and measurement.
+The same job fetches the [GUID proof's lockfile](../crates/azure-double-guid/verus/Cargo.lock) and verifies `azure_double_guid::parse_guid_bytes` under the `azure-double-guid-proof` root. A fault control flips the lowest bit of the parsed value (`value ^ 1`) and requires Verus to reject the false result. The [GUID parsing contract](design/verus-verification.md#guid-parsing) and [local check](local-checks.md#guid-parsing-proof) describe the boundary and measurement.
 
 ## Samples
 

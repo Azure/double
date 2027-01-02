@@ -70,7 +70,7 @@ The proof covers `range::page` and the paging walk in the same file. Repeat it, 
 
 The [GUID proof manifest](../crates/azure-double-guid/verus/Cargo.toml) builds the same production source as the `azure-double-guid` crate and has its own [lockfile](../crates/azure-double-guid/verus/Cargo.lock). The proof checks `azure_double_guid::parse_guid_bytes`, which `Guid::from_str` calls. The [GUID parsing contract](design/verus-verification.md#guid-parsing) defines the byte length, hyphen positions, ASCII hexadecimal alphabet, value order and rejection boundary.
 
-The fault controls change the production digit conversion and require the verifier to reject the false result. The proof covers parsing only; formatting and caller-specific error mapping stay under their own guarantees and tests. The proof's container duration and verifier-reported time belong in the pull request description and the run report.
+The fault control flips the lowest bit of the parser's result (`value ^ 1`) and requires the verifier to reject it. The proof covers parsing only; formatting and caller-specific error mapping stay under their own guarantees and tests. The proof's container duration and verifier-reported time belong in the pull request description and the run report.
 
 ### Update the verifier
 
