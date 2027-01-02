@@ -18,7 +18,7 @@ md-5 = { workspace = true }
 ring = { workspace = true }
 roxmltree = { workspace = true }
 serde_json = { workspace = true }
-time = { workspace = true, features = ["formatting", "std"] }
+time = { workspace = true, features = ["formatting", "parsing", "std"] }
 
 [package.metadata.azure-double]
 # This crate declares a provider with `declaration()`. The azure-double build calls it.

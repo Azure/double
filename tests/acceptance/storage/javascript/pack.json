@@ -422,6 +422,270 @@
   },
   {
    "case": {
+    "id": "blob-sas-read",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 reads a blob's properties and downloads it with a signature for the blob with permission r.",
+    "expected_result": "Both requests succeed, and the download returns the content.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2026-12-31",
+     "content": "Read permission covers the content, block list, properties, and metadata of a blob."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-sas-read-without-version",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 signs the address of a blob with permission r, and Node's HTTP client gets the address without an x-ms-version header.",
+    "expected_result": "The answer is 200 with the content, at the version in the signature.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/versioning-for-the-azure-storage-services",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2026-12-31",
+     "content": "A request with a shared access signature and no x-ms-version header uses the version in sv."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-sas-write",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads a new blob and uploads it again with a signature for the blob with permission w.",
+    "expected_result": "Both uploads succeed, and a download with the account key returns the second content.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2026-12-31",
+     "content": "Write permission covers creating a blob and replacing its content."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-sas-create",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads a new blob with a signature for the blob with permission c, and uploads it again without and with If-None-Match: *.",
+    "expected_result": "The first upload succeeds. Each of the others gets 403 with the error code UnauthorizedBlobOverwrite and changes nothing.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2026-12-31",
+     "content": "Create permission covers writing a new blob."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-sas-delete",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 deletes a blob with a signature for the blob with permission d.",
+    "expected_result": "The request succeeds and the blob is gone.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2026-12-31",
+     "content": "Delete permission covers deleting a blob."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-sas-container",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 lists the blobs of a container and downloads one with a signature for the container with permissions r and l.",
+    "expected_result": "Both requests succeed.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-signed-resource-field-blob-storage-only",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2026-12-31",
+     "content": "A signature with sr=c covers the content of any blob in the container and the list of its blobs."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-sas-expired-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 downloads a blob with signatures that expired an hour ago: without a start time, with one, and made with another key.",
+    "expected_result": "Each request gets 403 with the error code AuthenticationFailed.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-signature-validity-interval",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2026-12-31",
+     "content": "The signature is invalid after the time in se."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-sas-not-started-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 downloads a blob with a signature that starts in an hour.",
+    "expected_result": "The answer is 403 with the error code AuthenticationFailed.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-signature-validity-interval",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2026-12-31",
+     "content": "The signature is valid from the time in st."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-sas-wrong-key-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 downloads a blob and reads its properties with a signature that another key made.",
+    "expected_result": "Each request gets 403 with the error code AuthenticationFailed.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-signature",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2026-12-31",
+     "content": "The signature is an HMAC computed over the string-to-sign with the account key."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-sas-other-blob-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 downloads a blob and lists its container with a signature for another blob of the container.",
+    "expected_result": "Each request gets 403 with the error code AuthenticationFailed.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-signed-resource-field-blob-storage-only",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2026-12-31",
+     "content": "A signature with sr=b covers the content and metadata of the blob it was made for."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-sas-permission-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 uploads and deletes with permission r, downloads and reads properties with permission w, and lists a container with permission r.",
+    "expected_result": "Each request gets 403 with the error code AuthorizationPermissionMismatch, and the blob is unchanged.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-permissions",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2026-12-31",
+     "content": "The permissions in sp are the operations that a client may do."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-sas-container-operation-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 creates and deletes a container with a signature for the container that has permissions r, c, w, d, and l.",
+    "expected_result": "Each request gets 403 with the error code AuthorizationFailure, and the container is unchanged.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2026-12-31",
+     "content": "A service signature cannot authorize creating or deleting a container."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
     "id": "queue-message-lifecycle-defaults",
     "kind": "positive",
     "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
