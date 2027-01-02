@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use azure_double_provider::resources::Scopes;
+use azure_double_provider::resources::{Admission, Scopes};
 use azure_double_provider::{Bytes, Gate, Origins, http::Request};
 
 use super::sets::ScaleSet;
@@ -42,7 +42,7 @@ fn patch_during(delete: bool) -> (StatusCode, Option<Value>) {
     let (resources, sets) = (Resources::default(), Arc::new(Sets::default()));
     let stored = ScaleSet {
         document: Arc::new(json!({"sku":{"capacity":2},"tags":{"phase":"blue"}})),
-        admission: Default::default(),
+        admission: Admission::default(),
     };
     let _ = sets.0.put(ID, stored, Precondition::None);
     let race = Race {
