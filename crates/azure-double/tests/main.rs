@@ -20,6 +20,7 @@ mod certificate;
 mod cli;
 mod client;
 mod cloud_settings;
+mod communication_services;
 mod compute;
 mod devops_agents;
 mod devops_extensions;

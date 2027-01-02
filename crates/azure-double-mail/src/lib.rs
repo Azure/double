@@ -20,8 +20,8 @@
 //!
 //! The example is a stand-in. `Monitor` is defined in the example to show how a sender holds a
 //! [`Mailbox`]: it isn't the Azure Monitor emulator and it implements no Azure operation. The
-//! Azure Monitor action group's email receiver is the scenario it follows, and no emulator
-//! sends that mail through this crate yet.
+//! Azure Monitor action group's email receiver is the scenario it follows, and the Azure
+//! Monitor emulator doesn't send that mail yet.
 //!
 //! ```
 //! use azure_double_ambient::ServiceClock;

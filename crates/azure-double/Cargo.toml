@@ -31,6 +31,7 @@ azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
 azure-double-app-configuration = { version = "0.1.0", path = "../azure-double-app-configuration" }
 azure-double-arm = { version = "0.1.0", path = "../azure-double-arm" }
 azure-double-bearer = { version = "0.1.0", path = "../azure-double-bearer" }
+azure-double-communication-services = { version = "0.1.0", path = "../azure-double-communication-services" }
 azure-double-compute = { version = "0.1.0", path = "../azure-double-compute" }
 azure-double-devops = { version = "0.1.0", path = "../azure-double-devops" }
 azure-double-directory = { version = "0.1.0", path = "../azure-double-directory" }

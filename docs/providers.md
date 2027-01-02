@@ -232,7 +232,7 @@ Keep the handle and call `Flags::is_on` when the provider needs the flag's curre
 
 ### Send mail
 
-A provider that tells a person something, such as an alert that fired, can send it to a [mailbox](mail.md) instead of to a real mail system. The provider takes an `azure_double_mail::Mailbox` in its constructor, keeps it, and calls `mailbox.deliver(draft)` where it has the message to send. A `Mailbox` is a cheap handle: each clone delivers to the same inboxes. The contract needs no change for a provider to send mail, and [Send mail from an emulator](mail.md#send-mail-from-an-emulator) shows the code. No provider sends mail.
+A provider that tells a person something, such as an alert that fired, can send it to a [mailbox](mail.md) instead of to a real mail system. The provider takes an `azure_double_mail::Mailbox` in its constructor, keeps it, and calls `mailbox.deliver(draft)` where it has the message to send. A `Mailbox` is a cheap handle: each clone delivers to the same inboxes. The contract needs no change for a provider to send mail, and [Send mail from an emulator](mail.md#send-mail-from-an-emulator) shows the code. [Azure Communication Services](services/communication-services/README.md) is the one provider that sends mail.
 
 ## Command groups
 

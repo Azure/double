@@ -6429,6 +6429,31 @@
         }
       ],
       "short": "compute"
+    },
+    {
+      "api_version": "2025-09-01",
+      "commit": "83327afe471d7a2eb923de58b163658d45e0e5a7",
+      "files": [
+        "specification/communication/data-plane/Email/stable/2025-09-01/CommunicationServicesEmail.json"
+      ],
+      "newer_stable": [],
+      "operations": [
+        {
+          "file": "specification/communication/data-plane/Email/stable/2025-09-01/CommunicationServicesEmail.json",
+          "id": "Email_GetSendResult",
+          "line": 15,
+          "method": "GET",
+          "path": "/emails/operations/{operationId}"
+        },
+        {
+          "file": "specification/communication/data-plane/Email/stable/2025-09-01/CommunicationServicesEmail.json",
+          "id": "Email_Send",
+          "line": 77,
+          "method": "POST",
+          "path": "/emails:send"
+        }
+      ],
+      "short": "communication-services"
     }
   ]
 }

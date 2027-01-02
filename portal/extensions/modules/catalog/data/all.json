@@ -46,6 +46,10 @@
       "title": "Azure Compute"
     },
     {
+      "id": "communication-services",
+      "title": "Azure Communication Services"
+    },
+    {
       "id": "mail",
       "title": "Mail"
     },
@@ -6200,6 +6204,298 @@
           "name": "Fetch signing keys from the discovery document's jwks_uri",
           "apiVersion": null,
           "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
+    },
+    "communication-services": {
+      "schema": 1,
+      "service": "communication-services",
+      "title": "Azure Communication Services",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/communication-services/clients.md",
+        "docs/services/communication-services/operations.md",
+        "tests/acceptance/communication-services/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 10,
+        "passedRecorded": 10,
+        "clients": [
+          "Azure.Communication.Email 1.1.0"
+        ]
+      },
+      "entries": [
+        {
+          "service": "communication-services",
+          "id": "email-send-and-poll-access-key",
+          "name": "Email send and poll access key",
+          "apiVersion": "2025-09-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "email-get-send-result-by-id",
+          "name": "Email get send result by id",
+          "apiVersion": "2025-09-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "email-inbox-delivery",
+          "name": "Email inbox delivery",
+          "apiVersion": "2025-09-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "email-multiple-recipients-bcc-hidden",
+          "name": "Email multiple recipients bcc hidden",
+          "apiVersion": "2025-09-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "email-reply-to-headers-attachment",
+          "name": "Email reply to headers attachment",
+          "apiVersion": "2025-09-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "email-send-entra-token-credential",
+          "name": "Email send entra token credential",
+          "apiVersion": "2025-09-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "email-wrong-access-key-refused",
+          "name": "Email wrong access key refused",
+          "apiVersion": "2025-09-01",
+          "surface": "cross-cutting",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "email-no-recipient-refused-by-client",
+          "name": "Email no recipient refused by client",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "passed",
+            "clients": [
+              "Azure.Communication.Email 1.1.0"
+            ]
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "email-same-operation-id-single-delivery",
+          "name": "Email same operation id single delivery",
+          "apiVersion": "2025-09-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "email-offline-send",
+          "name": "Email offline send",
+          "apiVersion": "2025-09-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "email-wrong-access-key-error-code",
+          "name": "Email wrong access key error code",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "No source gives the status and code for a signature that doesn't match, so no scenario asserts them. Azure Double answers 501 and delivers nothing.",
+          "source": "https://learn.microsoft.com/en-us/rest/api/communication/authentication",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "email-unknown-sender-address",
+          "name": "Email unknown sender address",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "No source gives the status and code for a sender address the resource doesn't have, or says whether the send or its operation fails, so no scenario asserts it. Azure Double answers 501 and delivers nothing.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/83327afe471d7a2eb923de58b163658d45e0e5a7/specification/communication/data-plane/Email/stable/2025-09-01/CommunicationServicesEmail.json#L116-L128",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "email-malformed-recipient-address",
+          "name": "Email malformed recipient address",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "No source gives the status and code for a recipient that isn't an email address, and the released client sends it without a check, so no scenario asserts it. Azure Double answers 501 and delivers nothing.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/83327afe471d7a2eb923de58b163658d45e0e5a7/specification/communication/data-plane/Email/stable/2025-09-01/CommunicationServicesEmail.json#L116-L128",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "email-repeat-operation-id-answer",
+          "name": "Email repeat operation id answer",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "No source gives the answer to a repeated operation ID, so no scenario asserts it. Azure Double answers 501 and delivers no second copy.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/83327afe471d7a2eb923de58b163658d45e0e5a7/specification/communication/data-plane/Email/stable/2025-09-01/CommunicationServicesEmail.json#L77",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "signing-in-again-after-a-claims-challenge",
+          "name": "Signing in again after a claims challenge.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "No source shows the email service answering a token with a claims challenge, so Azure Double never sends one.",
+          "source": "https://github.com/Azure/azure-sdk-for-net/blob/3620d1a5ac0c80d1bd7061c65e7a54583ca53f22/sdk/core/Azure.Core/src/Pipeline/BearerTokenAuthenticationPolicy.cs#L129-L153",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "delivery-reports-engagement-tracking-suppression-lists-and-r",
+          "name": "Delivery reports, engagement tracking, suppression lists, and rate limits.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The service delivers every accepted message and doesn't limit sends by rate.",
+          "source": "https://learn.microsoft.com/en-us/azure/communication-services/concepts/email/email-overview",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "creating-resources-domains-and-sender-usernames-through-azur",
+          "name": "Creating resources, domains, and sender usernames through Azure Resource Manager.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The management API creates the resource, and Resource Manager serves no Communication Services resources.",
+          "source": "https://learn.microsoft.com/en-us/azure/communication-services/concepts/email/email-domain-and-sender-authentication",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "sms-chat-calling-rooms-and-identity-tokens",
+          "name": "SMS, chat, calling, rooms, and identity tokens.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The listener serves only the email API.",
+          "source": "https://learn.microsoft.com/en-us/azure/communication-services/overview",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "token",
+          "name": "token",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "communication-services",
+          "id": "instance-discovery",
+          "name": "instance discovery",
+          "apiVersion": null,
+          "surface": "data-plane",
           "state": "discovered",
           "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
           "source": null,

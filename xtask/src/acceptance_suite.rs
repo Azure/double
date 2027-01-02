@@ -387,6 +387,17 @@ const SUITES: &[Suite] = &[
         input: None,
         azure: None,
     },
+    Suite {
+        name: "communication-services",
+        product: "communication-services/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/communication-services-client",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
 ];
 
 /// What a run tests.
