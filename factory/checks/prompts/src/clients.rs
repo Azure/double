@@ -122,10 +122,13 @@ fn program(root: &Path, entries: &Entries<'_>, tree: &Path, project: &str) -> Re
     ))
 }
 
+/// Exit status Podman uses for its own errors.
+const PODMAN_ENGINE_ERROR: i32 = 125;
+
 /// Podman's own error status is also used for failures unrelated to pulling the image. Require
 /// its registry connection diagnostic on standard error and no output from the SDK container.
 fn sdk_pull_failed(output: &Output, sdk: &str) -> bool {
-    if output.status.code() != Some(125) || !output.stdout.is_empty() {
+    if output.status.code() != Some(PODMAN_ENGINE_ERROR) || !output.stdout.is_empty() {
         return false;
     }
     let registry = sdk.split('/').next().unwrap_or_default();
