@@ -13,18 +13,18 @@ const CLIENT: &str = "33333333-3333-4333-8333-333333333333";
 const ARM_APP: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
 const SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const GROUP: &str = "identity-group";
-const VERSION: &str = "2024-11-30";
-const CLI_VERSION: &str = "2025-05-31-preview";
+pub(crate) const VERSION: &str = "2024-11-30";
+pub(crate) const CLI_VERSION: &str = "2025-05-31-preview";
 
 /// Resource Manager on an instance, signed in to a tenant that owns [`SUBSCRIPTION`] and the
 /// resource group [`GROUP`].
-struct Arm {
+pub(crate) struct Arm {
     server: Instance,
     token: String,
 }
 
 impl Arm {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         let server = Instance::start(BIN, &[]);
         let secret = random();
         let tenant = json!({
@@ -71,7 +71,7 @@ impl Arm {
         arm
     }
 
-    fn send(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+    pub(crate) fn send(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
         let bearer = format!("Bearer {}", self.token);
         let body = if body.is_null() {
             String::new()
@@ -92,7 +92,7 @@ impl Arm {
     }
 
     /// Creates the identity `name` in [`GROUP`] and returns it.
-    fn create(&self, name: &str) -> Value {
+    pub(crate) fn create(&self, name: &str) -> Value {
         let (status, body) = self.send("PUT", &path(name), &json!({"location": "westus2"}));
         assert_eq!(status, 201, "{body}");
         body
@@ -100,7 +100,7 @@ impl Arm {
 
     /// The names of every identity in the list at `first`, following each `nextLink`, and the
     /// number of pages.
-    fn listed(&self, first: &str) -> (Vec<String>, usize) {
+    pub(crate) fn listed(&self, first: &str) -> (Vec<String>, usize) {
         let origin = self.server.endpoint("resourceManager").to_owned();
         let mut next = first.to_owned();
         let version = first.split_once('?').expect("an api-version").1;
@@ -128,13 +128,13 @@ fn group(name: &str) -> String {
 }
 
 /// The path of the identity `name` in [`GROUP`].
-fn path(name: &str) -> String {
+pub(crate) fn path(name: &str) -> String {
     format!(
         "/subscriptions/{SUBSCRIPTION}/resourceGroups/{GROUP}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/{name}?api-version={VERSION}"
     )
 }
 
-fn assert_error(answer: &(u16, Value), status: u16, code: &str) {
+pub(crate) fn assert_error(answer: &(u16, Value), status: u16, code: &str) {
     assert_eq!(answer.0, status, "{}", answer.1);
     assert_eq!(answer.1["error"]["code"], code, "{}", answer.1);
 }

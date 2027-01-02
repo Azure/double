@@ -125,6 +125,132 @@
           "version": "7.1.0"
         }
       }
+    },
+    {
+      "case": {
+        "id": "federated-create-and-read",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/identity/tests/latest/recordings/test_federated_identity_credential.yaml",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a",
+          "license": "MIT"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive.",
+        "action": "Create an identity, create_or_update a federated identity credential with an issuer, a subject and one audience, and get it.",
+        "expected_result": "PUT returns 201 with id, name, type and the three properties; get returns 200 with the same credential.",
+        "comparison_rules": "Compare status codes, names and fields. The recording is at api-version 2025-01-31-preview; the case runs at 2024-11-30.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "federated-update",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/identity/tests/latest/recordings/test_federated_identity_credential.yaml",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a",
+          "license": "MIT"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive.",
+        "action": "create_or_update a credential, then create_or_update it with another subject.",
+        "expected_result": "The second PUT returns 200 with the new subject.",
+        "comparison_rules": "Compare status codes, names and fields. The recording is at api-version 2025-01-31-preview; the case runs at 2024-11-30.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "federated-delete-and-confirm",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L602",
+          "version": "d3bcbfaa6d922b52f8e7a49268b234e3930c628b",
+          "license": "MIT"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive.",
+        "action": "delete a credential, get it, and delete it again.",
+        "expected_result": "DELETE returns 200; get raises ResourceNotFoundError with code ResourceNotFound; the second DELETE returns 204. The error code is Azure Double's own.",
+        "comparison_rules": "Compare status codes, names and fields.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "federated-list-pages",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/d3bcbfaa6d922b52f8e7a49268b234e3930c628b/specification/msi/resource-manager/Microsoft.ManagedIdentity/ManagedIdentity/stable/2024-11-30/ManagedIdentity.json#L418",
+          "version": "d3bcbfaa6d922b52f8e7a49268b234e3930c628b",
+          "license": "MIT"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive.",
+        "action": "Create three credentials and iterate the pages of list with top=2.",
+        "expected_result": "Two 200 pages with two and one credentials in the order they were created; the client follows the first page's nextLink, and the second has none. The order is Azure Double's own.",
+        "comparison_rules": "Compare status codes, names and fields.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "federated-duplicate-is-refused",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/MicrosoftDocs/entra-docs/blob/82598d9283407e54e3e7b8b96291863e3ee05dc2/docs/workload-id/workload-identity-federation-considerations.md#L182",
+          "version": "82598d9283407e54e3e7b8b96291863e3ee05dc2",
+          "license": "CC-BY-4.0"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive.",
+        "action": "Create a credential, then create another on the same identity with the same issuer and subject, and list.",
+        "expected_result": "The second PUT returns 400 with the documented message, and the list holds only the first credential.",
+        "comparison_rules": "Compare the status code, the message and the names. The error code has no published source.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "federated-deleted-with-identity",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/MicrosoftDocs/entra-docs/blob/82598d9283407e54e3e7b8b96291863e3ee05dc2/docs/workload-id/workload-identity-federation-considerations.md#L181",
+          "version": "82598d9283407e54e3e7b8b96291863e3ee05dc2",
+          "license": "CC-BY-4.0"
+        },
+        "initial_state": "A fresh isolated tenant with one subscription and the empty resource groups workers and archive.",
+        "action": "Create a credential, delete the identity, get the credential, then create the identity again and list its credentials.",
+        "expected_result": "get raises ResourceNotFoundError while the identity is gone, and the new identity has no credentials.",
+        "comparison_rules": "Compare the exception type and the list.",
+        "conditions": "Verified local HTTPS with instance discovery disabled, as in the compute suite. Unchecked against Azure.",
+        "api_version": "2024-11-30",
+        "client": {
+          "name": "azure-mgmt-msi",
+          "version": "7.1.0"
+        }
+      }
     }
   ]
 }

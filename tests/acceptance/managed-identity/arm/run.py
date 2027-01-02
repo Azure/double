@@ -7,7 +7,7 @@ import unittest
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
-from azure.core.exceptions import ResourceNotFoundError
+from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
 from azure.core.pipeline.transport import RequestsTransport
 from azure.identity import ClientSecretCredential
 from azure.mgmt.msi import ManagedServiceIdentityClient
@@ -47,7 +47,9 @@ class Identities(unittest.TestCase):
         groups = client(ResourceManagementClient, api_version="2024-11-01").resource_groups
         for name in ("workers", "archive"):
             groups.create_or_update(name, {"location": "westus"})
-        self.identities = client(ManagedServiceIdentityClient).user_assigned_identities
+        msi = client(ManagedServiceIdentityClient)
+        self.identities = msi.user_assigned_identities
+        self.credentials = msi.federated_identity_credentials
         self.calls.clear()
 
     def transport(self, observer=None):
@@ -138,6 +140,82 @@ class Identities(unittest.TestCase):
         self.assertEqual([call[:2] for call in self.calls], [("GET", 200)] * 2)
         self.assertEqual(self.calls[1][2], self.calls[0][3])
         self.assertFalse(self.calls[1][3])
+
+    def federate(self, name, subject):
+        return self.credentials.create_or_update("workers", "builder", name, {"properties": {
+            "issuer": "https://issuer.example/v2.0", "subject": subject,
+            "audiences": ["api://AzureADTokenExchange"]}})
+
+    def check_credential(self, credential, name, subject):
+        self.assertEqual(credential.id.lower(), (
+            f"/subscriptions/{self.subscription}/resourceGroups/workers/providers/"
+            "Microsoft.ManagedIdentity/userAssignedIdentities/builder/"
+            f"federatedIdentityCredentials/{name}").lower())
+        self.assertEqual(credential.name, name)
+        self.assertEqual(credential.type, (
+            "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials"))
+        self.assertEqual(credential.issuer, "https://issuer.example/v2.0")
+        self.assertEqual(credential.subject, subject)
+        self.assertEqual(credential.audiences, ["api://AzureADTokenExchange"])
+
+    def test_federated_create_and_read(self):
+        self.create("builder")
+        created = self.federate("github", "repo:a")
+        self.assertEqual(self.calls[-1][:2], ("PUT", 201))
+        self.check_credential(created, "github", "repo:a")
+        read = self.credentials.get("workers", "builder", "github")
+        self.assertEqual(self.calls[-1][:2], ("GET", 200))
+        self.assertEqual(read.as_dict(), created.as_dict())
+
+    def test_federated_update(self):
+        self.create("builder")
+        self.federate("github", "repo:a")
+        updated = self.federate("github", "repo:b")
+        self.assertEqual(self.calls[-1][:2], ("PUT", 200))
+        self.check_credential(updated, "github", "repo:b")
+
+    def test_federated_delete_and_confirm(self):
+        self.create("builder")
+        self.federate("github", "repo:a")
+        self.credentials.delete("workers", "builder", "github")
+        self.assertEqual(self.calls[-1][:2], ("DELETE", 200))
+        with self.assertRaises(ResourceNotFoundError) as raised:
+            self.credentials.get("workers", "builder", "github")
+        self.assertEqual(raised.exception.error.code, "ResourceNotFound")
+        self.credentials.delete("workers", "builder", "github")
+        self.assertEqual(self.calls[-1][:2], ("DELETE", 204))
+
+    def test_federated_list_pages(self):
+        self.create("builder")
+        names = ["one", "two", "three"]
+        for name in names:
+            self.federate(name, name)
+        self.calls.clear()
+        pages = [list(page) for page in self.credentials.list("workers", "builder", top=2).by_page()]
+        self.assertEqual([[item.name for item in page] for page in pages], [names[:2], names[2:]])
+        self.assertEqual([call[:2] for call in self.calls], [("GET", 200)] * 2)
+        self.assertEqual(self.calls[1][2], self.calls[0][3])
+        self.assertFalse(self.calls[1][3])
+
+    def test_federated_duplicate_is_refused(self):
+        self.create("builder")
+        self.federate("github", "repo:a")
+        with self.assertRaises(HttpResponseError) as raised:
+            self.federate("other", "repo:a")
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(raised.exception.error.message, (
+            "Issuer and subject combination already exists for this Managed Identity."))
+        names = [item.name for item in self.credentials.list("workers", "builder")]
+        self.assertEqual(names, ["github"])
+
+    def test_federated_deleted_with_identity(self):
+        self.create("builder")
+        self.federate("github", "repo:a")
+        self.identities.delete("workers", "builder")
+        with self.assertRaises(ResourceNotFoundError):
+            self.credentials.get("workers", "builder", "github")
+        self.create("builder")
+        self.assertEqual(list(self.credentials.list("workers", "builder")), [])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,12 @@ required = [
     "list-by-resource-group",
     "list-by-subscription",
     "list-pages",
+    "federated-create-and-read",
+    "federated-update",
+    "federated-delete-and-confirm",
+    "federated-list-pages",
+    "federated-duplicate-is-refused",
+    "federated-deleted-with-identity",
 ]
 
 [product]

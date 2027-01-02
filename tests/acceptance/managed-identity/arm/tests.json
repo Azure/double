@@ -16,5 +16,23 @@
   ],
   "list-pages": [
     "tests/acceptance/managed-identity/arm/run.py::test_list_pages"
+  ],
+  "federated-create-and-read": [
+    "tests/acceptance/managed-identity/arm/run.py::test_federated_create_and_read"
+  ],
+  "federated-update": [
+    "tests/acceptance/managed-identity/arm/run.py::test_federated_update"
+  ],
+  "federated-delete-and-confirm": [
+    "tests/acceptance/managed-identity/arm/run.py::test_federated_delete_and_confirm"
+  ],
+  "federated-list-pages": [
+    "tests/acceptance/managed-identity/arm/run.py::test_federated_list_pages"
+  ],
+  "federated-duplicate-is-refused": [
+    "tests/acceptance/managed-identity/arm/run.py::test_federated_duplicate_is_refused"
+  ],
+  "federated-deleted-with-identity": [
+    "tests/acceptance/managed-identity/arm/run.py::test_federated_deleted_with_identity"
   ]
 }
