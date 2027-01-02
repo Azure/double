@@ -542,6 +542,61 @@ pub(crate) fn production_run_completes_without_a_reference() {
     assert!(summary.contains("Terminal state: completed."), "{summary}");
 }
 
+pub(crate) fn matrix_wording_retries_the_step_that_owns_it() {
+    let producers = [
+        ("write-and-validate-scenarios", "unsupported", 0),
+        ("build-the-fake", "scenarios", 1),
+    ];
+    let answers = producers.map(|(step, list, index)| {
+        let clean = fixture(step);
+        let mut first = clean.clone();
+        let reason = &mut first[list][index]["reason"];
+        *reason = json!(format!(
+            "{} The double doesn't cover this behavior yet.",
+            reason.as_str().unwrap()
+        ));
+        (step, vec![first, clean])
+    });
+    let walk = Walk::new("walk-matrix-wording", &fixture("references"), &answers);
+    let out = checked(&walk.run("rg-matrix-wording"));
+
+    // Check dispatches first, because an uncorrected reason can also fail the docs check.
+    let mut expected = AGENT_STEPS.to_vec();
+    for (step, _, _) in producers {
+        let first = expected.iter().position(|&name| name == step).unwrap();
+        expected.insert(first + 1, step);
+    }
+    assert_eq!(
+        walk.steps(),
+        expected,
+        "The run must retry each producer once before advancing.\n{}{}",
+        out.stdout,
+        out.stderr
+    );
+
+    let orders = walk.orders();
+    for (step, list, index) in producers {
+        let retry = orders
+            .iter()
+            .filter(|order| order["step"] == step)
+            .nth(1)
+            .unwrap();
+        let field = format!("{list}[{index}].reason");
+        let finding = format!("{step}: matrix-wording: {field}");
+        let repairs = &retry["repairs"];
+        assert!(
+            repairs.as_array().into_iter().flatten().any(|repair| {
+                let actual = repair["actual"].as_str();
+                repair["step"] == step
+                    && repair["attempt"] == 1
+                    && actual.is_some_and(|report| report.contains(&finding))
+            }),
+            "The retry for {step} must include a matrix-wording report for {field}: {repairs}"
+        );
+    }
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+}
+
 /// An authorized reference run that hasn't run holds the run before the build: a scenario
 /// locked from the contract fails its check, and the corrected output blocks the run.
 pub(crate) fn unrun_authorization_holds_the_production_run() {

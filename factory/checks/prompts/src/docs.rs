@@ -5,6 +5,7 @@
 //! The coverage matrix is generated from the step's inputs by [`matrix`], never written by hand.
 //! The page holds that exact text between the [`START`] and [`END`] markers, and the output
 //! records its SHA-256.
+//! The steps that supply matrix text check its wording before the docs step copies it.
 use crate::{
     Defect, defect,
     digest::sha256,
@@ -57,6 +58,10 @@ const ROOT_PAGE: &str = "README.md";
 /// The step contract from which select-scope passes the content wording rules in the text the
 /// matrix copies from its output.
 pub(crate) const MATRIX_WORDING: u8 = 56;
+
+/// The step contract that checks names that scenarios can copy into `unsupported`, the
+/// scenarios' Unsupported rows, and the build's Not implemented rows.
+pub(crate) const SCENARIO_MATRIX_WORDING: u8 = 59;
 
 /// Text copied from a step output into one matrix cell. The outputs link repository files from
 /// the repository root, so each such link is rewritten to resolve from a folder in [`PAGES`].
@@ -175,6 +180,7 @@ pub(crate) fn matrix(
 
 /// The status cell of a row for behavior the double doesn't offer.
 const UNSUPPORTED: &str = "Unsupported";
+const NOT_IMPLEMENTED: &str = "Not implemented";
 
 fn row_line(behavior: &str, status: &str, evidence: &str) -> String {
     format!("| {behavior} | {status} | {evidence} |\n")
@@ -225,13 +231,8 @@ fn rows(
             let evidence = cell(&format!("{need}. Acceptance: {acceptance}."));
             rows.push((spoken, format!("`{id}`"), "Supported".to_owned(), evidence));
         } else {
-            let reason = copied(text(entry, "reason"));
-            rows.push((
-                spoken,
-                format!("`{id}`"),
-                "Not implemented".to_owned(),
-                reason,
-            ));
+            let (behavior, reason) = not_implemented_cells(entry);
+            rows.push((spoken, behavior, NOT_IMPLEMENTED.to_owned(), reason));
         }
     }
     for (behavior, why) in unsupported(scope, scenarios) {
@@ -471,18 +472,27 @@ fn experience_cells(experience: &Value) -> (String, String) {
     )
 }
 
+fn unsupported_cells(entry: &Value) -> (String, String) {
+    (
+        copied(text(entry, "item")),
+        sourced(text(entry, "reason"), entry),
+    )
+}
+
+fn not_implemented_cells(entry: &Value) -> (String, String) {
+    (
+        format!("`{}`", text(entry, "id")),
+        copied(text(entry, "reason")),
+    )
+}
+
 /// The matrix's Unsupported rows as (behavior, reason with sources) cells: each in-scope item
 /// the scenarios mark `unsupported`, then each experience the scope doesn't emulate that isn't
 /// already listed.
 fn unsupported(scope: &Value, scenarios: &Value) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = items(scenarios, "unsupported")
         .iter()
-        .map(|entry| {
-            (
-                copied(text(entry, "item")),
-                sourced(text(entry, "reason"), entry),
-            )
-        })
+        .map(unsupported_cells)
         .collect();
     for experience in items(scope, "experiences") {
         if text(experience, "choice") != "not-emulated" {
@@ -499,9 +509,6 @@ fn unsupported(scope: &Value, scenarios: &Value) -> Vec<(String, String)> {
 /// The content wording rules that the text the matrix copies from `scope` breaks: each
 /// experience the double doesn't emulate, with its tradeoffs and sources. A docs attempt can't
 /// change that text, so select-scope fixes it.
-///
-/// Each field is read alone, so a finding names it, and then in its matrix row, which is the line
-/// the content lint reads.
 pub(crate) fn wording(scope: &Value) -> Vec<Defect> {
     let mut defects = Vec::new();
     for (index, experience) in items(scope, "experiences").iter().enumerate() {
@@ -509,32 +516,137 @@ pub(crate) fn wording(scope: &Value) -> Vec<Defect> {
             continue;
         }
         let sources = joined_sources(experience);
-        let mut named = Vec::new();
-        for (field, value) in [
-            ("experience", text(experience, "experience")),
-            ("tradeoffs", text(experience, "tradeoffs")),
-            ("sources", &sources),
-        ] {
-            for finding in azure_double_markdown::wording::check(&copied(value)) {
-                defects.push(defect(
-                    "matrix-wording",
-                    format!("experiences[{index}].{field}: {finding}"),
-                ));
-                named.push(finding);
-            }
-        }
         let (behavior, why) = experience_cells(experience);
-        let row = row_line(&behavior, UNSUPPORTED, &why);
-        for finding in azure_double_markdown::wording::check(row.trim_end()) {
-            if !named.contains(&finding) {
-                defects.push(defect(
-                    "matrix-wording",
-                    format!("experiences[{index}] matrix row: {finding}"),
-                ));
-            }
+        row_wording(
+            &mut defects,
+            &format!("experiences[{index}]"),
+            &[
+                ("experience", text(experience, "experience")),
+                ("tradeoffs", text(experience, "tradeoffs")),
+                ("sources", &sources),
+            ],
+            &row_line(&behavior, UNSUPPORTED, &why),
+        );
+    }
+    defects
+}
+
+pub(crate) fn scope_names_wording(scope: &Value) -> Vec<Defect> {
+    let mut defects = names_wording(scope, &[("operations", "name"), ("requirements", "id")]);
+    for (index, experience) in items(scope, "experiences").iter().enumerate() {
+        // The matrix row check already reads the name of each not-emulated experience.
+        if text(experience, "choice") != "not-emulated" {
+            name_wording(
+                &mut defects,
+                &format!("experiences[{index}]"),
+                "experience",
+                text(experience, "experience"),
+            );
         }
     }
     defects
+}
+
+pub(crate) fn discovery_names_wording(discovery: &Value) -> Vec<Defect> {
+    names_wording(
+        discovery,
+        &[
+            ("external_operations", "name"),
+            ("dependencies", "name"),
+            ("credential_forms", "id"),
+        ],
+    )
+}
+
+fn names_wording(output: &Value, fields: &[(&str, &str)]) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for &(array, field) in fields {
+        for (index, entry) in items(output, array).iter().enumerate() {
+            name_wording(
+                &mut defects,
+                &format!("{array}[{index}]"),
+                field,
+                text(entry, field),
+            );
+        }
+    }
+    defects
+}
+
+fn name_wording(defects: &mut Vec<Defect>, entry: &str, field: &str, value: &str) {
+    let standalone = field_wording(defects, entry, field, value);
+    // Neutral evidence lets the check read the first cell before the scenario supplies its reason.
+    let row = row_line(&copied(value), UNSUPPORTED, "why");
+    for finding in azure_double_markdown::wording::check(row.trim_end()) {
+        if !standalone.contains(&finding) {
+            defects.push(defect(
+                "matrix-wording",
+                format!("{entry}.{field}: {finding}"),
+            ));
+        }
+    }
+}
+
+pub(crate) fn scenarios_wording(scenarios: &Value) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for (index, entry) in items(scenarios, "unsupported").iter().enumerate() {
+        let sources = joined_sources(entry);
+        let (behavior, why) = unsupported_cells(entry);
+        row_wording(
+            &mut defects,
+            &format!("unsupported[{index}]"),
+            &[
+                ("item", text(entry, "item")),
+                ("reason", text(entry, "reason")),
+                ("sources", &sources),
+            ],
+            &row_line(&behavior, UNSUPPORTED, &why),
+        );
+    }
+    defects
+}
+
+pub(crate) fn build_wording(build: &Value) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for (index, entry) in items(build, "scenarios").iter().enumerate() {
+        if text(entry, "status") == "not-implemented" {
+            let (behavior, reason) = not_implemented_cells(entry);
+            row_wording(
+                &mut defects,
+                &format!("scenarios[{index}]"),
+                &[("reason", text(entry, "reason"))],
+                &row_line(&behavior, NOT_IMPLEMENTED, &reason),
+            );
+        }
+    }
+    defects
+}
+
+/// Check each copied field on its own, then report only the findings unique to the rendered row.
+fn row_wording(defects: &mut Vec<Defect>, entry: &str, fields: &[(&str, &str)], row: &str) {
+    let mut named = Vec::new();
+    for &(field, value) in fields {
+        named.extend(field_wording(defects, entry, field, value));
+    }
+    for finding in azure_double_markdown::wording::check(row.trim_end()) {
+        if !named.contains(&finding) {
+            defects.push(defect(
+                "matrix-wording",
+                format!("{entry} matrix row: {finding}"),
+            ));
+        }
+    }
+}
+
+fn field_wording(defects: &mut Vec<Defect>, entry: &str, field: &str, value: &str) -> Vec<String> {
+    let findings = azure_double_markdown::wording::check(&copied(value));
+    for finding in &findings {
+        defects.push(defect(
+            "matrix-wording",
+            format!("{entry}.{field}: {finding}"),
+        ));
+    }
+    findings
 }
 
 /// One Markdown link or image in a page.

@@ -1,12 +1,14 @@
 # Build one service
 
-The [service-build workflow](../../../factory/workflows/service-build.yaml) runs this procedure. Each agent step follows its [step prompt](../../../factory/prompts/service-build).
+The [service-build workflow](../../../factory/workflows/service-build.yaml) runs this procedure and pins contract 59 for its checks. Each agent step follows its [step prompt](../../../factory/prompts/service-build).
 
 **Start:** The plugin receives a bounded single-service build request, a [plan](planning.md) dispatches a service, or a [version check](version-update.md) identifies behavior that needs changing. The input names the service, client use case, target base, and required versions, and for a service with an official emulator, the outcome (`official`, `double`, or `both`) the person picked, on a line of its own such as `Outcome: both`.
 
 The first line of the `target-base` input, blank lines aside, names the commit the build starts from. Put the commit's full ID alone on the line. From contract 52, when the line holds a name instead, such as a branch, the build's check never runs a failed test again. Any lines after it are notes for the run's agents, such as facts about the base and rules for the build.
 
 **Location:** Research and authoring run in the service's Git worktree. Acceptance runs the packaged product and released clients together [without external network access](../README.md#acceptance-environment).
+
+A matrix [wording check](../README.md#prompts-check-rules) failure retries the step that supplied the failing text: field findings name a copied field, row findings report only what the fields alone don't show, and under contract 59 select-scope checks operation names, all experience names, and requirement IDs while discover-behavior checks recorded external names and credential form IDs before scenarios copies them.
 
 | Step | Checked result and next step |
 |---|---|

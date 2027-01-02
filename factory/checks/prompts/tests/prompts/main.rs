@@ -859,6 +859,30 @@ const TESTS: &[harness::Test] = &[
         coverage::scope_wording_the_matrix_copies_is_checked,
     ),
     (
+        "scope_experience_names_are_checked_for_matrix_wording",
+        coverage::scope_experience_names_are_checked_for_matrix_wording,
+    ),
+    (
+        "scope_operation_and_requirement_names_are_checked_for_matrix_wording",
+        coverage::scope_operation_and_requirement_names_are_checked_for_matrix_wording,
+    ),
+    (
+        "discovery_external_and_credential_form_names_are_checked_for_matrix_wording",
+        coverage::discovery_external_and_credential_form_names_are_checked_for_matrix_wording,
+    ),
+    (
+        "owner_names_are_checked_in_unsupported_first_cell_context",
+        coverage::owner_names_are_checked_in_unsupported_first_cell_context,
+    ),
+    (
+        "unsupported_scenario_matrix_wording_is_checked",
+        coverage::unsupported_scenario_matrix_wording_is_checked,
+    ),
+    (
+        "not_implemented_matrix_wording_is_checked",
+        coverage::not_implemented_matrix_wording_is_checked,
+    ),
+    (
         "operations_join_on_method_and_path",
         coverage::operations_join_on_method_and_path,
     ),
@@ -1708,6 +1732,10 @@ const TESTS: &[harness::Test] = &[
     (
         "production_run_completes_without_a_reference",
         walk::production_run_completes_without_a_reference,
+    ),
+    (
+        "matrix_wording_retries_the_step_that_owns_it",
+        walk::matrix_wording_retries_the_step_that_owns_it,
     ),
     (
         "unrun_authorization_holds_the_production_run",

@@ -80,6 +80,8 @@ Think through each experience a user will want to test: a deployment script, the
 
 {contract:56}The service page's coverage matrix copies the `experience`, `tradeoffs`, and `sources` of each `not-emulated` experience word for word, so write them under the documentation's [wording rules](../../../.github/instructions/documentation.instructions.md). The step check fails `matrix-wording` for a word that dates a statement, such as "yet" or "currently", for "There is" or "There are" at the start of a sentence, for a curly quote or an em dash, and for the words the instructions avoid.
 
+{contract:59}Follow the [writing rules](../../../.github/instructions/documentation.instructions.md#writing-rules) in `operations[].name`, `experiences[].experience` for every choice, and `requirements[].id`. The check reads each copied name on its own and as the first cell of the Unsupported row. Fix `matrix-wording` in the field the check reports.
+
 Base each choice on what the sources show. When the sources don't settle a choice, record it in `gaps`.
 
 ### Worked example: Azure App Service

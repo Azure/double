@@ -1,7 +1,10 @@
 //! How scope, discovery, and scenarios join: operations by their HTTP route, sources by the
 //! files discovery read, and every in-scope item by a scenario or a cited `unsupported` entry.
-use crate::support::{Tree, fixture, scenario};
+use crate::owned::git;
+use crate::support::{CONTRACT, Checked, Tree, fixture, scenario};
+use azure_double_markdown::wording;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 /// The released client's repository and commit in the discovery fixture.
 const CLIENT_BLOB: &str =
@@ -45,6 +48,402 @@ pub(crate) fn scope_wording_the_matrix_copies_is_checked() {
     let mut scope = fixture(step);
     scope["experiences"][0]["tradeoffs"] = json!("The use case needs nothing else yet.");
     under("56", &scope).passes(step);
+}
+
+/// The one message the shared wording rules give for `text`.
+fn finding(text: &str) -> String {
+    let mut findings = wording::check(text);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    findings.remove(0)
+}
+
+/// Asserts that `checked` failed with exactly the `matrix-wording` findings `expected` of `step`
+/// and no other line.
+fn only_matrix_wording(checked: &Checked, step: &str, expected: &[String]) {
+    assert_eq!(
+        checked.code,
+        Some(1),
+        "expected defects: {}",
+        checked.stderr
+    );
+    let prefix = format!("{step}: matrix-wording: ");
+    let found: Vec<&str> = checked
+        .stderr
+        .lines()
+        .map(|line| {
+            line.strip_prefix(prefix.as_str())
+                .unwrap_or_else(|| panic!("`{line}` isn't a `{prefix}` finding"))
+        })
+        .collect();
+    let distinct: BTreeSet<&str> = found.iter().copied().collect();
+    assert_eq!(found.len(), distinct.len(), "{}", checked.stderr);
+    let expected: BTreeSet<&str> = expected.iter().map(String::as_str).collect();
+    assert_eq!(distinct, expected, "{}", checked.stderr);
+}
+
+const BAD: &str = "There is a preview fallback.";
+const BAD_OPENER: &str = "A sentence opens with \"There is\". Start it with the thing it \
+    describes, as in \"Azure Double has no ...\".";
+const DATED_WORDING: &str = "\"yet\" dates the statement. Describe the product as it is, in \
+    present tense, and leave out the time.";
+
+pub(crate) fn scope_experience_names_are_checked_for_matrix_wording() {
+    let tree = Tree::new("scope-experience-names");
+    let step = "select-scope";
+    let under = |contract, scope: &Value| tree.check_under(Some(contract), step, scope, &[]);
+
+    let mut left_out = fixture(step);
+    assert_eq!(left_out["experiences"][1]["choice"], "not-emulated");
+    left_out["experiences"][1]["experience"] = json!(BAD);
+    let expected = [format!("experiences[1].experience: {BAD_OPENER}")];
+    only_matrix_wording(&under("58", &left_out), step, &expected);
+    only_matrix_wording(&under(CONTRACT, &left_out), step, &expected);
+
+    let mut emulated = fixture(step);
+    assert_eq!(emulated["experiences"][0]["choice"], "emulate");
+    emulated["experiences"][0]["experience"] = json!(BAD);
+    under("58", &emulated).passes(step);
+    only_matrix_wording(
+        &under(CONTRACT, &emulated),
+        step,
+        &[format!("experiences[0].experience: {BAD_OPENER}")],
+    );
+}
+
+pub(crate) fn scope_operation_and_requirement_names_are_checked_for_matrix_wording() {
+    let tree = Tree::new("scope-operation-and-requirement-names");
+    let step = "select-scope";
+    let under = |contract, scope: &Value| tree.check_under(Some(contract), step, scope, &[]);
+
+    let mut operation = fixture(step);
+    operation["operations"][0]["name"] = json!(BAD);
+    let mut requirement = fixture(step);
+    requirement["requirements"][0]["id"] = json!("rg-yet");
+
+    under("58", &operation).passes(step);
+    under("58", &requirement).passes(step);
+    only_matrix_wording(
+        &under(CONTRACT, &operation),
+        step,
+        &[format!("operations[0].name: {BAD_OPENER}")],
+    );
+    only_matrix_wording(
+        &under(CONTRACT, &requirement),
+        step,
+        &[format!("requirements[0].id: {DATED_WORDING}")],
+    );
+}
+
+pub(crate) fn discovery_external_and_credential_form_names_are_checked_for_matrix_wording() {
+    let tree = Tree::new("discovery-external-and-credential-form-names");
+    let step = "discover-behavior";
+    let under =
+        |contract, discovery: &Value| tree.check_under(Some(contract), step, discovery, &[]);
+
+    let mut credential_form = fixture(step);
+    credential_form["credential_forms"][0]["id"] = json!("bearer-token-yet");
+    let mut external_operation = fixture(step);
+    external_operation["external_operations"] = json!([{
+        "name": BAD,
+        "method": "POST",
+        "path": "/{tenant}/oauth2/v2.0/token",
+        "provided_by": "entra",
+        "sources": [crate::external::CALLER]
+    }]);
+    let mut dependency = fixture(step);
+    dependency["dependencies"] = json!([{
+        "name": BAD,
+        "method": "POST",
+        "path": "/{tenant}/oauth2/v2.0/token",
+        "provided_by": "entra",
+        "purpose": "Acquire a token.",
+        "sources": ["https://learn.microsoft.com/entra/identity-platform/v2-oauth2-client-creds-grant-flow"]
+    }]);
+
+    under("58", &credential_form).passes(step);
+    under("58", &external_operation).passes(step);
+    under("58", &dependency).passes(step);
+    only_matrix_wording(
+        &under(CONTRACT, &credential_form),
+        step,
+        &[format!("credential_forms[0].id: {DATED_WORDING}")],
+    );
+    only_matrix_wording(
+        &under(CONTRACT, &external_operation),
+        step,
+        &[format!("external_operations[0].name: {BAD_OPENER}")],
+    );
+    only_matrix_wording(
+        &under(CONTRACT, &dependency),
+        step,
+        &[format!("dependencies[0].name: {BAD_OPENER}")],
+    );
+}
+
+pub(crate) fn owner_names_are_checked_in_unsupported_first_cell_context() {
+    let tree = Tree::new("owner-names-in-unsupported-first-cell");
+    let preview = "[Preview]: The fallback is unavailable yet.";
+    let scope_step = "select-scope";
+    let discovery_step = "discover-behavior";
+
+    let mut scope = fixture(scope_step);
+    scope["experiences"][0]["experience"] = json!(preview);
+    tree.check_under(Some("58"), scope_step, &scope, &[])
+        .passes(scope_step);
+
+    let mut discovery = fixture(discovery_step);
+    discovery["credential_forms"][0]["id"] = json!(preview);
+    tree.check_under(Some("58"), discovery_step, &discovery, &[])
+        .passes(discovery_step);
+
+    let mut requirement = fixture(scope_step);
+    requirement["requirements"][0]["id"] = json!("rg-yet");
+    only_matrix_wording(
+        &tree.check_under(Some(CONTRACT), scope_step, &requirement, &[]),
+        scope_step,
+        &[format!("requirements[0].id: {DATED_WORDING}")],
+    );
+
+    only_matrix_wording(
+        &tree.check_under(Some(CONTRACT), scope_step, &scope, &[]),
+        scope_step,
+        &[format!("experiences[0].experience: {DATED_WORDING}")],
+    );
+    only_matrix_wording(
+        &tree.check_under(Some(CONTRACT), discovery_step, &discovery, &[]),
+        discovery_step,
+        &[format!("credential_forms[0].id: {DATED_WORDING}")],
+    );
+}
+
+/// Asserts that `checked` is a passing draft of `step`.
+fn draft_passes(checked: &Checked, step: &str) {
+    assert_eq!(checked.code, Some(0), "expected a pass: {}", checked.stderr);
+    assert!(
+        checked
+            .stdout
+            .ends_with(&format!("step `{step}` draft passed its checks\n")),
+        "{}",
+        checked.stdout
+    );
+}
+
+/// The scenarios step checks the text the coverage matrix copies from each `unsupported` entry:
+/// its item, its reason, and its joined sources alone, then the Unsupported row made from them.
+/// A finding the row alone shows names the row, and a field's finding isn't repeated for it.
+/// A run that started under contract 58 keeps its verdict.
+pub(crate) fn unsupported_scenario_matrix_wording_is_checked() {
+    let tree = Tree::new("unsupported-wording");
+    let step = "write-and-validate-scenarios";
+    // An entry after the fixture's passing one, for an experience the scope emulates under the
+    // same name, byte for byte.
+    let declared = |item: &str, reason: &str, dated: bool| {
+        let mut scenarios = fixture(step);
+        let mut sources = vec![scenarios["unsupported"][0]["sources"][0].clone()];
+        if dated {
+            sources.push(json!(
+                "[Currently](docs/design/principles.md#p13-evidence-decides)"
+            ));
+        }
+        scenarios["unsupported"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "item": item, "reason": reason, "sources": sources }));
+        let mut scope = fixture("select-scope");
+        let mut emulated = scope["experiences"][0].clone();
+        assert_eq!(emulated["choice"], "emulate");
+        emulated["experience"] = json!(item);
+        scope["experiences"].as_array_mut().unwrap().push(emulated);
+        (scenarios, scope)
+    };
+    let under = |contract: &str, (scenarios, scope): &(Value, Value)| {
+        tree.check_under(Some(contract), step, scenarios, &[("select-scope", scope)])
+    };
+    let clean = declared(
+        "A preview fallback.",
+        "The comparison is unavailable.",
+        false,
+    );
+    let dated = declared(
+        "**There is** a preview | fallback.",
+        "[Preview]: The comparison is unavailable yet.",
+        true,
+    );
+    // Alone, each field holds one unmatched backtick. In the row the two pair up and hide the
+    // reason's words.
+    let ticked = declared(
+        "**There is** a preview | fallback.`",
+        "The comparison is unavailable yet.`",
+        true,
+    );
+
+    under("58", &dated).passes(step);
+    under("58", &ticked).passes(step);
+    under(CONTRACT, &clean).passes(step);
+
+    let opener = finding("There is a fallback.");
+    only_matrix_wording(
+        &under(CONTRACT, &dated),
+        step,
+        &[
+            format!("unsupported[1].item: {opener}"),
+            format!("unsupported[1].sources: {}", finding("currently")),
+            format!("unsupported[1] matrix row: {}", finding("yet")),
+        ],
+    );
+    only_matrix_wording(
+        &under(CONTRACT, &ticked),
+        step,
+        &[
+            format!("unsupported[1].item: {opener}"),
+            format!("unsupported[1].reason: {}", finding("yet")),
+            format!("unsupported[1].sources: {}", finding("currently")),
+        ],
+    );
+}
+
+/// The open scenario of the fixtures, under an ID whose last word the rules read as dated outside
+/// code.
+const OPEN: &str = "rg-created-vs-existing-today";
+
+/// The row the matrix renders for the reason, and the build that gives it.
+fn rendered(
+    tree: &Tree,
+    scenarios: &Value,
+    with_reason: &impl Fn(&str) -> Value,
+    separator: &str,
+) -> (Vec<String>, Value) {
+    let build = with_reason(&format!(
+        "Open | see [the principles](docs/design/principles.md#p13-evidence-decides) \
+         for{separator}now"
+    ));
+    let (code, matrix) = crate::docs::generated_under(
+        tree,
+        CONTRACT,
+        &[
+            ("write-and-validate-scenarios", scenarios),
+            ("build-the-fake", &build),
+        ],
+    );
+    assert_eq!(code, Some(0), "{matrix}");
+    let rows: Vec<String> = matrix
+        .split_inclusive('\n')
+        .filter(|line| line.starts_with(&format!("| `{OPEN}` |")))
+        .map(str::to_owned)
+        .collect();
+    (rows, build)
+}
+
+/// The build step checks the reason the coverage matrix copies from each scenario it doesn't
+/// implement, alone and in the Not implemented row, whose first cell is the ID as code. A
+/// finding the row alone shows names the row. An implemented scenario's reason and the build's
+/// sources aren't copied, so they aren't checked, and a run that started under contract 58 keeps
+/// its verdict.
+pub(crate) fn not_implemented_matrix_wording_is_checked() {
+    let step = "build-the-fake";
+    let tree = Tree::new("not-implemented-wording");
+    let work = tree.work();
+    tree.commit_all();
+    let base = git(&work, &["rev-parse", "HEAD"]);
+    tree.commit_all();
+    let head = git(&work, &["rev-parse", "HEAD"]);
+
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    let open = &mut scenarios["scenarios"][1];
+    assert_eq!(open["case"]["id"], "rg-created-vs-existing");
+    assert_eq!(open["validation"]["kind"], "open");
+    open["case"]["id"] = json!(OPEN);
+    let mut fixture_build = fixture(step);
+    fixture_build["base"] = json!(base);
+    fixture_build["commit"] = json!(head);
+    assert_eq!(fixture_build["scenarios"][1]["status"], "not-implemented");
+    fixture_build["scenarios"][1]["id"] = json!(OPEN);
+    let crates = json!({ "base": base, "commit": base, "protocols": [] });
+    let mut registration = fixture("register-service");
+    registration["base"] = json!(base);
+    registration["commit"] = json!(base);
+    let target = json!(base);
+    let inputs = [
+        ("write-and-validate-scenarios", &scenarios),
+        ("build-protocol-crates", &crates),
+        ("register-service", &registration),
+        ("target-base", &target),
+    ];
+    let with_reason = |reason: &str| {
+        let mut build = fixture_build.clone();
+        build["scenarios"][1]["reason"] = json!(reason);
+        build
+    };
+    let draft = |contract: &str, build: &Value| tree.check_draft(contract, step, build, &inputs);
+
+    let (lf_rows, lf_build) = rendered(&tree, &scenarios, &with_reason, "\n");
+    let (crlf_rows, crlf_build) = rendered(&tree, &scenarios, &with_reason, "\r\n");
+    assert_eq!(
+        lf_rows,
+        [format!(
+            "| `{OPEN}` | Not implemented | Open \\| see \
+             [the principles](../../design/principles.md#p13-evidence-decides) for now |\n"
+        )]
+    );
+    assert_eq!(crlf_rows, lf_rows);
+
+    let dated_at_end = [
+        "The status stays undetermined for\nnow",
+        "The status stays undetermined for\nnow\n",
+        "The status stays undetermined for\r\nnow",
+        "The status stays undetermined for\r\nnow\r\n",
+    ];
+    let preview = "[Preview]: The status is undetermined yet.";
+    let quoted = "The status stays undetermined.\n> The service doesn't say which status yet.";
+    let fenced = "The status stays undetermined.\n~~~\nstatus: yet to be seen\n~~~\n";
+    let failing: Vec<Value> = dated_at_end
+        .into_iter()
+        .chain([preview, quoted, fenced])
+        .map(&with_reason)
+        .chain([lf_build.clone(), crlf_build.clone()])
+        .collect();
+    for build in &failing {
+        draft_passes(&draft("58", build), step);
+    }
+
+    let mut implemented_reason = fixture_build.clone();
+    implemented_reason["scenarios"][0]["reason"] = json!("Implemented for now, yet unreviewed.");
+    let mut dated_source = fixture_build.clone();
+    dated_source["scenarios"][1]["sources"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(
+            "Azure answers it today, yet no page says which status."
+        ));
+    for build in [
+        fixture_build.clone(),
+        with_reason("The status stays undetermined until ``rg-put-status yet`` closes."),
+        with_reason("The status stays undetermined; see [the open question](#today)."),
+        implemented_reason,
+        dated_source,
+    ] {
+        draft_passes(&draft(CONTRACT, &build), step);
+    }
+
+    let reason = |words: &str| vec![format!("scenarios[1].reason: {}", finding(words))];
+    for text in dated_at_end {
+        only_matrix_wording(
+            &draft(CONTRACT, &with_reason(text)),
+            step,
+            &reason("for now"),
+        );
+    }
+    only_matrix_wording(
+        &draft(CONTRACT, &with_reason(preview)),
+        step,
+        &[format!("scenarios[1] matrix row: {}", finding("yet"))],
+    );
+    for text in [quoted, fenced] {
+        only_matrix_wording(&draft(CONTRACT, &with_reason(text)), step, &reason("yet"));
+    }
+    let lf = draft(CONTRACT, &lf_build);
+    only_matrix_wording(&lf, step, &reason("for now"));
+    assert_eq!(draft(CONTRACT, &crlf_build).stderr, lf.stderr);
 }
 
 /// A scope operation joins discovery by method and path, so a protocol with no `OpenAPI`
