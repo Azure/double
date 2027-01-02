@@ -1,7 +1,6 @@
 //! The pull request link rule: a Markdown page states the fact that a pull request of this
-//! repository stood for instead of linking to it. A changelog or a release notes file links to
-//! pull requests on purpose, so the rule never reads one, wherever it lives and however it is
-//! named.
+//! repository stood for instead of linking to it. Changelogs and release notes link to pull
+//! requests on purpose, so the rule skips them based on the file or folder name.
 
 use std::path::Path;
 
@@ -23,14 +22,14 @@ const NAMES: [&str; 8] = [
 ];
 
 /// The names that mark a changelog only as a file's whole name or a folder's, not as a word
-/// among others, such as `NEWS.md` but not `news-feed.md`.
+/// among others. A trailing date is optional, as in `NEWS-2026.md`.
 const WHOLE: [&str; 2] = ["news", "history"];
 
-/// The lowercase words of a file or folder name. A name splits at anything but a letter or a
-/// digit, where a lowercase letter meets an uppercase one, and where a letter meets a digit, so
-/// `ReleaseNotes2026` and `CHANGELOGv2` give `release`, `notes`, `2026` and `changelog`, `v`,
-/// `2`.
-fn words(name: &str) -> Vec<String> {
+/// The lowercase words of a file or folder name. A name splits at separators, between letters
+/// and digits, and where a lowercase letter meets an uppercase one. Changelog words also split
+/// after acronyms of at least two capitals. A version mark before a digit is its own word, so
+/// `CHANGELOGv2` gives `changelog`, `v`, and `2`.
+fn words(name: &str, split_acronyms: bool) -> Vec<String> {
     let chars: Vec<char> = name.chars().collect();
     let mut words: Vec<String> = Vec::new();
     let mut word = String::new();
@@ -43,7 +42,16 @@ fn words(name: &str) -> Vec<String> {
         }
         let split = index > 0 && !word.is_empty() && {
             let before = chars[index - 1];
+            let next = chars.get(index + 1);
             (before.is_ascii_lowercase() && c.is_ascii_uppercase())
+                || (split_acronyms
+                    && index >= 2
+                    && chars[index - 2].is_ascii_uppercase()
+                    && before.is_ascii_uppercase()
+                    && c.is_ascii_uppercase()
+                    && next.is_some_and(char::is_ascii_lowercase)
+                    && !(next == Some(&'v')
+                        && chars.get(index + 2).is_some_and(char::is_ascii_digit)))
                 || (before.is_ascii_alphabetic() && c.is_ascii_digit())
                 || (before.is_ascii_digit() && c.is_ascii_alphabetic())
         };
@@ -66,43 +74,101 @@ fn words(name: &str) -> Vec<String> {
 
 /// Whether a run of whole words in `words` spells one of the names, such as `release` and
 /// `notes`. A name that only spans parts of words, as in `exchange-login`, doesn't count.
-fn names_a_changelog(words: &[String]) -> bool {
+fn names_a_changelog(stem: &str) -> bool {
+    let words = words(without_date(stem), true);
     (0..words.len()).any(|first| {
         (first + 1..=words.len()).any(|last| {
             let joined = words[first..last].concat();
             NAMES.contains(&joined.as_str())
-                && (!WHOLE.contains(&joined.as_str()) || words.len() == last - first)
+                && (!WHOLE.contains(&joined.as_str()) || (first == 0 && last == words.len()))
         })
     })
 }
 
-/// Whether a file's words name one release, such as `release-1.2.0` or `release-v1.2.0`. The words
-/// after `release` hold a number, so `release-v` names none.
-fn names_a_release(words: &[String]) -> bool {
-    let version = words.get(1..).unwrap_or_default();
-    words.first().is_some_and(|word| word == "release")
-        && version
-            .iter()
-            .any(|word| !word.is_empty() && word.chars().all(|c| c.is_ascii_digit()))
-        && version.iter().all(|word| {
-            word.trim_start_matches('v')
-                .chars()
-                .all(|c| c.is_ascii_digit())
-        })
+/// The raw name without a trailing `-YYYY` or valid `-YYYY-MM-DD`.
+fn without_date(name: &str) -> &str {
+    let Some((prefix, last)) = name.rsplit_once('-') else {
+        return name;
+    };
+    if last.len() == 4 && is_number(last) {
+        return prefix;
+    }
+    if last.len() == 2
+        && let Some((prefix, month)) = prefix.rsplit_once('-')
+        && month.len() == 2
+        && let Some((prefix, year)) = prefix.rsplit_once('-')
+        && year.len() == 4
+        && [year, month, last].into_iter().all(is_number)
+        && is_calendar_date(year, month, last)
+    {
+        return prefix;
+    }
+    name
 }
 
-/// Whether `path` is a changelog or release notes, wherever it lives and however it is named. These
-/// link to pull requests on purpose.
+fn is_calendar_date(year: &str, month: &str, day: &str) -> bool {
+    let (Ok(year), Ok(month), Ok(day)) =
+        (year.parse::<u16>(), month.parse::<u8>(), day.parse::<u8>())
+    else {
+        return false;
+    };
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match month {
+        2 => 28 + u8::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return false,
+    };
+    (1..=days).contains(&day)
+}
+
+fn is_number(word: &str) -> bool {
+    word.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Whether the stem names a stable release, such as `release-1.2.0` or `release-v1.2.0`.
+fn names_a_release(stem: &str) -> bool {
+    let words = words(stem, false);
+    let version = words.get(1..).unwrap_or_default();
+    words.first().is_some_and(|word| word == "release")
+        && version.iter().any(|word| is_number(word))
+        && version
+            .iter()
+            .all(|word| is_number(word.trim_start_matches('v')))
+}
+
+/// Whether the original stem ends with a prerelease suffix, such as `-rc1` or `-beta.2`.
+fn names_a_prerelease(stem: &str) -> bool {
+    let Some((release, suffix)) = stem.rsplit_once('-') else {
+        return false;
+    };
+    let suffix = suffix.to_ascii_lowercase();
+    // The word split drops `+`, so the raw prefix must hold only version spelling characters.
+    release
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        && release.ends_with(|c: char| c.is_ascii_digit())
+        && ["alpha", "beta", "rc"]
+            .into_iter()
+            .find_map(|mark| suffix.strip_prefix(mark))
+            .is_some_and(|tail| {
+                let number = tail.strip_prefix('.').unwrap_or(tail);
+                tail.is_empty() || (!number.is_empty() && is_number(number))
+            })
+        && names_a_release(release)
+}
+
+/// Whether the file name or an enclosing folder marks `path` as a changelog or release notes.
 fn is_changelog(path: &str) -> bool {
     let mut parts: Vec<&str> = path.split('/').collect();
     let name = parts.pop().unwrap_or_default();
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    let file = words(stem);
-    names_a_changelog(&file)
-        || names_a_release(&file)
+    names_a_changelog(stem)
+        || names_a_release(stem)
+        || names_a_prerelease(stem)
         || parts.iter().any(|folder| {
-            let joined = words(folder).concat();
-            // As a file name, such as `releases.md`, these name a guide, not release notes.
+            let joined = words(without_date(folder), true).concat();
+            // `release` and `releases` mark folders only.
             NAMES.contains(&joined.as_str()) || joined == "release" || joined == "releases"
         })
 }
@@ -392,6 +458,16 @@ mod tests {
             "docs/CHANGELOGv2.md",
             "docs/WhatsNew2026.md",
             "docs/HISTORY.md",
+            "docs/release-1.2.0-rc1.md",
+            "docs/release-1.2.0-beta.2.md",
+            "docs/release-1.2.0-alpha.md",
+            "docs/NEWS-2026.md",
+            "docs/NEWS-2026-01-15.md",
+            "docs/release-notes-2026/entry.md",
+            "docs/changelog-2026/entry.md",
+            "docs/SDKReleaseNotes.md",
+            "docs/APIChangelog.md",
+            "docs/release-notes-2026-01-15/entry.md",
         ] {
             assert_eq!(messages(path, LINKS), Vec::<String>::new(), "{path}");
         }
@@ -410,6 +486,44 @@ mod tests {
             "docs/exchange-login.md",
             "docs/exchange-logs.md",
             "docs/release-v.md",
+            "docs/release-roadmap-2026.md",
+            "docs/news-feed-2026.md",
+            "docs/newsletter-2026.md",
+            "docs/releases-guide-2026/entry.md",
+            "docs/SDKReleases.md",
+            "docs/XMLHistoryParser.md",
+        ] {
+            assert_eq!(messages(path, LINKS).len(), 2, "{path}");
+        }
+    }
+
+    #[test]
+    fn changelog_and_release_name_boundaries_preserve_base_outcomes() {
+        for path in [
+            "docs/RELEASEv2.md",
+            "docs/release-1.v2.md",
+            "docs/RELEASev2.md",
+            "docs/release-1.vvv2.md",
+        ] {
+            assert_eq!(messages(path, LINKS), Vec::<String>::new(), "{path}");
+        }
+        for path in [
+            "docs/release-1.2.0+rc1.md",
+            "docs/release-1.2.0rc1.md",
+            "docs/NEWS-2026-02-30.md",
+            "docs/release-notes-2026-13-01/entry.md",
+            "docs/eXChanges.md",
+            "docs/release-1.2.0-v-rc1.md",
+            "docs/release-1.2.0-rc_1.md",
+            "docs/release-1.2.0+7-rc1.md",
+            "docs/NEWS-2026+01+15.md",
+            "docs/NEWS-2026-01-15+.md",
+            "docs/NEWS_2026_01_15.md",
+            "docs/NEWS 2026 01 15.md",
+            "docs/NEWS+2026.md",
+            "docs/NEWS2026.md",
+            "docs/release-notes-2026_01_15/entry.md",
+            "docs/changelog2026/entry.md",
         ] {
             assert_eq!(messages(path, LINKS).len(), 2, "{path}");
         }
