@@ -5,6 +5,7 @@
 //! two keys from the operating system's random source. Nothing configures a namespace or a key at
 //! startup, and no key is built in.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
@@ -257,16 +258,25 @@ pub(crate) fn handle(hubs: &Hubs, call: &Call<'_>, route: NamespaceRoute<'_>) ->
             consumerGroupName: group,
             ..
         } => with_hub(hubs, &namespace, hub, |event_hub| {
-            get_group(hubs, event_hub, group)
+            get_group(hubs, event_hub, &group_name(group))
         }),
         NamespaceRoute::DeleteGroup {
             eventHubName: hub,
             consumerGroupName: group,
             ..
         } => with_hub(hubs, &namespace, hub, |event_hub| {
-            delete_group(hubs, event_hub, group)
+            delete_group(hubs, event_hub, &group_name(group))
         }),
     }
+}
+
+/// The consumer group a path segment names. The Azure SDKs send the `$` of [`DEFAULT_GROUP`] as
+/// `%24`, and no other character a group name can have needs encoding.
+fn group_name(segment: &str) -> Cow<'_, str> {
+    segment.strip_prefix("%24").map_or_else(
+        || Cow::Borrowed(segment),
+        |rest| Cow::Owned(format!("${rest}")),
+    )
 }
 
 /// Deletes a consumer group, except the [`DEFAULT_GROUP`] of the event hub.

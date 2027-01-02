@@ -1366,7 +1366,10 @@ fn a_consumer_group_is_read_and_deleted_and_the_default_one_stays() {
     assert_eq!(arm.send("DELETE", &group("DASHBOARD"), &Value::Null).0, 200);
     assert_eq!(arm.send("DELETE", &group("dashboard"), &Value::Null).0, 204);
     assert_eq!(arm.send("GET", &group("dashboard"), &Value::Null).0, 404);
-    for name in ["$Default", "$DEFAULT"] {
+    // The Azure SDKs percent-encode the `$`.
+    let (status, encoded) = arm.send("GET", &group("%24Default"), &Value::Null);
+    assert_eq!((status, &encoded["name"]), (200, &json!("$Default")));
+    for name in ["$Default", "$DEFAULT", "%24Default"] {
         let (status, answer) = arm.send("DELETE", &group(name), &Value::Null);
         assert_eq!(status, 501, "{answer}");
     }
