@@ -107,15 +107,9 @@ human-review skip NUMBER --comment COMMENT [--state DIR] [--for-good]
 
 ## The state folder
 
-Every command keeps its records in your cache folder, unless you give another folder with `--state DIR`. Give the same one to every command, because a command doesn't see what another folder holds. The default is `$XDG_CACHE_HOME/azure-double/human-review` when `XDG_CACHE_HOME` is an absolute path, and otherwise:
+Every command keeps its records in your cache folder, unless you give another folder with `--state DIR`. Give the same one to every command, because a command doesn't see what another folder holds. The default is `human-review` in Azure Double's [cache folder](../architecture.md#local-folders), such as `~/.cache/azure-double/human-review` on Linux.
 
-| System | Default folder |
-|---|---|
-| macOS | `~/Library/Caches/azure-double/human-review` |
-| Linux | `~/.cache/azure-double/human-review` |
-| Windows | `%LOCALAPPDATA%\azure-double-cache\human-review` |
-
-If you used another folder before, such as `~/human-review`, move its contents to the default one to keep what you skipped, or keep passing `--state` with it.
+If you used another folder before, such as `~/human-review`, or `%LOCALAPPDATA%\azure-double-cache\human-review`, the earlier default on Windows, move its contents to `human-review` in the cache folder to keep what you skipped, keep passing `--state` with it, or delete it to start over.
 
 If you delete this folder, everything you skipped comes back, even with `--for-good`, and the records of what the program sent or tried to send are gone. What it posted stays on GitHub.
 

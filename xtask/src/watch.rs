@@ -12,7 +12,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{cargo, package, succeeded, workspace_root, worktrees};
+use crate::{cache, cargo, package, succeeded, workspace_root, worktrees};
 
 const USAGE: &str = "Usage: cargo xtask watch <pr-watch | pr-fix> <copilot | claude> [OPTION]...";
 
@@ -73,6 +73,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Option<(usize, Agent, Vec<
 fn start(index: usize, agent: Agent, options: &[OsString]) -> Result<(), Box<dyn Error>> {
     let (name, packages) = PROGRAMS[index];
     on_main()?;
+    let state = cache_folder(name)?.join(agent.program());
     let mut build = Command::new(cargo());
     build.args(["build", "--locked"]);
     for package in packages {
@@ -83,7 +84,7 @@ fn start(index: usize, agent: Agent, options: &[OsString]) -> Result<(), Box<dyn
     let _cleaner = worktrees::keep_clean(workspace_root());
     let status = Command::new(&program)
         .args(["watch", "--state"])
-        .arg(home()?.join(format!("{name}-{}", agent.program())))
+        .arg(state)
         .args(options)
         .args(["--", agent.program()])
         .current_dir(workspace_root())
@@ -129,14 +130,15 @@ fn path_with(folder: &Path) -> Result<OsString, Box<dyn Error>> {
     Ok(env::join_paths(folders.chain(env::split_paths(&path)))?)
 }
 
+/// The program's folder in Azure Double's cache folder.
 #[expect(
     clippy::disallowed_methods,
-    reason = "tooling keeps the program's state in the home folder of the person who runs it"
+    reason = "tooling keeps the program's state in the cache folder of the person who runs it"
 )]
-fn home() -> Result<PathBuf, Box<dyn Error>> {
-    env::home_dir()
-        .filter(|home| home.is_absolute())
-        .ok_or_else(|| "This account has no home folder.".into())
+fn cache_folder(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    cache::folder(name, env::var_os).ok_or_else(|| {
+        "This account has no cache folder. Set XDG_CACHE_HOME to an absolute path.".into()
+    })
 }
 
 #[cfg(test)]

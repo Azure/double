@@ -232,7 +232,7 @@ ok notices
 An input cache lets provisioning install the locked crates, the portal's npm packages, and the system packages without a registry, and lets the acceptance check's build image install cargo-deny and the advisory database too. Fill it on a machine with network access:
 
 ```sh
-cargo xtask input-cache "$HOME/.cache/double-inputs"
+cargo xtask input-cache "$HOME/.cache/azure-double/inputs"
 ```
 
 The task downloads each crate in `Cargo.lock` with `cargo fetch`, each package in `portal/package-lock.json` that installs on Linux on the machine's architecture with `npm pack`, and the system packages from the pinned image's own repositories in a container of that image, as `tdnf install` resolves them there. It downloads the cargo-deny release archives that [`xtask/ci/prepare.sh`](../xtask/ci/prepare.sh) pins, for x86_64 and aarch64, from GitHub, and clones the newest commit of the [RustSec advisory database](https://github.com/rustsec/advisory-db) with Git. Cargo and npm use the account's own settings, so a `[source.crates-io] replace-with` entry in `~/.cargo/config.toml`, or a `registry` in `~/.npmrc`, makes every crate or npm package download come from that source, and the task asks no other registry for them. The `deny` part downloads the cargo-deny archives from GitHub whatever those settings are, and the advisory database with the account's Git settings, so on a machine that reaches only a mirror, name `crates npm system`. It stores each crate and npm package under `<algorithm>/<hex digest>` after it checks the digest that the lockfile records. It stores each cargo-deny archive under `sha256/<hex digest>` after it checks the digest that `prepare.sh` pins, and downloads an archive again when the cached copy doesn't match that digest. It stores the advisory database, packed with its Git folder, under `sha256/<hex digest>`, and writes that digest to the file `advisory-db`. It stores each system package under `sha256/<hex digest>` and lists the system packages under `system/`, keyed by the image, the machine, and the package list. The key reads the image from the first line of [`xtask/ci/azure-linux-image`](../xtask/ci/azure-linux-image) without a final CR or surrounding blanks, so a checkout with CRLF line endings fills the list that a run from the committed pin looks for. Name the kinds to fill only some: `crates`, `deny`, `npm`, or `system`. When the configured source can't supply a locked package, for example because a mirror doesn't have a new release or refuses the package, the task fails and names it.
@@ -240,7 +240,7 @@ The task downloads each crate in `Cargo.lock` with `cargo fetch`, each package i
 To use the cache, set `DOUBLE_INPUT_CACHE` to the directory's full path on the engine's host:
 
 ```sh
-DOUBLE_INPUT_CACHE="$HOME/.cache/double-inputs" cargo xtask ci --runtime podman
+DOUBLE_INPUT_CACHE="$HOME/.cache/azure-double/inputs" cargo xtask ci --runtime podman
 ```
 
 Provisioning mounts the directory read-only at `/input-cache`, and [`xtask/ci/provision.sh`](../xtask/ci/provision.sh) checks every cached file before it uses it:

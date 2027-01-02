@@ -112,9 +112,9 @@ cargo test --locked -p azure-double --features engine --test certificate_env_cur
 The `cloud_settings_python` and `cloud_settings_javascript` tests are built only for Linux, so run them on a Linux host or in a Linux container, and expect one passing test per target. On macOS or Windows the command can succeed after running no test. Their clients install their packages with no package index. The tests fail while the machine has a network interface other than loopback, so the client's request to `login.microsoftonline.com` never leaves the machine. Download the Python packages into a directory and fill npm's cache first, with network access, then run the tests with networking disabled, such as in a container started with `--network none`, sharing that directory and npm's cache, and with `PIP_FIND_LINKS` naming the directory:
 
 ```shell
-python3 -m pip download --require-hashes -d "$HOME/.cache/azure-double-wheels" -r crates/azure-double/tests/clients/cloud_settings_python/requirements.txt
+python3 -m pip download --require-hashes -d "$HOME/.cache/azure-double/wheels" -r crates/azure-double/tests/clients/cloud_settings_python/requirements.txt
 (cd crates/azure-double/tests/clients/cloud_settings_javascript && npm ci --ignore-scripts)
-PIP_FIND_LINKS="$HOME/.cache/azure-double-wheels" cargo test --locked -p azure-double --features engine --test cloud_settings_python --test cloud_settings_javascript
+PIP_FIND_LINKS="$HOME/.cache/azure-double/wheels" cargo test --locked -p azure-double --features engine --test cloud_settings_python --test cloud_settings_javascript
 ```
 
 The `trust_store` tests change the trust store of the system they run on, so run them only inside a disposable container, never on your own machine. They refuse to run outside a container or as a user other than root, and they must run one at a time. They need no network: the test that compares where the served names resolve sends each lookup that reaches DNS to a stand-in DNS server on 127.0.0.1. Fetch the crates first, with network access, then run the tests with `--network none`, as the [trust store job](continuous-integration.md) of the CI workflow does for every pull request and every push to `main`.

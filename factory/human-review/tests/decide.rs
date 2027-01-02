@@ -216,7 +216,7 @@ impl Case {
             .env("PATH", programs())
             .env_remove("XDG_CACHE_HOME")
             .env_remove("HOME")
-            .env_remove("LOCALAPPDATA")
+            .env_remove("USERPROFILE")
             .env(ANSWERS, &self.dir.0)
             .env("HUMAN_REVIEW_CLOCK", now.to_string())
             .env("HUMAN_REVIEW_SEED", "1");
@@ -474,7 +474,7 @@ fn wait_puts_customers_and_blockers_first() {
 fn without_a_state_folder_it_uses_the_cache() {
     let skip = [&["skip", "7"][..], &READ].concat();
     let (home, caches) = if cfg!(windows) {
-        ("LOCALAPPDATA", "azure-double-cache")
+        ("USERPROFILE", ".azure-double")
     } else if cfg!(target_os = "macos") {
         ("HOME", "Library/Caches/azure-double")
     } else {
