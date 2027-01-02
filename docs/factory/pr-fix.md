@@ -53,6 +53,28 @@ The fixer's loop never calls a model, so what it holds doesn't grow while it run
 
 `--state DIR` names the folder where the fixer keeps `attempts/NUMBER.json` for each open pull request that had an agent run: a list of the runs since a person's latest activity, each with its head, work, start, and end. Until a run ends, its end is when its time limit ends. Remove a file to let the fixer try that pull request again.
 
+## Start it from a checkout
+
+From the root of a checkout of `main` that you keep for it, start the fixer with GitHub Copilot CLI, or give `claude` for Claude Code:
+
+```console
+cargo xtask watch pr-fix copilot
+```
+
+The task builds the fixer and starts `pr-fix watch` with its state in `pr-fix-copilot` or `pr-fix-claude` in your home folder, and runs the agent from that checkout. While the fixer runs, the task also removes the checkout's worktrees whose pull request merged, including the ones the agent made, with [cargo xtask worktrees](../xtask.md#cargo-xtask-worktrees), as it does for the pull request watcher. [cargo xtask watch](../xtask.md#cargo-xtask-watch) describes the task. To give the fixer other options, such as `--skip`, build it and run it directly, as [Run it](#run-it) says.
+
+Start it this way, or directly in a terminal, not by asking an agent session to run it. On macOS and Linux, run the same command in a terminal.
+
+### A desktop shortcut on Windows
+
+To start the fixer from the desktop on Windows, you need [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows) (`pwsh`). Right-click the desktop, choose **New** > **Shortcut**, and give this as the location:
+
+```text
+pwsh -NoLogo -NoProfile -NoExit -Command "& cargo xtask watch pr-fix copilot"
+```
+
+Name it, then open its **Properties** and set **Start in** to the root of your checkout of `main`. `-NoExit` keeps the window open after the fixer ends, so you can read why.
+
 ## Run it
 
 The fixer needs [GitHub CLI](https://cli.github.com/) signed in to `github.com` as the author of the pull requests. Build it with `cargo build --locked -p factory-pr-fix`, and run it:

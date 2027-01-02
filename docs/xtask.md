@@ -1029,9 +1029,10 @@ On failure the task exits with status 1 and prints the cause to standard error. 
 
 ```console
 cargo xtask watch pr-watch <copilot | claude>
+cargo xtask watch pr-fix <copilot | claude>
 ```
 
-This task starts the [pull request watcher](factory/pr-watch.md) with GitHub Copilot CLI or Claude Code. It builds the watcher's programs from this checkout, puts their folder first on `PATH`, and runs the watcher unattended in this terminal until it ends. The watcher starts the agent program itself for each review, and never asks a question. It keeps its state in `pr-watch-copilot` or `pr-watch-claude` in your home folder, so you can run one with each agent program.
+This task starts the [pull request watcher](factory/pr-watch.md) (`pr-watch`) or the [pull request fixer](factory/pr-fix.md) (`pr-fix`) with GitHub Copilot CLI or Claude Code. It builds that program's packages from this checkout and keeps its state in `pr-watch-copilot`, `pr-fix-copilot`, or the matching `claude` folder in your home folder, so you can run one of each with each agent program. It puts the built programs' folder first on `PATH` and runs the program unattended in this terminal until it ends. The program starts the agent program itself for each review or fix, and never asks a question.
 
 Run it from a checkout of `main` that you keep for the watcher. On another branch the task starts nothing and exits with status 1, because the programs come from the checkout. It checks only the branch's name, so keep your own changes out of that checkout. The task doesn't pull, so run `git pull` there to get a newer watcher. On Windows, a running watcher keeps its programs from being built again. Before the watcher starts, the task removes the worktrees whose pull request merged, as [cargo xtask worktrees](#cargo-xtask-worktrees) does, and prints what it removed or kept. It cleans up again every 10 minutes while the watcher runs, and then prints only the worktrees it removed or failed to remove. A cleanup that fails prints why and doesn't stop the watcher. When the watcher exits, the task waits for a cleanup that's still running before it exits.
 

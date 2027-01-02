@@ -1,8 +1,8 @@
-//! Tests for `cargo xtask watch`, which starts the pull request watcher.
+//! Tests for `cargo xtask watch`, which starts the pull request watcher or the pull request fixer.
 //!
-//! [A stand-in](support/watch_stand_in.rs) for Cargo, Git, and the watcher records how each was
-//! started, so no test builds a factory program, calls GitHub, or starts an agent. Its Git lists no
-//! linked worktree, so the cleanup of merged worktrees calls GitHub for none.
+//! [A stand-in](support/watch_stand_in.rs) for Cargo, Git, the watcher, and the fixer records how
+//! each was started, so no test builds a factory program, calls GitHub, or starts an agent. Its Git
+//! lists no linked worktree, so the cleanup of merged worktrees calls GitHub for none.
 
 use std::env::consts::EXE_SUFFIX;
 use std::fs;
@@ -43,20 +43,22 @@ impl Scratch {
         assert!(built.status.success(), "{}", stderr(&built));
         let link = |to: PathBuf| fs::hard_link(program("cargo"), to).expect("the link is made");
         link(program("git"));
-        link(self.built());
+        link(self.built("pr-watch"));
+        link(self.built("pr-fix"));
     }
 
-    fn built(&self) -> PathBuf {
-        self.dir.join("built").join(format!("pr-watch{EXE_SUFFIX}"))
+    fn built(&self, name: &str) -> PathBuf {
+        self.dir.join("built").join(format!("{name}{EXE_SUFFIX}"))
     }
 
-    /// The task with `args`, in a checkout that Git says is on `main`.
+    /// The task with `args`, in a checkout that Git says is on `main`. Cargo's build reports the
+    /// program that `args` starts.
     fn command(&self, args: &[&str]) -> Command {
         let programs = self.dir.join("programs");
         let message = serde_json::json!({
             "reason": "compiler-artifact",
-            "target": { "name": "pr-watch" },
-            "executable": self.built(),
+            "target": { "name": args[0] },
+            "executable": self.built(args[0]),
         });
         let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
         command
@@ -132,6 +134,29 @@ fn the_pull_request_watcher_starts_with_an_agent_program() {
         "build --locked -p factory-pr-watch -p factory-pr-dispatch -p factory-runner \
          -p factory-prompts-check -p factory-contribution-review-check \
          --message-format json-render-diagnostics"
+    );
+}
+
+#[test]
+fn the_pull_request_fixer_starts_with_its_own_state() {
+    let scratch = Scratch::new("pr-fix");
+    scratch.start(&["pr-fix", "copilot"]);
+    let state = scratch.dir.join("home").join("pr-fix-copilot");
+    assert_eq!(
+        scratch.read("record"),
+        format!(
+            "watch\n--state\n{}\n--\ncopilot\n{}",
+            state.display(),
+            scratch.place()
+        )
+    );
+    assert_eq!(
+        scratch.read("build"),
+        "build --locked -p factory-pr-fix --message-format json-render-diagnostics"
+    );
+    assert_eq!(
+        scratch.read("calls"),
+        "git worktree list --porcelain\nwatcher\n"
     );
 }
 

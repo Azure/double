@@ -215,6 +215,10 @@ Tasks:
   watch pr-watch <copilot | claude>
                  Start the unattended pull request watcher from a checkout of
                  main, and clean up merged worktrees while it runs
+  watch pr-fix <copilot | claude>
+                 Start the pull request fixer, which keeps your own pull
+                 requests passing CI and answering their reviews, from a
+                 checkout of main, and clean up merged worktrees while it runs
   worktrees clean [--dry-run]
                  Remove each linked worktree of this clone, and its branch,
                  whose pull request merged, unless something in it would be
