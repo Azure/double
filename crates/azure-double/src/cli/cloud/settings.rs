@@ -82,6 +82,14 @@ const PYTHON_NOTE: &str = "REQUESTS_CA_BUNDLE names the installation root, which
      reads neither variable the root trust line sets, and REQUESTS_CA_BUNDLE replaces the bundle \
      it trusts, so in this environment the client trusts only Azure Double.";
 
+/// The Python snippet's note when there is no state directory from which to locate the root
+/// certificate, so no `REQUESTS_CA_BUNDLE` assignment can be printed.
+const PYTHON_NOTE_NO_STATE_DIRECTORY: &str = "No REQUESTS_CA_BUNDLE assignment is printed because \
+     Azure Double has no installation state directory from which to locate its root certificate. \
+     Set XDG_STATE_HOME to an absolute path, or set HOME on Linux and macOS or LOCALAPPDATA on \
+     Windows, then run `azure-double cloud settings` again. Without this setting, Python Requests \
+     uses its default CA bundle and does not automatically trust Azure Double's installation root.";
+
 /// One SDK's snippet: its key in the JSON, its heading, the variables it needs beyond the
 /// environment for every client, its code, a note on those variables, and the gap its credential
 /// has.
@@ -192,6 +200,15 @@ impl Settings<'_> {
             .collect()
     }
 
+    /// The Python note must match whether this command can print the root certificate's path.
+    fn python_note(&self) -> &'static str {
+        if self.root_bundle.is_some() {
+            PYTHON_NOTE
+        } else {
+            PYTHON_NOTE_NO_STATE_DIRECTORY
+        }
+    }
+
     fn azure_cli_commands(&self) -> Vec<Vec<String>> {
         let mut register = vec!["az".to_owned()];
         register.extend(self.registration.azure_cli_arguments());
@@ -241,7 +258,7 @@ impl Settings<'_> {
                      base_url=\"{resource_manager}\",\n    \
                      credential_scopes=[\"{scope}\"],\n)"
                 ),
-                note: Some(PYTHON_NOTE),
+                note: Some(self.python_note()),
                 gap: SDK_GAP,
             },
             Snippet {
@@ -412,6 +429,58 @@ pub(super) fn shell_command(platform: Platform, command: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_python_note_explains_when_no_state_directory_is_available() {
+        let registration = Registration {
+            name: "AzureDouble".to_owned(),
+            resource_manager: "https://localhost:7401/".to_owned(),
+            authority: "https://localhost:7402".to_owned(),
+            audience: "https://management.core.windows.net/".to_owned(),
+            graph: "https://localhost:7403/".to_owned(),
+            key_vault_suffix: None,
+        };
+        let settings = Settings {
+            portal: "http://127.0.0.1:7400/",
+            addressing: "localhost",
+            cloud: Value::Null,
+            endpoints: Map::new(),
+            registration: &registration,
+            vault_host_suffix: None,
+            root_bundle: None,
+            platform: Platform::Linux,
+        };
+
+        let json = settings.to_json();
+        let python = &json["clients"]["python"];
+        assert!(
+            python["environment"]
+                .as_object()
+                .expect("the Python environment is an object")
+                .is_empty()
+        );
+        let note = python["note"]
+            .as_str()
+            .expect("the Python note is printed");
+        for detail in [
+            "no installation state directory",
+            "REQUESTS_CA_BUNDLE",
+            "XDG_STATE_HOME",
+            "HOME",
+            "LOCALAPPDATA",
+            "run `azure-double cloud settings` again",
+            "default CA bundle",
+        ] {
+            assert!(note.contains(detail), "the Python note omits {detail:?}: {note}");
+        }
+
+        let text = settings.to_text();
+        assert!(text.contains(note), "the text output includes the same note");
+        assert!(
+            !text.contains("export REQUESTS_CA_BUNDLE="),
+            "the text output doesn't print an unset Python trust variable: {text}"
+        );
+    }
 
     #[test]
     fn an_argument_a_shell_reads_specially_is_quoted() {
