@@ -269,6 +269,42 @@ fn a_patch_merges_the_sku_and_replaces_tags_and_refuses_the_rest() {
     assert_eq!(request("GET", &absent, "").status, 501);
 }
 
+#[test]
+fn a_patch_refuses_a_capacity_above_the_signed_64_bit_limit() {
+    assert_patch_refused(
+        r#"{"sku":{"capacity":9223372036854775808}}"#,
+        "sku.capacity",
+    );
+}
+
+#[test]
+fn a_patch_refuses_an_empty_properties_object() {
+    assert_patch_refused(r#"{"properties":{},"sku":{"capacity":9}}"#, "'properties'");
+}
+
+/// Patches a new scale set with `body`, and checks the refusal names `named` and saves nothing.
+fn assert_patch_refused(body: &str, named: &str) {
+    let (graph, bearer) = start();
+    let request =
+        |method: &str, path: &str, body: &str| send_as(&graph, &bearer, method, path, &[], body);
+    let group = format!("/subscriptions/{SUBSCRIPTION}/resourceGroups/builders");
+    let created = request(
+        "PUT",
+        &format!("{group}?api-version=2024-11-01"),
+        r#"{"location":"westus"}"#,
+    );
+    assert_eq!(created.status, 201, "{}", created.text());
+    let item = format!(
+        "{group}/providers/Microsoft.Compute/virtualMachineScaleSets/agents?api-version=2026-03-01"
+    );
+    let put = request("PUT", &item, &uniform(&group).to_string());
+    assert_eq!(put.status, 201, "{}", put.text());
+    let stored = request("GET", &item, "").json();
+
+    assert_not_implemented(&request("PATCH", &item, body), named);
+    assert_eq!(request("GET", &item, "").json(), stored);
+}
+
 fn assert_not_implemented(refused: &Answer, named: &str) {
     assert_eq!(refused.status, 501, "{}", refused.text());
     assert_eq!(refused.json()["error"]["code"], "NotImplemented");
