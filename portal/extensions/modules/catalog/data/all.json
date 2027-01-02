@@ -5895,7 +5895,7 @@
           "id": "compute-claims-retry",
           "name": "Compute claims retry",
           "apiVersion": null,
-          "surface": "control-plane",
+          "surface": "cross-cutting",
           "state": "discovered",
           "reason": "Support only proven behavior: no scoped policy or documented trigger produces an insufficient_claims challenge on VMSS PUT, GET, List or DELETE. The client's conditional resend cannot be exercised by an ordinary bearer request.",
           "source": "https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge",
