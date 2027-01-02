@@ -387,6 +387,17 @@ const SUITES: &[Suite] = &[
         input: None,
         azure: None,
     },
+    Suite {
+        name: "virtual-network",
+        product: "virtual-network/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/virtual-network-client",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
 ];
 
 /// What a run tests.

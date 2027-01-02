@@ -409,3 +409,29 @@ services:
         - Recommender
         - Compute Schedule
         - Compute Limit
+  - short: virtual-network
+    name: Azure Virtual Network
+    source: https://learn.microsoft.com/en-us/azure/virtual-network/virtual-networks-overview
+    aliases: []
+    provider_crate: azure-double-virtual-network
+    paths:
+      - crates/azure-double/tests/virtual_network.rs
+      - docs/services/virtual-network/**
+      - tests/acceptance/virtual-network/**
+    spec:
+      name: Microsoft.Network virtual networks
+      commit: a2f2af70150be718eb73ddeb82e6ca181acd6722
+      api_version: "2026-05-01"
+      files:
+        - specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json
+      unpinned:
+        - Application Gateway
+        - Azure Firewall
+        - ExpressRoute
+        - Load Balancer
+        - Network Manager
+        - Network Security Perimeter
+        - Network Watcher
+        - Virtual WAN
+        - VPN Gateway
+        - other Microsoft.Network APIs

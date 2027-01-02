@@ -232,7 +232,8 @@ fn with_no_selection_every_service_starts_and_each_is_served_as_before() {
             "managed-identity",
             "monitor",
             "service-bus",
-            "storage"
+            "storage",
+            "virtual-network"
         ]
     );
     let services = services_of(&server);

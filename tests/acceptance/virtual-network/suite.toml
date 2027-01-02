@@ -1,0 +1,30 @@
+name = "virtual-network"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["127.0.0.1", "localhost"]
+required = [
+    "create-network-with-two-subnets",
+    "list-networks-in-resource-group-and-subscription",
+    "update-network-tags",
+    "add-read-and-list-subnet",
+    "delete-subnet-then-network-reads-404",
+    "subnet-prefix-outside-address-space",
+    "subnet-prefix-overlaps-another-subnet",
+]
+
+[excluded]
+"read-after-delete-not-found-error-code" = "Open (investigation virtual-network-not-found-error-code): Azure's recorded answer about a missing virtual network has the code ResourceNotFound, and no recording shows the code for a missing subnet of a network that exists. The 404 status itself is required in delete-subnet-then-network-reads-404. Source: https://github.com/Azure/azure-powershell/blob/3106774b82c859dc6445f7e1dc0f0f99ff6bd69f/src/Network/Network.Test/SessionRecords/Commands.Network.Test.ScenarioTests.NetworkCloudExceptionTests/TestIntersectAddressSpace.json"
+"create-network-in-missing-resource-group" = "Open (investigation resource-group-not-found-code): Azure's recorded ResourceGroupNotFound answers the creation of a key vault, and no recording shows the answer for VirtualNetworks_CreateOrUpdate under a missing resource group. Source: https://learn.microsoft.com/azure/azure-resource-manager/troubleshooting/error-not-found"
+
+[product]
+ready = 7401
+args = ["start", "--output", "json"]
+
+[[client]]
+name = "dotnet-virtual-network"
+image = "localhost/virtual-network-client"
+results = "/tmp/results-virtual-network.json"
+args = ["--results", "/tmp/results-virtual-network.json"]
+versions = { "Azure.ResourceManager.Network" = "1.18.0", "Azure.ResourceManager" = "1.14.0", "Azure.Identity" = "1.21.0" }
+version_command = ["dotnet", "/acceptance/VirtualNetworkAcceptance.dll", "--versions"]

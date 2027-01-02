@@ -15,7 +15,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 
 /// A collection on the resource manager listener that no provider serves in this instance, so the
 /// server answers each path under it itself.
-const UNSERVED: &str = "/subscriptions/00000000-0000-0000-0000-000000000001/resourcegroups/rg1/providers/Microsoft.Network/virtualNetworks";
+const UNSERVED: &str = "/subscriptions/00000000-0000-0000-0000-000000000001/resourcegroups/rg1/providers/Microsoft.Network/networkSecurityGroups";
 
 /// A listing with nothing to show is an empty list, as a JSON array and as the text a person reads.
 #[test]
@@ -96,7 +96,7 @@ fn a_write_no_provider_served_is_in_the_request_log_and_not_in_the_activity_log(
         send(
             server.port("resourceManager"),
             method,
-            &format!("{UNSERVED}/vnet1"),
+            &format!("{UNSERVED}/nsg1"),
             &[],
             b"{}",
         );

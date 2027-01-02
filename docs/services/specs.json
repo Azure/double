@@ -6429,6 +6429,1732 @@
         }
       ],
       "short": "compute"
+    },
+    {
+      "api_version": "2026-05-01",
+      "commit": "a2f2af70150be718eb73ddeb82e6ca181acd6722",
+      "files": [
+        "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json"
+      ],
+      "newer_stable": [],
+      "operations": [
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpAllocations_List",
+          "line": 175,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/IpAllocations"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ApplicationSecurityGroups_ListAll",
+          "line": 214,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/applicationSecurityGroups"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "BastionHosts_List",
+          "line": 253,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/bastionHosts"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "CustomIPPrefixes_ListAll",
+          "line": 292,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/customIpPrefixes"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DdosCustomPolicies_ListAll",
+          "line": 331,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/ddosCustomPolicies"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DdosProtectionPlans_List",
+          "line": 370,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/ddosProtectionPlans"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DscpConfiguration_ListAll",
+          "line": 409,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/dscpConfigurations"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpGroups_List",
+          "line": 448,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/ipGroups"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateLinkServices_ListAutoApprovedPrivateLinkServices",
+          "line": 487,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/locations/{location}/autoApprovedPrivateLinkServices"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "AvailableDelegations_List",
+          "line": 529,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/locations/{location}/availableDelegations"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "AvailablePrivateEndpointTypes_List",
+          "line": 568,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/locations/{location}/availablePrivateEndpointTypes"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "AvailableServiceAliases_List",
+          "line": 607,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/locations/{location}/availableServiceAliases"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "CheckDnsNameAvailability",
+          "line": 646,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/locations/{location}/checkDnsNameAvailability"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateLinkServices_CheckPrivateLinkServiceVisibility",
+          "line": 689,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/locations/{location}/checkPrivateLinkServiceVisibility"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ServiceTagInformation_List",
+          "line": 756,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/locations/{location}/serviceTagDetails"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ServiceTags_List",
+          "line": 815,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/locations/{location}/serviceTags"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "Usages_List",
+          "line": 851,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/locations/{location}/usages"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "AvailableEndpointServices_List",
+          "line": 896,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/locations/{location}/virtualNetworkAvailableEndpointServices"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NatGateways_ListAll",
+          "line": 935,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/natGateways"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaces_ListAll",
+          "line": 974,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/networkInterfaces"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkProfiles_ListAll",
+          "line": 1013,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/networkProfiles"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkSecurityGroups_ListAll",
+          "line": 1052,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/networkSecurityGroups"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualApplianceSkus_List",
+          "line": 1091,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/networkVirtualApplianceSkus"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualApplianceSkus_Get",
+          "line": 1130,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/networkVirtualApplianceSkus/{skuName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkVirtualAppliances_List",
+          "line": 1173,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/networkVirtualAppliances"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateEndpoints_ListBySubscription",
+          "line": 1212,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/privateEndpoints"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateLinkServices_ListBySubscription",
+          "line": 1251,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/privateLinkServices"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPAddresses_ListAll",
+          "line": 1290,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/publicIPAddresses"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPPrefixes_ListAll",
+          "line": 1329,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/publicIPPrefixes"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "RouteTables_ListAll",
+          "line": 1368,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/routeTables"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "SecurityPartnerProviders_List",
+          "line": 1407,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/securityPartnerProviders"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualNetworks_ListAll",
+          "line": 1446,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/virtualNetworks"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualRouters_List",
+          "line": 1485,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Network/virtualRouters"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpAllocations_ListByResourceGroup",
+          "line": 1524,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/IpAllocations"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpAllocations_Get",
+          "line": 1566,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/IpAllocations/{ipAllocationName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpAllocations_CreateOrUpdate",
+          "line": 1617,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/IpAllocations/{ipAllocationName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpAllocations_UpdateTags",
+          "line": 1692,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/IpAllocations/{ipAllocationName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpAllocations_Delete",
+          "line": 1745,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/IpAllocations/{ipAllocationName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ApplicationSecurityGroups_List",
+          "line": 1809,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/applicationSecurityGroups"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ApplicationSecurityGroups_Get",
+          "line": 1851,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/applicationSecurityGroups/{applicationSecurityGroupName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ApplicationSecurityGroups_CreateOrUpdate",
+          "line": 1895,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/applicationSecurityGroups/{applicationSecurityGroupName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ApplicationSecurityGroups_UpdateTags",
+          "line": 1970,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/applicationSecurityGroups/{applicationSecurityGroupName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ApplicationSecurityGroups_Delete",
+          "line": 2023,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/applicationSecurityGroups/{applicationSecurityGroupName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "AddressPrefixSets_List",
+          "line": 2087,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/applicationSecurityGroups/{applicationSecurityGroupName}/addressPrefixSets"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "AddressPrefixSets_Get",
+          "line": 2136,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/applicationSecurityGroups/{applicationSecurityGroupName}/addressPrefixSets/{addressPrefixSetName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "AddressPrefixSets_CreateOrUpdate",
+          "line": 2188,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/applicationSecurityGroups/{applicationSecurityGroupName}/addressPrefixSets/{addressPrefixSetName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "AddressPrefixSets_Delete",
+          "line": 2271,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/applicationSecurityGroups/{applicationSecurityGroupName}/addressPrefixSets/{addressPrefixSetName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "BastionHosts_ListByResourceGroup",
+          "line": 2340,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/bastionHosts"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "BastionHosts_Get",
+          "line": 2382,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/bastionHosts/{bastionHostName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "BastionHosts_CreateOrUpdate",
+          "line": 2435,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/bastionHosts/{bastionHostName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "BastionHosts_Update",
+          "line": 2525,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/bastionHosts/{bastionHostName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "BastionHosts_Delete",
+          "line": 2597,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/bastionHosts/{bastionHostName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PutBastionShareableLink",
+          "line": 2664,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/bastionHosts/{bastionHostName}/createShareableLinks"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DeleteBastionShareableLink",
+          "line": 2742,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/bastionHosts/{bastionHostName}/deleteShareableLinks"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DeleteBastionShareableLinkByToken",
+          "line": 2813,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/bastionHosts/{bastionHostName}/deleteShareableLinksByToken"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DisconnectActiveSessions",
+          "line": 2881,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/bastionHosts/{bastionHostName}/disconnectActiveSessions"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "GetActiveSessions",
+          "line": 2939,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/bastionHosts/{bastionHostName}/getActiveSessions"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "GetBastionShareableLink",
+          "line": 3007,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/bastionHosts/{bastionHostName}/getShareableLinks"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "CustomIPPrefixes_List",
+          "line": 3066,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/customIpPrefixes"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "CustomIPPrefixes_Get",
+          "line": 3108,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/customIpPrefixes/{customIpPrefixName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "CustomIPPrefixes_CreateOrUpdate",
+          "line": 3159,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/customIpPrefixes/{customIpPrefixName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "CustomIPPrefixes_UpdateTags",
+          "line": 3234,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/customIpPrefixes/{customIpPrefixName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "CustomIPPrefixes_Delete",
+          "line": 3287,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/customIpPrefixes/{customIpPrefixName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DdosCustomPolicies_List",
+          "line": 3351,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ddosCustomPolicies"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DdosCustomPolicies_Get",
+          "line": 3393,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ddosCustomPolicies/{ddosCustomPolicyName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DdosCustomPolicies_CreateOrUpdate",
+          "line": 3437,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ddosCustomPolicies/{ddosCustomPolicyName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DdosCustomPolicies_UpdateTags",
+          "line": 3512,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ddosCustomPolicies/{ddosCustomPolicyName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DdosCustomPolicies_Delete",
+          "line": 3565,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ddosCustomPolicies/{ddosCustomPolicyName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DdosProtectionPlans_ListByResourceGroup",
+          "line": 3629,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ddosProtectionPlans"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DdosProtectionPlans_Get",
+          "line": 3671,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ddosProtectionPlans/{ddosProtectionPlanName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DdosProtectionPlans_CreateOrUpdate",
+          "line": 3715,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ddosProtectionPlans/{ddosProtectionPlanName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DdosProtectionPlans_UpdateTags",
+          "line": 3790,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ddosProtectionPlans/{ddosProtectionPlanName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DdosProtectionPlans_Delete",
+          "line": 3843,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ddosProtectionPlans/{ddosProtectionPlanName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DscpConfiguration_List",
+          "line": 3907,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dscpConfigurations"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DscpConfiguration_Get",
+          "line": 3949,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dscpConfigurations/{dscpConfigurationName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DscpConfiguration_CreateOrUpdate",
+          "line": 3993,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dscpConfigurations/{dscpConfigurationName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DscpConfiguration_Delete",
+          "line": 4068,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dscpConfigurations/{dscpConfigurationName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpGroups_ListByResourceGroup",
+          "line": 4132,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ipGroups"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpGroups_Get",
+          "line": 4174,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ipGroups/{ipGroupsName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpGroups_CreateOrUpdate",
+          "line": 4225,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ipGroups/{ipGroupsName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpGroups_UpdateGroups",
+          "line": 4300,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ipGroups/{ipGroupsName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpGroups_Delete",
+          "line": 4353,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/ipGroups/{ipGroupsName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateLinkServices_ListAutoApprovedPrivateLinkServicesByResourceGroup",
+          "line": 4417,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/locations/{location}/autoApprovedPrivateLinkServices"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "AvailableResourceGroupDelegations_List",
+          "line": 4462,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/locations/{location}/availableDelegations"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "AvailablePrivateEndpointTypes_ListByResourceGroup",
+          "line": 4504,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/locations/{location}/availablePrivateEndpointTypes"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "AvailableServiceAliases_ListByResourceGroup",
+          "line": 4546,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/locations/{location}/availableServiceAliases"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateLinkServices_CheckPrivateLinkServiceVisibilityByResourceGroup",
+          "line": 4588,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/locations/{location}/checkPrivateLinkServiceVisibility"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NatGateways_List",
+          "line": 4658,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/natGateways"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NatGateways_Get",
+          "line": 4700,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/natGateways/{natGatewayName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NatGateways_CreateOrUpdate",
+          "line": 4760,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/natGateways/{natGatewayName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NatGateways_UpdateTags",
+          "line": 4854,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/natGateways/{natGatewayName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NatGateways_Delete",
+          "line": 4910,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/natGateways/{natGatewayName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaces_List",
+          "line": 4974,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkInterfaces"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaces_Get",
+          "line": 5016,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkInterfaces/{networkInterfaceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaces_CreateOrUpdate",
+          "line": 5067,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkInterfaces/{networkInterfaceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaces_UpdateTags",
+          "line": 5145,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkInterfaces/{networkInterfaceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaces_Delete",
+          "line": 5198,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkInterfaces/{networkInterfaceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaces_ListEffectiveNetworkSecurityGroups",
+          "line": 5262,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkInterfaces/{networkInterfaceName}/effectiveNetworkSecurityGroups"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaces_GetEffectiveRouteTable",
+          "line": 5327,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkInterfaces/{networkInterfaceName}/effectiveRouteTable"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaceIPConfigurations_List",
+          "line": 5392,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkInterfaces/{networkInterfaceName}/ipConfigurations"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaceIPConfigurations_Get",
+          "line": 5441,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkInterfaces/{networkInterfaceName}/ipConfigurations/{ipConfigurationName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaceLoadBalancers_List",
+          "line": 5494,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkInterfaces/{networkInterfaceName}/loadBalancers"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaceTapConfigurations_List",
+          "line": 5543,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkInterfaces/{networkInterfaceName}/tapConfigurations"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaceTapConfigurations_Get",
+          "line": 5592,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkInterfaces/{networkInterfaceName}/tapConfigurations/{tapConfigurationName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaceTapConfigurations_CreateOrUpdate",
+          "line": 5643,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkInterfaces/{networkInterfaceName}/tapConfigurations/{tapConfigurationName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaceTapConfigurations_Delete",
+          "line": 5725,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkInterfaces/{networkInterfaceName}/tapConfigurations/{tapConfigurationName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpamPools_List",
+          "line": 5796,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/ipamPools"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpamPools_Get",
+          "line": 5886,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/ipamPools/{poolName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpamPools_Create",
+          "line": 5940,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/ipamPools/{poolName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpamPools_Update",
+          "line": 6035,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/ipamPools/{poolName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpamPools_Delete",
+          "line": 6111,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/ipamPools/{poolName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpamPools_GetPoolUsage",
+          "line": 6189,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/ipamPools/{poolName}/getPoolUsage"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "IpamPools_ListAssociatedResources",
+          "line": 6245,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/ipamPools/{poolName}/listAssociatedResources"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "StaticCidrs_List",
+          "line": 6304,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/ipamPools/{poolName}/staticCidrs"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "StaticCidrs_Get",
+          "line": 6402,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/ipamPools/{poolName}/staticCidrs/{staticCidrName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "StaticCidrs_Create",
+          "line": 6464,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/ipamPools/{poolName}/staticCidrs/{staticCidrName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "StaticCidrs_Delete",
+          "line": 6540,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/ipamPools/{poolName}/staticCidrs/{staticCidrName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VerifierWorkspaces_List",
+          "line": 6619,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/verifierWorkspaces"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VerifierWorkspaces_Get",
+          "line": 6709,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/verifierWorkspaces/{workspaceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VerifierWorkspaces_Create",
+          "line": 6763,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/verifierWorkspaces/{workspaceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VerifierWorkspaces_Update",
+          "line": 6839,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/verifierWorkspaces/{workspaceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VerifierWorkspaces_Delete",
+          "line": 6909,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/verifierWorkspaces/{workspaceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ReachabilityAnalysisIntents_List",
+          "line": 6987,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/verifierWorkspaces/{workspaceName}/reachabilityAnalysisIntents"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ReachabilityAnalysisIntents_Get",
+          "line": 7085,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/verifierWorkspaces/{workspaceName}/reachabilityAnalysisIntents/{reachabilityAnalysisIntentName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ReachabilityAnalysisIntents_Create",
+          "line": 7147,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/verifierWorkspaces/{workspaceName}/reachabilityAnalysisIntents/{reachabilityAnalysisIntentName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ReachabilityAnalysisIntents_Delete",
+          "line": 7224,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/verifierWorkspaces/{workspaceName}/reachabilityAnalysisIntents/{reachabilityAnalysisIntentName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ReachabilityAnalysisRuns_List",
+          "line": 7288,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/verifierWorkspaces/{workspaceName}/reachabilityAnalysisRuns"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ReachabilityAnalysisRuns_Get",
+          "line": 7386,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/verifierWorkspaces/{workspaceName}/reachabilityAnalysisRuns/{reachabilityAnalysisRunName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ReachabilityAnalysisRuns_Create",
+          "line": 7448,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/verifierWorkspaces/{workspaceName}/reachabilityAnalysisRuns/{reachabilityAnalysisRunName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ReachabilityAnalysisRuns_Delete",
+          "line": 7525,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkManagers/{networkManagerName}/verifierWorkspaces/{workspaceName}/reachabilityAnalysisRuns/{reachabilityAnalysisRunName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkProfiles_List",
+          "line": 7604,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkProfiles"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkProfiles_Get",
+          "line": 7646,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkProfiles/{networkProfileName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkProfiles_CreateOrUpdate",
+          "line": 7700,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkProfiles/{networkProfileName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkProfiles_UpdateTags",
+          "line": 7759,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkProfiles/{networkProfileName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkProfiles_Delete",
+          "line": 7812,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkProfiles/{networkProfileName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkSecurityGroups_List",
+          "line": 7876,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkSecurityGroups"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkSecurityGroups_Get",
+          "line": 7918,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkSecurityGroups/{networkSecurityGroupName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkSecurityGroups_CreateOrUpdate",
+          "line": 7969,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkSecurityGroups/{networkSecurityGroupName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkSecurityGroups_UpdateTags",
+          "line": 8047,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkSecurityGroups/{networkSecurityGroupName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkSecurityGroups_Delete",
+          "line": 8100,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkSecurityGroups/{networkSecurityGroupName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DefaultSecurityRules_List",
+          "line": 8164,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkSecurityGroups/{networkSecurityGroupName}/defaultSecurityRules"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "DefaultSecurityRules_Get",
+          "line": 8213,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkSecurityGroups/{networkSecurityGroupName}/defaultSecurityRules/{defaultSecurityRuleName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "SecurityRules_List",
+          "line": 8266,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkSecurityGroups/{networkSecurityGroupName}/securityRules"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "SecurityRules_Get",
+          "line": 8315,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkSecurityGroups/{networkSecurityGroupName}/securityRules/{securityRuleName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "SecurityRules_CreateOrUpdate",
+          "line": 8366,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkSecurityGroups/{networkSecurityGroupName}/securityRules/{securityRuleName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "SecurityRules_Delete",
+          "line": 8448,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkSecurityGroups/{networkSecurityGroupName}/securityRules/{securityRuleName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkVirtualAppliances_ListByResourceGroup",
+          "line": 8519,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkVirtualAppliances_Get",
+          "line": 8561,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkVirtualAppliances_CreateOrUpdate",
+          "line": 8624,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkVirtualAppliances_UpdateTags",
+          "line": 8740,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkVirtualAppliances_Delete",
+          "line": 8793,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkVirtualAppliances_AbortMigration",
+          "line": 8857,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}/abortMigration"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkVirtualAppliances_CommitMigration",
+          "line": 8918,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}/commitMigration"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkVirtualAppliances_ExecuteMigration",
+          "line": 8988,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}/executeMigration"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkVirtualAppliances_GetBootDiagnosticLogs",
+          "line": 9058,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}/getBootDiagnosticLogs"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "InboundSecurityRule_Get",
+          "line": 9132,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}/inboundSecurityRules/{ruleCollectionName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "InboundSecurityRule_CreateOrUpdate",
+          "line": 9186,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}/inboundSecurityRules/{ruleCollectionName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkVirtualAppliances_PrepareMigration",
+          "line": 9273,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}/prepareMigration"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkVirtualAppliances_Reimage",
+          "line": 9343,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}/reimage"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkVirtualAppliances_Restart",
+          "line": 9417,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}/restart"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualApplianceSites_List",
+          "line": 9494,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}/virtualApplianceSites"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualApplianceSites_Get",
+          "line": 9543,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}/virtualApplianceSites/{siteName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualApplianceSites_CreateOrUpdate",
+          "line": 9594,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}/virtualApplianceSites/{siteName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualApplianceSites_Delete",
+          "line": 9676,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/networkVirtualAppliances/{networkVirtualApplianceName}/virtualApplianceSites/{siteName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateEndpoints_List",
+          "line": 9747,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateEndpoints"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateEndpoints_Get",
+          "line": 9789,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateEndpoints/{privateEndpointName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateEndpoints_CreateOrUpdate",
+          "line": 9846,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateEndpoints/{privateEndpointName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateEndpoints_Delete",
+          "line": 9927,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateEndpoints/{privateEndpointName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateDnsZoneGroups_List",
+          "line": 9991,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateEndpoints/{privateEndpointName}/privateDnsZoneGroups"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateDnsZoneGroups_Get",
+          "line": 10040,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateEndpoints/{privateEndpointName}/privateDnsZoneGroups/{privateDnsZoneGroupName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateDnsZoneGroups_CreateOrUpdate",
+          "line": 10091,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateEndpoints/{privateEndpointName}/privateDnsZoneGroups/{privateDnsZoneGroupName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateDnsZoneGroups_Delete",
+          "line": 10173,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateEndpoints/{privateEndpointName}/privateDnsZoneGroups/{privateDnsZoneGroupName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateLinkServices_List",
+          "line": 10244,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateLinkServices"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateLinkServices_Get",
+          "line": 10286,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateLinkServices/{serviceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateLinkServices_CreateOrUpdate",
+          "line": 10337,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateLinkServices/{serviceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateLinkServices_Delete",
+          "line": 10412,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateLinkServices/{serviceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateLinkServices_ListPrivateEndpointConnections",
+          "line": 10476,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateLinkServices/{serviceName}/privateEndpointConnections"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateLinkServices_GetPrivateEndpointConnection",
+          "line": 10525,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateLinkServices/{serviceName}/privateEndpointConnections/{peConnectionName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateLinkServices_UpdatePrivateEndpointConnection",
+          "line": 10583,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateLinkServices/{serviceName}/privateEndpointConnections/{peConnectionName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PrivateLinkServices_DeletePrivateEndpointConnection",
+          "line": 10643,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/privateLinkServices/{serviceName}/privateEndpointConnections/{peConnectionName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPAddresses_List",
+          "line": 10714,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/publicIPAddresses"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPAddresses_Get",
+          "line": 10756,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/publicIPAddresses/{publicIpAddressName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPAddresses_CreateOrUpdate",
+          "line": 10810,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/publicIPAddresses/{publicIpAddressName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPAddresses_UpdateTags",
+          "line": 10900,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/publicIPAddresses/{publicIpAddressName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPAddresses_Delete",
+          "line": 10953,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/publicIPAddresses/{publicIpAddressName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPAddresses_DdosProtectionStatus",
+          "line": 11017,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/publicIPAddresses/{publicIpAddressName}/ddosProtectionStatus"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPAddresses_DisassociateCloudServiceReservedPublicIp",
+          "line": 11082,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/publicIPAddresses/{publicIpAddressName}/disassociateCloudServiceReservedPublicIp"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPAddresses_ReserveCloudServicePublicIpAddress",
+          "line": 11161,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/publicIPAddresses/{publicIpAddressName}/reserveCloudServicePublicIpAddress"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPPrefixes_List",
+          "line": 11240,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/publicIPPrefixes"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPPrefixes_Get",
+          "line": 11282,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/publicIPPrefixes/{publicIpPrefixName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPPrefixes_CreateOrUpdate",
+          "line": 11336,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/publicIPPrefixes/{publicIpPrefixName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPPrefixes_UpdateTags",
+          "line": 11420,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/publicIPPrefixes/{publicIpPrefixName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPPrefixes_Delete",
+          "line": 11473,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/publicIPPrefixes/{publicIpPrefixName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "RouteTables_List",
+          "line": 11537,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/routeTables"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "RouteTables_Get",
+          "line": 11579,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/routeTables/{routeTableName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "RouteTables_CreateOrUpdate",
+          "line": 11630,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/routeTables/{routeTableName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "RouteTables_UpdateTags",
+          "line": 11714,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/routeTables/{routeTableName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "RouteTables_Delete",
+          "line": 11767,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/routeTables/{routeTableName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "Routes_List",
+          "line": 11831,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/routeTables/{routeTableName}/routes"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "Routes_Get",
+          "line": 11880,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/routeTables/{routeTableName}/routes/{routeName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "Routes_CreateOrUpdate",
+          "line": 11931,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/routeTables/{routeTableName}/routes/{routeName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "Routes_Delete",
+          "line": 12016,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/routeTables/{routeTableName}/routes/{routeName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "SecurityPartnerProviders_ListByResourceGroup",
+          "line": 12087,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/securityPartnerProviders"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "SecurityPartnerProviders_Get",
+          "line": 12129,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/securityPartnerProviders/{securityPartnerProviderName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "SecurityPartnerProviders_CreateOrUpdate",
+          "line": 12173,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/securityPartnerProviders/{securityPartnerProviderName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "SecurityPartnerProviders_UpdateTags",
+          "line": 12248,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/securityPartnerProviders/{securityPartnerProviderName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "SecurityPartnerProviders_Delete",
+          "line": 12301,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/securityPartnerProviders/{securityPartnerProviderName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualNetworks_List",
+          "line": 12365,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualNetworks_Get",
+          "line": 12407,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualNetworks_CreateOrUpdate",
+          "line": 12464,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualNetworks_UpdateTags",
+          "line": 12563,
+          "method": "PATCH",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualNetworks_Delete",
+          "line": 12616,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualNetworks_CheckIPAddressAvailability",
+          "line": 12680,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/checkIPAddressAvailability"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualNetworks_ListDdosProtectionStatus",
+          "line": 12730,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/ddosProtectionStatus"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualNetworks_MoveIpConfigurations",
+          "line": 12810,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/moveIpConfigurations"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "Subnets_List",
+          "line": 12884,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/subnets"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "Subnets_Get",
+          "line": 12933,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/subnets/{subnetName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "Subnets_CreateOrUpdate",
+          "line": 12997,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/subnets/{subnetName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "Subnets_Delete",
+          "line": 13094,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/subnets/{subnetName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "Subnets_PrepareNetworkPolicies",
+          "line": 13165,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/subnets/{subnetName}/prepareNetworkPolicies"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ResourceNavigationLinks_List",
+          "line": 13239,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/subnets/{subnetName}/resourceNavigationLinks"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "ServiceAssociationLinks_List",
+          "line": 13289,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/subnets/{subnetName}/serviceAssociationLinks"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "Subnets_UnprepareNetworkPolicies",
+          "line": 13339,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/subnets/{subnetName}/unprepareNetworkPolicies"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualNetworks_ListUsage",
+          "line": 13413,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/usages"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualNetworkPeerings_List",
+          "line": 13459,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/virtualNetworkPeerings"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualNetworkPeerings_Get",
+          "line": 13511,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/virtualNetworkPeerings/{virtualNetworkPeeringName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualNetworkPeerings_CreateOrUpdate",
+          "line": 13571,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/virtualNetworkPeerings/{virtualNetworkPeeringName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualNetworkPeerings_Delete",
+          "line": 13692,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualNetworks/{virtualNetworkName}/virtualNetworkPeerings/{virtualNetworkPeeringName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualRouters_ListByResourceGroup",
+          "line": 13763,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualRouters"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualRouters_Get",
+          "line": 13805,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualRouters/{virtualRouterName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualRouters_CreateOrUpdate",
+          "line": 13856,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualRouters/{virtualRouterName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualRouters_Delete",
+          "line": 13931,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualRouters/{virtualRouterName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualRouterPeerings_List",
+          "line": 13995,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualRouters/{virtualRouterName}/peerings"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualRouterPeerings_Get",
+          "line": 14044,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualRouters/{virtualRouterName}/peerings/{peeringName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualRouterPeerings_CreateOrUpdate",
+          "line": 14095,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualRouters/{virtualRouterName}/peerings/{peeringName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VirtualRouterPeerings_Delete",
+          "line": 14177,
+          "method": "DELETE",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/virtualRouters/{virtualRouterName}/peerings/{peeringName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaces_ListCloudServiceNetworkInterfaces",
+          "line": 14248,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/microsoft.Compute/cloudServices/{cloudServiceName}/networkInterfaces"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VipSwap_List",
+          "line": 14297,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{groupName}/providers/microsoft.Compute/cloudServices/{resourceName}/providers/Microsoft.Network/cloudServiceSlots"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VipSwap_Get",
+          "line": 14346,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{groupName}/providers/microsoft.Compute/cloudServices/{resourceName}/providers/Microsoft.Network/cloudServiceSlots/{singletonResource}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "VipSwap_Create",
+          "line": 14407,
+          "method": "PUT",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{groupName}/providers/microsoft.Compute/cloudServices/{resourceName}/providers/Microsoft.Network/cloudServiceSlots/{singletonResource}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPAddresses_ListCloudServicePublicIPAddresses",
+          "line": 14494,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/microsoft.Compute/cloudServices/{cloudServiceName}/publicipaddresses"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaces_ListCloudServiceRoleInstanceNetworkInterfaces",
+          "line": 14540,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/microsoft.Compute/cloudServices/{cloudServiceName}/roleInstances/{roleInstanceName}/networkInterfaces"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "NetworkInterfaces_GetCloudServiceNetworkInterface",
+          "line": 14596,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/microsoft.Compute/cloudServices/{cloudServiceName}/roleInstances/{roleInstanceName}/networkInterfaces/{networkInterfaceName}"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPAddresses_ListCloudServiceRoleInstancePublicIPAddresses",
+          "line": 14663,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/microsoft.Compute/cloudServices/{cloudServiceName}/roleInstances/{roleInstanceName}/networkInterfaces/{networkInterfaceName}/ipconfigurations/{ipConfigurationName}/publicipaddresses"
+        },
+        {
+          "file": "specification/network/resource-manager/Microsoft.Network/Network/stable/2026-05-01/virtualNetwork.json",
+          "id": "PublicIPAddresses_GetCloudServicePublicIPAddress",
+          "line": 14730,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/microsoft.Compute/cloudServices/{cloudServiceName}/roleInstances/{roleInstanceName}/networkInterfaces/{networkInterfaceName}/ipconfigurations/{ipConfigurationName}/publicipaddresses/{publicIpAddressName}"
+        }
+      ],
+      "short": "virtual-network"
     }
   ]
 }

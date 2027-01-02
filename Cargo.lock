@@ -132,6 +132,7 @@ dependencies = [
  "azure-double-state",
  "azure-double-storage",
  "azure-double-tls",
+ "azure-double-virtual-network",
  "base64 0.23.1",
  "http-body-util",
  "hyper",
@@ -472,6 +473,15 @@ dependencies = [
  "rustls",
  "rustls-webpki",
  "time",
+]
+
+[[package]]
+name = "azure-double-virtual-network"
+version = "0.1.0"
+dependencies = [
+ "azure-double-ambient",
+ "azure-double-provider",
+ "azure-double-state",
 ]
 
 [[package]]
