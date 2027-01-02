@@ -97,6 +97,7 @@ impl Assembly {
         let directory = running.handles().get(&DIRECTORY);
         let admission = running.handles().get(&ADMISSION);
         let streams = running.stream_handlers().clone();
+        let resource_types = running.resource_types().clone();
         let (started, roster) = running.into_parts();
         let (service_names, started): (Vec<&'static str>, Vec<_>) = started.into_iter().unzip();
         let providers: Vec<Arc<dyn Provider>> = started
@@ -106,7 +107,11 @@ impl Assembly {
                 Arc::new(Time::new(clock.clone())) as Arc<dyn Provider>,
                 Arc::new(FeatureFlags::new(flags)) as Arc<dyn Provider>,
                 Arc::clone(&requests) as Arc<dyn Provider>,
-                Arc::new(Services::new(roster.clone())) as Arc<dyn Provider>,
+                Arc::new(Services::new(
+                    roster.clone(),
+                    resource_types,
+                    resources.clone(),
+                )) as Arc<dyn Provider>,
             ])
             .collect();
         let catalog = Catalog::new(&providers)?

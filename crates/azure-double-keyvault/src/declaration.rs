@@ -99,11 +99,12 @@ const MANIFEST: Manifest = Manifest {
 /// It needs the tenant store, the service clock, and the environment's `Space`, whose network
 /// address its answers report.
 ///
-/// It also serves the vault operations on the Resource Manager listener, and registers its vaults
-/// with the platform's [`RESOURCES`] index, so the Resource Manager sees a vault in a group. The
-/// vault operations declare access, so the server runs Resource Manager's checks before their
-/// handlers: Key Vault needs [`ADMISSION`], and selecting Key Vault starts the `arm` service that
-/// offers it.
+/// It also serves the vault operations on the Resource Manager listener, whose type its manifest
+/// lists, so `resource list` of vaults names the option that starts Key Vault when it isn't
+/// running, and registers its vaults with the platform's [`RESOURCES`] index, so the Resource
+/// Manager sees a vault in a group. The vault operations declare access, so the server
+/// runs Resource Manager's checks before their handlers: Key Vault needs [`ADMISSION`], and
+/// selecting Key Vault starts the `arm` service that offers it.
 #[must_use]
 pub fn declaration() -> Declaration {
     Declaration::new("key-vault", "Azure Key Vault secrets.", |handles| {

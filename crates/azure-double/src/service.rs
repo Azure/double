@@ -1,12 +1,16 @@
 //! The registry's management operations. `azure-double service show` and the
 //! `/api/management/service` route report which services run, why each started, and whether each
 //! optional integration is present. `azure-double service list` and `/api/management/services`
-//! list every declared service by category, as the portal's All services page shows them.
+//! list every declared service by category, and the portal's All services page shows that list.
+//! Each running service's entry gives the resource types it serves and how many of each the
+//! inventory lists.
+//! `azure-double resource list` and `/api/management/resources` list those resources.
 //!
 //! Every instance reports its registry, so these operations are built in like the service clock's.
 
 use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::registry::Roster;
+use azure_double_provider::registry::{ResourceTypes, Roster};
+use azure_double_provider::resources::{self, Resources};
 use azure_double_provider::{
     Bytes, Call, Field, Kind, Manage, ManagementError, Operation, Output, Provider, Record, Reply,
     Response, Route,
@@ -15,6 +19,7 @@ use serde_json::{Map, Value, json};
 
 const SHOW: &str = "service-show";
 const LIST: &str = "service-list";
+const RESOURCES: &str = "resource-list";
 
 const LISTING: &[Field] = &[
     Field {
@@ -53,6 +58,58 @@ const LISTING: &[Field] = &[
         required: false,
         summary: "The option that starts the service, or null when it runs.",
     },
+    Field {
+        name: "resourceTypes",
+        kind: Kind::List,
+        required: true,
+        summary: "Each top-level Resource Manager type the running service serves in resource groups, such as a namespace and not its queues, with the number of resources of that type the inventory lists.",
+    },
+];
+
+const TYPE: Field = Field {
+    name: "type",
+    kind: Kind::Text,
+    required: false,
+    summary: "Only resources of this Resource Manager type, such as Microsoft.KeyVault/vaults, compared without regard to case.",
+};
+
+const RESOURCE: &[Field] = &[
+    Field {
+        name: "id",
+        kind: Kind::Text,
+        required: true,
+        summary: "The resource's Resource Manager ID.",
+    },
+    Field {
+        name: "name",
+        kind: Kind::Text,
+        required: true,
+        summary: "The resource's name.",
+    },
+    Field {
+        name: "type",
+        kind: Kind::Text,
+        required: true,
+        summary: "The resource's type, such as Microsoft.KeyVault/vaults.",
+    },
+    Field {
+        name: "location",
+        kind: Kind::Text,
+        required: true,
+        summary: "The region the resource was created in.",
+    },
+    Field {
+        name: "subscriptionId",
+        kind: Kind::Text,
+        required: true,
+        summary: "The subscription that holds the resource.",
+    },
+    Field {
+        name: "resourceGroup",
+        kind: Kind::Text,
+        required: true,
+        summary: "The resource group that holds the resource.",
+    },
 ];
 
 const RUNNING: Field = Field {
@@ -78,22 +135,55 @@ const NOT_STARTED: Field = Field {
 
 const REPORT: &[Field] = &[RUNNING, INTEGRATIONS, NOT_STARTED];
 
-/// Reports the registry's roster and lists every declared service.
-#[derive(Debug)]
+/// Reports the registry's roster and the resources the inventory lists.
 pub(crate) struct Services {
     roster: Roster,
+    resource_types: ResourceTypes,
+    resources: Resources,
+}
+
+impl std::fmt::Debug for Services {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Services")
+            .field("roster", &self.roster)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Services {
-    pub(crate) fn new(roster: Roster) -> Self {
-        Self { roster }
+    pub(crate) fn new(roster: Roster, resource_types: ResourceTypes, resources: Resources) -> Self {
+        Self {
+            roster,
+            resource_types,
+            resources,
+        }
     }
 
     fn list(&self) -> Vec<Record> {
+        let inventory = self.inventory(None);
         self.roster
             .listings()
             .iter()
             .map(|listing| {
+                let types: Vec<Value> = if listing.running {
+                    self.resource_types
+                        .in_groups(listing.name)
+                        .into_iter()
+                        .map(|kind| {
+                            let count = inventory
+                                .iter()
+                                .filter(|resource| {
+                                    resource["type"]
+                                        .as_str()
+                                        .is_some_and(|held| held.eq_ignore_ascii_case(kind))
+                                })
+                                .count();
+                            json!({"type": kind, "count": count})
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 record(json!({
                     "name": listing.name,
                     "title": listing.title,
@@ -101,10 +191,93 @@ impl Services {
                     "summary": listing.summary,
                     "running": listing.running,
                     "start": listing.start(),
+                    "resourceTypes": types,
                 }))
             })
             .collect()
     }
+
+    /// The resources of type `kind`, or of every type, or the not-started error when `kind` is a
+    /// type that no running service serves and a service that isn't running does.
+    fn resources(&self, kind: Option<&str>) -> Result<Vec<Record>, ManagementError> {
+        let stopped = kind
+            .filter(|kind| {
+                !self
+                    .resource_types
+                    .served()
+                    .any(|entry| entry.resource_type.eq_ignore_ascii_case(kind))
+            })
+            .and_then(|kind| self.roster.not_started_serving(kind));
+        if let Some(service) = stopped {
+            return Err(ManagementError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ServiceNotStarted",
+                service.message(),
+            ));
+        }
+        Ok(self
+            .inventory(kind)
+            .into_iter()
+            .map(|resource| {
+                let id = resource["id"].as_str().unwrap_or_default();
+                let (subscription, group) = resources::group_of(id).unwrap_or_default();
+                record(json!({
+                    "id": id,
+                    "name": resource["name"],
+                    "type": resource["type"],
+                    "location": resource["location"],
+                    "subscriptionId": subscription,
+                    "resourceGroup": group,
+                }))
+            })
+            .collect())
+    }
+
+    /// The listed resources of type `kind`, or of every type, that the inventory counts and lists:
+    /// those of a type a running service serves as a top-level type in resource groups, as
+    /// [`ResourceTypes::in_groups`] answers, whose ID names the resource directly in a resource
+    /// group. A child resource, such as a queue, or a resource at subscription scope stays out,
+    /// though a provider may still hold it for group deletion.
+    fn inventory(&self, kind: Option<&str>) -> Vec<Value> {
+        let served: Vec<&str> = self
+            .roster
+            .listings()
+            .iter()
+            .filter(|listing| listing.running)
+            .flat_map(|listing| self.resource_types.in_groups(listing.name))
+            .collect();
+        self.resources
+            .list(kind)
+            .into_iter()
+            .filter(|resource| {
+                resource["type"].as_str().is_some_and(|held| {
+                    served.iter().any(|kind| kind.eq_ignore_ascii_case(held))
+                        && resource["id"]
+                            .as_str()
+                            .is_some_and(|id| names_in_group(id, held))
+                })
+            })
+            .collect()
+    }
+}
+
+/// Whether resource ID `id` names a resource of type `kind` directly in a resource group:
+/// `/subscriptions/{s}/resourceGroups/{g}/providers/{namespace}/{type}/{name}`, with the
+/// namespace and type matching `kind` in any ASCII case.
+fn names_in_group(id: &str, kind: &str) -> bool {
+    let segments: Vec<&str> = id.split('/').collect();
+    let [.., namespace, type_name, name] = segments.as_slice() else {
+        return false;
+    };
+    segments.len() == 9
+        && !name.is_empty()
+        && resources::group_of(id).is_some()
+        && format!(
+            "{}/{}",
+            resources::decode(namespace),
+            resources::decode(type_name)
+        )
+        .eq_ignore_ascii_case(kind)
 }
 
 fn record(fields: Value) -> Record {
@@ -143,7 +316,7 @@ impl Provider for Services {
             },
             Operation {
                 id: LIST,
-                summary: "List every service by category, whether it runs, and the option that starts it when it doesn't.",
+                summary: "List each service by category. Show resource counts for running services and the startup option for stopped services.",
                 noun: "service",
                 verb: "list",
                 method: Method::GET,
@@ -151,12 +324,24 @@ impl Provider for Services {
                 input: &[],
                 output: Output::List(LISTING),
             },
+            Operation {
+                id: RESOURCES,
+                summary: "List the top-level resources in resource groups whose subscription allows reads, across subscriptions, of one type or all.",
+                noun: "resource",
+                verb: "list",
+                method: Method::GET,
+                path: "/resources",
+                input: &[TYPE],
+                output: Output::List(RESOURCE),
+            },
         ]
     }
 
     fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
-        if call.operation == LIST {
-            return Ok(Reply::List(self.list()));
+        match call.operation {
+            LIST => return Ok(Reply::List(self.list())),
+            RESOURCES => return self.resources(call.text(TYPE.name)).map(Reply::List),
+            _ => {}
         }
         let report = self.roster.report();
         let mut fields = Map::new();
@@ -167,5 +352,164 @@ impl Provider for Services {
             fields,
             version: None,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use azure_double_provider::http::Method;
+    use azure_double_provider::registry::{Built, Declaration, Handles, Registry};
+    use azure_double_provider::resources::{Admission, Holding, Holdings, Resources};
+    use azure_double_provider::{Bytes, Call, Host, Provider, Response, Route};
+    use serde_json::json;
+
+    use super::Services;
+
+    const WIDGET: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/widgets/{widgetName}";
+    const ID: &str = "/subscriptions/s/resourceGroups/g/providers/Contoso.Widgets/widgets/w";
+
+    /// A provider that serves one widget route.
+    #[derive(Debug)]
+    struct Widgets;
+
+    impl Provider for Widgets {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test declares its one route as a value"
+        )]
+        fn routes(&self) -> Vec<Route> {
+            vec![Route::new(
+                "widget-get",
+                Host::ResourceManager,
+                Method::GET,
+                WIDGET,
+                None,
+            )]
+        }
+
+        fn handle(&self, _call: &Call<'_>) -> Response {
+            Response::new(Bytes::new())
+        }
+    }
+
+    /// One confirmed widget.
+    struct Widget;
+
+    impl Holdings for Widget {
+        fn held(&self) -> Vec<Holding> {
+            vec![Holding {
+                resource: json!({"id": ID, "name": "w", "type": "Contoso.Widgets/widgets", "location": "westus"}),
+                admission: Admission {
+                    confirmed: true,
+                    ..Admission::default()
+                },
+            }]
+        }
+    }
+
+    /// A service named `name` that serves widgets and lists their type.
+    fn widgets(name: &'static str) -> Declaration {
+        Declaration::new(name, "Widgets.", |_| {
+            Ok(Built::new().provider(Box::new(Widgets)))
+        })
+        .hosts(&[Host::ResourceManager])
+        .resource_types(&["Contoso.Widgets/widgets"])
+    }
+
+    /// In a build with two services for one type, the running one answers `resource list` of the
+    /// type with its resources, and the stopped one that also lists it doesn't turn the answer into
+    /// the not-started error.
+    #[test]
+    fn a_running_service_answers_for_a_type_a_stopped_service_also_lists() {
+        let running = Registry::new(vec![widgets("built-in"), widgets("replacement")])
+            .start(&["replacement"], Handles::new())
+            .expect("the replacement starts alone");
+        let resources = Resources::default();
+        resources.register("replacement", Arc::new(Widget));
+        let services = Services::new(
+            running.roster().clone(),
+            running.resource_types().clone(),
+            resources,
+        );
+        let listed = services
+            .resources(Some("contoso.widgets/WIDGETS"))
+            .expect("the running service's type is listed");
+        let ids: Vec<_> = listed
+            .iter()
+            .map(|record| record.fields["id"].clone())
+            .collect();
+        assert_eq!(ids, [json!(ID)]);
+    }
+
+    /// A widget, one of its parts, and a widget at subscription scope, all confirmed.
+    struct Mixed;
+
+    impl Holdings for Mixed {
+        fn held(&self) -> Vec<Holding> {
+            [
+                (ID, "Contoso.Widgets/widgets"),
+                (PART, "Contoso.Widgets/widgets/parts"),
+                (UNGROUPED, "Contoso.Widgets/widgets"),
+            ]
+            .into_iter()
+            .map(|(id, kind)| Holding {
+                resource: json!({"id": id, "name": "w", "type": kind, "location": "westus"}),
+                admission: Admission {
+                    confirmed: true,
+                    ..Admission::default()
+                },
+            })
+            .collect()
+        }
+    }
+
+    const PART: &str =
+        "/subscriptions/s/resourceGroups/g/providers/Contoso.Widgets/widgets/w/parts/p";
+    const UNGROUPED: &str = "/subscriptions/s/providers/Contoso.Widgets/widgets/x";
+
+    /// The inventory counts and lists only a resource of a top-level type directly in a resource
+    /// group. A provider's child resource and its resource at subscription scope stay out of the
+    /// count and both lists, and group deletion still sees the child.
+    #[test]
+    fn the_inventory_leaves_out_children_and_resources_outside_groups() {
+        let running = Registry::new(vec![widgets("widgets")])
+            .start(&["widgets"], Handles::new())
+            .expect("the widgets service starts");
+        let resources = Resources::default();
+        resources.register("widgets", Arc::new(Mixed));
+        let services = Services::new(
+            running.roster().clone(),
+            running.resource_types().clone(),
+            resources.clone(),
+        );
+        let ids = |kind| -> Vec<_> {
+            services
+                .resources(kind)
+                .expect("the type is served")
+                .iter()
+                .map(|record| record.fields["id"].clone())
+                .collect()
+        };
+        assert_eq!(ids(None), [json!(ID)]);
+        assert_eq!(ids(Some("Contoso.Widgets/widgets")), [json!(ID)]);
+        assert_eq!(
+            ids(Some("Contoso.Widgets/widgets/parts")),
+            Vec::<serde_json::Value>::new()
+        );
+        let listing = services
+            .list()
+            .into_iter()
+            .find(|record| record.fields["name"] == "widgets")
+            .expect("the service is listed");
+        assert_eq!(
+            listing.fields["resourceTypes"],
+            json!([{"type": "Contoso.Widgets/widgets", "count": 1}])
+        );
+        assert_eq!(
+            resources.under("/subscriptions/s/resourceGroups/g").len(),
+            2
+        );
     }
 }

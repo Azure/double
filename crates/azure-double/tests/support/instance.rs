@@ -133,6 +133,55 @@ impl Instance {
         serde_json::from_slice(&output.stdout)
             .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stdout)))
     }
+
+    /// What the resource inventory holds of type `kind`: the count that `service list` gives
+    /// under `service`, and the `id` and `type` of each resource that `resource list` filtered to
+    /// `kind` lists.
+    pub fn inventory(&self, service: &str, kind: &str) -> (u64, Vec<(String, String)>) {
+        let services = self.call("GET", "/api/management/services", None, None);
+        assert_eq!(services.status, 200, "{}", services.text());
+        let services = services.json();
+        let entry = services
+            .as_array()
+            .expect("a list of services")
+            .iter()
+            .find(|entry| entry["name"] == service)
+            .unwrap_or_else(|| panic!("{service} is listed: {services}"))["resourceTypes"]
+            .as_array()
+            .expect("a running service lists its types")
+            .iter()
+            .find(|entry| {
+                entry["type"]
+                    .as_str()
+                    .is_some_and(|listed| listed.eq_ignore_ascii_case(kind))
+            })
+            .unwrap_or_else(|| panic!("{service} lists {kind}: {services}"))
+            .clone();
+        let count = entry["count"].as_u64().expect("a count");
+        let resources = self.call(
+            "GET",
+            &format!(
+                "/api/management/resources?type={}",
+                kind.replace('/', "%2F")
+            ),
+            None,
+            None,
+        );
+        assert_eq!(resources.status, 200, "{}", resources.text());
+        let listed = resources
+            .json()
+            .as_array()
+            .expect("a list of resources")
+            .iter()
+            .map(|resource| {
+                (
+                    resource["id"].as_str().expect("an id").to_owned(),
+                    resource["type"].as_str().expect("a type").to_owned(),
+                )
+            })
+            .collect();
+        (count, listed)
+    }
 }
 
 /// The `start` command for `bin` with every listener on a free port, then `extra`. A listener that
