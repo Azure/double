@@ -22,7 +22,7 @@
 //!   error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 58` to every step, the official-integration
+//!   The service-build workflow passes `--contract 59` to every step, the official-integration
 //!   workflow `--contract 52`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
@@ -235,6 +235,14 @@
 //!   copies breaks a content wording rule of `cargo xtask lint-content`: the `experience`,
 //!   `tradeoffs`, and `sources` of each experience whose `choice` is `not-emulated`, each alone
 //!   and in the matrix row made from them.
+//!   From contract 59, select-scope checks operation names, all experience names, and requirement
+//!   IDs. Discover-behavior checks names in `external_operations` and top-level `dependencies`,
+//!   and IDs in `credential_forms`. These checks read each copied name on its own and as the first
+//!   cell of the Unsupported row. They report each distinct finding on the name's field.
+//!   Write-and-validate-scenarios checks each `unsupported` entry's `item`,
+//!   `reason`, and joined `sources` alone and in its Unsupported row. Build-the-fake checks each
+//!   `not-implemented` scenario's `reason` alone and in its Not implemented row, in both draft
+//!   and final checks. Each step reports `matrix-wording` on the field or row that breaks a rule.
 //!
 //!   A test-client-view output a run retains cites, as each scenario's `artifact`, only files
 //!   that attempt wrote in the run's `client-view` folder, failing `client-file-missing` or
@@ -546,7 +554,7 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
     "package-record-missing",
 ];
 
-/// The newest step contract this check knows, [`docs::MATRIX_WORDING`]. Contract 19 adds
+/// The newest step contract this check knows. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
@@ -566,9 +574,10 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// protocol is implemented in the protocol registry, contract 54, [`late::NOT_EMULATED`], lets a
 /// build remove its own service from the services that aren't emulated, contract 56,
 /// [`docs::MATRIX_WORDING`], holds the scope text the coverage matrix copies to the content wording
-/// rules, and contract 58, [`clients::CLIENT_TESTS`], has the build-the-fake check compile the
-/// client test programs.
-const CURRENT: u8 = clients::CLIENT_TESTS;
+/// rules, contract 58, [`clients::CLIENT_TESTS`], has the build-the-fake check compile the
+/// client test programs, and contract 59, [`docs::SCENARIO_MATRIX_WORDING`], extends the
+/// matrix wording checks to names from scope and discovery and text from scenarios and the build.
+const CURRENT: u8 = docs::SCENARIO_MATRIX_WORDING;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
@@ -1190,6 +1199,9 @@ fn routed<'v>(
         if contract >= docs::MATRIX_WORDING {
             defects.extend(docs::wording(value));
         }
+        if contract >= docs::SCENARIO_MATRIX_WORDING {
+            defects.extend(docs::scope_names_wording(value));
+        }
     } else {
         let conditions = workflow::ambient_conditions(workflow)?;
         let registry = Registry::load(workflow)?;
@@ -1218,6 +1230,9 @@ fn routed<'v>(
         if contract >= 16 {
             defects.extend(transports::chosen(value, scope));
         }
+        if contract >= docs::SCENARIO_MATRIX_WORDING {
+            defects.extend(docs::discovery_names_wording(value));
+        }
     }
     Ok(defects)
 }
@@ -1241,6 +1256,9 @@ fn write_scenarios<'v>(
         input("integrate-before-double"),
         contract >= ROUTING,
     );
+    if contract >= docs::SCENARIO_MATRIX_WORDING {
+        defects.extend(docs::scenarios_wording(output));
+    }
     if contract >= 7 && input("select-scope").is_none() {
         defects.push(defect("input-missing", "select-scope"));
     }
@@ -1322,6 +1340,9 @@ fn build_the_fake<'v>(
         contract >= 2,
         checked,
     ));
+    if contract >= docs::SCENARIO_MATRIX_WORDING {
+        defects.extend(docs::build_wording(output));
+    }
     if contract >= 4 {
         let registry = Registry::load(workflow)?;
         if contract >= 17 {

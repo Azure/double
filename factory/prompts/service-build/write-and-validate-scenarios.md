@@ -44,6 +44,8 @@ An operation that `{input:select-scope}` gives a `provided_by`, and that `{input
 
 When the build won't serve an in-scope item, for example because the sources show the service rejects it for the pinned clients, add it to `unsupported` with the `item`, the `reason`, and the `sources` that `{input:discover-behavior}` read that show it. An in-scope item with neither a scenario nor an `unsupported` entry fails the step, and so does a `covers` or `unsupported` item that `{input:select-scope}` doesn't name.
 
+{contract:59}Follow the [writing rules](../../../.github/instructions/documentation.instructions.md#writing-rules) in each `unsupported` entry. The check reads the `item`, `reason`, and joined `sources` as copied into the coverage matrix, each on its own and together in the Unsupported row. Fix `matrix-wording` in the entry and field or row the check reports. The docs step can't edit the text from this step.
+
 Every entry in `{input:select-scope}`'s `requirements` is a block of the use case, quoted whole, with the fields and behaviors it names. Cover each one:
 
 - List the requirement's `id` in the `covers` of at least one required scenario.
