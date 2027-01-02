@@ -4,6 +4,28 @@ use crate::support::graph::{CLIENT, Graph};
 use crate::support::instance::{Answer, send};
 use serde_json::{Value, json};
 
+/// An instance whose tenant owns `subscription` and has Resource Manager's service principal.
+fn with_subscription(subscription: &str) -> Graph {
+    Graph::start(|document| {
+        document["subscriptions"] = json!([{"subscriptionId":subscription,"displayName":"Test"}]);
+        document["servicePrincipals"].as_array_mut().expect("principals").push(json!({
+            "id":"bbbbbbbb-0000-4000-8000-000000000001",
+            "appId":"797f4846-ba00-4fd7-ba43-dac1f8f63013",
+            "servicePrincipalNames":["https://management.azure.com","https://management.azure.com/"]
+        }));
+    })
+}
+
+/// The resource inventory counts one scale set and lists it by `id` and its type.
+fn assert_inventory_holds(graph: &Graph, id: &str) {
+    let kind = "Microsoft.Compute/virtualMachineScaleSets";
+    assert_eq!(
+        graph.instance.inventory("compute", kind),
+        (1, vec![(id.to_owned(), kind.to_owned())]),
+        "the inventory counts and lists the scale set"
+    );
+}
+
 // covers: compute VirtualMachineScaleSets_CreateOrUpdate
 // covers: compute VirtualMachineScaleSets_Get
 // covers: compute VirtualMachineScaleSets_List
@@ -11,14 +33,7 @@ use serde_json::{Value, json};
 #[test]
 fn scale_sets_share_group_scope_and_follow_local_operation_links() {
     let subscription = "aaaaaaaa-0000-4000-8000-000000000001";
-    let graph = Graph::start(|document| {
-        document["subscriptions"] = json!([{"subscriptionId":subscription,"displayName":"Test"}]);
-        document["servicePrincipals"].as_array_mut().expect("principals").push(json!({
-            "id":"bbbbbbbb-0000-4000-8000-000000000001",
-            "appId":"797f4846-ba00-4fd7-ba43-dac1f8f63013",
-            "servicePrincipalNames":["https://management.azure.com","https://management.azure.com/"]
-        }));
-    });
+    let graph = with_subscription(subscription);
     graph.stop_clock_at("2030-01-02T03:04:05Z");
     let token = graph.app_token(CLIENT, &graph.secret, "https://management.azure.com");
     let bearer = format!("Bearer {token}");
@@ -79,6 +94,7 @@ fn scale_sets_share_group_scope_and_follow_local_operation_links() {
     assert_eq!(read.status, 200);
     assert_eq!(read.json()["tags"], model["tags"]);
     assert_eq!(read.json()["sku"]["capacity"], 3);
+    assert_inventory_holds(&graph, &format!("{collection}/Agents"));
     assert_eq!(
         request("GET", &list, "").json()["value"],
         json!([read.json()])

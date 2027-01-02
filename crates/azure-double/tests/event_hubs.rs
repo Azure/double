@@ -155,6 +155,42 @@ fn create_namespace_of(arm: &Arm<'_>, sku: &str) -> Value {
     body
 }
 
+/// A namespace created through Resource Manager is in the resource inventory: `service list`
+/// counts it under Event Hubs, and `resource list` of its type lists it by the ID and type the
+/// Resource Manager read answers.
+#[test]
+fn a_created_namespace_is_counted_and_listed_in_the_inventory() {
+    let server = Instance::start(BIN, &["--event-hubs-port", "0"]);
+    let arm = Arm::new(&server);
+    create_namespace(&arm);
+    let (status, read) = arm.send("GET", &path(""), &Value::Null);
+    assert_eq!(status, 200, "{read}");
+    let id = format!(
+        "/subscriptions/{SUBSCRIPTION}/resourceGroups/{GROUP}/providers/Microsoft.EventHub/namespaces/{NAMESPACE}"
+    );
+    assert!(
+        read["id"]
+            .as_str()
+            .is_some_and(|read| read.eq_ignore_ascii_case(&id)),
+        "{read}"
+    );
+    let kind = read["type"].as_str().expect("a type");
+    assert!(
+        kind.eq_ignore_ascii_case("Microsoft.EventHub/namespaces"),
+        "{read}"
+    );
+    assert_eq!(
+        server.inventory("event-hubs", kind),
+        (
+            1,
+            vec![(
+                read["id"].as_str().expect("an id").to_owned(),
+                kind.to_owned()
+            )]
+        )
+    );
+}
+
 // covers: event-hubs Namespaces_CreateOrUpdate
 // covers: event-hubs Namespaces_Get
 // covers: event-hubs Namespaces_GetAuthorizationRule

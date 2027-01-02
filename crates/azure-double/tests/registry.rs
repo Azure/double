@@ -408,8 +408,8 @@ fn the_service_command_lists_what_runs() {
 }
 
 /// `service list` lists every service this build declares, running or not, with its title and
-/// category and the option that starts each one that isn't running. The CLI prints what the API
-/// answers.
+/// category, the option that starts each one that isn't running, and the resource types each
+/// running one serves. The CLI prints what the API answers.
 #[test]
 fn the_service_list_names_every_service_by_category_whether_it_runs_or_not() {
     let server = Instance::start(BIN, &["--service", "mail"]);
@@ -455,6 +455,8 @@ fn the_service_list_names_every_service_by_category_whether_it_runs_or_not() {
         ])
     );
     assert_eq!(entry("key-vault")["summary"], "Azure Key Vault secrets.");
+    // A service that isn't running serves nothing, so it lists no resource types.
+    assert_eq!(entry("key-vault")["resourceTypes"], json!([]));
 
     let mut names: Vec<&str> = listed
         .as_array()
@@ -541,6 +543,111 @@ fn every_service_is_listed_under_its_title_and_category() {
         ["clock", "Service clock", "Other"],
     ];
     assert_eq!(listed, expected.map(|row| row.map(str::to_owned)));
+}
+
+/// With every service running, Key Vault lists the resource type it serves, with the number of
+/// vaults it holds, and `resource list` answers an empty list for a type no one holds.
+#[test]
+fn a_running_service_lists_the_resource_types_it_serves() {
+    let server = Instance::start(BIN, &[]);
+
+    let listed = server
+        .call("GET", "/api/management/services", None, None)
+        .json();
+    let vaults = listed
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|service| service["name"] == "key-vault")
+        .expect("key-vault is listed");
+    assert_eq!(vaults["running"], true, "{vaults}");
+    assert_eq!(
+        vaults["resourceTypes"],
+        json!([{"type": "Microsoft.KeyVault/vaults", "count": 0}])
+    );
+    let resources = server.call(
+        "GET",
+        "/api/management/resources?type=Microsoft.KeyVault%2Fvaults",
+        None,
+        None,
+    );
+    assert_eq!(resources.status, 200, "{}", resources.text());
+    assert_eq!(resources.json(), json!([]));
+}
+
+/// Without Key Vault running, `resource list` of the type Key Vault serves answers `503
+/// ServiceNotStarted` with the option that starts it, as a request for any service that isn't
+/// running does. A type no declared service serves lists nothing.
+#[test]
+fn a_type_whose_service_isnt_running_names_the_option_that_starts_it() {
+    let server = Instance::start(BIN, &["--service", "mail"]);
+
+    let answer = server.call(
+        "GET",
+        "/api/management/resources?type=microsoft.keyvault%2Fvaults",
+        None,
+        None,
+    );
+
+    assert_eq!(answer.status, 503, "{}", answer.text());
+    assert_eq!(
+        answer.json()["error"],
+        json!({"code": "ServiceNotStarted", "message": "The service 'key-vault' is not running in this Azure Double. Start Azure Double with --service key-vault to run it."})
+    );
+    let unknown = server.call(
+        "GET",
+        "/api/management/resources?type=Contoso.Widgets%2Fwidgets",
+        None,
+        None,
+    );
+    assert_eq!(unknown.status, 200, "{}", unknown.text());
+    assert_eq!(unknown.json(), json!([]));
+}
+
+/// Every type a running service lists, such as Storage's `Microsoft.Storage/storageAccounts`,
+/// answers `503 ServiceNotStarted` with the option that starts its service while that service
+/// isn't running, whether or not the service declares a manifest.
+#[test]
+fn every_listed_type_names_its_stopped_service() {
+    let everything = Instance::start(BIN, &[]);
+    let listed = everything
+        .call("GET", "/api/management/services", None, None)
+        .json();
+    drop(everything);
+    let mut types: Vec<(String, String)> = Vec::new();
+    for service in listed.as_array().expect("a list") {
+        let name = service["name"].as_str().expect("a name");
+        for kind in service["resourceTypes"].as_array().expect("a list") {
+            types.push((
+                name.to_owned(),
+                kind["type"].as_str().expect("a type").to_owned(),
+            ));
+        }
+    }
+    assert!(
+        types.iter().any(|(name, kind)| name == "storage"
+            && kind.eq_ignore_ascii_case("Microsoft.Storage/storageAccounts")),
+        "Storage lists its accounts: {types:?}"
+    );
+
+    let mail = Instance::start(BIN, &["--service", "mail"]);
+    for (name, kind) in &types {
+        let answer = mail.call(
+            "GET",
+            &format!(
+                "/api/management/resources?type={}",
+                kind.replace('/', "%2F")
+            ),
+            None,
+            None,
+        );
+        assert_eq!(answer.status, 503, "{kind}: {}", answer.text());
+        assert_eq!(
+            answer.json()["error"],
+            json!({"code": "ServiceNotStarted", "message": format!("The service '{name}' is not running in this Azure Double. Start Azure Double with --service {name} to run it.")}),
+            "{kind}"
+        );
+    }
 }
 
 #[test]

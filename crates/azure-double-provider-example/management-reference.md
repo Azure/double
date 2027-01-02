@@ -31,6 +31,7 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double request show` | `GET /api/management/requests/{sequence}` | no |
 | `azure-double service show` | `GET /api/management/service` | no |
 | `azure-double service list` | `GET /api/management/services` | no |
+| `azure-double resource list` | `GET /api/management/resources` | no |
 
 ## `azure-double example item list`
 
@@ -380,7 +381,7 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 
 ## `azure-double service list`
 
-List every service by category, whether it runs, and the option that starts it when it doesn't.
+List each service by category. Show resource counts for running services and the startup option for stopped services.
 
 - Request: `GET /api/management/services`
 - Changes state: no
@@ -396,3 +397,26 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `summary` | string | What the service does, in one sentence. |
 | `running` | boolean | Whether the service runs in this instance. |
 | `start` | string | The option that starts the service, or null when it runs. |
+| `resourceTypes` | array | Each top-level Resource Manager type the running service serves in resource groups, such as a namespace and not its queues, with the number of resources of that type the inventory lists. |
+
+## `azure-double resource list`
+
+List the top-level resources in resource groups whose subscription allows reads, across subscriptions, of one type or all.
+
+- Request: `GET /api/management/resources`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--type <text>` | `type` | query | string | no | Only resources of this Resource Manager type, such as Microsoft.KeyVault/vaults, compared without regard to case. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | The resource's Resource Manager ID. |
+| `name` | string | The resource's name. |
+| `type` | string | The resource's type, such as Microsoft.KeyVault/vaults. |
+| `location` | string | The region the resource was created in. |
+| `subscriptionId` | string | The subscription that holds the resource. |
+| `resourceGroup` | string | The resource group that holds the resource. |

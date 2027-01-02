@@ -383,6 +383,52 @@ fn queues_are_created_read_listed_and_deleted() {
     assert_eq!(status, 400, "{refused}");
 }
 
+/// The service list advertises only the types the resource inventory holds: with a namespace and a
+/// queue in it, Service Bus lists its namespaces with a count of one and no queue type, and
+/// `resource list` of the namespace type holds the namespace and not the queue.
+#[test]
+fn the_inventory_counts_the_namespace_and_advertises_no_child_type() {
+    let server = Instance::start(BIN, &["--service-bus-port", "0"]);
+    let arm = Arm::new(&server);
+    create_namespace(&arm);
+    let (status, queue) = arm.send("PUT", &path("/queues/orders"), &json!({"properties": {}}));
+    assert_eq!(status, 200, "{queue}");
+
+    let services = server
+        .call("GET", "/api/management/services", None, None)
+        .json();
+    let bus = services
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|service| service["name"] == "service-bus")
+        .unwrap_or_else(|| panic!("service-bus is listed: {services}"));
+    assert_eq!(
+        bus["resourceTypes"],
+        json!([{"type": "Microsoft.ServiceBus/namespaces", "count": 1}])
+    );
+    let listed = server.call(
+        "GET",
+        "/api/management/resources?type=Microsoft.ServiceBus%2Fnamespaces",
+        None,
+        None,
+    );
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    let ids: Vec<Value> = listed
+        .json()
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|resource| resource["id"].clone())
+        .collect();
+    assert_eq!(
+        ids,
+        [json!(format!(
+            "/subscriptions/{SUBSCRIPTION}/resourceGroups/{GROUP}/providers/Microsoft.ServiceBus/namespaces/{NAMESPACE}"
+        ))]
+    );
+}
+
 /// Asserts that Resource Manager answers a PUT of `body` at `path` with `status` and a message that
 /// contains `named`.
 fn assert_refused(arm: &Arm<'_>, path: &str, body: &Value, status: u16, named: &str) {
