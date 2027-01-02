@@ -72,6 +72,7 @@ use azure_double_ambient::{Progress, Randomness, ServiceClock};
 use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, Directory};
 use azure_double_provider::http::{self, StatusCode};
+use azure_double_provider::paging;
 use azure_double_provider::resources::{Admission, Resources, Scopes, decode, group_of};
 use azure_double_provider::{
     Bytes, Call, Host, Principal, Refusal, Response, Stage, Verdict, routes,
@@ -917,7 +918,7 @@ impl Groups {
         };
         let after = match fields(query, CURSOR).as_slice() {
             [] => None,
-            [cursor] => match unhex(cursor) {
+            [cursor] => match paging::decode(cursor) {
                 Some(name) if valid_name(&name) => Some(key(subscription, &name)),
                 _ => {
                     return not_emulated(
@@ -984,7 +985,7 @@ impl Groups {
         }
         let mut body = json!({"value": page});
         if groups.peek().is_some() {
-            body["nextLink"] = next_link(call, query, last).into();
+            body["nextLink"] = next_link(call, last).into();
         }
         json_response(StatusCode::OK, &body)
     }
@@ -1435,48 +1436,11 @@ fn being_deleted(name: &str) -> Response {
 /// follows the link as it is and Azure's `$skiptoken` value is opaque.
 const CURSOR: &str = "continuation";
 
-/// The link to the page after the group `last`: the request's path and query, without its
-/// cursor, and a cursor for `last`. It drops exactly the cursor fields that [`fields`] reads, so
-/// no earlier cursor survives.
-fn next_link(call: &Call<'_>, query: &str, last: &str) -> String {
-    let kept: Vec<&str> = query
-        .split('&')
-        .filter(|field| field_name(field) != CURSOR)
-        .collect();
-    let origin = call.origins.get(Host::ResourceManager).unwrap_or_default();
-    format!(
-        "{}{}?{}&{CURSOR}={}",
-        origin.trim_end_matches('/'),
-        call.request.uri().path(),
-        kept.join("&"),
-        hex(last)
-    )
-}
-
-/// `text` as lowercase hexadecimal bytes, so a group name travels in a query unescaped.
-fn hex(text: &str) -> String {
-    use std::fmt::Write as _;
-    text.bytes().fold(String::new(), |mut hex, byte| {
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    })
-}
-
-/// The text that [`hex`] encoded, or `None` if `hex` isn't such an encoding: an even number of
-/// lowercase hexadecimal digits that spell UTF-8.
-fn unhex(hex: &str) -> Option<String> {
-    if !hex.len().is_multiple_of(2)
-        || !hex
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return None;
-    }
-    let bytes = (0..hex.len())
-        .step_by(2)
-        .map(|index| u8::from_str_radix(hex.get(index..index + 2)?, 16).ok())
-        .collect::<Option<Vec<u8>>>()?;
-    String::from_utf8(bytes).ok()
+/// The link to the page after the group `last`. The list reads its cursor from `continuation` in
+/// lowercase alone, so the link keeps a field of another letter case.
+fn next_link(call: &Call<'_>, last: &str) -> String {
+    let is_cursor = |name: &str| name == CURSOR;
+    paging::next_link(call, Host::ResourceManager, CURSOR, is_cursor, last)
 }
 
 /// The groups a list's `$filter` selects: those with a tag named `name`, in any case, and, if

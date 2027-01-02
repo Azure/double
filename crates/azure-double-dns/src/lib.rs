@@ -17,9 +17,11 @@
 //!
 //! Where no source shows Azure DNS's answer, such as a malformed body, an `If-Match` for a resource
 //! that doesn't exist, a `PATCH` with a stale `If-Match`, a CNAME record set beside another record
-//! set of its name, a name or count outside Microsoft Learn's published limits, or a delete of the
-//! apex NS record set, the provider answers Azure Double's own `501` and changes nothing.
+//! set of its name, a name or count outside Microsoft Learn's published limits, a `$top` of 0, or a
+//! delete of the apex NS record set, the provider answers Azure Double's own `501` and changes
+//! nothing.
 
+mod list;
 mod records;
 
 use std::collections::BTreeMap;
@@ -36,8 +38,9 @@ use azure_double_provider::{
     routes,
 };
 use azure_double_state::{Precondition, PutRefused, Snapshot, Store, Version, Versioned};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
+use list::{Page, refuse_query};
 use records::{Actions, Kind, RecordSet, Refused, Segment};
 
 /// The service's short name in `docs/services/services.yaml`.
@@ -65,8 +68,8 @@ const MAX_ZONES: usize = 250;
 const RETRY_AFTER: &str = "1";
 
 // The operations of the 2018-05-01 specification that `docs/services/services.yaml` pins. A path
-// that two templates match goes to the first, so the list of a zone's record sets comes before the
-// list by type.
+// that two templates match goes to the first, so the two lists of a zone's record sets come before
+// the list by type.
 routes! {
     #[derive(Clone, Copy, Debug)]
     enum Operation<'a> on ResourceManager {
@@ -74,6 +77,8 @@ routes! {
         PutZone { subscriptionId, resourceGroupName, zoneName } = "dns-zone-create-or-update",
         #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}", operation = "Zones_Get")]
         GetZone { subscriptionId, resourceGroupName, zoneName } = "dns-zone-get",
+        #[route(PATCH, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}", operation = "Zones_Update")]
+        PatchZone { subscriptionId, resourceGroupName, zoneName } = "dns-zone-update",
         #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}", operation = "Zones_Delete")]
         DeleteZone { subscriptionId, resourceGroupName, zoneName } = "dns-zone-delete",
         #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones", operation = "Zones_ListByResourceGroup")]
@@ -82,6 +87,8 @@ routes! {
         ListZones { subscriptionId } = "dns-zones-list",
         #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}/recordsets", operation = "RecordSets_ListByDnsZone")]
         ListRecords { subscriptionId, resourceGroupName, zoneName } = "dns-record-sets-list-by-zone",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}/all", operation = "RecordSets_ListAllByDnsZone")]
+        ListAllRecords { subscriptionId, resourceGroupName, zoneName } = "dns-record-sets-list-all-by-zone",
         #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}/{recordType}", operation = "RecordSets_ListByType")]
         ListRecordsByType { subscriptionId, resourceGroupName, zoneName, recordType } = "dns-record-sets-list-by-type",
         #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}/{recordType}/{relativeRecordSetName}", operation = "RecordSets_CreateOrUpdate")]
@@ -220,12 +227,15 @@ impl Provider for Dns {
     /// names it. A record set's action names its type.
     fn access(&self, call: &Call<'_>) -> Option<Access> {
         let action = match Operation::of(call)? {
-            Operation::PutZone { .. } => "Microsoft.Network/dnszones/write",
+            Operation::PutZone { .. } | Operation::PatchZone { .. } => {
+                "Microsoft.Network/dnszones/write"
+            }
             Operation::DeleteZone { .. } => "Microsoft.Network/dnszones/delete",
             Operation::GetZone { .. }
             | Operation::ListGroupZones { .. }
             | Operation::ListZones { .. } => "Microsoft.Network/dnszones/read",
             Operation::ListRecords { .. } => "Microsoft.Network/dnszones/recordsets/read",
+            Operation::ListAllRecords { .. } => "Microsoft.Network/dnszones/all/read",
             Operation::ListRecordsByType { recordType, .. }
             | Operation::GetRecord { recordType, .. } => actions(recordType).read,
             Operation::PutRecord { recordType, .. } | Operation::PatchRecord { recordType, .. } => {
@@ -407,13 +417,7 @@ fn zone_input(body: &[u8]) -> Result<ZoneInput, Answer> {
             "Azure Double creates a zone only with the location global.",
         ));
     }
-    let tags = match body.get("tags") {
-        None | Some(Value::Null) => json!({}),
-        Some(Value::Object(tags)) if tags.values().all(Value::is_string) => {
-            Value::Object(tags.clone())
-        }
-        Some(_) => return Err(Answer::malformed("The tags must be an object of strings.")),
-    };
+    let tags = tags(&body)?.unwrap_or_else(|| json!({}));
     match body.get("properties") {
         None | Some(Value::Null) => {}
         Some(Value::Object(properties)) => {
@@ -454,6 +458,34 @@ fn zone_input(body: &[u8]) -> Result<ZoneInput, Answer> {
         }
     }
     Ok(ZoneInput { tags })
+}
+
+/// The tags of a request body, or `None` when it leaves them out or sends null.
+fn tags(body: &Map<String, Value>) -> Result<Option<Value>, Answer> {
+    match body.get("tags") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(tags)) if tags.values().all(Value::is_string) => {
+            Ok(Some(Value::Object(tags.clone())))
+        }
+        Some(_) => Err(Answer::malformed("The tags must be an object of strings.")),
+    }
+}
+
+/// Reads the tags of a `ZoneUpdate` body, the one property the specification defines there. No
+/// source shows Azure DNS's answer to a body without them, or with another property.
+fn zone_update(body: &[u8]) -> Result<Value, Answer> {
+    let Ok(Value::Object(body)) = serde_json::from_slice::<Value>(body) else {
+        return Err(Answer::malformed("The request body must be a JSON object."));
+    };
+    if let Some((name, _)) = body
+        .iter()
+        .find(|(name, value)| !value.is_null() && name.as_str() != "tags")
+    {
+        return Err(Answer::unsupported(&format!(
+            "Azure Double doesn't implement Zones_Update with the property {name}."
+        )));
+    }
+    tags(&body)?.ok_or_else(|| Answer::malformed("An update of a zone needs tags."))
 }
 
 /// A request's `If-Match` and `If-None-Match` conditions.
@@ -525,7 +557,7 @@ impl Dns {
     /// Answers `operation`, or gives the refusal of a request the provider doesn't serve as the
     /// error.
     fn answer(&self, call: &Call<'_>, operation: Operation<'_>) -> Result<Answer, Answer> {
-        refuse_query(call.request)?;
+        refuse_query(call.request, operation.parameters())?;
         refuse_create_condition(call.request)?;
         Ok(match operation {
             Operation::PutZone {
@@ -538,6 +570,11 @@ impl Dns {
                 resourceGroupName: group,
                 zoneName: zone,
             } => self.get_zone(&Target::new(sub, group, zone)),
+            Operation::PatchZone {
+                subscriptionId: sub,
+                resourceGroupName: group,
+                zoneName: zone,
+            } => self.update_zone(call, &Target::new(sub, group, zone)),
             Operation::DeleteZone {
                 subscriptionId: sub,
                 resourceGroupName: group,
@@ -546,21 +583,29 @@ impl Dns {
             Operation::ListGroupZones {
                 subscriptionId: sub,
                 resourceGroupName: group,
-            } => self.list_zones(&decode(sub), Some(&decode(group))),
+            } => self.list_zones(call, &decode(sub), Some(&decode(group)))?,
             Operation::ListZones {
                 subscriptionId: sub,
-            } => self.list_zones(&decode(sub), None),
+            } => self.list_zones(call, &decode(sub), None)?,
             Operation::ListRecords {
                 subscriptionId: sub,
                 resourceGroupName: group,
                 zoneName: zone,
-            } => self.list_records(&Target::new(sub, group, zone), None),
+            }
+            | Operation::ListAllRecords {
+                subscriptionId: sub,
+                resourceGroupName: group,
+                zoneName: zone,
+            } => self.list_records(call, &Target::new(sub, group, zone), None)?,
             Operation::ListRecordsByType {
                 subscriptionId: sub,
                 resourceGroupName: group,
                 zoneName: zone,
                 recordType,
-            } => self.list_records(&Target::new(sub, group, zone), Some(served(recordType)?)),
+            } => {
+                let at = Target::new(sub, group, zone);
+                self.list_records(call, &at, Some(served(recordType)?))?
+            }
             Operation::PutRecord {
                 subscriptionId: sub,
                 resourceGroupName: group,
@@ -587,11 +632,10 @@ impl Dns {
                 zoneName: zone,
                 recordType,
                 relativeRecordSetName: name,
-            } => self.get_record(
-                &Target::new(sub, group, zone),
-                served(recordType)?,
-                &decode(name),
-            ),
+            } => {
+                let at = Target::new(sub, group, zone);
+                self.get_record(&at, served(recordType)?, &decode(name))
+            }
             Operation::DeleteRecord {
                 subscriptionId: sub,
                 resourceGroupName: group,
@@ -606,22 +650,12 @@ impl Dns {
                 subscriptionId: sub,
                 resourceGroupName: group,
                 operationId,
-            } => self.finished(
-                &decode(sub),
-                &decode(group),
-                &decode(operationId),
-                json!({"status": "Succeeded"}),
-            ),
+            } => self.finished(sub, group, operationId, json!({"status": "Succeeded"})),
             Operation::GetResult {
                 subscriptionId: sub,
                 resourceGroupName: group,
                 operationId,
-            } => self.finished(
-                &decode(sub),
-                &decode(group),
-                &decode(operationId),
-                json!(true),
-            ),
+            } => self.finished(sub, group, operationId, json!(true)),
         })
     }
 
@@ -826,6 +860,43 @@ impl Dns {
         )
     }
 
+    /// `Zones_Update`: replaces the zone's tags with the ones the body sends, gives the zone a new
+    /// `ETag`, and answers 200. Its record sets stay as they are. The tags replace the old ones
+    /// instead of joining them, because `RemoveTag` in the released
+    /// [`Azure.ResourceManager.Dns`](https://github.com/Azure/azure-sdk-for-net/blob/b3c4a18706e4821a11955a936182b7eb94cf0cb3/sdk/dns/Azure.ResourceManager.Dns/src/Generated/DnsZoneResource.cs#L677-L684)
+    /// client removes a tag by sending the others.
+    fn update_zone(&self, call: &Call<'_>, at: &Target) -> Answer {
+        let tags = match zone_update(call.request.body()) {
+            Ok(tags) => tags,
+            Err(refused) => return refused,
+        };
+        let conditions = Conditions::of(call.request);
+        let key = at.key();
+        loop {
+            let entry = self.find(&key);
+            let current = entry.as_ref().map(|entry| entry.value.etag.as_str());
+            if let Err(refused) = conditions.check(&format!("Zone {}", at.zone), current) {
+                return refused;
+            }
+            let Some(entry) = entry else {
+                return self.zone_missing(at);
+            };
+            let zone = Zone {
+                etag: self.identifier(),
+                tags: tags.clone(),
+                ..(*entry.value).clone()
+            };
+            let document = zone.document();
+            if self
+                .zones
+                .put(&key, zone, Precondition::Matches(entry.version))
+                .is_ok()
+            {
+                return Answer::resource(StatusCode::OK, document);
+            }
+        }
+    }
+
     /// `Zones_Delete`: deletes the zone and its record sets at once, and answers 202 with the
     /// `Azure-AsyncOperation`, `Location` and `Retry-After` headers the recorded
     /// `DnsZoneTest/Delete` session shows. The operation has already succeeded when the client polls it. A zone that
@@ -884,7 +955,8 @@ impl Dns {
     /// [`TestZoneCrud`](https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.ZoneTests/TestZoneCrud.json)
     /// records it.
     fn finished(&self, subscription: &str, group: &str, id: &str, body: Value) -> Answer {
-        match self.deletes.get(id).filter(|entry| {
+        let (subscription, group, id) = (decode(subscription), decode(group), decode(id));
+        match self.deletes.get(&id).filter(|entry| {
             entry.value.subscription == subscription.to_ascii_lowercase()
                 && entry.value.group == group.to_ascii_lowercase()
         }) {
@@ -893,38 +965,52 @@ impl Dns {
         }
     }
 
-    /// `Zones_ListByResourceGroup` and `Zones_List`: every zone of the resource group or the
-    /// subscription, in one page with no `nextLink`, ordered by resource group and name.
-    fn list_zones(&self, subscription: &str, group: Option<&str>) -> Answer {
+    /// `Zones_ListByResourceGroup` and `Zones_List`: the zones of the resource group or the
+    /// subscription, in pages ordered by resource group and name.
+    fn list_zones(
+        &self,
+        call: &Call<'_>,
+        subscription: &str,
+        group: Option<&str>,
+    ) -> Result<Answer, Answer> {
         let mut prefix = format!("{}/", subscription.to_ascii_lowercase());
         if let Some(group) = group {
             prefix.push_str(&group.to_ascii_lowercase());
             prefix.push('/');
         }
+        let page = Page::of(call.request, &prefix, |key| {
+            matches!(key.split('/').collect::<Vec<_>>()[..], [_, group, zone]
+                if !group.is_empty() && valid_zone_name(zone))
+        })?;
         // The snapshot iterates in key order, which is the resource group, then the zone's name.
         let snapshot = self.zones.snapshot();
-        let value: Vec<Value> = snapshot
+        let zones = snapshot
             .iter()
             .filter(|(key, entry)| key.starts_with(&prefix) && self.visible(&entry.value))
-            .map(|(_, entry)| entry.value.document())
-            .collect();
-        Answer::json(StatusCode::OK, json!({ "value": value }))
+            .map(|(key, entry)| (key, &*entry.value));
+        Ok(page.answer(call, zones, Zone::document))
     }
 
-    /// `RecordSets_ListByDnsZone`, or `RecordSets_ListByType` for `kind`: the zone's record sets
-    /// in one page with no `nextLink`, ordered by type and name.
-    fn list_records(&self, at: &Target, kind: Option<Kind>) -> Answer {
+    /// `RecordSets_ListByDnsZone` and `RecordSets_ListAllByDnsZone`, or `RecordSets_ListByType` for
+    /// `kind`: the zone's record sets, in pages ordered by type and name.
+    fn list_records(
+        &self,
+        call: &Call<'_>,
+        at: &Target,
+        kind: Option<Kind>,
+    ) -> Result<Answer, Answer> {
+        let prefix = kind.map_or_else(String::new, |kind| records::key(kind, ""));
+        let page = Page::of(call.request, &prefix, |key| records::is_key(key, &at.zone))?;
         let Some(zone) = self.find(&at.key()) else {
-            return self.zone_missing(at);
+            return Ok(self.zone_missing(at));
         };
         let zone = &zone.value;
-        let value: Vec<Value> = zone
+        let sets = zone
             .records
-            .values()
-            .filter(|set| kind.is_none_or(|kind| set.kind == kind))
-            .map(|set| set.document(&zone.id, &zone.name))
-            .collect();
-        Answer::json(StatusCode::OK, json!({ "value": value }))
+            .iter()
+            .filter(|(key, _)| key.starts_with(&prefix))
+            .map(|(key, set)| (key.as_str(), set));
+        Ok(page.answer(call, sets, |set| set.document(&zone.id, &zone.name)))
     }
 
     /// `RecordSets_Get`.
@@ -1109,21 +1195,6 @@ fn beside_cname(zone: &Zone, kind: Kind, name: &str) -> bool {
     })
 }
 
-/// Azure Double's `501` for a query parameter other than `api-version`, such as the `$top` that
-/// pages a list or the `$recordsetnamesuffix` that filters one.
-fn refuse_query(request: &Request) -> Result<(), Answer> {
-    let query = request.uri().query().unwrap_or_default();
-    query
-        .split('&')
-        .map(|field| decode(field.split_once('=').map_or(field, |(name, _)| name)))
-        .find(|name| !name.is_empty() && !name.eq_ignore_ascii_case("api-version"))
-        .map_or(Ok(()), |name| {
-            Err(Answer::unsupported(&format!(
-                "Azure Double doesn't implement the query parameter {name} for Azure DNS, and lists every zone or record set in one page."
-            )))
-        })
-}
-
 /// Azure Double's `501` for `If-None-Match: *` on a `PATCH` or `DELETE`. The specification defines
 /// the header only for the two creates, and no source shows Azure DNS's answer elsewhere.
 fn refuse_create_condition(request: &Request) -> Result<(), Answer> {
@@ -1256,7 +1327,9 @@ mod tests {
     use azure_double_provider::registry::{ResourceTypes, Scope, Target};
     use azure_double_provider::{Bytes, Origins};
 
-    use super::{Conditions, Operation, name_servers, refuse_query, valid_zone_name, zone_input};
+    use serde_json::json;
+
+    use super::{Conditions, Operation, name_servers, valid_zone_name, zone_input, zone_update};
 
     /// Each route names the operation it answers in the pinned specification, except the delete's
     /// two links, which no published operation defines.
@@ -1271,10 +1344,12 @@ mod tests {
             [
                 Some("Zones_CreateOrUpdate"),
                 Some("Zones_Get"),
+                Some("Zones_Update"),
                 Some("Zones_Delete"),
                 Some("Zones_ListByResourceGroup"),
                 Some("Zones_List"),
                 Some("RecordSets_ListByDnsZone"),
+                Some("RecordSets_ListAllByDnsZone"),
                 Some("RecordSets_ListByType"),
                 Some("RecordSets_CreateOrUpdate"),
                 Some("RecordSets_Update"),
@@ -1410,29 +1485,21 @@ mod tests {
     }
 
     #[test]
-    fn only_the_api_version_is_a_query_parameter() {
-        let refused = |query: &str| {
-            let request = http::Request::builder()
-                .uri(format!("/zones{query}"))
-                .body(Bytes::new())
-                .expect("a request");
-            refuse_query(&request).is_err()
-        };
-        for served in [
+    fn a_zone_update_takes_tags_alone() {
+        let tags = zone_update(br#"{"tags": {"env": "dev"}, "location": null}"#);
+        assert_eq!(tags.expect("tags"), json!({"env": "dev"}));
+        assert_eq!(zone_update(br#"{"tags": {}}"#).expect("tags"), json!({}));
+        for body in [
             "",
-            "?",
-            "?api-version=2018-05-01",
-            "?API-Version=2018-05-01&",
+            "[]",
+            "null",
+            "{}",
+            r#"{"tags": null}"#,
+            r#"{"tags": []}"#,
+            r#"{"tags": {"env": 1}}"#,
+            r#"{"tags": {}, "location": "global"}"#,
         ] {
-            assert!(!refused(served), "{served}");
-        }
-        for query in [
-            "?api-version=2018-05-01&$top=1",
-            "?%24top=1",
-            "?$recordsetnamesuffix=a",
-            "?expand",
-        ] {
-            assert!(refused(query), "{query}");
+            assert!(zone_update(body.as_bytes()).is_err(), "{body}");
         }
     }
 }

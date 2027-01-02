@@ -12,6 +12,9 @@ using Azure.ResourceManager;
 using Azure.ResourceManager.Dns;
 using Azure.ResourceManager.Dns.Models;
 using Azure.ResourceManager.Resources;
+using Microsoft.Azure.Management.Dns;
+using Microsoft.Rest;
+using Microsoft.Rest.TransientFaultHandling;
 
 if (args is ["--versions", ..])
 {
@@ -25,9 +28,12 @@ var tests = new Dictionary<string, Action>
     ["dns-zone-apex-records"] = test_dns_zone_apex_records,
     ["dns-zone-list"] = test_dns_zone_list,
     ["dns-zone-replace-tags"] = test_dns_zone_replace_tags,
+    ["dns-zone-update-tags"] = test_dns_zone_update_tags,
     ["dns-zone-delete"] = test_dns_zone_delete,
     ["dns-record-sets-create-read"] = test_dns_record_sets_create_read,
     ["dns-record-sets-list"] = test_dns_record_sets_list,
+    ["dns-record-sets-list-all"] = test_dns_record_sets_list_all,
+    ["dns-lists-paged"] = test_dns_lists_paged,
     ["dns-record-set-if-match-update"] = test_dns_record_set_if_match_update,
     ["dns-record-set-if-none-match-create"] = test_dns_record_set_if_none_match_create,
     ["dns-record-set-if-match-stale"] = test_dns_record_set_if_match_stale,
@@ -42,7 +48,7 @@ if (args is ["--results", var results])
         try
         {
             test.Value();
-            return Result(test.Key, "passed", "The released Azure.ResourceManager.Dns client matched the expected result.");
+            return Result(test.Key, "passed", "The released client matched the expected result.");
         }
         catch (RequestFailedException error)
         {
@@ -229,10 +235,31 @@ static void test_dns_zone_replace_tags()
         "The replaced zone keeps its TXT record set.");
 }
 
+static void test_dns_zone_update_tags()
+{
+    var name = ZoneName("update-tags");
+    var data = new DnsZoneData(new AzureLocation("global"));
+    data.Tags.Add("old", "gone");
+    var created = Zones().CreateOrUpdate(WaitUntil.Completed, name, data).Value;
+    var patch = new DnsZonePatch();
+    patch.Tags.Add("tag1", "value1");
+    patch.Tags.Add("tag2", "value2");
+    var updated = created.Update(patch, created.Data.ETag);
+    Check(updated.GetRawResponse().Status == 200, "The PATCH answers 200.");
+    Check(Exchanges.Seen.Any(exchange => exchange.Method == "PATCH"), "The client sends a PATCH.");
+    foreach (var after in new[] { updated.Value.Data, Zones().Get(name).Value.Data })
+    {
+        CheckZone(after, name);
+        CheckTags(after, ("tag1", "value1"), ("tag2", "value2"));
+        Check(after.ETag is { } tag && tag != created.Data.ETag, "The updated zone has a new ETag.");
+        Check(after.NumberOfRecords == 2, "The updated zone keeps its record sets.");
+    }
+}
+
 static void CheckTags(DnsZoneData data, params (string Key, string Value)[] expected) =>
     Check(data.Tags.Count == expected.Length &&
         expected.All(tag => data.Tags.TryGetValue(tag.Key, out var value) && value == tag.Value),
-        "The zone has the tags of the last PUT and no others.");
+        "The zone has the tags of the last write and no others.");
 
 static void test_dns_zone_delete()
 {
@@ -419,6 +446,71 @@ static void test_dns_record_sets_list()
     CheckSent(ReadTxt(txtList[0].Data), "TXT txt", name, "The TXT list's");
 }
 
+// Azure.ResourceManager.Dns has no method that calls RecordSets_ListAllByDnsZone, so this test reads
+// the list with the client before it.
+static void test_dns_record_sets_list_all()
+{
+    var name = ZoneName("record-list-all");
+    var (zone, _) = CreateZone(name);
+    CreateNames(zone, "a.dev", "b.dev", "c.dev", "www");
+    using var client = Setup.ManagementClient();
+    CheckPages(AllPages(client, name, 2, null), 2, ["A a.dev", "A b.dev", "A c.dev", "A www", "NS @", "SOA @"]);
+    CheckPages(AllPages(client, name, 2, "dev"), 2, ["A a.dev", "A b.dev", "A c.dev"]);
+}
+
+// The type and name of each record set, page by page, as the client follows nextLink.
+static IEnumerable<IEnumerable<string>> AllPages(DnsManagementClient client, string zone, int top, string? suffix)
+{
+    var page = client.RecordSets.ListAllByDnsZone(Setup.Group, zone, top, suffix);
+    while (true)
+    {
+        yield return page.Select(set => $"{set.Type.Split('/').Last()} {set.Name}").ToArray();
+        if (page.NextPageLink is not { } next) break;
+        page = client.RecordSets.ListAllByDnsZoneNext(next);
+    }
+}
+
+// Creates an A record set of each name.
+static void CreateNames(DnsZoneResource zone, params string[] names)
+{
+    foreach (var name in names)
+    {
+        var a = new DnsARecordData { TtlInSeconds = 3600 };
+        a.DnsARecords.Add(new DnsARecordInfo { IPv4Address = IPAddress.Parse("192.0.2.1") });
+        zone.GetDnsARecords().CreateOrUpdate(WaitUntil.Completed, name, a);
+    }
+}
+
+static void test_dns_lists_paged()
+{
+    var (zone, _) = CreateZone(ZoneName("paged"));
+    CreateZone(ZoneName("paged"));
+    CreateNames(zone, "a.dev", "b.dev", "c.dev", "www");
+    CheckPages(zone.GetAllRecordData(2).AsPages().Select(page => page.Values.Select(set => set.Name)),
+        2, ["a.dev", "b.dev", "c.dev", "www", "@", "@"]);
+    CheckPages(zone.GetAllRecordData(2, "dev").AsPages().Select(page => page.Values.Select(set => set.Name)),
+        2, ["a.dev", "b.dev", "c.dev"]);
+    CheckPages(zone.GetDnsARecords().GetAll(3).AsPages().Select(page => page.Values.Select(set => set.Data.Name)),
+        3, ["a.dev", "b.dev", "c.dev", "www"]);
+    CheckPages(zone.GetDnsARecords().GetAll(2, "dev").AsPages().Select(page => page.Values.Select(set => set.Data.Name)),
+        2, ["a.dev", "b.dev", "c.dev"]);
+    var all = Zones().GetAll().Select(item => item.Data.Name).ToArray();
+    Check(all.Length >= 2, "The resource group holds both zones.");
+    CheckPages(Zones().GetAll(1).AsPages().Select(page => page.Values.Select(item => item.Data.Name)), 1, all);
+    var subscription = Setup.Arm.GetSubscriptionResource(SubscriptionResource.CreateResourceIdentifier(Setup.Subscription));
+    CheckPages(subscription.GetDnsZones(1).AsPages().Select(page => page.Values.Select(item => item.Data.Name)), 1, all);
+}
+
+// Checks that the pages hold exactly the expected names, in any order, with no page over the size.
+static void CheckPages(IEnumerable<IEnumerable<string>> pages, int size, string[] expected)
+{
+    var read = pages.Select(page => page.ToArray()).ToArray();
+    Check(read.Length > 1, "The list has more than one page.");
+    Check(read.All(page => page.Length <= size), $"No page holds more than {size} items.");
+    Check(read.SelectMany(page => page).Order().SequenceEqual(expected.Order()),
+        "The pages hold each item once and no others.");
+}
+
 // Creates the A record set www with TTL 3600 and 192.0.2.1 and 192.0.2.2 in a new zone.
 static DnsARecordResource CreateWww(string test)
 {
@@ -519,15 +611,30 @@ static class Setup
 {
     internal static readonly string Subscription = Guid.NewGuid().ToString();
     internal const string Group = "dns-acceptance";
-    static readonly Lazy<ArmClient> Client = new(Create);
-    internal static ArmClient Arm => Client.Value;
+    static readonly Lazy<(ArmClient Arm, TokenCredential Credential)> Client = new(Create);
+    internal static ArmClient Arm => Client.Value.Arm;
 
-    static ArmClient Create()
+    // The .NET client before Azure.ResourceManager.Dns, with the same credential and transport.
+    internal static DnsManagementClient ManagementClient()
+    {
+        var token = Client.Value.Credential.GetToken(
+            new TokenRequestContext(["https://management.azure.com/.default"]), CancellationToken.None);
+        var client = new DnsManagementClient(new TokenCredentials(token.Token), new Local.Delegate())
+        {
+            BaseUri = ResourceManager,
+            SubscriptionId = Subscription,
+        };
+        client.SetRetryPolicy(new RetryPolicy<HttpStatusCodeErrorDetectionStrategy>(0));
+        return client;
+    }
+
+    static Uri ResourceManager => Local.Endpoint("DNS_RESOURCE_MANAGER", "https://localhost:7401/");
+
+    static (ArmClient, TokenCredential) Create()
     {
         Local.CheckRefusals();
         var portal = Local.Endpoint("DNS_PORTAL", "http://127.0.0.1:7400/");
         var authority = Local.Endpoint("DNS_AUTHORITY", "https://localhost:7402/");
-        var resourceManager = Local.Endpoint("DNS_RESOURCE_MANAGER", "https://localhost:7401/");
         var tenant = Guid.NewGuid().ToString();
         var application = Guid.NewGuid().ToString();
         var secret = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
@@ -590,7 +697,7 @@ static class Setup
         var credential = new ClientSecretCredential(tenant, application, secret, credentialOptions);
         var options = new ArmClientOptions
         {
-            Environment = new ArmEnvironment(resourceManager, "https://management.azure.com"),
+            Environment = new ArmEnvironment(ResourceManager, "https://management.azure.com"),
             Transport = Local.Transport,
         };
         options.Retry.MaxRetries = 0;
@@ -601,7 +708,7 @@ static class Setup
         var arm = new ArmClient(credential, Subscription, options);
         arm.GetSubscriptionResource(SubscriptionResource.CreateResourceIdentifier(Subscription))
             .GetResourceGroups().CreateOrUpdate(WaitUntil.Completed, Group, new ResourceGroupData(AzureLocation.WestUS));
-        return arm;
+        return (arm, credential);
     }
 }
 
@@ -620,6 +727,15 @@ static class Local
     };
     internal static readonly HttpClient Http = new(Handler) { Timeout = TimeSpan.FromSeconds(30) };
     internal static readonly HttpPipelineTransport Transport = new HttpClientTransport(Http);
+
+    // Sends the requests of a client that takes only a delegating handler through the shared one.
+    internal sealed class Delegate : DelegatingHandler
+    {
+        static readonly HttpMessageInvoker Shared = new(Handler, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation) =>
+            Shared.SendAsync(request, cancellation);
+    }
 
     // Reads an endpoint setting, and refuses one that names another machine.
     internal static Uri Endpoint(string setting, string fallback) =>

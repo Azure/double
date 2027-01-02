@@ -469,6 +469,14 @@ pub(crate) fn key(kind: Kind, name: &str) -> String {
     format!("{}/{}", kind.name(), name.to_ascii_lowercase())
 }
 
+/// Whether `text` is a [`key`] that a record set in `zone` may have.
+pub(crate) fn is_key(text: &str, zone: &str) -> bool {
+    text.split_once('/').is_some_and(|(kind, name)| {
+        matches!(Kind::of(kind), Segment::Served(served) if key(served, name) == text)
+            && valid_name(name, zone)
+    })
+}
+
 /// The apex NS and SOA record sets a new zone holds, with the values the recorded
 /// `DnsZoneTest/GetAllRecords` session shows Azure DNS giving them: NS with TTL 172800 and the
 /// zone's name servers, and SOA with TTL 3600, the first name server as its host, and its email,

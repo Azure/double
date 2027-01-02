@@ -6225,11 +6225,12 @@
         "tests/acceptance/dns/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 12,
-        "passedRecorded": 12,
+        "requiredScenarios": 15,
+        "passedRecorded": 15,
         "clients": [
           "Azure.ResourceManager 1.14.0",
-          "Azure.ResourceManager.Dns 1.1.1"
+          "Azure.ResourceManager.Dns 1.1.1",
+          "Microsoft.Azure.Management.Dns 3.0.1"
         ]
       },
       "entries": [
@@ -6287,6 +6288,19 @@
         },
         {
           "service": "dns",
+          "id": "dns-zone-update-tags",
+          "name": "Dns zone update tags",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
           "id": "dns-zone-delete",
           "name": "Dns zone delete",
           "apiVersion": "2018-05-01",
@@ -6315,6 +6329,32 @@
           "service": "dns",
           "id": "dns-record-sets-list",
           "name": "Dns record sets list",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-record-sets-list-all",
+          "name": "Dns record sets list all",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-lists-paged",
+          "name": "Dns lists paged",
           "apiVersion": "2018-05-01",
           "surface": "control-plane",
           "state": "emulated",

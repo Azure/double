@@ -930,6 +930,44 @@ fn a_list_pages_through_next_links() {
     assert_eq!(all, [vec!["a0", "a1", "a2"], vec!["a3", "a4"]]);
 }
 
+/// A list reads `continuation` in lowercase alone, so a next link replaces that field and keeps
+/// every other one as the request sent it, `Continuation` included.
+#[test]
+fn a_next_link_replaces_only_the_cursor_the_list_reads() {
+    let server = Server::start();
+    let token = server.token();
+    for name in ["a1", "a2", "a3"] {
+        let created = server.send(
+            "PUT",
+            &group(FIRST, name),
+            &json!({"location": "westus"}),
+            Some(&token),
+        );
+        assert_eq!(created.status, 201, "{}", created.body);
+    }
+    // The cursors name a1, and then a2.
+    let page = listed(
+        &server,
+        FIRST,
+        "&Continuation=6&continuation=6131&CONTINUATION&$top=1",
+        &token,
+    );
+    assert_eq!(names(&page), ["a2"]);
+    let page = page.json();
+    let link = page["nextLink"].as_str().expect("a nextLink");
+    assert!(
+        link.ends_with("&Continuation=6&CONTINUATION&$top=1&continuation=6132"),
+        "{link}"
+    );
+    let origin = server.instance.endpoint("resourceManager");
+    let path = link
+        .strip_prefix(origin.trim_end_matches('/'))
+        .expect("a link on this server");
+    let last = server.send("GET", path, &Value::Null, Some(&token));
+    assert_eq!(names(&last), ["a3"]);
+    assert_eq!(last.json().get("nextLink"), None);
+}
+
 /// A `$top` that isn't one integer from 1 to 2147483647, and a `continuation` that is repeated
 /// or isn't lowercase hexadecimal spelling a valid group name in UTF-8, get Azure Double's `501`.
 #[test]

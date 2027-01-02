@@ -17,5 +17,9 @@
     <PackageReference Include="Azure.ResourceManager.Dns" Version="[1.1.1]" />
     <PackageReference Include="Azure.ResourceManager" Version="[1.14.0]" />
     <PackageReference Include="Azure.Identity" Version="[1.21.0]" />
+    <PackageReference Include="Microsoft.Azure.Management.Dns" Version="[3.0.1]" />
+    <!-- Microsoft.Azure.Management.Dns 3.0.1 asks for earlier versions of these two, which have known vulnerabilities. -->
+    <PackageReference Include="Microsoft.Rest.ClientRuntime" Version="[2.3.24]" />
+    <PackageReference Include="Newtonsoft.Json" Version="[13.0.4]" />
   </ItemGroup>
 </Project>

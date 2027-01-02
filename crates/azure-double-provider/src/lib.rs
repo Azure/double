@@ -36,6 +36,7 @@ mod fetch;
 pub mod form;
 mod management;
 pub mod namespaces;
+pub mod paging;
 pub mod registry;
 mod resource_manager;
 pub mod resources;

@@ -8,9 +8,12 @@ required = [
     "dns-zone-apex-records",
     "dns-zone-list",
     "dns-zone-replace-tags",
+    "dns-zone-update-tags",
     "dns-zone-delete",
     "dns-record-sets-create-read",
     "dns-record-sets-list",
+    "dns-record-sets-list-all",
+    "dns-lists-paged",
     "dns-record-set-if-match-update",
     "dns-record-set-if-none-match-create",
     "dns-record-set-if-match-stale",
@@ -39,3 +42,4 @@ version_command = ["dotnet", "/acceptance/DnsAcceptance.dll", "--versions"]
 [client.versions]
 "Azure.ResourceManager" = "1.14.0"
 "Azure.ResourceManager.Dns" = "1.1.1"
+"Microsoft.Azure.Management.Dns" = "3.0.1"

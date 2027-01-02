@@ -75,6 +75,12 @@ fn a_record_set_action_names_its_type() {
             "",
             "Microsoft.Network/dnszones/recordsets/read",
         ),
+        (
+            "dns-record-sets-list-all-by-zone",
+            "",
+            "Microsoft.Network/dnszones/all/read",
+        ),
+        ("dns-zone-update", "", "Microsoft.Network/dnszones/write"),
     ] {
         let params = params(segment, "www");
         let call = Call::new(route, &params, &request, &origins, &gate);

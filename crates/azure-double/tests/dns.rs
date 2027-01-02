@@ -457,6 +457,189 @@ fn record_sets_are_listed_by_zone_and_type() {
     assert_eq!(counted.json()["properties"]["numberOfRecordSets"], 7);
 }
 
+/// The names on each page of the list at `path`, following every `nextLink`.
+fn pages(arm: &Arm, path: &str) -> Vec<Vec<String>> {
+    let mut pages = Vec::new();
+    let mut next = Some(path.to_owned());
+    while let Some(path) = next {
+        assert!(pages.len() < 20, "the list at {path} doesn't end");
+        let page = arm.send("GET", &path, &Value::Null, &[]);
+        assert_eq!(page.status, 200, "{path}: {}", page.body);
+        pages.push(names(&page));
+        next = page.json()["nextLink"].as_str().map(|link| arm.local(link));
+    }
+    pages
+}
+
+// covers: dns RecordSets_ListAllByDnsZone
+#[test]
+fn record_sets_are_listed_in_pages() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    for (kind, name, mut properties) in sample_sets() {
+        properties["TTL"] = json!(3600);
+        create_record_set(&arm, kind, name, &properties);
+    }
+    let zone = zone_path(GROUP, "contoso.example");
+    for list in ["all", "recordsets"] {
+        assert_eq!(
+            pages(&arm, &format!("{zone}/{list}?{VERSION}&%24top=3")),
+            [
+                vec!["A www", "AAAA www", "CNAME alias"],
+                vec!["MX @", "NS @", "SOA @"],
+                vec!["TXT txt"]
+            ],
+            "{list}"
+        );
+        // A page that holds every item left has no link.
+        for top in ["", "&$top=7", "&$top=2147483647"] {
+            let whole = pages(&arm, &format!("{zone}/{list}?{VERSION}{top}"));
+            assert_eq!(whole.len(), 1, "{list} {top}");
+            assert_eq!(whole[0].len(), 7, "{list} {top}");
+        }
+    }
+    let missing = zone_path(GROUP, "fabrikam.example");
+    let missing = arm.send(
+        "GET",
+        &format!("{missing}/all?{VERSION}&$top=1"),
+        &Value::Null,
+        &[],
+    );
+    assert_eq!(missing.status, 404, "{}", missing.body);
+}
+
+/// The suffix keeps the names that end with a dot and the suffix, in any letter case, and carries
+/// to the next page with the page size. The name that equals the suffix isn't one of them.
+#[test]
+fn record_sets_are_listed_by_name_suffix() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    let address = json!({"TTL": 60, "ARecords": [{"ipv4Address": "192.0.2.1"}]});
+    for name in ["dev", "a.dev", "B.Dev", "c.dev", "webdev", "dev.web"] {
+        create_record_set(&arm, "A", name, &address);
+    }
+    let text = json!({"TTL": 60, "TXTRecords": [{"value": ["text"]}]});
+    create_record_set(&arm, "TXT", "d.dev", &text);
+    let zone = zone_path(GROUP, "contoso.example");
+    for list in ["all", "recordsets"] {
+        assert_eq!(
+            pages(
+                &arm,
+                &format!("{zone}/{list}?{VERSION}&$top=3&$recordsetnamesuffix=DEV")
+            ),
+            [vec!["A a.dev", "A B.Dev", "A c.dev"], vec!["TXT d.dev"]],
+            "{list}"
+        );
+    }
+    assert_eq!(
+        pages(
+            &arm,
+            &format!("{zone}/A?{VERSION}&$top=2&$recordsetnamesuffix=dev")
+        ),
+        [vec!["A a.dev", "A B.Dev"], vec!["A c.dev"]]
+    );
+}
+
+/// The next page starts after the last name of the page before it, so a delete of that name and a
+/// create before it neither repeat nor skip another record set.
+#[test]
+fn a_write_between_pages_moves_no_other_record_set() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    let address = json!({"TTL": 60, "ARecords": [{"ipv4Address": "192.0.2.1"}]});
+    for name in ["b", "c", "d"] {
+        create_record_set(&arm, "A", name, &address);
+    }
+    let list = format!("{}/A?{VERSION}&$top=2", zone_path(GROUP, "contoso.example"));
+    let first = arm.send("GET", &list, &Value::Null, &[]);
+    assert_eq!(names(&first), ["A b", "A c"]);
+    let gone = record_path("contoso.example", "A", "c");
+    assert_eq!(arm.send("DELETE", &gone, &Value::Null, &[]).status, 200);
+    create_record_set(&arm, "A", "a", &address);
+    let first = first.json();
+    let next = first["nextLink"].as_str().expect("a link");
+    assert_eq!(pages(&arm, &arm.local(next)), [["A d"]]);
+
+    // A link replaces a cursor sent in another letter case, which the list reads too.
+    let recased = next
+        .replace("$skipToken", "%24SKIPTOKEN")
+        .replace("$top=2", "$top=1");
+    create_record_set(&arm, "A", "e", &address);
+    assert_eq!(pages(&arm, &arm.local(&recased)), [["A d"], ["A e"]]);
+}
+
+#[test]
+fn zones_are_listed_in_pages() {
+    let arm = Arm::start();
+    for (group, zone) in [
+        (GROUP, "a.example"),
+        (GROUP, "b.example"),
+        (GROUP, "c.example"),
+        (OTHER_GROUP, "a.example"),
+    ] {
+        assert_eq!(create_zone(&arm, group, zone).status, 201);
+    }
+    let [a, b, c] = ["a", "b", "c"].map(|name| format!("dnszones {name}.example"));
+    let subscription = format!("/subscriptions/{SUBSCRIPTION}");
+    let provider = "providers/Microsoft.Network/dnszones";
+    assert_eq!(
+        pages(&arm, &format!("{subscription}/{provider}?{VERSION}&$top=2")),
+        [[a.clone(), b.clone()], [c.clone(), a.clone()]]
+    );
+    let group = format!("{subscription}/resourceGroups/{GROUP}/{provider}");
+    assert_eq!(
+        pages(&arm, &format!("{group}?{VERSION}&$top=2")),
+        [vec![a, b], vec![c]]
+    );
+}
+
+// covers: dns Zones_Update
+#[test]
+fn a_zone_update_replaces_the_tags_alone() {
+    let arm = Arm::start();
+    let created = create_zone(&arm, GROUP, "contoso.example").json();
+    let address = json!({"TTL": 60, "ARecords": [{"ipv4Address": "192.0.2.1"}]});
+    create_record_set(&arm, "A", "www", &address);
+    let zone = format!("{}?{VERSION}", zone_path(GROUP, "contoso.example"));
+
+    let tags = json!({"tags": {"owner": "dns"}});
+    let updated = arm.send("PATCH", &zone, &tags, &[]);
+    assert_eq!(updated.status, 200, "{}", updated.body);
+    let etag = updated.header("etag").expect("an ETag").to_owned();
+    assert_ne!(created["etag"], etag.as_str());
+    let mut expected = created;
+    expected["tags"] = json!({"owner": "dns"});
+    expected["etag"] = json!(etag);
+    expected["properties"]["numberOfRecordSets"] = json!(3);
+    assert_eq!(updated.json(), expected);
+
+    // A stale ETag and a body the provider doesn't take change nothing.
+    let none = json!({"tags": {}});
+    let stale = arm.send("PATCH", &zone, &none, &[("If-Match", "stale")]);
+    assert_eq!(stale.status, 501, "{}", stale.body);
+    for body in [
+        json!({}),
+        json!({"tags": null}),
+        json!({"tags": {}, "location": "global"}),
+    ] {
+        let refused = arm.send("PATCH", &zone, &body, &[]);
+        assert_eq!(refused.status, 501, "{body}: {}", refused.body);
+    }
+    let read = arm.send("GET", &zone, &Value::Null, &[]);
+    assert_eq!(read.json(), expected);
+
+    // A field other than the tags that is null counts as left out.
+    let none = json!({"tags": {}, "location": null, "other": null});
+    let cleared = arm.send("PATCH", &zone, &none, &[("If-Match", &etag)]);
+    assert_eq!(cleared.status, 200, "{}", cleared.body);
+    assert_eq!(cleared.json()["tags"], json!({}));
+
+    let missing = format!("{}?{VERSION}", zone_path(GROUP, "fabrikam.example"));
+    let missing = arm.send("PATCH", &missing, &tags, &[]);
+    assert_eq!(missing.status, 404, "{}", missing.body);
+    assert_eq!(missing.json()["error"]["code"], "ResourceNotFound");
+}
+
 /// Creates a record set of `contoso.example`.
 fn create_record_set(arm: &Arm, kind: &str, name: &str, properties: &Value) {
     let created = arm.send(
@@ -793,8 +976,22 @@ fn partly_served_requests_and_names_outside_the_limits_answer_501() {
         zone_path(GROUP, "contoso.example")
     );
     assert_eq!(names(&arm.send("GET", &list, &Value::Null, &[])).len(), 2);
-    let paged = arm.send("GET", &format!("{list}&$top=1"), &Value::Null, &[]);
-    assert_eq!(paged.status, 501, "{}", paged.body);
+    for query in [
+        "$top=0",
+        "$recordsetnamesuffix=",
+        "$skipToken=other",
+        "$skipToken=7a7a",
+    ] {
+        let refused = arm.send("GET", &format!("{list}&{query}"), &Value::Null, &[]);
+        assert_eq!(refused.status, 501, "{query}: {}", refused.body);
+    }
+    let zones = format!("{}?{VERSION}", zone_path(GROUP, ""));
+    let zones = zones.replace("/?", "?");
+    assert_eq!(arm.send("GET", &zones, &Value::Null, &[]).status, 200);
+    for query in ["$recordsetnamesuffix=example", "$skipToken=7a7a"] {
+        let refused = arm.send("GET", &format!("{zones}&{query}"), &Value::Null, &[]);
+        assert_eq!(refused.status, 501, "{query}: {}", refused.body);
+    }
 
     let wildcard = arm.send(
         "PUT",
@@ -815,6 +1012,12 @@ fn a_subscription_holds_250_zones() {
         let created = create_zone(&arm, group, &format!("zone{number}.example"));
         assert_eq!(created.status, 201, "{}", created.body);
     }
+    let list = format!("/subscriptions/{SUBSCRIPTION}/providers/Microsoft.Network/dnszones");
+    let pages = pages(&arm, &format!("{list}?{VERSION}"));
+    assert_eq!(
+        pages.iter().map(Vec::len).collect::<Vec<_>>(),
+        [100, 100, 50]
+    );
     let refused = create_zone(&arm, GROUP, "one-more.example");
     assert_eq!(refused.status, 501, "{}", refused.body);
     assert_eq!(create_zone(&arm, GROUP, "zone0.example").status, 200);
