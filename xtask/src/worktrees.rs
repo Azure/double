@@ -4,7 +4,8 @@
 //! whether a pull request from each one's branch merged into `Azure/double`. It removes a worktree
 //! and its branch only when nothing in it would be lost: no uncommitted change, untracked file, or
 //! ignored file other than build output, no operation in progress, no commit that the pull request
-//! didn't have, and no open pull request that targets the branch.
+//! didn't have, and no open pull request that targets the branch. `cargo xtask watch` runs the
+//! same cleanup while the watcher runs.
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -12,6 +13,9 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -22,6 +26,9 @@ const USAGE: &str = "Usage: cargo xtask worktrees clean [--dry-run]";
 
 /// The branch that every pull request targets in the end, which the task never removes.
 const MAIN: &str = "main";
+
+/// How long a watcher waits between two cleanups.
+const INTERVAL: Duration = Duration::from_mins(10);
 
 /// The ignored paths that builds make again, which a removal may delete: Cargo's `target` folder
 /// at the root, the dev containers' build arguments, and the reports of `cargo xtask ai-scan`.
@@ -57,7 +64,13 @@ const OPERATIONS: [(&str, &str); 7] = [
 pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     let dry_run = parse(args).ok_or(USAGE)?;
     let root = git(Path::new("."), &["rev-parse", "--show-toplevel"])?;
-    clean(Path::new(root.trim()), dry_run)
+    clean(
+        Path::new(root.trim()),
+        dry_run,
+        Lines::All,
+        &gh::run,
+        &mut io::stdout(),
+    )
 }
 
 fn parse(mut args: impl Iterator<Item = OsString>) -> Option<bool> {
@@ -70,6 +83,60 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Option<bool> {
         Some(_) => return None,
     };
     args.next().is_none().then_some(dry_run)
+}
+
+/// Cleans up the worktrees of the clone whose checkout is `root` once now, printing every line, and
+/// again every ten minutes until the returned value is dropped, printing only what it removes or
+/// fails to remove. It prints each failure and goes on.
+pub(crate) fn keep_clean(root: &Path) -> Cleaner {
+    report(clean(root, false, Lines::All, &gh::run, &mut io::stdout()));
+    let root = root.to_owned();
+    every(INTERVAL, move || {
+        report(clean(
+            &root,
+            false,
+            Lines::Removals,
+            &gh::run,
+            &mut io::stdout(),
+        ));
+    })
+}
+
+/// Runs `work` on a thread every `interval` until the returned value is dropped.
+fn every(interval: Duration, mut work: impl FnMut() + Send + 'static) -> Cleaner {
+    let (stop, stopped) = mpsc::channel::<()>();
+    let thread = thread::spawn(move || {
+        while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(interval) {
+            work();
+        }
+    });
+    Cleaner {
+        stop: Some(stop),
+        thread: Some(thread),
+    }
+}
+
+/// The thread that cleans up while the watcher runs. Dropping it stops the thread after the
+/// cleanup it's running, if any.
+#[derive(Debug)]
+pub(crate) struct Cleaner {
+    stop: Option<Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Cleaner {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn report(result: Result<(), Box<dyn Error>>) {
+    if let Err(error) = result {
+        let _ = writeln!(io::stderr(), "Could not clean up merged worktrees: {error}");
+    }
 }
 
 /// A linked worktree on a branch, as `git worktree list --porcelain` gives it.
@@ -218,27 +285,47 @@ fn linked(porcelain: &str) -> Vec<Worktree> {
         .collect()
 }
 
+/// Runs GitHub CLI with the arguments and returns its output.
+type Ask<'a> = &'a dyn Fn(&[&str]) -> Result<Vec<u8>, String>;
+
+/// Which lines a cleanup prints.
+#[derive(Clone, Copy, PartialEq)]
+enum Lines {
+    /// A line for each worktree with a merged pull request.
+    All,
+    /// Only the lines about a worktree it removes, or fails to remove.
+    Removals,
+}
+
 /// Removes the linked worktrees of the clone whose checkout is `root`, other than `root` itself,
-/// whose pull request merged, and prints a line for each one it removes or keeps. With `dry_run`,
-/// it prints what it would remove and removes nothing.
-fn clean(root: &Path, dry_run: bool) -> Result<(), Box<dyn Error>> {
+/// whose pull request merged, asking GitHub with `ask`, and writes a line to `out` for each one it
+/// removes or keeps, as `lines` says. With `dry_run`, it writes what it would remove and removes
+/// nothing.
+fn clean(
+    root: &Path,
+    dry_run: bool,
+    lines: Lines,
+    ask: Ask<'_>,
+    out: &mut impl Write,
+) -> Result<(), Box<dyn Error>> {
     let porcelain = git(root, &["worktree", "list", "--porcelain"])?;
     let current = fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
-    let mut out = io::stdout();
     for worktree in linked(&porcelain) {
         if fs::canonicalize(&worktree.path).is_ok_and(|path| path == current) {
             continue;
         }
         let Some(repository) = push_repository(&worktree.path, &worktree.branch)? else {
-            writeln!(
-                out,
-                "Kept {} ({}): cannot identify a single push repository.",
-                worktree.path.display(),
-                worktree.branch
-            )?;
+            if lines == Lines::All {
+                writeln!(
+                    out,
+                    "Kept {} ({}): cannot identify a single push repository.",
+                    worktree.path.display(),
+                    worktree.branch
+                )?;
+            }
             continue;
         };
-        let Some(pull) = merged(&worktree.branch, &repository)? else {
+        let Some(pull) = merged(ask, &worktree.branch, &repository)? else {
             continue;
         };
         let label = format!(
@@ -247,8 +334,15 @@ fn clean(root: &Path, dry_run: bool) -> Result<(), Box<dyn Error>> {
             worktree.branch,
             pull.number
         );
-        match decide(&facts(root, &worktree, &pull, dry_run)?, &pull.head_ref_oid) {
-            Decision::Keep(reason) => writeln!(out, "Kept {label}: {reason}.")?,
+        match decide(
+            &facts(ask, root, &worktree, &pull, dry_run)?,
+            &pull.head_ref_oid,
+        ) {
+            Decision::Keep(reason) => {
+                if lines == Lines::All {
+                    writeln!(out, "Kept {label}: {reason}.")?;
+                }
+            }
             Decision::Remove if dry_run => writeln!(out, "Would remove {label}.")?,
             Decision::Remove => match remove(root, &worktree) {
                 Ok(()) => match delete_branch(root, &worktree) {
@@ -317,11 +411,11 @@ fn remote_repository(worktree: &Path, remote: &str) -> Result<Option<String>, Bo
 
 /// The pull request into `Azure/double` from `branch` in `repository` that merged
 /// last, if any.
-fn merged(branch: &str, repository: &str) -> Result<Option<Pull>, Box<dyn Error>> {
+fn merged(ask: Ask<'_>, branch: &str, repository: &str) -> Result<Option<Pull>, Box<dyn Error>> {
     let (owner, _) = repository
         .split_once('/')
         .ok_or("Expected owner/repository.")?;
-    let pulls: Vec<Pull> = gh::json(&[
+    let pulls: Vec<Pull> = gh::parse(&ask(&[
         "pr",
         "list",
         "--repo",
@@ -332,7 +426,7 @@ fn merged(branch: &str, repository: &str) -> Result<Option<Pull>, Box<dyn Error>
         "merged",
         "--json",
         "number,headRefOid,mergedAt,headRepository,headRepositoryOwner",
-    ])?;
+    ])?)?;
     Ok(pulls
         .into_iter()
         .filter(|pull| {
@@ -348,6 +442,7 @@ fn merged(branch: &str, repository: &str) -> Result<Option<Pull>, Box<dyn Error>
 }
 
 fn facts(
+    ask: Ask<'_>,
     root: &Path,
     worktree: &Worktree,
     pull: &Pull,
@@ -356,7 +451,7 @@ fn facts(
     let hidden_changes = index_hides_changes(&worktree.path)?;
     let (changed, ignored) = status(&worktree.path)?;
     let operation = operation_in_progress(&worktree.path)?;
-    let open: Vec<Open> = gh::json(&[
+    let open: Vec<Open> = gh::parse(&ask(&[
         "pr",
         "list",
         "--repo",
@@ -367,7 +462,7 @@ fn facts(
         "open",
         "--json",
         "number",
-    ])?;
+    ])?)?;
     Ok(Facts {
         changed,
         hidden_changes,
@@ -761,6 +856,100 @@ branch refs/heads/main
         );
         assert_eq!(sort(" M file.txt\0!! target/\0"), (true, None));
         assert_eq!(sort("?? notes/\0"), (true, None));
+    }
+
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness chooses its scratch directory"
+    )]
+    fn a_background_cleanup_writes_only_what_it_removes() {
+        let dir =
+            std::env::temp_dir().join(format!("xtask-worktrees-lines-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let main = dir.join("main");
+        fs::create_dir_all(&main).expect("the scratch clone is made");
+        let git = |current: &Path, args: &[&str]| {
+            let output = Command::new("git")
+                .current_dir(current)
+                .env("GIT_CONFIG_GLOBAL", dir.join("global"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+                .args(args)
+                .output()
+                .expect("git starts");
+            assert!(output.status.success(), "git {args:?} failed");
+            String::from_utf8(output.stdout).expect("git prints UTF-8")
+        };
+        git(&main, &["init", "--quiet", "--initial-branch", "trunk"]);
+        git(
+            &main,
+            &["commit", "--quiet", "--allow-empty", "-m", "First"],
+        );
+        for branch in ["done", "dirty", "lost"] {
+            git(
+                &main,
+                &[
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "-b",
+                    branch,
+                    &format!("../{branch}"),
+                ],
+            );
+        }
+        fs::write(dir.join("dirty").join("notes.txt"), "notes\n").expect("the file is written");
+        git(&main, &["config", "branch.lost.pushRemote", "missing"]);
+        let head = git(&main, &["rev-parse", "HEAD"]).trim().to_owned();
+        let ask = |args: &[&str]| -> Result<Vec<u8>, String> {
+            Ok(if args.contains(&"merged") {
+                format!(
+                    r#"[{{"number":7,"headRefOid":"{head}","mergedAt":"2027-01-01T00:00:00Z","headRepository":{{"nameWithOwner":"Azure/double"}},"headRepositoryOwner":{{"login":"Azure"}}}}]"#
+                )
+            } else {
+                "[]".to_owned()
+            }
+            .into_bytes())
+        };
+        let mut out = Vec::new();
+        clean(&main, false, Lines::Removals, &ask, &mut out).expect("the cleanup runs");
+        let printed = String::from_utf8(out).expect("the cleanup writes UTF-8");
+        assert!(printed.starts_with("Removed "), "{printed}");
+        assert!(printed.ends_with("done (done, #7 merged).\n"), "{printed}");
+        assert!(!printed.contains("Kept"), "{printed}");
+        assert!(!dir.join("done").exists());
+        assert!(dir.join("dirty").exists());
+        assert!(dir.join("lost").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dropping_the_cleaner_doesnt_wait_for_the_interval() {
+        let cleaner = every(Duration::from_hours(1), || {});
+        let (done, dropped) = mpsc::channel();
+        thread::spawn(move || {
+            drop(cleaner);
+            let _ = done.send(());
+        });
+        dropped
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the drop returns before the interval");
+    }
+
+    #[test]
+    fn the_work_repeats_until_the_cleaner_is_dropped() {
+        let (done, runs) = mpsc::channel();
+        let cleaner = every(Duration::from_millis(1), move || {
+            let _ = done.send(());
+        });
+        for _ in 0..3 {
+            runs.recv_timeout(Duration::from_secs(10))
+                .expect("the work runs again");
+        }
+        drop(cleaner);
+        while runs.try_recv().is_ok() {}
+        assert_eq!(runs.try_recv(), Err(mpsc::TryRecvError::Disconnected));
     }
 
     #[test]

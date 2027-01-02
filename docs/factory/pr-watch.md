@@ -12,7 +12,7 @@ From the root of a checkout of `main`, start the watcher with GitHub Copilot CLI
 cargo xtask watch pr-watch copilot
 ```
 
-The task builds the factory programs and starts `pr-watch watch`. [cargo xtask watch](../xtask.md#cargo-xtask-watch) describes it.
+The task builds the factory programs and starts `pr-watch watch`. While the watcher runs, the task also removes the checkout's worktrees whose pull request merged, with [cargo xtask worktrees](../xtask.md#cargo-xtask-worktrees). After the first cleanup, it prints only the worktrees it removed or failed to remove. [cargo xtask watch](../xtask.md#cargo-xtask-watch) describes it.
 
 Start the watcher this way or directly in a terminal, not by asking an agent session to run it. The watcher and its review agents never ask a question, but a session around them can turn a question in a posted review into one for you.
 

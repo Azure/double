@@ -34,8 +34,12 @@ pub(crate) fn login() -> Result<String, String> {
 
 /// Runs GitHub CLI with `args` and parses its output as JSON.
 pub(crate) fn json<T: DeserializeOwned>(args: &[&str]) -> Result<T, String> {
-    let out = run(args)?;
-    serde_json::from_slice(&out)
+    parse(&run(args)?)
+}
+
+/// Parses the output of GitHub CLI as JSON.
+pub(crate) fn parse<T: DeserializeOwned>(out: &[u8]) -> Result<T, String> {
+    serde_json::from_slice(out)
         .map_err(|error| format!("GitHub CLI returned unexpected JSON: {error}"))
 }
 

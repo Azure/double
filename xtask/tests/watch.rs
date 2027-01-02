@@ -1,7 +1,8 @@
 //! Tests for `cargo xtask watch`, which starts the pull request watcher.
 //!
 //! [A stand-in](support/watch_stand_in.rs) for Cargo, Git, and the watcher records how each was
-//! started, so no test builds a factory program, calls GitHub, or starts an agent.
+//! started, so no test builds a factory program, calls GitHub, or starts an agent. Its Git lists no
+//! linked worktree, so the cleanup of merged worktrees calls GitHub for none.
 
 use std::env::consts::EXE_SUFFIX;
 use std::fs;
@@ -168,4 +169,34 @@ fn a_watcher_that_fails_fails_the_task() {
         "pr-watch ended with exit status: 3."
     };
     assert!(stderr(&output).contains(ends), "{}", stderr(&output));
+}
+
+#[test]
+fn merged_worktrees_are_cleaned_up_before_the_watcher_starts() {
+    let scratch = Scratch::new("cleanup");
+    scratch.start(&["pr-watch", "copilot"]);
+    assert_eq!(
+        scratch.read("calls"),
+        "git worktree list --porcelain\nwatcher\n"
+    );
+}
+
+#[test]
+fn a_cleanup_that_fails_doesnt_stop_the_watcher() {
+    let scratch = Scratch::new("cleanup-fails");
+    let output = scratch
+        .command(&["pr-watch", "claude"])
+        .env("STAND_IN_WORKTREES_EXIT", "128")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("Could not clean up merged worktrees: git worktree list"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(
+        scratch.read("calls"),
+        "git worktree list --porcelain\nwatcher\n"
+    );
 }
