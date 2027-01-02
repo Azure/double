@@ -4,16 +4,19 @@
 //! entity tag, and the requests that no released client makes.
 
 use std::fmt::Write as _;
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
 
 use ring::hmac;
 
 use super::blob::{ACCOUNT, assert_error, request};
 use super::queue::create_account;
-use super::{BIN, Instance};
+use super::{BIN, HANG_LIMIT, Instance};
 use crate::support::instance::Answer;
 
 const BLOB: &str = "/blobfixture/reports/2026/a.txt";
 const LIST: &str = "/blobfixture/reports?restype=container&comp=list";
+const MIB: usize = 1024 * 1024;
 const UPLOAD: (&str, &str) = ("x-ms-blob-type", "BlockBlob");
 
 /// An instance with the container `reports`, and the account's first key.
@@ -241,4 +244,58 @@ fn a_list_with_an_invalid_metadata_name_is_refused() {
     let refused = fixture.send("PUT", &path, &[("x-ms-meta-a-b", "value")], &list(&[]));
     assert_error(&refused, 400, "InvalidMetadata");
     assert_error(&fixture.send("GET", BLOB, &[], b""), 404, "BlobNotFound");
+}
+
+/// An upload and a block can be larger than the 16 MiB that other routes receive.
+#[test]
+fn an_upload_and_a_block_over_16_mib_are_kept() {
+    let fixture = Fixture::start();
+    let content = vec![b'x'; 16 * MIB + 1];
+    let uploaded = fixture.send("PUT", BLOB, &[UPLOAD], &content);
+    assert_eq!(uploaded.status, 201, "{}", uploaded.text());
+    assert!(fixture.send("GET", BLOB, &[], b"").body == content);
+
+    let block = format!("{BLOB}?comp=block&blockid=MQ%3D%3D");
+    let staged = fixture.send("PUT", &block, &[], &content);
+    assert_eq!(staged.status, 201, "{}", staged.text());
+    assert_eq!(fixture.commit(&["MQ==", "MQ=="]).status, 201);
+    let read = fixture.send("GET", BLOB, &[], b"");
+    assert_eq!(read.body.len(), 2 * content.len());
+}
+
+/// A client that waits for `100 Continue` learns the limit without sending the body. Each address
+/// of a blob has a limit of 256 MiB, and the other Storage addresses keep 16 MiB.
+#[test]
+fn only_the_address_of_a_blob_receives_256_mib() {
+    let options = ["--blob-port", "0", "--queue-port", "0", "--table-port", "0"];
+    let server = Instance::start(BIN, &options);
+    for (host, method, path, limit) in [
+        ("blob", "PUT", "/a/c/1", 256 * MIB),
+        ("blob", "PUT", "/a/c/1/2", 256 * MIB),
+        ("blob", "PUT", "/a/c/1/2/3", 256 * MIB),
+        ("blob", "PUT", "/a/c/1/2/3/4", 256 * MIB),
+        ("blob", "PUT", "/a/c", 16 * MIB),
+        ("queue", "POST", "/a/q/messages", 16 * MIB),
+        ("table", "POST", "/a/t", 16 * MIB),
+    ] {
+        for (length, expected) in [(limit, "HTTP/1.1 100"), (limit + 1, "HTTP/1.1 413")] {
+            let port = server.port(host);
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the server accepts");
+            stream
+                .set_read_timeout(Some(HANG_LIMIT))
+                .expect("the timeout is valid");
+            write!(
+                stream,
+                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+                 Content-Length: {length}\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n"
+            )
+            .expect("the head is sent");
+            let mut status = [0; 12];
+            stream
+                .read_exact(&mut status)
+                .expect("the server answers before the body");
+            let status = String::from_utf8_lossy(&status);
+            assert_eq!(status, expected, "{host} {path} {length}");
+        }
+    }
 }

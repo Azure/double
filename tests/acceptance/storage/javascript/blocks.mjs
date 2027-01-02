@@ -1,7 +1,8 @@
 // Blobs uploaded in blocks: Put Block stages a block, and Put Block List makes the blob from a list of
 // them. Each case in pack.json links Microsoft's page for what it expects.
 import assert from "node:assert";
-import { refusal, signedContainer, uniqueName, withContainer } from "./fixture.mjs";
+import { createHash } from "node:crypto";
+import { bytes, refusal, signedContainer, uniqueName, withContainer } from "./fixture.mjs";
 
 const id = (text) => Buffer.from(text).toString("base64");
 
@@ -15,11 +16,13 @@ export const stage = (blob, name, content) => blob.stageBlock(id(name), content,
 
 export const commit = (blob, names, options) => blob.commitBlockList(names.map(id), options);
 
-export const text = async (blob) => {
+const content = async (blob) => {
   const chunks = [];
   for await (const chunk of (await blob.download()).readableStreamBody) chunks.push(chunk);
-  return Buffer.concat(chunks).toString();
+  return Buffer.concat(chunks);
 };
+
+export const text = async (blob) => (await content(blob)).toString();
 
 // The status and the code of each refusal.
 export async function refusals(...operations) {
@@ -171,6 +174,24 @@ export const tests = {
       const blob = service.getContainerClient(uniqueName("missing")).getBlockBlobClient("blob");
       assert.deepStrictEqual(await refusals(() => stage(blob, "1", "Hello World"), () => commit(blob, ["1"])),
         [[404, "ContainerNotFound"], [404, "ContainerNotFound"]]);
+    }),
+
+  // Only a blob from a single upload has an MD5, so the MD5 shows that the client sent one request.
+  "blob-upload-17-mib": () =>
+    withBlob(async ({ blob }) => {
+      const source = bytes(17 * 1024 * 1024);
+      await blob.uploadData(source);
+      const { contentMD5 } = await blob.getProperties();
+      assert.ok(createHash("md5").update(source).digest().equals(contentMD5 ?? Buffer.alloc(0)));
+      assert.ok(source.equals(await content(blob)));
+    }),
+
+  "blocks-17-mib": () =>
+    withBlob(async ({ blob }) => {
+      const source = bytes(17 * 1024 * 1024);
+      await stage(blob, "1", source);
+      await commit(blob, ["1"]);
+      assert.ok(source.equals(await content(blob)));
     }),
 
   // What the clients of GitHub Actions do: upload a file in blocks with only a signature.

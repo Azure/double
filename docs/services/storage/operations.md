@@ -83,7 +83,7 @@ These rules apply to the Queue and Blob listeners. The Table listener uses Share
 | A shared access signature (SAS) on the Queue listener | `501`; the Blob listener accepts [service signatures](#shared-access-signatures) |
 | An `x-ms-version` the listener doesn't serve | `501`, naming the supported versions |
 | An operation the listener doesn't serve | `501`, naming the method and the path without its query |
-| A body over 16 MiB | `413`, from the server before the service sees it |
+| A body over 16 MiB, or over 256 MiB for a request to a blob | `413`, from the server before the service sees it |
 
 - A `timeout` that is a positive integer changes nothing, because Azure Double answers at once. Another value gets `501`.
 - `x-ms-date` is checked for form only, because tests move [service time](../../management.md#service-time).
@@ -164,7 +164,7 @@ A released client uploads a large blob in blocks. [Put Block](https://learn.micr
 | A list that names an unknown block | `400 InvalidBlockList`, and the staged blocks stay |
 | The same, when no block is staged and the blob came from a single upload | `400 InvalidBlobOrBlock` |
 | Get Block List, a block from a URL, or a checksum sent with a block or a list<br>A list with anything but `Latest` elements, or with more than 50,000 blocks | `501` |
-| A block larger than 16 MiB | `413`, the [body limit](../../providers.md#body-limit) |
+| A block larger than 256 MiB | `413`, the [body limit](../../providers.md#body-limit) |
 
 ### Shared access signatures
 
@@ -209,10 +209,12 @@ The refusals are as [Azure's recorded answers](../../../tests/acceptance/storage
 |---|---|---|---|
 | Blob | Content type | `application/octet-stream` | Any |
 | Blob | Name | | At most 4 `/`-separated segments, no control characters |
-| Blob | Size | | At most 16 MiB in one request or block |
+| Blob | Size | | At most 256 MiB in one request or block |
 | List | `maxresults` | 5,000 | 1 or more; a page holds at most 5,000 |
 | List | `prefix`, `marker` | None | No control characters; a `marker` also without U+FFFE or U+FFFF |
 | Upload | `If-None-Match` | None | `*` only |
+
+By default, `@azure/storage-blob` sends up to 256 MiB in one request.
 
 A list returns a name or `prefix` with U+FFFE or U+FFFF [percent-encoded](https://learn.microsoft.com/en-us/rest/api/storageservices/list-blobs#response-body-xml) and marked `Encoded="true"`, and the client decodes it.
 
