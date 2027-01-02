@@ -738,7 +738,37 @@ fn over_limit(message: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::is_entity_name;
+    use azure_double_provider::http::StatusCode;
+    use azure_double_provider::namespaces::Namespace;
+    use azure_double_state::Precondition;
+
+    use super::{is_entity_name, put_event_hub};
+    use crate::hubs::fixture::{event_hub, hubs};
+
+    #[test]
+    fn a_namespace_delete_leaves_the_event_hubs_of_a_namespace_created_again() {
+        let hubs = hubs("Standard");
+        let old = hubs.namespace("orders").unwrap();
+        event_hub(&hubs, "telemetry", 1);
+        assert!(hubs.remove_namespace(&old));
+        // Other requests create both again before the delete goes on.
+        let again = Namespace {
+            operation: "again".to_owned(),
+            ..Namespace::clone(&old)
+        };
+        hubs.namespaces
+            .put("orders", again.clone(), Precondition::Absent)
+            .unwrap();
+        let body = br#"{"properties":{"partitionCount":2}}"#;
+        assert_eq!(
+            put_event_hub(&hubs, &again, "telemetry", body).status(),
+            StatusCode::OK
+        );
+        hubs.remove_event_hubs(&old);
+        let kept = hubs.event_hub("orders", "telemetry").expect("the new hub");
+        assert_eq!(kept.partitions, 2);
+        assert_eq!(hubs.entities.snapshot().iter().count(), 1);
+    }
 
     #[test]
     fn names_follow_the_naming_rules() {

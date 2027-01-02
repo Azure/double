@@ -155,6 +155,15 @@ impl Hubs {
 
     /// Removes the namespace and its event hubs. Returns whether this call removed it.
     pub(crate) fn delete_namespace(&self, namespace: &Namespace) -> bool {
+        let removed = self.remove_namespace(namespace);
+        if removed {
+            self.remove_event_hubs(namespace);
+        }
+        removed
+    }
+
+    /// Removes the namespace, but not yet its event hubs. Returns whether this call removed it.
+    pub(crate) fn remove_namespace(&self, namespace: &Namespace) -> bool {
         let key = namespace.name.to_ascii_lowercase();
         loop {
             let Some(current) = self
@@ -169,16 +178,19 @@ impl Hubs {
                 .delete(&key, Precondition::Matches(current.version))
                 .is_ok()
             {
-                break;
+                return true;
             }
         }
+    }
+
+    /// Removes the event hubs of a namespace that [`Hubs::remove_namespace`] removed.
+    pub(crate) fn remove_event_hubs(&self, namespace: &Namespace) {
         let prefix = hub_key(&namespace.name, "");
         for (key, entry) in self.entities.snapshot().iter() {
             if key.starts_with(&prefix) {
                 self.delete_event_hub(&namespace.name, &entry.value.name);
             }
         }
-        true
     }
 
     /// Removes a consumer group that a request created, and its receivers. Returns whether it
