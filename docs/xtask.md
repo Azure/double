@@ -894,6 +894,8 @@ Each picture has its own file in `portal/screenshots`, so that changes to differ
 
 `doc` is the page of documentation the picture is for, and `page` is the file of `portal/dist` it shows. `inputs` lists sources that the picture shows and that neither the page nor the script loads by name, such as the server code behind a page. A folder ends with `/`. `"uncovered": true` marks a picture that no script takes. The content lint allows it only for the extension host and service catalog pictures that [issue 1260](https://github.com/Azure/double/issues/1260) tracks, so a new portal picture needs a script. `"portal": false` marks a picture of something other than the portal. The task writes `fingerprint`, a hash of the picture's sources with line endings normalized. Don't edit it. To resolve a merge conflict in one of these files, run the command again.
 
+If writing a screenshot record fails after capture, the command restores the selected records and pictures to their previous contents and reports any files it cannot restore.
+
 The [pre-commit hook](local-checks.md#pre-commit-hook) only lists the pictures that a commit puts out of date. It never builds, takes, overwrites, or stages a picture, because whoever takes one opens it before committing it. Continuous integration warns about out-of-date pictures and never fails for them.
 
 ## cargo xtask run
