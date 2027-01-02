@@ -270,8 +270,8 @@ impl Watcher {
             }
         };
         // Preparing takes a while, so look once more before claiming: the pull request may no
-        // longer be ready, `watch` may no longer trust its author, its head may have moved, or
-        // someone may have reviewed or claimed it.
+        // longer be ready, `watch` may no longer trust its author, its head or target may have
+        // changed, or someone may have reviewed or claimed it.
         let go = still_ready(ready)
             .inspect_err(|_| self.unread.set(true))
             .and_then(|listed| {
@@ -286,18 +286,24 @@ impl Watcher {
                     return Ok(false);
                 }
                 let live = github::pull(number)?;
-                if &live.head_ref_oid == head {
-                    Ok(!matches!(
-                        self.checked(number, &live, Some(&prepared.base))?,
-                        Decision::Skip(_)
-                    ))
-                } else {
+                if &live.head_ref_oid != head {
                     log(&format!(
                         "#{number}: skipped {head}, the pull request moved to {}",
                         live.head_ref_oid
                     ));
-                    Ok(false)
+                    return Ok(false);
                 }
+                if live.base_ref_name != pull.base_ref_name {
+                    log(&format!(
+                        "#{number}: skipped {head}, the target branch changed to {}",
+                        live.base_ref_name
+                    ));
+                    return Ok(false);
+                }
+                Ok(!matches!(
+                    self.checked(number, &live, Some(&prepared.base))?,
+                    Decision::Skip(_)
+                ))
             });
         if go != Ok(true) {
             review::discard(&prepared);
