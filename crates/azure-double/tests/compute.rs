@@ -70,9 +70,8 @@ fn uniform(group: &str) -> Value {
 #[test]
 fn scale_sets_share_group_scope_and_follow_local_operation_links() {
     let (graph, bearer) = start();
-    let request = |method: &str, path: &str, body: &str| {
-        send_as(&graph, &bearer, method, path, &[], body)
-    };
+    let request =
+        |method: &str, path: &str, body: &str| send_as(&graph, &bearer, method, path, &[], body);
     let group = format!("/subscriptions/{SUBSCRIPTION}/resourceGroups/Builders");
     let created = request(
         "PUT",
@@ -140,15 +139,18 @@ fn scale_sets_share_group_scope_and_follow_local_operation_links() {
 #[test]
 fn the_subscription_list_pages_over_every_group_and_omits_deleted_sets() {
     let (graph, bearer) = start();
-    let request = |method: &str, path: &str, body: &str| {
-        send_as(&graph, &bearer, method, path, &[], body)
-    };
+    let request =
+        |method: &str, path: &str, body: &str| send_as(&graph, &bearer, method, path, &[], body);
     let origin = graph
         .instance
         .endpoint("resourceManager")
         .trim_end_matches('/');
     let mut ids = Vec::new();
-    for (group, name) in [("Builders", "Agents"), ("Builders", "spare"), ("testers", "agents")] {
+    for (group, name) in [
+        ("Builders", "Agents"),
+        ("Builders", "spare"),
+        ("testers", "agents"),
+    ] {
         let group = format!("/subscriptions/{SUBSCRIPTION}/resourceGroups/{group}");
         let created = request(
             "PUT",
@@ -203,9 +205,8 @@ fn the_subscription_list_pages_over_every_group_and_omits_deleted_sets() {
 #[test]
 fn a_patch_merges_the_sku_and_replaces_tags_and_refuses_the_rest() {
     let (graph, bearer) = start();
-    let request = |method: &str, path: &str, body: &str| {
-        send_as(&graph, &bearer, method, path, &[], body)
-    };
+    let request =
+        |method: &str, path: &str, body: &str| send_as(&graph, &bearer, method, path, &[], body);
     let group = format!("/subscriptions/{SUBSCRIPTION}/resourceGroups/Builders");
     let created = request(
         "PUT",
