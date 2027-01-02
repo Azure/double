@@ -114,6 +114,7 @@ A row that names a queue request covers Queue Storage, and the other rows cover 
 | A block request that Azure Double doesn't emulate | `501 NotImplemented`, and nothing changes | [`block_requests_that_are_not_emulated_are_refused_and_change_nothing`](../../crates/azure-double/tests/storage/blocks.rs) |
 | A block or a block list with a service signature | As an upload with the same permissions | [`blocks_need_the_permissions_of_an_upload`](../../crates/azure-double/tests/storage/sas.rs) |
 | Blocks of one blob staged at the same time | All are kept | [`blocks_staged_at_the_same_time_are_all_kept`](src/blob.rs) |
+| Blob `x-ms-version` `2026-02-06`, which `@azure/storage-blob` 12.31.0 sends | Answered as at `2026-10-06`; other versions get `501` | [`blob.rs`](../../crates/azure-double/tests/storage/blob.rs) |
 | A blob request with a service signature (SAS) | As the same request with Shared Key | [`either_account_key_signs_for_a_blob_or_its_container`](../../crates/azure-double/tests/storage/sas.rs) |
 | A blob signature that is expired, early, or wrong | `403 AuthenticationFailed` with an `AuthenticationErrorDetail` | [`a_refused_signature_says_what_is_wrong_with_it`](../../crates/azure-double/tests/storage/sas.rs) |
 | A blob signature without the needed permission | `403 AuthorizationPermissionMismatch` | [`an_operation_needs_its_permission`](../../crates/azure-double/tests/storage/sas.rs) |

@@ -156,12 +156,20 @@ fn a_signature_covers_the_decoded_blob_name() {
 #[test]
 fn a_signature_names_the_version_when_the_request_does_not() {
     let fixture = Fixture::start();
-    let path = with(BLOB, &sas(&fixture.keys[0], BLOB, &fields("b", "r")));
-    let answer = fixture.send("GET", &path, &[], b"");
-    assert_eq!(answer.status, 200, "{}", answer.text());
-    assert_eq!(answer.header("x-ms-version"), Some("2026-10-06"));
-    let other = fixture.send("GET", &path, &[("x-ms-version", "2021-12-02")], b"");
-    assert_error(&other, 501, "NotImplemented");
+    for version in ["2026-02-06", "2026-10-06"] {
+        let fields = fields("b", "r").replace("2026-10-06", version);
+        let path = with(BLOB, &sas(&fixture.keys[0], BLOB, &fields));
+        let answer = fixture.send("GET", &path, &[], b"");
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        assert_eq!(answer.header("x-ms-version"), Some(version));
+        for named in ["2026-02-06", "2026-10-06"] {
+            let answer = fixture.send("GET", &path, &[("x-ms-version", named)], b"");
+            assert_eq!(answer.status, 200, "{}", answer.text());
+            assert_eq!(answer.header("x-ms-version"), Some(named));
+        }
+        let other = fixture.send("GET", &path, &[("x-ms-version", "2021-12-02")], b"");
+        assert_error(&other, 501, "NotImplemented");
+    }
 }
 
 #[test]
@@ -224,6 +232,42 @@ fn blocks_need_the_permissions_of_an_upload() {
     assert_eq!(fixture.content(BLOB), "line");
     assert_eq!(commit(BLOB, "w").status, 201);
     assert_eq!(fixture.content(BLOB), "one");
+}
+
+/// Before <https://learn.microsoft.com/en-us/rest/api/storageservices/version-2026-04-06>,
+/// permission `c` uploads a new blob but doesn't write its blocks. `sv` decides, not the version
+/// of the request.
+#[test]
+fn create_permission_writes_no_blocks_in_an_earlier_version() {
+    let fixture = Fixture::start();
+    let new = "/blobfixture/reports/new.txt";
+    let list = b"<BlockList><Latest>MQ==</Latest></BlockList>";
+    let write = |permissions: &str, query: &str, headers: &[(&str, &str)], body: &[u8]| {
+        let fields = fields("b", permissions).replace("2026-10-06", "2026-02-06");
+        let signature = sas(&fixture.keys[0], new, &fields);
+        let path = with(&format!("{new}{query}"), &signature);
+        fixture.send("PUT", &path, headers, body)
+    };
+    let stage = "?comp=block&blockid=MQ%3D%3D";
+    let commit = "?comp=blocklist";
+    for version in ["2026-02-06", "2026-10-06"] {
+        let version = [("x-ms-version", version)];
+        for refused in [
+            write("c", stage, &version, b"one"),
+            write("c", commit, &version, list),
+        ] {
+            assert_error(&refused, 403, "AuthorizationPermissionMismatch");
+        }
+    }
+    let version = ("x-ms-version", "2026-02-06");
+    for permissions in ["w", "cw"] {
+        assert_eq!(write(permissions, stage, &[version], b"one").status, 201);
+        assert_eq!(write(permissions, commit, &[version], list).status, 201);
+        assert_eq!(fixture.content(new), "one");
+        assert_eq!(fixture.owner("DELETE", new, &[], b"").status, 202);
+    }
+    assert_eq!(write("c", "", &[version, BLOCK], b"more").status, 201);
+    assert_eq!(fixture.content(new), "more");
 }
 
 #[test]

@@ -43,6 +43,18 @@ fn start() -> (Instance, hmac::Key) {
 pub(super) fn request(
     server: &Instance,
     key: &hmac::Key,
+    target: (&str, &str),
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Answer {
+    request_at(server, VERSION, key, target, headers, body)
+}
+
+/// [`request`] at the service version `version`.
+fn request_at(
+    server: &Instance,
+    version: &str,
+    key: &hmac::Key,
     (method, path): (&str, &str),
     headers: &[(&str, &str)],
     body: &[u8],
@@ -53,7 +65,7 @@ pub(super) fn request(
         .map(|(name, value)| (name.to_ascii_lowercase(), (*value).to_owned()))
         .collect();
     all.push(("x-ms-date".to_owned(), DATE.to_owned()));
-    all.push(("x-ms-version".to_owned(), VERSION.to_owned()));
+    all.push(("x-ms-version".to_owned(), version.to_owned()));
     all.push(("content-length".to_owned(), length));
     let value = |name: &str| {
         all.iter()
@@ -612,6 +624,44 @@ fn a_name_that_starts_like_an_encoded_marker_is_listed_and_paged_unchanged() {
     let marker = marker.replace('%', "%25").replace(':', "%3A");
     let second = call("GET", &format!("{list}&marker={marker}"), &[], b"").text();
     assert!(second.contains("<Name>encoded:%41</Name>"), "{second}");
+}
+
+// `@azure/storage-blob` 12.31.0, which `@actions/cache` requires, sends an earlier service version.
+#[test]
+fn the_service_version_of_an_earlier_javascript_blob_sdk_is_accepted() {
+    let (server, key) = start();
+    let container = "/blobfixture/reports?restype=container";
+    let list = "/blobfixture/reports?restype=container&comp=list";
+    let blob = "/blobfixture/reports/a.txt";
+    let staged = "/blobfixture/reports/a.txt?comp=block&blockid=MQ%3D%3D";
+    let committed = "/blobfixture/reports/a.txt?comp=blocklist";
+    let blocks: &[u8] = b"<BlockList><Latest>MQ==</Latest></BlockList>";
+    let block = [("x-ms-blob-type", "BlockBlob")];
+    for version in ["2026-02-06", "2026-10-06"] {
+        for (method, path, headers, body, status) in [
+            ("PUT", container, &[][..], &b""[..], 201),
+            ("PUT", blob, &block, b"ten bytes!", 201),
+            ("GET", blob, &[], b"", 200),
+            ("HEAD", blob, &[], b"", 200),
+            ("PUT", staged, &[], b"one", 201),
+            ("PUT", committed, &[], blocks, 201),
+            ("GET", list, &[], b"", 200),
+            ("DELETE", blob, &[], b"", 202),
+            ("DELETE", container, &[], b"", 202),
+        ] {
+            let answer = request_at(&server, version, &key, (method, path), headers, body);
+            let call = format!("{version} {method} {path}");
+            assert_eq!(answer.status, status, "{call}: {}", answer.text());
+            assert_eq!(answer.header("x-ms-version"), Some(version), "{call}");
+        }
+    }
+    for version in ["2025-07-05", "2026-04-06", ""] {
+        let refused = request_at(&server, version, &key, ("PUT", container), &[], b"");
+        assert_error(&refused, 501, "NotImplemented");
+        let text = refused.text();
+        assert!(text.contains("2026-02-06 or 2026-10-06."), "{text}");
+        assert_eq!(refused.header("x-ms-version"), None, "{version}");
+    }
 }
 
 #[test]

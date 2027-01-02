@@ -116,7 +116,7 @@ impl Provider for Storage {
         }
         let blob = BlobRoute::of(call);
         let (mut response, versions): (_, &[&str]) = if let Some(route) = blob {
-            (self.blobs.handle(call, route), &[blob::API_VERSION])
+            (self.blobs.handle(call, route), &blob::API_VERSIONS)
         } else if let Some(route) = QueueRoute::of(call) {
             (self.queues.handle(call, route), &queue::API_VERSIONS)
         } else if let Some(route) = TableRoute::of(call) {

@@ -51,6 +51,8 @@ required = [
     "blocks-if-none-match",
     "blocks-missing-container-refused",
     "blob-sas-blocks",
+    "blob-version-2026-02-06",
+    "blob-sas-version-2026-02-06",
     "queue-message-lifecycle-defaults",
     "queue-message-empty-text",
     "queue-message-special-characters",
@@ -87,6 +89,6 @@ image = "localhost/storage-javascript-client"
 results = "/tmp/results-javascript.json"
 args = ["--results", "/tmp/results-javascript.json"]
 env = { BLOB_ENDPOINT = "http://127.0.0.1:7407/azuriteacceptance", QUEUE_ENDPOINT = "http://127.0.0.1:7406/azuriteacceptance", TABLE_ORIGIN = "https://localhost:7410" }
-versions = { "@azure/storage-blob" = "12.34.0", "@azure/storage-queue" = "12.32.0", "@azure/data-tables" = "13.3.2" }
+versions = { "@azure/storage-blob" = "12.34.0", "storage-blob-2026-02-06" = "12.31.0", "@azure/storage-queue" = "12.32.0", "@azure/data-tables" = "13.3.2" }
 version_command = ["node", "/acceptance/run.mjs", "--versions"]
 exchanges = true
