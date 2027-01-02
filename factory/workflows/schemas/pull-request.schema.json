@@ -3,7 +3,7 @@
   "title": "The pull request a review reads",
   "type": "object",
   "additionalProperties": false,
-  "required": ["repository", "number", "title", "description", "head", "base", "checks", "earlier"],
+  "required": ["repository", "number", "title", "description", "head", "base", "checks", "discussion", "earlier"],
   "properties": {
     "repository": {
       "description": "The repository that holds the pull request, as OWNER/NAME.",
@@ -22,6 +22,24 @@
       "description": "The result of the pull request's checks on the head, as GitHub reports them: `passed` when every check passed.",
       "enum": ["passed", "failed"]
     },
+    "discussion": {
+      "description": "Maintainer comments and submitted review bodies, oldest first.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["author", "at", "body"],
+        "properties": {
+          "author": { "type": "string" },
+          "at": { "type": "string" },
+          "body": { "type": "string" }
+        }
+      }
+    },
+    "answered": {
+      "description": "For a discussion-only refresh, the earliest prior cutoff among the streams with entries in the current discussion, or the comments cutoff if neither stream has entries. The value is a GitHub UTC timestamp or an empty string, which can mean that one stream contributes no entries to the earlier review.",
+      "type": "string"
+    },
     "earlier": {
       "description": "The earlier review that a re-review checks, or null for a first review.",
       "oneOf": [
@@ -38,8 +56,8 @@
             },
             "report": { "description": "The earlier review's report.", "$ref": "common.schema.json#/$defs/text" },
             "fix": {
-              "description": "The contribution-review check's report with --since the earlier head: the files the fix changed, and whether tests and documentation came with it. The run's `fix` input holds the fix diff.",
-              "$ref": "common.schema.json#/$defs/text"
+              "description": "The contribution-review check's report with --since the earlier head, or an empty string for a discussion-only refresh. The run's `fix` input holds the fix diff when code changes.",
+              "type": "string"
             }
           }
         }

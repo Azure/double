@@ -114,6 +114,91 @@ const TESTS: &[harness::Test] = &[
         a_first_review_claims_the_head_and_edits_the_claim_into_the_review,
     ),
     (
+        "a_maintainer_answer_updates_the_watchers_review_in_place",
+        a_maintainer_answer_updates_the_watchers_review_in_place,
+    ),
+    (
+        "a_second_watch_once_does_not_repeat_an_answered_review",
+        a_second_watch_once_does_not_repeat_an_answered_review,
+    ),
+    (
+        "a_second_refresh_receives_the_prior_answer_cutoff_and_full_discussion",
+        a_second_refresh_receives_the_prior_answer_cutoff_and_full_discussion,
+    ),
+    (
+        "a_newer_excluded_comment_does_not_refresh_a_review",
+        a_newer_excluded_comment_does_not_refresh_a_review,
+    ),
+    (
+        "a_first_review_receives_only_maintainer_discussion",
+        a_first_review_receives_only_maintainer_discussion,
+    ),
+    (
+        "a_maintainer_answer_does_not_update_another_logins_review",
+        a_maintainer_answer_does_not_update_another_logins_review,
+    ),
+    (
+        "an_answer_between_the_recorded_answer_and_the_edit_updates_again",
+        an_answer_between_the_recorded_answer_and_the_edit_updates_again,
+    ),
+    (
+        "a_submitted_review_answer_updates_the_review_again",
+        a_submitted_review_answer_updates_the_review_again,
+    ),
+    (
+        "a_comment_missed_before_a_delivered_review_refreshes_next_time",
+        a_comment_missed_before_a_delivered_review_refreshes_next_time,
+    ),
+    (
+        "a_comment_after_an_empty_comment_read_refreshes_next_time",
+        a_comment_after_an_empty_comment_read_refreshes_next_time,
+    ),
+    (
+        "a_refresh_with_both_streams_answered_does_not_repeat",
+        a_refresh_with_both_streams_answered_does_not_repeat,
+    ),
+    (
+        "a_review_without_eligible_discussion_receives_an_empty_list",
+        a_review_without_eligible_discussion_receives_an_empty_list,
+    ),
+    (
+        "a_failed_refresh_leaves_the_review_and_counts_toward_the_limit",
+        a_failed_refresh_leaves_the_review_and_counts_toward_the_limit,
+    ),
+    (
+        "a_rejected_refresh_edit_keeps_the_review",
+        a_rejected_refresh_edit_keeps_the_review,
+    ),
+    (
+        "an_answer_during_the_run_is_refreshed_next_time",
+        an_answer_during_the_run_is_refreshed_next_time,
+    ),
+    (
+        "a_first_answer_during_an_empty_review_refreshes_it_next_time",
+        a_first_answer_during_an_empty_review_refreshes_it_next_time,
+    ),
+    (
+        "a_refresh_does_not_publish_when_the_head_moves",
+        a_refresh_does_not_publish_when_the_head_moves,
+    ),
+    (
+        "a_refresh_whose_comment_changed_during_the_run_is_not_published",
+        a_refresh_whose_comment_changed_during_the_run_is_not_published,
+    ),
+    (
+        "a_refresh_does_not_adopt_a_newer_comment_version_during_preparation",
+        a_refresh_does_not_adopt_a_newer_comment_version_during_preparation,
+    ),
+    ("a_refresh_corrects_the_label", a_refresh_corrects_the_label),
+    (
+        "a_refresh_does_not_change_the_label_after_its_comment_is_edited_again",
+        a_refresh_does_not_change_the_label_after_its_comment_is_edited_again,
+    ),
+    (
+        "a_dry_run_refresh_neither_writes_nor_counts_failures",
+        a_dry_run_refresh_neither_writes_nor_counts_failures,
+    ),
+    (
         "a_head_another_watcher_claimed_or_reviewed_is_skipped",
         a_head_another_watcher_claimed_or_reviewed_is_skipped,
     ),
@@ -144,6 +229,10 @@ const TESTS: &[harness::Test] = &[
     (
         "a_re_review_sends_the_earlier_review_its_head_and_the_fix",
         a_re_review_sends_the_earlier_review_its_head_and_the_fix,
+    ),
+    (
+        "a_new_head_re_review_receives_the_maintainer_discussion",
+        a_new_head_re_review_receives_the_maintainer_discussion,
     ),
     (
         "a_dry_run_prints_the_review_and_posts_nothing",
@@ -712,6 +801,1069 @@ fn a_first_review_claims_the_head_and_edits_the_claim_into_the_review() {
     for call in api {
         assert!(call.contains(" --hostname github.com"), "{call}");
     }
+}
+
+const ANSWER_CREATED: &str = "2027-01-15T07:00:00Z";
+
+/// The fix text a review receives when only the maintainers' discussion changed since the
+/// watcher's own review of the same head and base.
+const NO_CODE_CHANGED: &str =
+    "No code changed since the earlier review; the maintainers' discussion changed.";
+
+const CAPTURE_FIX: &str = "PR_WATCH_TEST_CAPTURE_FIX";
+const GH_AFTER_INPUT: &str = "PR_WATCH_TEST_GH_AFTER_INPUT";
+const REFRESH_PATCH: &str = "PATCH repos/Azure/double/issues/comments/42";
+
+/// The arguments of one look at the queue.
+const WATCH_ONCE: [&str; 4] = ["watch", "--once", "--wait", "0"];
+
+fn answered_review_comments(case: &Case, login: &str) -> (Value, String) {
+    let report = format!(
+        "### Contribution review: changes needed\n\nReviewed head `{}` against base `{}`.\n\nWhy is this check needed?",
+        case.head, case.base
+    );
+    let marker = json!({"head": case.head, "base": case.base, "state": "reviewed", "at": NOW});
+    let body = format!(
+        "<!-- pr-watch {marker} -->\n{report}\n\n---\n<sub>Earlier review by the watcher.</sub>\n"
+    );
+    (
+        json!([
+            {"id": 42, "user": {"login": login}, "author_association": "MEMBER", "body": body,
+             "created_at": "2027-01-15T05:00:00Z", "updated_at": "2027-01-15T06:00:00Z"},
+            {"id": 43, "user": {"login": "maintainer"}, "author_association": "OWNER",
+             "body": "The check is required.", "created_at": ANSWER_CREATED}
+        ]),
+        report,
+    )
+}
+
+fn comment_writes(calls: &[String]) -> Vec<&str> {
+    calls
+        .iter()
+        .filter_map(|call| {
+            let (_, write) = call.split_once(" api -X ")?;
+            let (method, rest) = write.split_once(' ')?;
+            let path = rest.split_whitespace().next()?;
+            (matches!(method, "POST" | "PATCH" | "DELETE")
+                && (path.ends_with("/comments") || path.contains("/issues/comments/")))
+            .then(|| write.split_once(" --").unwrap().0)
+        })
+        .collect()
+}
+
+fn runner_runs(calls: &[String]) -> usize {
+    calls
+        .iter()
+        .filter(|call| call.starts_with("runner run "))
+        .count()
+}
+
+fn review_marker(body: &str) -> Value {
+    let line = body.lines().next().unwrap();
+    let marker = line
+        .strip_prefix("<!-- pr-watch ")
+        .unwrap()
+        .strip_suffix(" -->")
+        .unwrap();
+    serde_json::from_str(marker).unwrap()
+}
+
+fn a_maintainer_answer_updates_the_watchers_review_in_place() {
+    let case = Case::new("answer-in-place");
+    let (comments, old_report) = answered_review_comments(&case, "reviewer");
+    case.comments(&comments);
+    let delivered = case.answers().join("delivered-fix");
+    let out = case
+        .command(&case.dir, &case.state(), &WATCH_ONCE)
+        .env(CAPTURE_FIX, &delivered)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    assert_eq!(runner_runs(&calls), 1, "{calls:?}");
+    let input = case.input();
+    assert_eq!(input["head"], case.head);
+    assert_eq!(input["base"], case.base);
+    assert_eq!(
+        input["earlier"],
+        json!({"head": case.head, "base": case.base, "report": old_report, "fix": ""})
+    );
+    assert_eq!(
+        input["discussion"],
+        json!([{"author": "maintainer", "at": ANSWER_CREATED, "body": "The check is required."}])
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.starts_with("contribution-review "))
+    );
+    assert_eq!(
+        comment_writes(&calls),
+        ["PATCH repos/Azure/double/issues/comments/42"]
+    );
+    let bodies = case.bodies();
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    let marker = review_marker(&bodies[0]);
+    assert_eq!(marker["head"], case.head);
+    assert_eq!(marker["base"], case.base);
+    assert_eq!(marker["state"], "reviewed");
+    assert_eq!(marker["answered"], ANSWER_CREATED);
+    let runner_review: Value = serde_json::from_str(
+        &fs::read_to_string(case.state().join("runner").join(OUTPUT)).unwrap(),
+    )
+    .unwrap();
+    let (_, after_marker) = bodies[0].split_once('\n').unwrap();
+    let (posted_report, _) = after_marker.rsplit_once("\n\n---\n").unwrap();
+    assert_eq!(posted_report, runner_review["report"], "{}", bodies[0]);
+    assert_eq!(
+        fs::read(&delivered).expect("the runner stand-in captured its fix input"),
+        NO_CODE_CHANGED.as_bytes(),
+        "{}",
+        delivered.display()
+    );
+    let fix = evidence(&case, "fix");
+    assert_eq!(fix, NO_CODE_CHANGED);
+    assert!(!fix.contains("first review"), "{fix}");
+    let runs: Vec<_> = fs::read_dir(case.state().join("runs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert!(!runs[0].join("claim.json").exists());
+}
+
+/// Refreshes the signed-in watcher's review 42 once, requiring one runner run and one PATCH whose
+/// marker records the answer's exact creation time. Then feeds the PATCH body back as comment 42,
+/// with its original creation time and the PATCH response's `updated_at`, beside the same answer.
+/// Returns those comments, the number of calls so far, and the bodies so far.
+fn refresh_then_replay(case: &Case) -> (Value, usize, Vec<String>) {
+    let (mut comments, _) = answered_review_comments(case, "reviewer");
+    case.comments(&comments);
+    let out = case.run(&WATCH_ONCE);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let first_calls = case.calls();
+    assert_eq!(runner_runs(&first_calls), 1, "{first_calls:?}");
+    assert_eq!(
+        comment_writes(&first_calls),
+        ["PATCH repos/Azure/double/issues/comments/42"]
+    );
+    let first_bodies = case.bodies();
+    assert_eq!(first_bodies.len(), 1, "{first_bodies:?}");
+    assert_eq!(review_marker(&first_bodies[0])["answered"], ANSWER_CREATED);
+    comments[0]["body"] = json!(first_bodies[0]);
+    comments[0]["updated_at"] = json!(POSTED);
+    (comments, first_calls.len(), first_bodies)
+}
+
+fn a_second_watch_once_does_not_repeat_an_answered_review() {
+    let case = Case::new("answer-once");
+    let (comments, first_calls, first_bodies) = refresh_then_replay(&case);
+    case.comments(&comments);
+
+    let out = case.run(&WATCH_ONCE);
+    let log = text(&out.stderr);
+    assert!(out.status.success(), "{log}");
+    assert!(
+        log.contains(&format!("#7: skipped {}, reviewed", case.head)),
+        "{log}"
+    );
+    let calls = case.calls();
+    let second_calls = &calls[first_calls..];
+    assert!(
+        !second_calls.iter().any(|call| call.starts_with("runner ")),
+        "{second_calls:?}"
+    );
+    assert!(comment_writes(second_calls).is_empty(), "{second_calls:?}");
+    assert_eq!(case.bodies(), first_bodies);
+    assert_eq!(runner_runs(&calls), 1, "{calls:?}");
+}
+
+fn a_second_refresh_receives_the_prior_answer_cutoff_and_full_discussion() {
+    let case = Case::new("prior-answer-cutoff");
+    let (mut comments, _) = answered_review_comments(&case, "reviewer");
+    let before = "2027-01-15T06:30:00Z";
+    comments.as_array_mut().unwrap().push(json!({
+        "id": 44, "user": {"login": "maintainer"}, "author_association": "OWNER",
+        "body": "Why is the check needed?", "created_at": before
+    }));
+    case.comments(&comments);
+
+    let out = case.run(&WATCH_ONCE);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let first_calls = case.calls();
+    assert_eq!(runner_runs(&first_calls), 1, "{first_calls:?}");
+    assert_eq!(comment_writes(&first_calls), [REFRESH_PATCH]);
+    let first_input = case.input();
+    assert!(first_input.get("answered").is_none(), "{first_input}");
+    let bodies = case.bodies();
+    let marker = review_marker(&bodies[0]);
+    assert_eq!(marker["answered"], ANSWER_CREATED);
+
+    comments[0]["body"] = json!(bodies[0]);
+    comments[0]["updated_at"] = json!(POSTED);
+    let after = "2027-01-15T07:30:00Z";
+    comments.as_array_mut().unwrap().push(json!({
+        "id": 45, "user": {"login": "maintainer"}, "author_association": "OWNER",
+        "body": "It also runs on main.", "created_at": after
+    }));
+    case.comments(&comments);
+
+    let out = case.run(&WATCH_ONCE);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    let second_calls = &calls[first_calls.len()..];
+    assert_eq!(runner_runs(second_calls), 1, "{second_calls:?}");
+    assert_eq!(comment_writes(second_calls), [REFRESH_PATCH]);
+    let second_input = case.input();
+    assert_eq!(
+        second_input["discussion"],
+        json!([
+            {"author": "maintainer", "at": before, "body": "Why is the check needed?"},
+            {"author": "maintainer", "at": ANSWER_CREATED, "body": "The check is required."},
+            {"author": "maintainer", "at": after, "body": "It also runs on main."}
+        ])
+    );
+    assert!(
+        second_input["earlier"].get("answered").is_none(),
+        "{second_input}"
+    );
+    assert_eq!(second_input.get("answered"), marker.get("answered"));
+}
+
+fn a_newer_excluded_comment_does_not_refresh_a_review() {
+    let case = Case::new("excluded-after-answer");
+    let (mut comments, report) = answered_review_comments(&case, "reviewer");
+    let marker = json!({
+        "head": case.head, "base": case.base, "state": "reviewed", "at": NOW,
+        "answered": ANSWER_CREATED
+    });
+    comments[0]["body"] = json!(format!(
+        "<!-- pr-watch {marker} -->\n{report}\n\n---\n<sub>Earlier review by the watcher.</sub>\n"
+    ));
+    comments[0]["updated_at"] = json!(POSTED);
+    let newer = "2027-01-15T09:00:00Z";
+    let unrelated = json!({"head": case.earlier, "state": "reviewing", "at": NOW});
+    let unmarked_report = REPORT
+        .replace("HEAD", &case.earlier)
+        .replace("BASE", &case.base);
+    comments.as_array_mut().unwrap().extend([
+        json!({"id": 44, "body": "Author comment", "user": {"login": "AuThOr"},
+               "author_association": "MEMBER", "created_at": newer}),
+        json!({"id": 45, "body": "Watcher comment", "user": {"login": "ReViEwEr"},
+               "author_association": "MEMBER", "created_at": newer}),
+        json!({"id": 46, "body": "Outsider comment", "user": {"login": "outsider"},
+               "author_association": "CONTRIBUTOR", "created_at": newer}),
+        json!({"id": 47, "body": format!("<!-- pr-watch {unrelated} -->\nReviewing another head."),
+               "user": {"login": "maintainer"}, "author_association": "MEMBER", "created_at": newer}),
+        json!({"id": 48, "body": unmarked_report, "user": {"login": "maintainer"},
+               "author_association": "MEMBER", "created_at": newer}),
+    ]);
+    case.comments(&comments);
+    let reviews = json!([[
+        {"id": 49, "body": "Draft answer", "user": {"login": "maintainer"},
+         "author_association": "MEMBER", "state": "PENDING", "commit_id": case.head,
+         "submitted_at": newer},
+        {"id": 50, "body": "", "user": {"login": "maintainer"},
+         "author_association": "MEMBER", "state": "COMMENTED", "commit_id": case.head,
+         "submitted_at": newer}
+    ]]);
+    let mut answers = case.answers_of("gh");
+    answers
+        .iter_mut()
+        .find(|answer| answer.0 == REVIEWS)
+        .unwrap()
+        .1 = reviews.to_string();
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&["watch", "--once", "--wait", "0", "--trust", "outsider"]);
+    let log = text(&out.stderr);
+    assert!(out.status.success(), "{log}");
+    assert!(
+        log.contains(&format!("#7: skipped {}, reviewed", case.head)),
+        "{log}"
+    );
+    let calls = case.calls();
+    assert!(
+        !calls.iter().any(|call| call.starts_with("runner ")),
+        "{calls:?}"
+    );
+    assert!(comment_writes(&calls).is_empty(), "{calls:?}");
+    assert_eq!(case.bodies(), Vec::<String>::new());
+}
+
+fn a_rejected_refresh_edit_keeps_the_review() {
+    let case = Case::new("answer-edit-rejected");
+    let (comments, _) = answered_review_comments(&case, "reviewer");
+    case.comments(&comments);
+    let mut answers = case.answers_of("gh");
+    let patch = answers
+        .iter()
+        .position(|answer| answer.0 == "api -X PATCH")
+        .unwrap();
+    answers.insert(
+        patch,
+        (format!("api -X {REFRESH_PATCH}"), String::new(), 1, 0),
+    );
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&WATCH_ONCE);
+    let calls = case.calls();
+    assert_eq!(runner_runs(&calls), 1, "{calls:?}");
+    assert_eq!(comment_writes(&calls), [REFRESH_PATCH], "{calls:?}");
+    let log = text(&out.stderr);
+    assert!(log.contains("GitHub CLI failed with exit code 1"), "{log}");
+}
+
+/// Gives GitHub a different answer as soon as the runner has copied its pull request input.
+fn watch_with_github_change(case: &Case, prefix: &str, output: String) -> Output {
+    let mut answers = case.answers_of("gh");
+    answers
+        .iter_mut()
+        .find(|answer| answer.0 == prefix)
+        .unwrap()
+        .1 = output;
+    let later = case.answers().join("gh-during-run.json");
+    fs::write(&later, serde_json::to_vec(&answers).unwrap()).unwrap();
+    case.command(&case.dir, &case.state(), &WATCH_ONCE)
+        .env(GH_AFTER_INPUT, later)
+        .output()
+        .unwrap()
+}
+
+fn an_answer_during_the_run_is_refreshed_next_time() {
+    let case = Case::new("answer-during-run");
+    let (mut comments, _) = answered_review_comments(&case, "reviewer");
+    case.comments(&comments);
+    let later = "2027-01-15T07:30:00Z";
+    comments.as_array_mut().unwrap().push(json!({
+        "id": 44, "user": {"login": "maintainer"}, "author_association": "OWNER",
+        "body": "It also runs on main.", "created_at": later
+    }));
+    let out = watch_with_github_change(&case, COMMENTS, json!([comments]).to_string());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let first_calls = case.calls();
+    assert_eq!(runner_runs(&first_calls), 1, "{first_calls:?}");
+    assert_eq!(comment_writes(&first_calls), [REFRESH_PATCH]);
+    let first_discussion = json!([
+        {"author": "maintainer", "at": ANSWER_CREATED, "body": "The check is required."}
+    ]);
+    assert_eq!(case.input()["discussion"], first_discussion);
+    let bodies = case.bodies();
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert_eq!(review_marker(&bodies[0])["answered"], ANSWER_CREATED);
+
+    comments[0]["body"] = json!(bodies[0]);
+    comments[0]["updated_at"] = json!(POSTED);
+    case.comments(&comments);
+    let out = case.run(&WATCH_ONCE);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    let second_calls = &calls[first_calls.len()..];
+    assert_eq!(runner_runs(second_calls), 1, "{second_calls:?}");
+    assert_eq!(comment_writes(second_calls), [REFRESH_PATCH]);
+    assert_eq!(
+        case.input()["discussion"],
+        json!([
+            first_discussion[0],
+            {"author": "maintainer", "at": later, "body": "It also runs on main."}
+        ])
+    );
+}
+
+fn a_first_answer_during_an_empty_review_refreshes_it_next_time() {
+    let case = Case::new("first-answer-during-empty-review");
+    let mut comments = json!([{
+        "id": 56, "user": {"login": "maintainer"}, "author_association": "OWNER",
+        "body": "The check is required.", "created_at": ANSWER_CREATED
+    }]);
+    let out = watch_with_github_change(&case, COMMENTS, json!([comments]).to_string());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let first_calls = case.calls();
+    assert_eq!(runner_runs(&first_calls), 1, "{first_calls:?}");
+    let first_input = case.input();
+    assert_eq!(first_input.get("earlier"), Some(&Value::Null));
+    assert_eq!(first_input["discussion"], json!([]));
+    let patch = "PATCH repos/Azure/double/issues/comments/55";
+    assert_eq!(
+        comment_writes(&first_calls),
+        ["POST repos/Azure/double/issues/7/comments", patch]
+    );
+    let bodies = case.bodies();
+    assert_eq!(review_marker(&bodies[0])["state"], "reviewing");
+    let marker = review_marker(&bodies[1]);
+    assert_eq!(marker["state"], "reviewed");
+
+    comments.as_array_mut().unwrap().push(json!({
+        "id": 55, "user": {"login": "reviewer"}, "author_association": "MEMBER",
+        "body": bodies[1], "created_at": "2027-01-15T06:00:00Z", "updated_at": POSTED
+    }));
+    case.comments(&comments);
+
+    let out = case.run(&WATCH_ONCE);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(marker["answered"], "");
+    let calls = case.calls();
+    let second_calls = &calls[first_calls.len()..];
+    assert_eq!(runner_runs(second_calls), 1, "{second_calls:?}");
+    assert_eq!(comment_writes(second_calls), [patch]);
+    let second_input = case.input();
+    assert_eq!(second_input["answered"], "");
+    assert_eq!(
+        second_input["discussion"],
+        json!([{"author": "maintainer", "at": ANSWER_CREATED, "body": "The check is required."}])
+    );
+}
+
+fn a_refresh_does_not_publish_when_the_head_moves() {
+    let case = Case::new("answer-head-moved");
+    let (comments, _) = answered_review_comments(&case, "reviewer");
+    case.comments(&comments);
+    let view = case
+        .answers_of("gh")
+        .into_iter()
+        .find(|answer| answer.0 == "pr view 7")
+        .unwrap();
+    let moved = view.1.replace(&case.head, &case.base);
+
+    let out = watch_with_github_change(&case, &view.0, moved);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    assert_eq!(runner_runs(&calls), 1, "{calls:?}");
+    let run = calls
+        .iter()
+        .position(|call| call.starts_with("runner run "))
+        .unwrap();
+    assert!(
+        calls[run + 1..]
+            .iter()
+            .any(|call| call.contains(" pr view 7 ")),
+        "{calls:?}"
+    );
+    assert!(comment_writes(&calls).is_empty(), "{calls:?}");
+}
+
+fn a_refresh_whose_comment_changed_during_the_run_is_not_published() {
+    let case = Case::new("answer-comment-changed");
+    let (comments, _) = answered_review_comments(&case, "reviewer");
+    case.comments(&comments);
+    case.labels(&["bug"]);
+    case.reviewed("ready for maintainer review", true);
+    let mut changed = comments;
+    changed[0]["updated_at"] = json!("2027-01-15T07:50:00Z");
+
+    let out = watch_with_github_change(&case, COMMENTS, json!([changed]).to_string());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    assert_eq!(runner_runs(&calls), 1, "{calls:?}");
+    let run = calls
+        .iter()
+        .position(|call| call.starts_with("runner run "))
+        .unwrap();
+    assert!(
+        calls[run + 1..].iter().any(|call| call.contains(COMMENTS)),
+        "{calls:?}"
+    );
+    assert!(comment_writes(&calls).is_empty(), "{calls:?}");
+    assert!(case.label_changes().is_empty(), "{calls:?}");
+    assert_eq!(case.bodies(), Vec::<String>::new());
+    assert!(!case.state().join("failed").exists());
+}
+
+fn a_refresh_does_not_adopt_a_newer_comment_version_during_preparation() {
+    let case = Case::new("answer-comment-changed-during-preparation");
+    let (mut comments, _) = answered_review_comments(&case, "reviewer");
+    comments.as_array_mut().unwrap().push(json!({
+        "id": 44, "user": {"login": "maintainer"}, "author_association": "OWNER",
+        "body": "It also runs on main.", "created_at": "2027-01-15T07:30:00Z"
+    }));
+    case.comments(&comments);
+    case.labels(&["bug"]);
+    case.reviewed("ready for maintainer review", true);
+
+    let mut changed = comments;
+    let body = changed[0]["body"].as_str().unwrap();
+    let mut marker = review_marker(body);
+    marker["answered"] = json!(ANSWER_CREATED);
+    marker["answered_reviews"] = json!("");
+    let (_, report) = body.split_once('\n').unwrap();
+    changed[0]["body"] = json!(format!("<!-- pr-watch {marker} -->\n{report}"));
+    changed[0]["updated_at"] = json!("2027-01-15T07:50:00Z");
+    let mut answers = case.answers_of("gh");
+    let index = answers
+        .iter()
+        .position(|answer| answer.0 == COMMENTS)
+        .unwrap();
+    answers[index].3 = 1;
+    answers.insert(
+        index + 1,
+        (COMMENTS.to_owned(), json!([changed]).to_string(), 0, 0),
+    );
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&WATCH_ONCE);
+    let log = text(&out.stderr);
+    assert!(out.status.success(), "{log}");
+    let calls = case.calls();
+    let mut reads = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, call)| call.contains(COMMENTS));
+    let (input, _) = reads.next().unwrap();
+    let (confirmation, _) = reads.next().unwrap();
+    assert!(
+        calls[input + 1..confirmation]
+            .iter()
+            .any(|call| call.starts_with("runner isolate ")),
+        "{calls:?}"
+    );
+    assert_eq!(comment_writes(&calls), Vec::<&str>::new(), "{calls:?}");
+    assert_eq!(runner_runs(&calls), 0, "{calls:?}");
+    assert!(case.bodies().is_empty(), "{calls:?}");
+    assert!(case.label_changes().is_empty(), "{calls:?}");
+    assert!(!case.state().join("failed").exists());
+    assert!(
+        log.lines().any(|line| line.contains("#7:")
+            && line.contains("skipped")
+            && line.contains("comment 42 changed during preparation")),
+        "{log}"
+    );
+}
+
+fn a_refresh_corrects_the_label() {
+    let case = Case::new("answer-label-add");
+    let (comments, _) = answered_review_comments(&case, "reviewer");
+    case.comments(&comments);
+    case.labels(&["bug"]);
+    case.reviewed("ready for maintainer review", true);
+
+    let out = case.run(&WATCH_ONCE);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    assert_eq!(runner_runs(&calls), 1, "{calls:?}");
+    assert_eq!(comment_writes(&calls), [REFRESH_PATCH]);
+    assert_eq!(case.label_changes(), [ADDS]);
+    let at = |part: &str| calls.iter().position(|call| call.contains(part)).unwrap();
+    assert!(at(REFRESH_PATCH) < at(ADDS), "{calls:?}");
+}
+
+fn a_refresh_does_not_change_the_label_after_its_comment_is_edited_again() {
+    let case = Case::new("answer-comment-changed-after-edit");
+    let (comments, _) = answered_review_comments(&case, "reviewer");
+    case.comments(&comments);
+    case.labels(&["bug"]);
+    case.reviewed("ready for maintainer review", true);
+
+    let mut changed = comments;
+    changed[0]["updated_at"] = json!("2027-01-15T08:00:01Z");
+    let mut answers = case.answers_of("gh");
+    let index = answers
+        .iter()
+        .position(|answer| answer.0 == COMMENTS)
+        .unwrap();
+    answers[index].3 = 3;
+    answers.insert(
+        index + 1,
+        (COMMENTS.to_owned(), json!([changed]).to_string(), 0, 0),
+    );
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&WATCH_ONCE);
+    let log = text(&out.stderr);
+    assert!(out.status.success(), "{log}");
+    let calls = case.calls();
+    assert_eq!(runner_runs(&calls), 1, "{calls:?}");
+    assert_eq!(comment_writes(&calls), [REFRESH_PATCH]);
+    assert_eq!(case.bodies().len(), 1, "{calls:?}");
+    let mut reads = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, call)| call.contains(COMMENTS));
+    let (before_edit, _) = reads.nth(2).unwrap();
+    let (after_edit, _) = reads.next().unwrap();
+    let patch = calls
+        .iter()
+        .position(|call| call.contains(REFRESH_PATCH))
+        .unwrap();
+    assert!(before_edit < patch && patch < after_edit, "{calls:?}");
+    assert!(!case.state().join("failed").exists());
+    assert_eq!(case.label_changes(), Vec::<String>::new(), "{calls:?}");
+    assert!(
+        log.lines().any(
+            |line| line.contains("left the `needs human review` label alone")
+                && line.contains("comment 42 changed")
+        ),
+        "{log}"
+    );
+}
+
+/// An answer newer than the recorded `answered` time but older than the refreshed comment's
+/// `updated_at` still refreshes the review, so the cutoff is `answered`, not the edit time.
+fn an_answer_between_the_recorded_answer_and_the_edit_updates_again() {
+    let case = Case::new("answer-between");
+    let (mut comments, first_calls, first_bodies) = refresh_then_replay(&case);
+    let between = "2027-01-15T07:30:00Z";
+    assert!(ANSWER_CREATED < between && between < POSTED);
+    comments.as_array_mut().unwrap().push(json!({
+        "id": 44, "user": {"login": "maintainer"}, "author_association": "OWNER",
+        "body": "It also runs on main.", "created_at": between
+    }));
+    case.comments(&comments);
+
+    let out = case.run(&WATCH_ONCE);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    let second_calls = &calls[first_calls..];
+    assert_eq!(runner_runs(second_calls), 1, "{second_calls:?}");
+    assert_eq!(
+        comment_writes(second_calls),
+        ["PATCH repos/Azure/double/issues/comments/42"]
+    );
+    let runner_review: Value = serde_json::from_str(
+        &fs::read_to_string(case.state().join("runner").join(OUTPUT)).unwrap(),
+    )
+    .unwrap();
+    let input = case.input();
+    let earlier = json!({
+        "head": case.head, "base": case.base, "report": runner_review["report"], "fix": ""
+    });
+    assert_eq!(input["earlier"], earlier);
+    assert_eq!(
+        input["discussion"],
+        json!([
+            {"author": "maintainer", "at": ANSWER_CREATED, "body": "The check is required."},
+            {"author": "maintainer", "at": between, "body": "It also runs on main."}
+        ])
+    );
+    let bodies = case.bodies();
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    assert_eq!(bodies[0], first_bodies[0]);
+    let marker = review_marker(&bodies[1]);
+    assert_eq!(marker["head"], case.head);
+    assert_eq!(marker["base"], case.base);
+    assert_eq!(marker["state"], "reviewed");
+    assert_eq!(marker["answered"], between);
+}
+
+fn a_submitted_review_answer_updates_the_review_again() {
+    let case = Case::new("submitted-review-answer");
+    let (comments, first_calls, first_bodies) = refresh_then_replay(&case);
+    let submitted = "2027-01-15T07:30:00Z";
+    assert!(ANSWER_CREATED < submitted && submitted < POSTED);
+    case.comments(&comments);
+    let reviews = json!([[
+        {"id": 44, "user": {"login": "maintainer"}, "author_association": "OWNER",
+         "body": "It also runs on main.", "state": "COMMENTED", "commit_id": case.head,
+         "submitted_at": submitted}
+    ]]);
+    let mut answers = case.answers_of("gh");
+    answers
+        .iter_mut()
+        .find(|answer| answer.0 == REVIEWS)
+        .unwrap()
+        .1 = reviews.to_string();
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&WATCH_ONCE);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    let second_calls = &calls[first_calls..];
+    assert_eq!(runner_runs(second_calls), 1, "{second_calls:?}");
+    assert_eq!(
+        comment_writes(second_calls),
+        ["PATCH repos/Azure/double/issues/comments/42"]
+    );
+    let runner_review: Value = serde_json::from_str(
+        &fs::read_to_string(case.state().join("runner").join(OUTPUT)).unwrap(),
+    )
+    .unwrap();
+    let input = case.input();
+    let earlier = json!({
+        "head": case.head, "base": case.base, "report": runner_review["report"], "fix": ""
+    });
+    assert_eq!(input["earlier"], earlier);
+    assert_eq!(
+        input["discussion"],
+        json!([
+            {"author": "maintainer", "at": ANSWER_CREATED, "body": "The check is required."},
+            {"author": "maintainer", "at": submitted, "body": "It also runs on main."}
+        ])
+    );
+    let bodies = case.bodies();
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    assert_eq!(bodies[0], first_bodies[0]);
+    let marker = review_marker(&bodies[1]);
+    assert_eq!(marker["head"], case.head);
+    assert_eq!(marker["base"], case.base);
+    assert_eq!(marker["state"], "reviewed");
+    assert_eq!(marker["answered"], ANSWER_CREATED);
+    assert_eq!(marker["answered_reviews"], submitted);
+}
+
+fn a_comment_missed_before_a_delivered_review_refreshes_next_time() {
+    let case = Case::new("comment-missed-before-review");
+    let (mut comments, _) = answered_review_comments(&case, "reviewer");
+    case.comments(&comments);
+    let reviewed_at = "2027-01-15T07:45:00Z";
+    let review = json!({
+        "id": 46, "user": {"login": "maintainer"}, "author_association": "OWNER",
+        "body": "Please explain the check.", "state": "COMMENTED", "commit_id": case.head,
+        "submitted_at": reviewed_at
+    });
+    let mut answers = case.answers_of("gh");
+    answers
+        .iter_mut()
+        .find(|answer| answer.0 == REVIEWS)
+        .unwrap()
+        .1 = json!([[review]]).to_string();
+    case.answer_times("gh", &answers);
+    let missed = "2027-01-15T07:30:00Z";
+    let comment = json!({
+        "id": 44, "user": {"login": "maintainer"}, "author_association": "OWNER",
+        "body": "It also runs on main.", "created_at": missed
+    });
+
+    let during = json!([[comments[0], comments[1], comment]]);
+    let out = watch_with_github_change(&case, COMMENTS, during.to_string());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let first_calls = case.calls();
+    assert_eq!(runner_runs(&first_calls), 1, "{first_calls:?}");
+    assert_eq!(comment_writes(&first_calls), [REFRESH_PATCH]);
+    let first_input = case.input();
+    assert!(first_input.get("answered").is_none(), "{first_input}");
+    assert_eq!(
+        first_input["discussion"],
+        json!([
+            {"author": "maintainer", "at": ANSWER_CREATED, "body": "The check is required."},
+            {"author": "maintainer", "at": reviewed_at, "body": "Please explain the check."}
+        ])
+    );
+    let bodies = case.bodies();
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    let first_marker = review_marker(&bodies[0]);
+    assert_eq!(first_marker["answered"], ANSWER_CREATED);
+    assert_eq!(first_marker["answered_reviews"], reviewed_at);
+
+    comments[0]["body"] = json!(bodies[0]);
+    comments[0]["updated_at"] = json!(POSTED);
+    case.comments(&json!([comments[0], comments[1], comment]));
+    let out = case.run(&WATCH_ONCE);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    let second_calls = &calls[first_calls.len()..];
+    assert_eq!(runner_runs(second_calls), 1, "{second_calls:?}");
+    assert_eq!(comment_writes(second_calls), [REFRESH_PATCH]);
+    let second_input = case.input();
+    assert_eq!(second_input["answered"], ANSWER_CREATED);
+    assert!(
+        missed > second_input["answered"].as_str().unwrap(),
+        "{second_input}"
+    );
+    assert_eq!(
+        second_input["discussion"],
+        json!([
+            {"author": "maintainer", "at": ANSWER_CREATED, "body": "The check is required."},
+            {"author": "maintainer", "at": missed, "body": "It also runs on main."},
+            {"author": "maintainer", "at": reviewed_at, "body": "Please explain the check."}
+        ])
+    );
+    assert!(
+        second_input["earlier"].get("answered").is_none(),
+        "{second_input}"
+    );
+    let bodies = case.bodies();
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    let second_marker = review_marker(&bodies[1]);
+    assert_eq!(second_marker["answered"], missed);
+    assert_eq!(second_marker["answered_reviews"], reviewed_at);
+}
+
+fn a_comment_after_an_empty_comment_read_refreshes_next_time() {
+    let case = Case::new("comment-after-empty-read");
+    let reviewed_at = "2027-01-15T07:45:00Z";
+    let review = json!({
+        "id": 46, "user": {"login": "maintainer"}, "author_association": "OWNER",
+        "body": "Please explain the check.", "state": "COMMENTED", "commit_id": case.head,
+        "submitted_at": reviewed_at
+    });
+    let mut answers = case.answers_of("gh");
+    answers
+        .iter_mut()
+        .find(|answer| answer.0 == REVIEWS)
+        .unwrap()
+        .1 = json!([[review]]).to_string();
+    case.answer_times("gh", &answers);
+    let comment = json!({
+        "id": 56, "user": {"login": "maintainer"}, "author_association": "OWNER",
+        "body": "The check is required.", "created_at": ANSWER_CREATED
+    });
+
+    let out = watch_with_github_change(&case, COMMENTS, json!([[comment]]).to_string());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let first_calls = case.calls();
+    assert_eq!(runner_runs(&first_calls), 1, "{first_calls:?}");
+    let patch = "PATCH repos/Azure/double/issues/comments/55";
+    assert_eq!(
+        comment_writes(&first_calls),
+        ["POST repos/Azure/double/issues/7/comments", patch]
+    );
+    let first_input = case.input();
+    assert_eq!(first_input.get("earlier"), Some(&Value::Null));
+    assert_eq!(
+        first_input["discussion"],
+        json!([{"author": "maintainer", "at": reviewed_at, "body": "Please explain the check."}])
+    );
+    let bodies = case.bodies();
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    let marker = review_marker(&bodies[1]);
+    assert_eq!(marker["state"], "reviewed");
+    assert_eq!(marker["answered"], "");
+    assert_eq!(marker["answered_reviews"], reviewed_at);
+
+    case.comments(&json!([
+        comment,
+        {"id": 55, "user": {"login": "reviewer"}, "author_association": "MEMBER",
+         "body": bodies[1], "created_at": "2027-01-15T06:00:00Z", "updated_at": POSTED}
+    ]));
+    let out = case.run(&WATCH_ONCE);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    let second_calls = &calls[first_calls.len()..];
+    assert_eq!(runner_runs(second_calls), 1, "{second_calls:?}");
+    assert_eq!(comment_writes(second_calls), [patch]);
+    let second_input = case.input();
+    assert_eq!(second_input["answered"], "");
+    assert_eq!(
+        second_input["discussion"],
+        json!([
+            {"author": "maintainer", "at": ANSWER_CREATED, "body": "The check is required."},
+            {"author": "maintainer", "at": reviewed_at, "body": "Please explain the check."}
+        ])
+    );
+}
+
+fn a_refresh_with_both_streams_answered_does_not_repeat() {
+    let case = Case::new("both-streams-answered");
+    let (mut comments, _) = answered_review_comments(&case, "reviewer");
+    case.comments(&comments);
+    let reviewed_at = "2027-01-15T07:45:00Z";
+    let review = json!({
+        "id": 46, "user": {"login": "maintainer"}, "author_association": "OWNER",
+        "body": "Please explain the check.", "state": "COMMENTED", "commit_id": case.head,
+        "submitted_at": reviewed_at
+    });
+    let mut answers = case.answers_of("gh");
+    answers
+        .iter_mut()
+        .find(|answer| answer.0 == REVIEWS)
+        .unwrap()
+        .1 = json!([[review]]).to_string();
+    case.answer_times("gh", &answers);
+
+    let out = case.run(&WATCH_ONCE);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let first_calls = case.calls();
+    assert_eq!(runner_runs(&first_calls), 1, "{first_calls:?}");
+    assert_eq!(comment_writes(&first_calls), [REFRESH_PATCH]);
+    let first_bodies = case.bodies();
+    assert_eq!(first_bodies.len(), 1, "{first_bodies:?}");
+    let marker = review_marker(&first_bodies[0]);
+    assert_eq!(marker["answered"], ANSWER_CREATED);
+    assert_eq!(marker["answered_reviews"], reviewed_at);
+
+    comments[0]["body"] = json!(first_bodies[0]);
+    comments[0]["updated_at"] = json!(POSTED);
+    case.comments(&comments);
+    let out = case.run(&WATCH_ONCE);
+    let log = text(&out.stderr);
+    assert!(out.status.success(), "{log}");
+    assert!(
+        log.contains(&format!("#7: skipped {}, reviewed", case.head)),
+        "{log}"
+    );
+    let calls = case.calls();
+    let second_calls = &calls[first_calls.len()..];
+    assert!(
+        !second_calls.iter().any(|call| call.starts_with("runner ")),
+        "{second_calls:?}"
+    );
+    assert!(comment_writes(second_calls).is_empty(), "{second_calls:?}");
+    assert_eq!(case.bodies(), first_bodies);
+}
+
+/// A review whose pull request has no eligible discussion still receives `discussion: []`.
+fn a_review_without_eligible_discussion_receives_an_empty_list() {
+    let case = Case::new("empty-discussion");
+    case.comments(&json!([
+        {"id": 1, "body": "Outsider comment", "user": {"login": "outsider"},
+         "author_association": "CONTRIBUTOR", "created_at": "2027-01-15T07:01:00Z"},
+        {"id": 2, "body": "Author comment", "user": {"login": "author"},
+         "author_association": "MEMBER", "created_at": "2027-01-15T07:02:00Z"},
+        {"id": 3, "body": "Watcher comment", "user": {"login": "reviewer"},
+         "author_association": "MEMBER", "created_at": "2027-01-15T07:03:00Z"}
+    ]));
+    let out = case.run(&WATCH_ONCE);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(runner_runs(&case.calls()), 1, "{:?}", case.calls());
+    let input = case.input();
+    assert_eq!(input.get("earlier"), Some(&Value::Null));
+    assert_eq!(input.get("discussion"), Some(&json!([])));
+}
+
+/// A refresh whose run fails leaves comment 42 as it was, with no PATCH, DELETE, or new comment,
+/// and counts toward the limit of two failures per head, after which the head is skipped.
+fn a_failed_refresh_leaves_the_review_and_counts_toward_the_limit() {
+    let case = Case::new("answer-failed");
+    let (comments, _) = answered_review_comments(&case, "reviewer");
+    case.comments(&comments);
+    case.runner(1);
+    let count = case.state().join("failed").join(&case.head);
+    for failures in 1..=2 {
+        case.run(&WATCH_ONCE);
+        let calls = case.calls();
+        assert_eq!(runner_runs(&calls), failures, "{calls:?}");
+        assert_eq!(
+            fs::read_to_string(&count).ok().as_deref(),
+            Some(failures.to_string().as_str()),
+            "{calls:?}"
+        );
+    }
+    let out = case.run(&WATCH_ONCE);
+    let log = text(&out.stderr);
+    assert!(out.status.success(), "{log}");
+    assert!(log.contains("whose review failed 2 times here"), "{log}");
+    let calls = case.calls();
+    assert_eq!(runner_runs(&calls), 2, "{calls:?}");
+    assert!(comment_writes(&calls).is_empty(), "{calls:?}");
+    assert_eq!(case.bodies(), Vec::<String>::new());
+}
+
+/// A dry-run refresh runs the review and prints it, but writes no comment, and its failures
+/// don't count.
+fn a_dry_run_refresh_neither_writes_nor_counts_failures() {
+    let case = Case::new("answer-dry-run");
+    let (comments, _) = answered_review_comments(&case, "reviewer");
+    case.comments(&comments);
+    let args = ["watch", "--once", "--wait", "0", "--dry-run"];
+    let out = case.run(&args);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    assert_eq!(runner_runs(&calls), 1, "{calls:?}");
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("\"state\":\"reviewed\""), "{stdout}");
+    assert!(
+        stdout.contains("### Contribution review: no problems found"),
+        "{stdout}"
+    );
+
+    case.runner(1);
+    for _ in 0..3 {
+        case.run(&args);
+    }
+    let calls = case.calls();
+    assert_eq!(runner_runs(&calls), 4, "{calls:?}");
+    assert!(!case.state().join("failed").exists());
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.starts_with("gh GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 api -X")),
+        "{calls:?}"
+    );
+    assert_eq!(case.bodies(), Vec::<String>::new());
+}
+
+fn a_first_review_receives_only_maintainer_discussion() {
+    let case = Case::new("first-discussion");
+    let unrelated = json!({"head": case.earlier, "state": "reviewing", "at": NOW});
+    case.comments(&json!([
+        {"id": 1, "body": "The check is required.", "user": {"login": "maintainer"},
+         "author_association": "MEMBER", "created_at": ANSWER_CREATED},
+        {"id": 2, "body": "Outsider comment", "user": {"login": "outsider"},
+         "author_association": "CONTRIBUTOR", "created_at": "2027-01-15T07:01:00Z"},
+        {"id": 3, "body": "Author comment", "user": {"login": "author"},
+         "author_association": "MEMBER", "created_at": "2027-01-15T07:02:00Z"},
+        {"id": 4, "body": "Watcher comment", "user": {"login": "reviewer"},
+         "author_association": "MEMBER", "created_at": "2027-01-15T07:03:00Z"},
+        {"id": 5, "body": format!("<!-- pr-watch {unrelated} -->\nReviewing another head."),
+         "user": {"login": "other-reviewer"}, "author_association": "MEMBER",
+         "created_at": "2027-01-15T07:04:00Z"}
+    ]));
+    let submitted = "2027-01-15T06:59:00Z";
+    let reviews = json!([[
+        {"id": 6, "body": "Please explain the check.", "user": {"login": "owner"},
+         "author_association": "OWNER", "state": "COMMENTED", "commit_id": case.head,
+         "submitted_at": submitted},
+        {"id": 7, "body": "Draft answer", "user": {"login": "owner"},
+         "author_association": "OWNER", "state": "PENDING", "commit_id": case.head,
+         "submitted_at": "2027-01-15T07:05:00Z"},
+        {"id": 8, "body": "", "user": {"login": "owner"},
+         "author_association": "OWNER", "state": "COMMENTED", "commit_id": case.head,
+         "submitted_at": "2027-01-15T07:06:00Z"}
+    ]]);
+    let mut answers = case.answers_of("gh");
+    answers
+        .iter_mut()
+        .find(|answer| answer.0 == REVIEWS)
+        .unwrap()
+        .1 = reviews.to_string();
+    case.answer_times("gh", &answers);
+    let out = case.run(&["watch", "--once", "--wait", "0", "--trust", "outsider"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    assert_eq!(runner_runs(&calls), 1, "{calls:?}");
+    let input = case.input();
+    assert_eq!(input.get("earlier"), Some(&Value::Null));
+    assert_eq!(
+        input["discussion"],
+        json!([
+            {"author": "owner", "at": submitted, "body": "Please explain the check."},
+            {"author": "maintainer", "at": ANSWER_CREATED, "body": "The check is required."}
+        ])
+    );
+    assert_eq!(
+        comment_writes(&calls),
+        [
+            "POST repos/Azure/double/issues/7/comments",
+            "PATCH repos/Azure/double/issues/comments/55"
+        ]
+    );
+    let bodies = case.bodies();
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    let marker = review_marker(&bodies[1]);
+    assert_eq!(marker["state"], "reviewed");
+    assert_eq!(marker["answered"], ANSWER_CREATED);
+}
+
+fn a_maintainer_answer_does_not_update_another_logins_review() {
+    let foreign = Case::new("answer-foreign");
+    let (comments, _) = answered_review_comments(&foreign, "other-reviewer");
+    foreign.comments(&comments);
+    let args = ["watch", "--once", "--wait", "0"];
+    let out = foreign.run(&args);
+    let log = text(&out.stderr);
+    assert!(out.status.success(), "{log}");
+    assert!(
+        log.contains(&format!("#7: skipped {}, reviewed", foreign.head)),
+        "{log}"
+    );
+    let calls = foreign.calls();
+    assert!(
+        !calls.iter().any(|call| call.starts_with("runner ")),
+        "{calls:?}"
+    );
+    assert!(comment_writes(&calls).is_empty(), "{calls:?}");
+    assert_eq!(foreign.bodies(), Vec::<String>::new());
+
+    let own = Case::new("answer-own");
+    let (comments, _) = answered_review_comments(&own, "reviewer");
+    own.comments(&comments);
+    let out = own.run(&args);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = own.calls();
+    assert_eq!(runner_runs(&calls), 1, "{calls:?}");
+    assert_eq!(
+        comment_writes(&calls),
+        ["PATCH repos/Azure/double/issues/comments/42"]
+    );
 }
 
 /// The call that adds the label, and the one that removes it.
@@ -1730,7 +2882,7 @@ fn a_head_reviewed_against_another_base_is_reviewed_again() {
             }
             assert_eq!(bodies.len(), 2, "{log}");
             let marker = format!(
-                "<!-- pr-watch {{\"head\":\"{}\",\"state\":\"reviewed\",\"at\":{NOW},\"base\":\"{}\"}} -->\n",
+                "<!-- pr-watch {{\"head\":\"{}\",\"state\":\"reviewed\",\"at\":{NOW},\"base\":\"{}\",\"answered\":\"\",\"answered_reviews\":\"\"}} -->\n",
                 case.head, case.base
             );
             assert!(bodies[1].starts_with(&marker), "{}", bodies[1]);
@@ -1910,6 +3062,60 @@ fn a_re_review_sends_the_earlier_review_its_head_and_the_fix() {
         assert!(fix.contains("\n-earlier\n+head\n"), "{fix}");
         assert!(fix.contains("## This is how the commits changed"), "{fix}");
     }
+}
+
+fn a_new_head_re_review_receives_the_maintainer_discussion() {
+    let case = Case::new("re-review-discussion");
+    let earlier = &case.earlier;
+    let tip = commit(&case.dir.join("source"), "target moved on");
+    let report = format!(
+        "### Contribution review: changes needed\n\nFix the thing.\n\nReviewed head `{earlier}` against base `{}`.",
+        case.base
+    );
+    let body = format!(
+        "<!-- pr-watch {{\"head\":\"{earlier}\",\"state\":\"reviewed\",\"at\":5}} -->\n{report}\n\n---\n<sub>A note.</sub>\n"
+    );
+    case.comments(&json!([
+        {"id": 1, "body": body, "user": {"login": "reviewer"}, "author_association": "MEMBER"},
+        {"id": 2, "body": "The check is required.", "user": {"login": "maintainer"},
+         "author_association": "OWNER", "created_at": ANSWER_CREATED},
+        {"id": 3, "body": "Author comment", "user": {"login": "author"},
+         "author_association": "MEMBER", "created_at": POSTED}
+    ]));
+
+    let out = case.run(&["review", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = case.calls();
+    assert_eq!(runner_runs(&calls), 1, "{calls:?}");
+    let input = case.input();
+    let earlier_base = &case.base;
+    assert_eq!(
+        input["earlier"],
+        json!({
+            "head": earlier,
+            "base": earlier_base,
+            "report": report,
+            "fix": "The fix changed `file`.",
+        })
+    );
+    assert_eq!(input["base"], json!(case.base));
+    let check = calls
+        .iter()
+        .find(|call| call.starts_with("contribution-review "))
+        .unwrap();
+    assert_eq!(
+        check,
+        &format!(
+            "contribution-review --base {tip} --head review-7 --since {earlier} --since-base {earlier_base}"
+        )
+    );
+    let fix = evidence(&case, "fix");
+    assert!(fix.contains("\n-earlier\n+head\n"), "{fix}");
+    assert!(fix.contains("## This is how the commits changed"), "{fix}");
+    assert_eq!(
+        input["discussion"],
+        json!([{"author": "maintainer", "at": ANSWER_CREATED, "body": "The check is required."}])
+    );
 }
 
 /// A stacked pull request's target branch was force-pushed after the earlier review: the base
@@ -2521,10 +3727,31 @@ fn play(program: &str) -> ExitCode {
         format!("{program} {joined}")
     };
     append(&dir.join("calls"), &line);
+    if program == "runner"
+        && args.first().is_some_and(|arg| arg == "run")
+        && let Some(capture) = env::var_os(CAPTURE_FIX)
+    {
+        let mut files = args
+            .split(|arg| arg == "--")
+            .next()
+            .unwrap()
+            .windows(2)
+            .filter(|pair| pair[0] == "--input")
+            .filter_map(|pair| pair[1].strip_prefix("fix="));
+        let file = files.next().expect("the runner got no fix input");
+        assert!(files.next().is_none(), "the runner got multiple fix inputs");
+        fs::copy(file, capture).expect("copy the runner's fix input");
+    }
     for pair in args.windows(2).filter(|pair| pair[0] == "--input") {
         match pair[1].split_once('=') {
             Some(("pull-request", file)) => {
                 fs::copy(file, dir.join("pull-request")).unwrap();
+                if program == "runner"
+                    && args.first().is_some_and(|arg| arg == "run")
+                    && let Some(later) = env::var_os(GH_AFTER_INPUT)
+                {
+                    fs::copy(later, dir.join("gh.json")).unwrap();
+                }
             }
             Some(_) => {}
             None => append(&dir.join("bodies"), &fs::read_to_string(&pair[1]).unwrap()),

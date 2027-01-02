@@ -19,7 +19,7 @@ mod process;
 mod review;
 mod world;
 
-use claim::{Decision, Earlier, Reading, Trust};
+use claim::{Decision, DiscussionEntry, Reading, Trust};
 use options::{Command, Options};
 use serde::Deserialize;
 use std::{
@@ -181,9 +181,8 @@ impl Watcher {
         Ok(trusted)
     }
 
-    /// Reviews `ready` unless someone reviewed its head or another watcher claimed it. With `wait`,
-    /// it waits a random time first and looks again, so watchers that saw the head together seldom
-    /// both claim it.
+    /// Reviews `ready` or refreshes the watcher's own review. Before claiming, `wait` lets
+    /// watchers that saw the head together look again.
     fn consider(&mut self, ready: &Ready, wait: bool) -> Result<(), String> {
         let number = ready.number;
         let head = &ready.head;
@@ -201,17 +200,36 @@ impl Watcher {
             ));
             return Ok(());
         }
-        let mut decision = self.checked(number, &pull, None)?;
+        let (mut decision, mut comments) = self.checked(number, &pull, None)?;
         if wait && matches!(decision, Decision::Review { .. }) && self.pause(number, head) {
-            decision = self.checked(number, &pull, None)?;
+            (decision, comments) = self.checked(number, &pull, None)?;
         }
-        let Decision::Review { earlier } = decision else {
+        let discussion = || claim::discussion(&comments, &pull.author.login, &self.login);
+        let (discussion, prior, target) = match decision {
+            Decision::Skip(_) => return Ok(()),
+            Decision::Review { earlier } => (
+                discussion(),
+                review::Prior::Ordinary(earlier),
+                ReviewTarget::New,
+            ),
+            Decision::Update { id, earlier } => {
+                let comment = claim::issue_comment(&comments, id)
+                    .ok_or_else(|| format!("could not find review comment {id} for {head}"))?;
+                let target = ReviewTarget::Refresh(Refresh {
+                    id,
+                    updated_at: comment.updated_at.clone(),
+                    body: comment.body.clone(),
+                });
+                let entries = discussion();
+                let answered = claim::discussion_cutoff(&comments, id, &entries);
+                let prior = review::Prior::Refresh { earlier, answered };
+                (entries, prior, target)
+            }
+        };
+        let Some(review) = self.prepare(ready, &pull, target, discussion, prior)? else {
             return Ok(());
         };
-        let Some((setup, prepared)) = self.prepare(ready, &pull, earlier)? else {
-            return Ok(());
-        };
-        self.claim_and_run(ready, &pull, &setup, &prepared)
+        self.run_review(ready, &pull, &review)
     }
 
     /// Waits a random time before claiming `head`, and returns whether it waited.
@@ -228,14 +246,15 @@ impl Watcher {
         true
     }
 
-    /// Prepares the run of `pull`. Returns `None`, after logging why, when the head can't be
-    /// reviewed or another watcher claimed it meanwhile.
+    /// Prepares the run of `pull`. Returns `None`, after logging why, when the review can't proceed.
     fn prepare(
         &self,
         ready: &Ready,
         pull: &github::Pull,
-        earlier: Option<Earlier>,
-    ) -> Result<Option<(review::Setup<'_>, review::Prepared)>, String> {
+        target: ReviewTarget,
+        discussion: Vec<DiscussionEntry>,
+        prior: review::Prior,
+    ) -> Result<Option<ConfirmedReview<'_>>, String> {
         let (number, head) = (ready.number, &ready.head);
         let setup = review::Setup {
             state: &self.options.state,
@@ -254,11 +273,11 @@ impl Watcher {
             head,
             checks: &ready.checks,
             pull,
-            earlier,
+            discussion,
             run,
         };
-        let prepared = match review::prepare(&setup, request) {
-            Ok(review::Preparation::Ready(prepared)) => prepared,
+        let prepared = match review::prepare(&setup, request, prior) {
+            Ok(review::Preparation::Ready(prepared)) => *prepared,
             Err(error) => {
                 let _ = fs::remove_dir_all(&reserved);
                 return Err(error);
@@ -269,54 +288,78 @@ impl Watcher {
                 return Ok(None);
             }
         };
-        // Preparing takes a while, so look once more before claiming: the pull request may no
-        // longer be ready, `watch` may no longer trust its author, its head may have moved, or
-        // someone may have reviewed or claimed it.
-        let go = still_ready(ready)
-            .inspect_err(|_| self.unread.set(true))
-            .and_then(|listed| {
-                if !listed {
-                    log(&format!(
-                        "#{number}: skipped {head}, pr-dispatch no longer lists it with {} checks",
-                        ready.checks
-                    ));
-                    return Ok(false);
-                }
-                if matches!(self.options.command, Command::Watch) && !self.welcome(number)? {
-                    return Ok(false);
-                }
-                let live = github::pull(number)?;
-                if &live.head_ref_oid == head {
-                    Ok(!matches!(
-                        self.checked(number, &live, Some(&prepared.base))?,
-                        Decision::Skip(_)
-                    ))
-                } else {
-                    log(&format!(
-                        "#{number}: skipped {head}, the pull request moved to {}",
-                        live.head_ref_oid
-                    ));
-                    Ok(false)
-                }
-            });
-        if go != Ok(true) {
+        let target = self.confirm(ready, target, &prepared.base);
+        if !matches!(&target, Ok(Some(_))) {
             review::discard(&prepared);
         }
-        Ok(go?.then_some((setup, prepared)))
+        Ok(target?.map(|target| ConfirmedReview {
+            setup,
+            prepared,
+            target,
+        }))
     }
 
-    /// Claims the head, runs the review, edits the claim into it, and sets the label, unless the
-    /// trusted branch's contract is older than the maintainer line. Withdraws the claim if, after
-    /// the run, the head moved, someone else posted a report of it, or either can't be read. In a dry
-    /// run it claims nothing, prints the review, and leaves the label alone.
-    fn claim_and_run(
+    /// Rechecks readiness and the review decision after the run's files are prepared.
+    fn confirm(
+        &self,
+        ready: &Ready,
+        target: ReviewTarget,
+        base: &str,
+    ) -> Result<Option<ReviewTarget>, String> {
+        let (number, head) = (ready.number, &ready.head);
+        if !still_ready(ready).inspect_err(|_| self.unread.set(true))? {
+            log(&format!(
+                "#{number}: skipped {head}, pr-dispatch no longer lists it with {} checks",
+                ready.checks
+            ));
+            return Ok(None);
+        }
+        if matches!(self.options.command, Command::Watch) && !self.welcome(number)? {
+            return Ok(None);
+        }
+        let live = github::pull(number)?;
+        if &live.head_ref_oid != head {
+            log(&format!(
+                "#{number}: skipped {head}, the pull request moved to {}",
+                live.head_ref_oid
+            ));
+            return Ok(None);
+        }
+        let (current, comments) = self.checked(number, &live, Some(base))?;
+        if let ReviewTarget::Refresh(refresh) = &target
+            && !refresh.matches(&comments)
+        {
+            log(&format!(
+                "#{number}: skipped {head}, review comment {} changed during preparation",
+                refresh.id
+            ));
+            return Ok(None);
+        }
+        match (&target, current) {
+            (_, Decision::Skip(_)) => Ok(None),
+            (ReviewTarget::New, Decision::Review { .. }) => Ok(Some(target)),
+            (ReviewTarget::Refresh(refresh), Decision::Update { id, .. }) if refresh.id == id => {
+                Ok(Some(target))
+            }
+            _ => {
+                log(&format!(
+                    "#{number}: skipped {head}, the review to run changed during preparation"
+                ));
+                Ok(None)
+            }
+        }
+    }
+
+    /// Runs the review, edits a new claim or the watcher's existing review, and sets the label
+    /// when the workflow contract supports it. A dry run prints the review without posting it.
+    fn run_review(
         &self,
         ready: &Ready,
         pull: &github::Pull,
-        setup: &review::Setup<'_>,
-        prepared: &review::Prepared,
+        review: &ConfirmedReview<'_>,
     ) -> Result<(), String> {
         let (number, head) = (ready.number, &ready.head);
+        let prepared = &review.prepared;
         let post = Post {
             number,
             head,
@@ -324,8 +367,10 @@ impl Watcher {
             agent: &self.options.agent[0],
             dir: prepared.dir(),
         };
-        let claimed = if self.options.dry_run {
+        let publication = if self.options.dry_run {
             None
+        } else if let ReviewTarget::Refresh(refresh) = &review.target {
+            Some(Publication::Refresh(refresh))
         } else {
             // A claim that can't be posted, for example on a locked conversation, counts as a
             // failure, so the watcher doesn't prepare the head again on every look.
@@ -347,79 +392,153 @@ impl Watcher {
                     ));
                 });
             }
-            Some(id)
+            Some(Publication::Claim(id))
         };
-        let result = review::run(setup, prepared).and_then(|review| {
-            if &review.head == head {
-                Ok(review)
-            } else {
-                Err(format!("the review read {}, not {head}", review.head))
-            }
-        });
-        let review = match result {
-            Ok(review) => review,
-            Err(error) => {
-                if let Some(id) = claimed {
-                    record_failure(&self.options.state, head);
-                    post.withdraw(id);
+        self.run_and_publish(&post, publication, pull, &review.setup, prepared)
+    }
+
+    /// Runs the prepared review and publishes it, or prints it for a dry run. A failed run or
+    /// head mismatch outside a dry run counts as a failure and withdraws only a new claim.
+    fn run_and_publish(
+        &self,
+        post: &Post<'_>,
+        publication: Option<Publication<'_>>,
+        pull: &github::Pull,
+        setup: &review::Setup<'_>,
+        prepared: &review::Prepared,
+    ) -> Result<(), String> {
+        let head = post.head;
+        let review = review::run(setup, prepared)
+            .and_then(|review| {
+                if review.head == head {
+                    Ok(review)
+                } else {
+                    Err(format!("the review read {}, not {head}", review.head))
                 }
-                return Err(error);
-            }
-        };
-        let text = claim::reviewed(
+            })
+            .inspect_err(|_| {
+                if let Some(publication) = publication {
+                    record_failure(&self.options.state, head);
+                    post.withdraw_claim(publication);
+                }
+            })?;
+        let at = self.world.now();
+        let text = claim::reviewed_with_discussion(
             head,
             &prepared.base,
-            self.world.now(),
+            at,
             &review.report,
             &self.login,
             post.agent,
+            &prepared.answered,
         );
-        match claimed {
-            Some(id) => {
-                if self.overtaken(&post, id, &prepared.base)? {
-                    return Ok(());
-                }
-                let answer = post.review(id, &text)?;
-                if prepared.contract < maintainer::FROM {
-                    log(&format!(
-                        "#{number}: left the `{}` label alone, the trusted branch reviews with contract {}, and a report says whether it needs a maintainer only from contract {}; read the review and set the label by hand",
-                        api::LABEL,
-                        prepared.contract,
-                        maintainer::FROM
-                    ));
-                    return Ok(());
-                }
-                post.label(maintainer::needed(&review.report), || {
-                    let posted = github::edited_at(&answer)?;
-                    let all = activity(number)?;
-                    // Whoever posted a newer review set the label for it, whatever its base.
-                    let reading = self.reading(pull, &[]);
-                    Ok(claim::superseded(&all, head, id, &posted, &reading))
-                })
+        match publication {
+            Some(publication) => {
+                self.publish_review(post, publication, pull, prepared, &text, &review.report)
             }
             None => say(&text),
         }
     }
 
-    /// Whether the head moved, or someone else posted a report of it, during the run. Withdraws the
-    /// claim `id` then, and also when either can't be read.
-    fn overtaken(&self, post: &Post<'_>, id: u64, base: &str) -> Result<bool, String> {
+    /// Edits the claim or existing review if it still applies, then sets the label when supported.
+    fn publish_review(
+        &self,
+        post: &Post<'_>,
+        publication: Publication<'_>,
+        pull: &github::Pull,
+        prepared: &review::Prepared,
+        text: &str,
+        report: &str,
+    ) -> Result<(), String> {
+        let (number, head) = (post.number, post.head);
+        if self.overtaken(post, publication, &prepared.base)? {
+            return Ok(());
+        }
+        let Some(answer) = post.review(publication, text, || {
+            if matches!(publication, Publication::Refresh(_)) {
+                record_failure(&self.options.state, head);
+            }
+        })?
+        else {
+            return Ok(());
+        };
+        if prepared.contract < maintainer::FROM {
+            log(&format!(
+                "#{number}: left the `{}` label alone, the trusted branch reviews with contract {}, and a report says whether it needs a maintainer only from contract {}; read the review and set the label by hand",
+                api::LABEL,
+                prepared.contract,
+                maintainer::FROM
+            ));
+            return Ok(());
+        }
+        post.label(maintainer::needed(report), || {
+            self.label_superseded(post, publication, pull, &answer)
+        })
+    }
+
+    /// Whether an edit of this comment or another review leaves the label to someone else.
+    fn label_superseded(
+        &self,
+        post: &Post<'_>,
+        publication: Publication<'_>,
+        pull: &github::Pull,
+        answer: &[u8],
+    ) -> Result<bool, String> {
+        let Post { number, head, .. } = *post;
+        let (id, name) = (publication.id(), api::LABEL);
+        let posted = github::edited_at(answer)?;
+        let mut all = github::comments(number)?;
+        if matches!(publication, Publication::Refresh(_))
+            && claim::issue_comment(&all, id).is_none_or(|comment| {
+                comment
+                    .updated_at
+                    .as_deref()
+                    .is_some_and(|updated| updated > posted.as_str())
+            })
+        {
+            log(&format!(
+                "#{number}: left the `{name}` label alone because comment {id} changed"
+            ));
+            return Ok(true);
+        }
+        all.extend(github::reviews(number)?);
+        // Whoever posted a newer review sets the label for it, whatever its base.
+        let superseded = claim::superseded(&all, head, id, &posted, &self.reading(pull, &[]));
+        if superseded {
+            log(&format!(
+                "#{number}: left the `{name}` label alone, someone posted a newer review of {head}"
+            ));
+        }
+        Ok(superseded)
+    }
+
+    /// Checks the head before publishing. For a new claim, also checks for other reports and
+    /// withdraws the claim if either check fails or the review is no longer needed.
+    fn overtaken(
+        &self,
+        post: &Post<'_>,
+        publication: Publication<'_>,
+        base: &str,
+    ) -> Result<bool, String> {
         let (number, head) = (post.number, post.head);
         let live = github::pull(number)
-            .inspect_err(|_| post.withdraw(id))
+            .inspect_err(|_| post.withdraw_claim(publication))
             .map_err(|error| {
                 format!(
                     "the review of {head} was not posted because the pull request's head couldn't be read: {error}"
                 )
             })?;
         if live.head_ref_oid != *head {
-            post.withdraw(id);
+            post.withdraw_claim(publication);
             log(&format!(
                 "#{number}: skipped {head}, the pull request moved to {}",
                 live.head_ref_oid
             ));
             return Ok(true);
         }
+        let Publication::Claim(id) = publication else {
+            return Ok(false);
+        };
         let reviewed = self
             .reviews(number, &live, Some(base))
             .map(|(all, bases)| claim::reviewed_already(&all, head, &self.reading(&live, &bases)))
@@ -445,14 +564,19 @@ impl Watcher {
         number: u64,
         pull: &github::Pull,
         base: Option<&str>,
-    ) -> Result<Decision, String> {
+    ) -> Result<(Decision, Vec<claim::Comment>), String> {
         let head = &pull.head_ref_oid;
         let (comments, bases) = self.reviews(number, pull, base)?;
-        let decision = claim::decide(&comments, head, &self.reading(pull, &bases));
+        let decision = claim::decide_with_discussion(
+            &comments,
+            head,
+            &self.reading(pull, &bases),
+            &self.login,
+        );
         if let Decision::Skip(why) = &decision {
             log(&format!("#{number}: skipped {head}, {why}"));
         }
-        Ok(decision)
+        Ok((decision, comments))
     }
 
     /// The pull request's comments and submitted reviews, and the bases that the reviews of its head
@@ -500,6 +624,46 @@ impl Watcher {
     }
 }
 
+struct ConfirmedReview<'a> {
+    setup: review::Setup<'a>,
+    prepared: review::Prepared,
+    target: ReviewTarget,
+}
+
+enum ReviewTarget {
+    New,
+    Refresh(Refresh),
+}
+
+struct Refresh {
+    id: u64,
+    updated_at: Option<String>,
+    body: String,
+}
+
+impl Refresh {
+    fn matches(&self, comments: &[claim::Comment]) -> bool {
+        claim::issue_comment(comments, self.id).is_some_and(|comment| {
+            comment.updated_at == self.updated_at && comment.body == self.body
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Publication<'a> {
+    Claim(u64),
+    Refresh(&'a Refresh),
+}
+
+impl Publication<'_> {
+    fn id(self) -> u64 {
+        match self {
+            Self::Claim(id) => id,
+            Self::Refresh(refresh) => refresh.id,
+        }
+    }
+}
+
 /// The comments a watcher posts for one head.
 struct Post<'a> {
     number: u64,
@@ -522,23 +686,34 @@ impl Post<'_> {
         Ok(id)
     }
 
-    /// Edits the claim `id` into the review `text` and returns GitHub's answer. When the review
-    /// can't be saved or the edit fails, it deletes the claim, so the head doesn't look taken, and
-    /// says where a saved review is.
-    fn review(&self, id: u64, text: &str) -> Result<Vec<u8>, String> {
+    /// Edits the claim or an unchanged review and returns GitHub's answer.
+    /// A failed write withdraws only a new claim.
+    fn review(
+        &self,
+        publication: Publication<'_>,
+        text: &str,
+        failed: impl Fn(),
+    ) -> Result<Option<Vec<u8>>, String> {
         let file = write_body(&self.dir.join("review.json"), text).inspect_err(|_| {
-            self.withdraw(id);
+            self.withdraw_claim(publication);
+            failed();
         })?;
-        match github::edit(id, &file) {
+        if let Publication::Refresh(refresh) = publication
+            && self.refresh_changed(refresh)?
+        {
+            return Ok(None);
+        }
+        match github::edit(publication.id(), &file) {
             Ok(answer) => {
                 log(&format!(
                     "#{}: posted the review of {}",
                     self.number, self.head
                 ));
-                Ok(answer)
+                Ok(Some(answer))
             }
             Err(error) => {
-                self.withdraw(id);
+                self.withdraw_claim(publication);
+                failed();
                 Err(format!(
                     "cannot post the review, which is in {}: {error}",
                     file.display()
@@ -547,10 +722,33 @@ impl Post<'_> {
         }
     }
 
+    fn refresh_changed(&self, refresh: &Refresh) -> Result<bool, String> {
+        let Self { number, head, .. } = *self;
+        let comments = github::comments(number).map_err(|error| {
+            format!(
+                "the review of {head} was not posted because its comment couldn't be read: {error}"
+            )
+        })?;
+        let changed = !refresh.matches(&comments);
+        if changed {
+            log(&format!(
+                "#{number}: skipped {head}, review comment {} changed during the run",
+                refresh.id
+            ));
+        }
+        Ok(changed)
+    }
+
+    fn withdraw_claim(&self, publication: Publication<'_>) {
+        if let Publication::Claim(id) = publication {
+            self.withdraw(id);
+        }
+    }
+
     /// Adds the label to the pull request when its posted review needs a maintainer, as `needed`
     /// says, and removes it otherwise. A label that is already right isn't written. When a newer
-    /// review of the head `superseded` this one, or the pull request moved to another head, the
-    /// label is left for that review.
+    /// edit or review `superseded` this review, or the pull request moved to another head, the
+    /// label is left alone.
     fn label(
         &self,
         needed: bool,
@@ -562,10 +760,6 @@ impl Post<'_> {
                 return Ok(());
             }
             if superseded()? {
-                log(&format!(
-                    "#{number}: left the `{name}` label alone, someone posted a newer review of {}",
-                    self.head
-                ));
                 return Ok(());
             }
             // GitHub can't change a label only for a given head, so check the head last.
