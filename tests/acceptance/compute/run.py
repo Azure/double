@@ -1,6 +1,7 @@
 """Uniform scale sets through the synchronous Azure SDKs on an isolated network."""
 
 from importlib.metadata import version
+import json
 from pathlib import Path
 import sys
 from time import time
@@ -163,6 +164,8 @@ class ScaleSets(unittest.TestCase):
         if request.method == "GET" and url.path.lower().endswith("/virtualmachinescalesets"):
             self.assertIsInstance(response.json()["value"], list)
             continuation = response.json().get("nextLink")
+        if request.method == "PATCH":
+            self.patch_body = request.body
         self.calls.append((request.method, response.status_code, request.url, continuation))
 
     def validate_arm_token(self, token):
@@ -289,6 +292,16 @@ class ScaleSets(unittest.TestCase):
                          (501, "NotImplemented"))
         self.assertIn("properties.upgradePolicy", raised.exception.error.message)
         self.check_model(self.sets.get("workers", "pool"), model)
+        for patch, field in (({"sku": {"capacity": 2 ** 63}}, "sku.capacity"),
+                             ({"properties": {}, "sku": {"capacity": 9}}, "properties")):
+            with self.subTest(field=field):
+                with self.assertRaises(HttpResponseError) as raised:
+                    self.sets.begin_update("workers", "pool", patch).result()
+                self.assertEqual(json.loads(self.patch_body), patch)
+                self.assertEqual((raised.exception.status_code, raised.exception.error.code),
+                                 (501, "NotImplemented"))
+                self.assertIn(f"'{field}'", raised.exception.error.message)
+                self.check_model(self.sets.get("workers", "pool"), model)
 
     def test_delete_and_confirm(self):
         self.create_groups()

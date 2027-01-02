@@ -241,8 +241,8 @@
           "license": "MIT"
         },
         "initial_state": "Offline workers contains only pool, a successful Uniform set in westus with capacity 2 and tags phase=blue and old=yes.",
-        "action": "Call virtual_machine_scale_sets.begin_update('workers','pool',patch) (VirtualMachineScaleSets_Update) with tags phase=green and sku capacity 5, await result() and GET. Then call begin_update with capacity 9 and properties.upgradePolicy.mode Automatic and GET again.",
-        "expected_result": "The first update returns 200 and result() returns the model with provisioningState Succeeded, only phase=green, capacity 5 and the rest of the configuration unchanged, and GET agrees. The second fails with HTTP 501, error.code NotImplemented and a message that names properties.upgradePolicy, and saves nothing. This checks the local boundary, not an Azure rejection.",
+        "action": "Call virtual_machine_scale_sets.begin_update('workers','pool',patch) (VirtualMachineScaleSets_Update) with tags phase=green and sku capacity 5, await result() and GET. Then call begin_update with capacity 9 and properties.upgradePolicy.mode Automatic and GET again. Then call begin_update with capacity 9223372036854775808, and again with an empty properties object and capacity 9, with a GET after each.",
+        "expected_result": "The first update returns 200 and result() returns the model with provisioningState Succeeded, only phase=green, capacity 5 and the rest of the configuration unchanged, and GET agrees. The second fails with HTTP 501, error.code NotImplemented and a message that names properties.upgradePolicy, and saves nothing. The last two fail the same way, naming sku.capacity and properties, and save nothing. This checks the local boundary, not an Azure rejection.",
         "comparison_rules": "Compare tags as exact maps, capacity numerically, the supplied profile values semantically, status and parsed code. Ignore the rest of the message, dates and request IDs.",
         "conditions": "Verified local ARM HTTPS, valid authorization, default synchronous polling and no competing writes.",
         "api_version": "2026-03-01",
