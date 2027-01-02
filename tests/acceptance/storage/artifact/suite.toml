@@ -1,0 +1,23 @@
+name = "storage-artifact"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["127.0.0.1", "localhost"]
+required = [
+    "artifact-50-mib",
+    "artifact-compressed-files",
+    "artifact-expired-address-refused",
+]
+
+[product]
+ready = 7407
+args = ["start", "--blob-port", "7407", "--output", "json"]
+
+[[client]]
+name = "actions-artifact"
+image = "localhost/storage-artifact-client"
+results = "/tmp/results-artifact.json"
+args = ["--results", "/tmp/results-artifact.json"]
+env = { BLOB_ENDPOINT = "http://127.0.0.1:7407/artifactacceptance" }
+versions = { "@actions/artifact" = "6.3.1", "@azure/storage-blob" = "12.34.0" }
+version_command = ["node", "/acceptance/run.mjs", "--versions"]

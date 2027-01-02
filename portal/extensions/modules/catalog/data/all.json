@@ -2819,6 +2819,7 @@
       "generatedFrom": [
         "docs/services/storage/README.md",
         "tests/acceptance/storage/suite.toml",
+        "tests/acceptance/storage/artifact/suite.toml",
         "tests/acceptance/storage/blob/suite.toml",
         "tests/acceptance/storage/javascript/suite.toml",
         "tests/acceptance/storage/lifecycle/suite.toml",
@@ -2826,14 +2827,15 @@
         "tests/acceptance/storage/update/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 131,
-        "passedRecorded": 40,
+        "requiredScenarios": 134,
+        "passedRecorded": 43,
         "clients": [
           "Azure.Storage.Common 12.29.1",
           "Azure.Storage.Queues 12.28.2",
+          "@actions/artifact 6.3.1",
+          "@azure/storage-blob 12.34.0",
           "Azure.ResourceManager.Storage 1.9.0",
           "Azure.Storage.Blobs 12.30.2",
-          "@azure/storage-blob 12.34.0",
           "@azure/storage-queue 12.32.0",
           "@azure/data-tables 13.3.2",
           "azure-cli 2.94.1",
@@ -3360,6 +3362,45 @@
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-error-codes",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "artifact-50-mib",
+          "name": "Artifact 50 mib",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "artifact-compressed-files",
+          "name": "Artifact compressed files",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "artifact-expired-address-refused",
+          "name": "Artifact expired address refused",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-access-policy",
           "acceptance": {
             "result": "scenario-only",
             "clients": []

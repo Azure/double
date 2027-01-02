@@ -136,7 +136,7 @@ Start Azure Double with `azure-double start --blob-port 7407`. Each client below
 
 ## Coverage
 
-The matrix lists each acceptance scenario of the Blob Storage build with its result against the released clients, from the [Blob Storage acceptance suite](../../../tests/acceptance/storage/blob/README.md). The `blob-sas` and `blocks` rows are from the [JavaScript suite](../../../tests/acceptance/storage/javascript/README.md). The request tests are in [`blob.rs`](../../../crates/azure-double/tests/storage/blob.rs) and [`blocks.rs`](../../../crates/azure-double/tests/storage/blocks.rs) and send signed HTTP requests.
+The matrix lists each acceptance scenario of the Blob Storage build with its result against the released clients, from the [Blob Storage acceptance suite](../../../tests/acceptance/storage/blob/README.md). The `blob-sas` and `blocks` rows are from the [JavaScript suite](../../../tests/acceptance/storage/javascript/README.md), and the `artifact` rows are from the [GitHub Actions artifact suite](#github-actions-artifacts). The request tests are in [`blob.rs`](../../../crates/azure-double/tests/storage/blob.rs) and [`blocks.rs`](../../../crates/azure-double/tests/storage/blocks.rs) and send signed HTTP requests.
 
 <!-- coverage-matrix:start -->
 | Behavior | Status | Evidence or reason |
@@ -181,6 +181,9 @@ The matrix lists each acceptance scenario of the Blob Storage build with its res
 | `blocks-delete-drops-staged` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
 | `blocks-if-none-match` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
 | `blocks-missing-container-refused` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-error-codes). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| `artifact-50-mib` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks). Acceptance: passed with @actions/artifact 6.3.1 on runner actions-artifact. |
+| `artifact-compressed-files` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks). Acceptance: passed with @actions/artifact 6.3.1 on runner actions-artifact. |
+| `artifact-expired-address-refused` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-access-policy). Acceptance: passed with @actions/artifact 6.3.1 on runner actions-artifact. |
 | A Blob Storage test uses account or user delegation shared access signatures, Get Block List, page or append blobs, leases, snapshots, versions, soft delete, tags, access tiers, copy, access policies, public access, Entra ID data-plane authorization, or hierarchical namespace. | Unsupported | The use case names these as later work outside this slice. Leaving them out keeps the double to proven behavior ([Support only proven behavior](../../design/principles.md#p3-support-only-proven-behavior)); a request for them gets no emulated behavior. Sources: https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-rest-api; docs/design/principles.md |
 | `token` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |
 | `ResourceGroups_CreateOrUpdate` | Provided by [Azure Resource Manager](../arm/README.md) | Azure Resource Manager serves this operation; this service's build doesn't implement it. |
@@ -500,6 +503,10 @@ Azure Double does not emulate invalid annotation handling beyond this refusal. T
 ## JavaScript Storage Tests
 
 Azure Double runs tests ported from Azurite's Blob and Queue Storage tests with the JavaScript Storage libraries, and its own tests of shared access signatures and blocks. The [suite's guide](../../../tests/acceptance/storage/javascript/README.md) says which tests it holds and how to run them.
+
+## GitHub Actions Artifacts
+
+`@actions/artifact` 6.3.1, the client behind GitHub's `upload-artifact` and `download-artifact` actions, works with Azure Double's Blob Storage. It [uploads in blocks](#upload-a-blob-in-blocks) and downloads through [signed addresses](#use-a-shared-access-signature) that a service of GitHub's gives it. Azure Double doesn't emulate that service, so the [suite](../../../tests/acceptance/storage/artifact/README.md) runs a small server in its place. The suite has no run against Azure. The [JavaScript suite](#javascript-storage-tests) compares the signature and block requests with Azure's recorded answers.
 
 ## Storage Accounts
 
