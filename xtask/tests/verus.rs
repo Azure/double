@@ -216,7 +216,7 @@ fn verus_rejects_each_fault() {
         GUID_SOURCE,
         "let shift = 4 * (31 - digit_index);",
         "let shift = 4 * (if digit_index == 0 { 30 } else { 31 - digit_index });",
-        "assertion failed",
+        "precondition not satisfied",
     );
     pilot.rejects(
         pilot::SOURCE,

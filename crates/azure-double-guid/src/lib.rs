@@ -138,10 +138,20 @@ fn parse_guid_bytes(bytes: &[u8]) -> Option<u128> {
                     result@[index] as int == guid_format_byte(value, index),
                 valid_guid_text(result@),
                 guid_text_value(result@) == value,
+                // Formatting what an accepted spelling parses to changes only letter case.
+                forall|text: Seq<u8>|
+                    #[trigger] valid_guid_text(text) && guid_text_value(text) == value
+                        ==> forall|index: int| 0 <= index < 36 ==>
+                            result@[index] as int == ascii_lowercase(#[trigger] text[index]),
     )
 )]
 fn format_guid_bytes(value: u128) -> [u8; 36] {
-    format_guid_bytes_from(value, 0, 0, [0; 36])
+    let bytes = format_guid_bytes_from(value, 0, [0; 36]);
+    #[cfg(feature = "verus")]
+    vstd::prelude::proof! {
+        guid_format_changes_only_case(value, bytes@);
+    }
+    bytes
 }
 
 #[cfg_attr(
@@ -150,8 +160,8 @@ fn format_guid_bytes(value: u128) -> [u8; 36] {
         result =>
             requires
                 index <= 36,
-                prefix == guid_text_value_prefix(bytes@, index as int),
-                prefix == guid_format_prefix_value(value, index as int),
+                guid_text_value_prefix(bytes@, index as int)
+                    == guid_format_prefix_value(value, index as int),
                 forall|position: int| 0 <= position < index as int ==>
                     bytes@[position] as int == guid_format_byte(value, position),
                 forall|position: int| 0 <= position < index as int ==>
@@ -168,52 +178,21 @@ fn format_guid_bytes(value: u128) -> [u8; 36] {
             decreases 36 - index,
     )
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The recursive formatter proof keeps each invariant next to its byte write."
-)]
-#[expect(
-    clippy::only_used_in_recursion,
-    reason = "The prefix parameter carries the proof invariant through recursive writes."
-)]
-fn format_guid_bytes_from(
-    value: u128,
-    index: usize,
-    prefix: u128,
-    mut bytes: [u8; 36],
-) -> [u8; 36] {
+fn format_guid_bytes_from(value: u128, index: usize, mut bytes: [u8; 36]) -> [u8; 36] {
     if index == bytes.len() {
-        #[cfg(feature = "verus")]
-        vstd::prelude::proof! {
-            reveal(guid_format_prefix_value);
-            reveal(guid_digits_before);
-            assert(guid_digits_before(36) == 32);
-            assert(guid_format_prefix_value(value, 36) == value);
-            assert(prefix == value);
-            reveal(guid_text_value);
-            assert(guid_text_value(bytes@) == value);
-            assert(valid_guid_text(bytes@));
-        }
         return bytes;
     }
 
+    #[cfg(feature = "verus")]
+    let previous_bytes = bytes;
+
     if matches!(index, 8 | 13 | 18 | 23) {
-        #[cfg(feature = "verus")]
-        let previous_bytes = bytes;
         bytes[index] = b'-';
         #[cfg(feature = "verus")]
         vstd::prelude::proof! {
+            guid_format_separator_step(value, previous_bytes@, index as int);
             assert(bytes@ == previous_bytes@.update(index as int, b'-'));
-            guid_text_value_prefix_unchanged_after_write(
-                previous_bytes@,
-                index as int,
-                index as int,
-                b'-',
-            );
-            reveal(guid_text_value_prefix);
-            assert(prefix == guid_text_value_prefix(bytes@, (index + 1) as int));
         }
-        format_guid_bytes_from(value, index + 1, prefix, bytes)
     } else {
         let digit_index = if index < 8 {
             index
@@ -227,87 +206,32 @@ fn format_guid_bytes_from(
             index - 4
         };
         let shift = 4 * (31 - digit_index);
-        let digit = (value >> shift) % 16;
-        let formatted_digit = format_hex_digit(digit);
-        #[cfg(feature = "verus")]
-        let previous_bytes = bytes;
+        let formatted_digit = format_hex_digit((value >> shift) % 16);
         bytes[index] = formatted_digit;
         #[cfg(feature = "verus")]
         vstd::prelude::proof! {
+            guid_format_digit_step(value, previous_bytes@, index as int, formatted_digit);
             assert(bytes@ == previous_bytes@.update(index as int, formatted_digit));
-            guid_text_value_prefix_unchanged_after_write(
-                previous_bytes@,
-                index as int,
-                index as int,
-                formatted_digit,
-            );
-            reveal(guid_text_value_prefix);
-            reveal(guid_format_prefix_value);
-            reveal(guid_digits_before);
-            reveal(guid_digit_index);
-            reveal(guid_format_byte);
-            assert(digit <= 15);
-            assert(bytes@[index as int] == formatted_digit);
-            assert(hex_digit_value(formatted_digit) == digit as int);
-            assert(guid_text_value_prefix(bytes@, index as int) == prefix);
-            assert(
-                (prefix << 4) | digit
-                    == guid_text_value_prefix(bytes@, (index + 1) as int)
-            );
-            assert(guid_digits_before(index as int + 1) == guid_digits_before(index as int) + 1);
-            assert(guid_digits_before(index as int) == guid_digit_index(index as int));
-            assert(guid_digit_index(index as int) == digit_index as int);
-            assert(shift as int == (31 - guid_digit_index(index as int)) * 4);
-            assert(digit_index <= 31);
-            assert(shift <= 124);
-            if index == 0 {
-                assert(digit_index == 0);
-                assert(shift == 124);
-                assert(guid_format_prefix_value(value, index as int) == 0);
-                assert(shift as u32 + 4 == 128u32);
-                assert(value >> 128u32 == 0) by (bit_vector);
-            } else {
-                assert(
-                    guid_format_prefix_value(value, index as int)
-                        == value >> (shift as u32 + 4)
-                );
-            }
-            if digit_index == 31 {
-                assert(guid_format_prefix_value(value, (index + 1) as int) == value);
-                assert(shift as u32 == 0u32);
-                assert(value >> 0u32 == value) by (bit_vector);
-            } else {
-                assert(
-                    guid_format_prefix_value(value, (index + 1) as int)
-                        == value >> shift as u32
-                );
-            }
-            guid_format_prefix_step(value, shift as u32);
-            assert(
-                (prefix << 4) | digit
-                    == guid_format_prefix_value(value, (index + 1) as int)
-            );
         }
-        format_guid_bytes_from(value, index + 1, (prefix << 4) | digit, bytes)
     }
+    format_guid_bytes_from(value, index + 1, bytes)
 }
 
 #[cfg_attr(
     feature = "verus",
     vstd::prelude::verus_spec(
         result =>
+            requires digit <= 15,
             ensures result as int == guid_hex_character(digit)
                 && is_hex_digit(result)
-                && hex_digit_value(result) == if digit <= 15 { digit as int } else { 0 },
+                && hex_digit_value(result) == digit as int,
     )
 )]
 fn format_hex_digit(digit: u128) -> u8 {
     if digit <= 9 {
         b'0' + u8::try_from(digit).expect("digit is at most 9")
-    } else if digit <= 15 {
-        b'a' + u8::try_from(digit - 10).expect("digit is at most 15")
     } else {
-        b'0'
+        b'a' + u8::try_from(digit - 10).expect("digit is at most 15")
     }
 }
 
@@ -501,6 +425,153 @@ pub proof fn guid_text_value_prefix_unchanged_after_write(
     if length > 0 {
         reveal(guid_text_value_prefix);
         guid_text_value_prefix_unchanged_after_write(bytes, length - 1, position, byte);
+    }
+}
+
+/// The lowercase form of an ASCII byte.
+pub open spec fn ascii_lowercase(byte: u8) -> int {
+    if b'A' <= byte <= b'Z' {
+        byte + 32
+    } else {
+        byte as int
+    }
+}
+
+/// Writing the separator at `index` keeps the text value equal to the value's digits so far.
+pub proof fn guid_format_separator_step(value: u128, bytes: Seq<u8>, index: int)
+    requires
+        0 <= index < 36,
+        bytes.len() == 36,
+        is_separator(index),
+        guid_text_value_prefix(bytes, index) == guid_format_prefix_value(value, index),
+    ensures
+        guid_text_value_prefix(bytes.update(index, b'-'), index + 1)
+            == guid_format_prefix_value(value, index + 1),
+{
+    guid_text_value_prefix_unchanged_after_write(bytes, index, index, b'-');
+    reveal(guid_text_value_prefix);
+}
+
+/// Writing a digit at `index` adds the value's next digit to the text value.
+pub proof fn guid_format_digit_step(value: u128, bytes: Seq<u8>, index: int, byte: u8)
+    requires
+        0 <= index < 36,
+        bytes.len() == 36,
+        !is_separator(index),
+        byte as int == guid_format_byte(value, index),
+        guid_text_value_prefix(bytes, index) == guid_format_prefix_value(value, index),
+    ensures
+        guid_text_value_prefix(bytes.update(index, byte), index + 1)
+            == guid_format_prefix_value(value, index + 1),
+        is_hex_digit(byte),
+{
+    let digit_index = guid_digit_index(index);
+    let shift = ((31 - digit_index) * 4) as u32;
+    let digit = (value >> shift) % 16;
+    assert(digit <= 15);
+    assert(hex_digit_value(byte) == digit as int);
+    guid_text_value_prefix_unchanged_after_write(bytes, index, index, byte);
+    reveal(guid_text_value_prefix);
+    if index == 0 {
+        assert(value >> 128u32 == 0) by (bit_vector);
+    }
+    if digit_index == 31 {
+        assert(value >> 0u32 == value) by (bit_vector);
+    }
+    guid_format_prefix_step(value, shift);
+}
+
+/// The digits read so far fit in four bits each.
+pub proof fn guid_text_value_prefix_bound(text: Seq<u8>, length: int)
+    requires
+        text.len() == 36,
+        0 <= length < 36,
+    ensures
+        guid_text_value_prefix(text, length) >> ((guid_digits_before(length) * 4) as u32) == 0,
+    decreases length,
+{
+    reveal(guid_text_value_prefix);
+    if length == 0 {
+        assert(0u128 >> 0u32 == 0) by (bit_vector);
+    } else {
+        guid_text_value_prefix_bound(text, length - 1);
+        if !is_separator(length - 1) {
+            let previous = guid_text_value_prefix(text, length - 1);
+            let digit = hex_digit_value(text[length - 1]) as u128;
+            let shift = (guid_digits_before(length - 1) * 4) as u32;
+            assert((previous << 4 | digit) >> add(shift, 4) == 0) by (bit_vector)
+                requires
+                    previous >> shift == 0,
+                    digit < 16,
+                    shift <= 120,
+            ;
+        }
+    }
+}
+
+/// Two accepted spellings with the same value have the same digit at every position.
+pub proof fn guid_same_value_same_digits(left: Seq<u8>, right: Seq<u8>, length: int)
+    requires
+        valid_guid_text(left),
+        valid_guid_text(right),
+        0 <= length <= 36,
+        guid_text_value_prefix(left, length) == guid_text_value_prefix(right, length),
+    ensures
+        forall|index: int| 0 <= index < length && !is_separator(index) ==>
+            hex_digit_value(#[trigger] left[index]) == hex_digit_value(right[index]),
+    decreases length,
+{
+    if length > 0 {
+        reveal(guid_text_value_prefix);
+        if !is_separator(length - 1) {
+            guid_text_value_prefix_bound(left, length - 1);
+            guid_text_value_prefix_bound(right, length - 1);
+            let left_previous = guid_text_value_prefix(left, length - 1);
+            let right_previous = guid_text_value_prefix(right, length - 1);
+            let left_digit = hex_digit_value(left[length - 1]) as u128;
+            let right_digit = hex_digit_value(right[length - 1]) as u128;
+            let shift = (guid_digits_before(length - 1) * 4) as u32;
+            assert(left_previous == right_previous && left_digit == right_digit) by (bit_vector)
+                requires
+                    (left_previous << 4 | left_digit) == (right_previous << 4 | right_digit),
+                    left_previous >> shift == 0,
+                    right_previous >> shift == 0,
+                    shift <= 124,
+                    left_digit < 16,
+                    right_digit < 16,
+            ;
+        }
+        guid_same_value_same_digits(left, right, length - 1);
+    }
+}
+
+/// The canonical text of a value differs from any accepted spelling of it only in letter case.
+pub proof fn guid_format_changes_only_case(value: u128, formatted: Seq<u8>)
+    requires
+        valid_guid_text(formatted),
+        guid_text_value(formatted) == value,
+        forall|index: int| 0 <= index < 36 ==>
+            #[trigger] formatted[index] as int == guid_format_byte(value, index),
+    ensures
+        forall|text: Seq<u8>|
+            #[trigger] valid_guid_text(text) && guid_text_value(text) == value
+                ==> forall|index: int| 0 <= index < 36 ==>
+                    formatted[index] as int == ascii_lowercase(#[trigger] text[index]),
+{
+    assert forall|text: Seq<u8>|
+        #[trigger] valid_guid_text(text) && guid_text_value(text) == value
+            implies forall|index: int| 0 <= index < 36 ==>
+                formatted[index] as int == ascii_lowercase(#[trigger] text[index])
+    by {
+        guid_same_value_same_digits(formatted, text, 36);
+        assert forall|index: int| 0 <= index < 36 implies
+            formatted[index] as int == ascii_lowercase(#[trigger] text[index])
+        by {
+            assert(formatted[index] as int == guid_format_byte(value, index));
+            if !is_separator(index) {
+                assert(hex_digit_value(formatted[index]) == hex_digit_value(text[index]));
+            }
+        }
     }
 }
 
