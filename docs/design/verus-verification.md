@@ -34,7 +34,7 @@ Each root must produce one fresh, complete report from the pinned verifier with 
 
 The command reports success only after all targets pass and the checked inputs, including the module files that link each source to its production package, still match the ones read at the start. Its [JSON summary](../xtask.md#cargo-xtask-verus) lists each root, its targets and their results. A failed root's message names the root and the cause; a changed input stops the command with a message that names no root. Either failure exits with a nonzero status.
 
-The [input tests](../../xtask/tests/verus_inputs.rs) and [fault tests](../../xtask/tests/verus.rs) exercise the checker in disposable checkouts with two roots. They keep a valid pair as a control, then make one root's postcondition false, or remove, repeat or move one target's result while the other root passes. They also edit a source or the module file that declares it during verification. Each fault stops the command for the expected reason.
+The [input tests](../../xtask/tests/verus_inputs.rs) and [fault tests](../../xtask/tests/verus.rs) exercise the checker in disposable checkouts with every listed root and the sample root. They keep them all valid as a control, then make one root's postcondition false, or remove, repeat or move one target's result while the other roots pass. They also edit a source or the module file that declares it during verification. Each fault stops the command for the expected reason.
 ## High-value verification candidates
 
 The table describes the expected benefit of one change to the checker and six possible proofs. The contracts below each address a risk that a few passing examples can miss. The linked client and integration tests check the surrounding behavior independently.
@@ -75,9 +75,9 @@ The target covers the text, not identifier generation or writing the text to a s
 
 ### Bearer token claims
 
-The proposed target in [`check`](../../crates/azure-double-bearer/src/lib.rs#L155-L174) compares four parsed claims with the expected issuer, the allowed audiences and service time (`now`). The issuer (`iss`) and audience (`aud`) are strings. The not-before time (`nbf`), expiration time (`exp`) and `now` are unsigned Unix seconds. The caller rejects a missing or mistyped value for any of these claims. Token decoding, tenant lookup, discovery, key selection and signature verification stay outside the proof. The server still checks the signature.
+The target is [`claim_decision::decide`](../../crates/azure-double-bearer/src/claim_decision.rs), which takes the results of `check`'s exact issuer and audience comparisons and the parsed `nbf`, `exp` and service time (`now`). The issuer (`iss`) and audience (`aud`) are strings. The three times are unsigned Unix seconds. The caller rejects a missing or mistyped value for any of these claims. The proof covers how the comparison results and times determine rejection, expiry or current status; it does not prove token decoding, those string comparisons, tenant lookup, discovery, key selection or signature verification. The server still checks the signature.
 
-An issuer mismatch, an audience outside the list, `nbf > now` or `exp == now` gives `None`. Otherwise `exp < now` gives `Expired` with both times, and `exp > now` gives `Current`. Only `Current` passes [`verify`](../../crates/azure-double-bearer/src/lib.rs#L66-L78). The [Graph client test](../../tests/acceptance/graph/Program.cs#L348-L360) checks refusals. The [expired token test](../../crates/azure-double/tests/arm_subscriptions.rs#L702-L736) checks the two times in the response.
+An issuer mismatch, an audience outside the list, `nbf > now` or `exp == now` gives `None`. Otherwise `exp < now` gives `Expired` with both times, and `exp > now` gives `Current`. Only `Current` passes [`verify`](../../crates/azure-double-bearer/src/lib.rs#L71-L83). The [Graph client test](../../tests/acceptance/graph/Program.cs#L348-L360) checks refusals. The [expired token test](../../crates/azure-double/tests/arm_subscriptions.rs#L702-L736) checks the two times in the response.
 
 ### Subscription API versions
 

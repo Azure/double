@@ -950,7 +950,7 @@ A changed tracked file adds `.dirty`, such as `<version>-dev+3f2c9a1b4d5e.dirty`
 
 ## cargo xtask verus
 
-This task checks each listed executable function against its current `ensures` clause. The task cannot tell whether a clause is correct or strong enough to specify the intended behavior. Compare the state store's clause with the [precondition proof](design/state-store.md#precondition-proof), and the Graph page range's clause with the [Graph page contract](services/graph/routes.md#routes-and-queries).
+This task checks each listed executable function against its current `ensures` clause. The task cannot tell whether a clause is correct or strong enough to specify the intended behavior. Compare the state store's clause with the [precondition proof](design/state-store.md#precondition-proof), the Graph page range's clause with the [Graph page contract](services/graph/routes.md#routes-and-queries), and the bearer decision's clause with the [parsed claims contract](design/verus-verification.md#bearer-token-claims).
 
 The [CI workflow](continuous-integration.md#verus-proofs) runs it separately from `cargo xtask ci`. Ordinary builds and tests need no Verus installation. [Prepare the pinned tools and run the proofs offline](local-checks.md#verify-the-verus-proofs).
 
@@ -965,6 +965,17 @@ source = "crates/azure-double-state/src/lib.rs"
 functions = ["azure_double_state::Precondition::check"]
 ```
 
+The parsed bearer claim decision uses the same approach:
+
+```toml
+[[proofs]]
+manifest = "crates/azure-double-bearer/verus/Cargo.toml"
+package = "azure-double-bearer-claims-proof"
+production = "azure-double-bearer"
+source = "crates/azure-double-bearer/src/claim_decision.rs"
+functions = ["azure_double_bearer::claim_decision::decide"]
+```
+
 The listed manifests must be exactly the ones outside `tests/` that set `package.metadata.verus.verify = true`. Each proof package must build its library from the listed source. The production package's library or one of its binaries must compile that source as its crate root or as a module that `mod` declarations reach.
 
 A binary counts only when a default build enables each entry in its `required-features`, such as the package's own feature `support` or a dependency's feature `support/extra`. The task asks Cargo which features the production package enables in a default build without dev-dependencies. A `dependency/feature` entry uses the manifest's dependency name, or its alias if renamed. The task checks the feature on the resolved package with a compatible version, including a replacement from `[patch]` or `[replace]`. If declarations under different names could refer to the same resolved dependency, the task can read its features through an unconditional, non-optional declaration. An optional or target-specific declaration can be inactive, so the task doesn't count a binary if it can't tell whether the default build enables the declaration the binary names.
@@ -975,7 +986,7 @@ The task reads module declarations as Rust tokens, as the [cloud name rule](#car
 
 `cargo xtask verus --list-manifests` prints each listed proof's manifest, one per line, read with the same parser as the check, and verifies nothing. Because the list is one path per line, the parser rejects a manifest path that contains a line feed or carriage return, and both the listing and the check stop with an error that names the proof's package. [Preparation](continuous-integration.md#verus-proofs) fetches the proofs' locked crates from that list.
 
-The task checks each proof's own locked dependencies with [cargo xtask deny](#cargo-xtask-deny), then runs Verus on each proof package, the **root**, in turn. The roots share one fresh build folder, so the first one compiles and verifies `vstd` and the others reuse that build: in one local run the state store root took 77,250 milliseconds and the Graph root 1,851. No root reuses a result from an earlier run. The task rejects a root's partial or empty result or a verifier error. Each listed function needs exactly one successful result in executable mode in its own root's report. A missing, duplicate or failed result, or a result from another root, fails the task even when every other function passes. The separate `vstd` result and generated methods cannot establish a proof.
+The task checks each proof's own locked dependencies with [cargo xtask deny](#cargo-xtask-deny), then runs Verus on each proof package, the **root**, in turn. The roots share one fresh build folder, so the first one compiles and verifies `vstd` and the others reuse that build: in one local run the state store root took 189,187 milliseconds, the Graph root 2,429, and the bearer claims root 1,811. No root reuses a result from an earlier run. The task rejects a root's partial or empty result or a verifier error. Each listed function needs exactly one successful result in executable mode in its own root's report. A missing, duplicate or failed result, or a result from another root, fails the task even when every other function passes. The separate `vstd` result and generated methods cannot establish a proof.
 
 Keep the checkout unchanged during verification. The task reads the manifests, the listed sources and the module files that reach them, the proof lockfiles, the tool pins and the dependency policy before and after the check. It fails if those reads differ. It cannot detect an edit that another process undoes between the two reads.
 
@@ -983,11 +994,11 @@ On success the task exits with status 0. After the dependency reports, the last 
 
 ```json
 {
-  "duration_ms": 79104,
+  "duration_ms": 193432,
   "errors": 0,
   "roots": [
     {
-      "duration_ms": 77250,
+      "duration_ms": 189187,
       "manifest": "crates/azure-double-state/verus/Cargo.toml",
       "package": "azure-double-state-proof",
       "source": "crates/azure-double-state/src/lib.rs",
@@ -997,7 +1008,7 @@ On success the task exits with status 0. After the dependency reports, the last 
       "verified": 15
     },
     {
-      "duration_ms": 1851,
+      "duration_ms": 2429,
       "manifest": "crates/azure-double/verus/Cargo.toml",
       "package": "azure-double-graph-proof",
       "source": "crates/azure-double/src/graph/range.rs",
@@ -1005,9 +1016,19 @@ On success the task exits with status 0. After the dependency reports, the last 
         {"function": "azure_double::graph::range::page", "mode": "exec", "success": true}
       ],
       "verified": 8
+    },
+    {
+      "duration_ms": 1811,
+      "manifest": "crates/azure-double-bearer/verus/Cargo.toml",
+      "package": "azure-double-bearer-claims-proof",
+      "source": "crates/azure-double-bearer/src/claim_decision.rs",
+      "targets": [
+        {"function": "azure_double_bearer::claim_decision::decide", "mode": "exec", "success": true}
+      ],
+      "verified": 5
     }
   ],
-  "verified": 23,
+  "verified": 28,
   "verus": "0.2026.12.13.c2ee748"
 }
 ```

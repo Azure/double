@@ -22,6 +22,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use serde_json::Value;
 
+mod claim_decision;
+
 /// A bearer token that passed [`verify`]: its tenant and its claims.
 #[derive(Debug)]
 pub struct Verified {
@@ -158,22 +160,21 @@ pub fn check(
     let issuer = discovery["issuer"]
         .as_str()?
         .replace("{tenantid}", tenant.id());
-    if claims["iss"].as_str()? != issuer || !audiences.contains(&claims["aud"].as_str()?) {
-        return None;
-    }
+    let issuer_matches = claims["iss"].as_str()? == issuer;
+    let audience_matches = audiences.contains(&claims["aud"].as_str()?);
     let now = clock
         .now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .ok()?
         .as_secs();
     let exp = claims["exp"].as_u64()?;
-    if exp == now || claims["nbf"].as_u64()? > now {
-        return None;
+    let nbf = claims["nbf"].as_u64()?;
+    match claim_decision::decide(issuer_matches, audience_matches, exp, nbf, now)? {
+        claim_decision::ClaimDecision::Expired { exp, now } => Some(Checked::Expired { exp, now }),
+        claim_decision::ClaimDecision::Current => {
+            Some(Checked::Current(Verified { tenant, claims }))
+        }
     }
-    if exp < now {
-        return Some(Checked::Expired { exp, now });
-    }
-    Some(Checked::Current(Verified { tenant, claims }))
 }
 
 /// Reads authority metadata through [`Origins::fetch_metadata`], the transport every provider
