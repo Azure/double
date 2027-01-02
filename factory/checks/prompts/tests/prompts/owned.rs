@@ -2,7 +2,8 @@
 //! them, and the shared files the registry's `shared` list gives from contract 25. The
 //! output a real Microsoft Graph build returned is replayed against a Git repository whose
 //! commit changes the same paths that build's commit changed.
-use crate::support::{CONTRACT, Checked, Tree, WORKFLOW, WRONG_COUNT, repo};
+use crate::build_check_command;
+use crate::support::{CONTRACT, Checked, Tree, WORKFLOW, WRONG_COUNT, checked, repo};
 use azure_double_service_registry::not_emulated::{END, START};
 use serde_json::{Value, json};
 use std::{
@@ -276,8 +277,16 @@ fn validate_based(
     for path in passed.shared {
         args.extend(["--shared".to_owned(), (*path).to_owned()]);
     }
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    tree.prompts_env(&args, passed.vars)
+    run_validation(tree, &args, passed.vars)
+}
+
+fn run_validation(tree: &Tree, args: &[String], vars: &[(&str, &str)]) -> Checked {
+    let out = build_check_command(env!("CARGO_BIN_EXE_prompts"), tree)
+        .args(args)
+        .envs(vars.iter().copied())
+        .output()
+        .unwrap();
+    checked(&out)
 }
 
 /// The arguments of the workflow's build-the-fake validation command on `build`, after the
@@ -1837,8 +1846,7 @@ fn claimed(
     };
     let mut args = arguments(tree, &output, &build, &current(tree), "graph", &based);
     args.extend(flags.iter().map(|flag| (*flag).to_owned()));
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    tree.prompts_env(&args, vars)
+    run_validation(tree, &args, vars)
 }
 
 fn refuses(result: &Checked, path: &str) {

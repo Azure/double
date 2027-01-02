@@ -109,7 +109,7 @@ fn program(root: &Path, entries: &Entries<'_>, tree: &Path, project: &str) -> Re
         return Ok(());
     }
     let text = both(&output.stdout, &output.stderr);
-    let code = if sdk_pull_failed(&output, &sdk) || package_feed_unavailable(&output, &text) {
+    let code = if sdk_pull_failed(&output, &sdk) || package_feed_unavailable(&output) {
         UNPROVISIONED
     } else {
         CODE
@@ -126,63 +126,100 @@ fn program(root: &Path, entries: &Entries<'_>, tree: &Path, project: &str) -> Re
 /// Exit status Podman uses for its own errors.
 const PODMAN_ENGINE_ERROR: i32 = 125;
 
+/// The default registry for .NET SDK images.
+const DEFAULT_SDK_REGISTRY: &str = "mcr.microsoft.com";
+
 /// Podman's own error status is also used for failures unrelated to pulling the image. Require
-/// its registry connection diagnostic on standard error and no output from the SDK container.
+/// its default registry connection diagnostic on standard error and no output from the SDK
+/// container. Check the request URL too so a different registry endpoint can't qualify.
+///
 /// Go's `net.OpError` puts the destination before `: ` when a TCP dial reaches an address.
 fn sdk_pull_failed(output: &Output, sdk: &str) -> bool {
-    if output.status.code() != Some(PODMAN_ENGINE_ERROR) || !output.stdout.is_empty() {
+    if output.status.code() != Some(PODMAN_ENGINE_ERROR)
+        || !output.stdout.is_empty()
+        || sdk.split('/').next() != Some(DEFAULT_SDK_REGISTRY)
+    {
         return false;
     }
-    let registry = sdk.split('/').next().unwrap_or_default();
-    let ping = format!(": pinging container registry {registry}: ");
+    let registry = DEFAULT_SDK_REGISTRY;
+    let ping = format!(": pinging container registry {registry}: Get \"https://{registry}/v2/\": ");
     String::from_utf8_lossy(&output.stderr).lines().any(|line| {
         line.starts_with("Error: ")
             && line.contains("initializing source docker://")
             && line.split_once(&ping).is_some_and(|(_, cause)| {
-                cause.contains(": dial tcp:")
-                    || cause.contains(": TLS handshake timeout")
+                cause.starts_with("dial tcp:")
+                    || cause.starts_with("net/http: TLS handshake timeout")
                     || cause
-                        .split_once(": dial tcp ")
-                        .and_then(|(_, dial)| dial.split_once(": "))
+                        .strip_prefix("dial tcp ")
+                        .and_then(|dial| dial.split_once(": "))
                         .is_some_and(|(address, _)| address.parse::<SocketAddr>().is_ok())
             })
     })
 }
 
-/// A failing restore that reports it can't load `NuGet`'s public service index. Other sources
-/// can be misconfigured in the candidate, and another error can independently fail the restore.
-fn package_feed_unavailable(output: &Output, text: &str) -> bool {
-    if output.status.code() != Some(1) || text.lines().any(|line| line == BUILD_STARTED) {
+/// A failing restore that reports only that it can't load `NuGet`'s public service index.
+fn package_feed_unavailable(output: &Output) -> bool {
+    if output.status.code() != Some(1) {
         return false;
     }
+    let stdout = public_feed_errors(&String::from_utf8_lossy(&output.stdout));
+    let stderr = public_feed_errors(&String::from_utf8_lossy(&output.stderr));
+    stdout.zip(stderr).is_some_and(|(out, err)| out || err)
+}
+
+/// Whether a stream reports a public feed error. An independent error or the build marker
+/// rules out a public feed outage as the only failure.
+fn public_feed_errors(text: &str) -> Option<bool> {
     let service_index =
         "Unable to load the service index for source https://api.nuget.org/v3/index.json";
-    let errors = text.lines().filter_map(|line| {
-        line.split_once(": error ").or_else(|| {
-            line.trim_start()
-                .strip_prefix("error ")
-                .map(|error| ("", error))
-        })
-    });
     let mut unavailable = false;
-    for (source, error) in errors {
-        let Some(message) = error.strip_prefix("NU1301: ") else {
-            return false;
-        };
-        // NuGet repeats the code on indented lines of connection details.
-        if message.starts_with(' ') {
+    let mut public_project = None;
+    for line in text.lines().map(str::trim) {
+        if line == BUILD_STARTED || line.starts_with("error: ") || line.starts_with("Error: ") {
+            return None;
+        }
+        let error = line
+            .split_once(": error ")
+            .or_else(|| line.strip_prefix("error ").map(|error| ("", error)));
+        let Some((project, error)) = error else {
+            public_project = None;
             continue;
-        }
-        let source = source.trim();
-        if !source.starts_with("/build/")
-            || !source.ends_with(".csproj")
-            || message.strip_suffix('.').unwrap_or(message) != service_index
+        };
+        let project = project.trim();
+        let message = error.strip_prefix("NU1301: ")?;
+        let detail = message.trim_start();
+        if detail.strip_suffix('.').unwrap_or(detail) == service_index
+            && project.starts_with("/build/")
+            && project.ends_with(".csproj")
         {
-            return false;
+            unavailable = true;
+            public_project = Some(project);
+        } else if public_project != Some(project) || !connection_detail(message) {
+            return None;
         }
-        unavailable = true;
     }
-    unavailable
+    Some(unavailable)
+}
+
+/// `NuGet` can repeat the error code on indented lines of socket or TLS exception details.
+fn connection_detail(message: &str) -> bool {
+    let detail = message.trim_start();
+    if detail == message {
+        return false;
+    }
+    let detail = detail
+        .strip_suffix(" (api.nuget.org:443)")
+        .unwrap_or(detail);
+    matches!(
+        detail,
+        "Connection refused"
+            | "Connection timed out"
+            | "Network is unreachable"
+            | "Name or service not known"
+            | "Temporary failure in name resolution"
+            | "The SSL connection could not be established, see inner exception."
+            | "Received an unexpected EOF or 0 bytes from the transport stream."
+    )
 }
 
 /// The SDK image of the nearest `Client.Containerfile`, from `folder` up to the suite's own

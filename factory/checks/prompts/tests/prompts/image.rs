@@ -4,6 +4,7 @@
 //! test binary, linked onto `PATH` as `podman`, is the stand-in engine, and linked as `cargo`, it
 //! records each host cargo run and fails. A small workspace whose `xtask` prints given findings
 //! stands in for the task.
+use crate::build_check_command;
 use crate::engine::{
     BREAK, BUILD_FAILS, CHECKED, CRATES_FAIL, CSHARP_ERROR, FAIL_CREATED, MOVE, NO_CARGO,
     NOT_FOUND, PROVISIONED, RESTORE_FAILS, SDK_PULL_FAILS, STAND_IN_IMAGE, committed_pins, options,
@@ -1547,9 +1548,7 @@ pub(crate) fn a_missing_locked_input_is_not_the_builds_failure() {
     // An engine it can't reach doesn't compile a client test program either, so a build with
     // one still parks.
     let tree = Tree::new("package-unprovisioned-client");
-    tree.install_engine();
-    let from = format!("FROM {SDK}");
-    let (base, own) = client_project(&tree, "graph", &from, "dotnet/Client.csproj", CSHARP_ERROR);
+    let (base, own) = stand_in_client(&tree, SDK, CSHARP_ERROR);
     let unreachable = "Error: Cannot connect to Podman";
     let result = check_under(
         &tree,
@@ -1564,29 +1563,40 @@ pub(crate) fn a_missing_locked_input_is_not_the_builds_failure() {
     assert_eq!(sdk_containers(&tree), Vec::<String>::new());
 }
 
-/// What Podman prints when it can't pull the SDK image because the registry doesn't answer.
+/// An example of a Podman pull error when the SDK registry's host can't be resolved.
 const PULL_FAILED: &str = "Error: initializing source docker://mcr.microsoft.com/dotnet/sdk:10.0.405: pinging container registry mcr.microsoft.com: Get \"https://mcr.microsoft.com/v2/\": dial tcp: lookup mcr.microsoft.com: no such host";
 
-/// What a locked `dotnet restore` prints when it can't reach the package feed to download a
-/// package the lock file names.
+/// An example of a locked restore error when the public feed's service index can't be loaded.
 const FEED_FAILED: &str = "/build/tests/acceptance/graph/dotnet/Client.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json.";
 
-/// What a locked `dotnet restore` prints when the committed lock file doesn't match the project.
+/// An example of a locked restore error when the lock file doesn't match the project.
 const LOCK_STALE: &str = "/build/tests/acceptance/graph/dotnet/Client.csproj : error NU1004: The packages lock file is inconsistent with the project dependencies so restore can't be run in locked mode. Disable the RestoreLockedMode MSBuild property or pass an explicit `--force-evaluate` option to run restore to update the lock file.";
 
 /// A statement that compiles.
 const COMPILING: &str = "int answer = 42;";
+
+fn stand_in_client(tree: &Tree, sdk: &str, statement: &str) -> (String, String) {
+    tree.install_engine();
+    client_project(
+        tree,
+        "graph",
+        &format!("FROM {sdk}"),
+        "dotnet/Client.csproj",
+        statement,
+    )
+}
+
+fn check_client_setup(tree: &Tree, sdk: &str, vars: &[(&str, &str)]) -> Checked {
+    let (base, own) = stand_in_client(tree, sdk, COMPILING);
+    check_under(tree, &base, &own, "graph", "58", vars)
+}
 
 /// Checks a committed client test program that would compile, with `var` set to `said` for the
 /// stand-in engine, and asserts that the check exits `code` with a `finding` line that keeps what
 /// the engine or `dotnet` said, and no line of the other kind.
 fn client_setup_fails(name: &str, (var, said): (&str, &str), code: i32) {
     let (unprovisioned, failed) = ("environment-unprovisioned", "client-tests-build-failed");
-    let tree = Tree::new(name);
-    tree.install_engine();
-    let from = format!("FROM {SDK}");
-    let (base, own) = client_project(&tree, "graph", &from, "dotnet/Client.csproj", COMPILING);
-    let result = check_under(&tree, &base, &own, "graph", "58", &[(var, said)]);
+    let result = check_client_setup(&Tree::new(name), SDK, &[(var, said)]);
     assert_eq!(result.code, Some(code), "{name}: {}", result.stderr);
     let (found, not) = if code == 6 {
         (unprovisioned, failed)
@@ -1621,9 +1631,7 @@ pub(crate) fn a_client_restore_defect_stays_the_builds_failure() {
     client_setup_fails("client-lock-stale", (RESTORE_FAILS, LOCK_STALE), 1);
     client_setup_fails("client-restore-says-pull", (RESTORE_FAILS, PULL_FAILED), 1);
     let tree = Tree::new("client-pull-fails-unowned");
-    tree.install_engine();
-    let from = format!("FROM {SDK}");
-    let (base, _) = client_project(&tree, "graph", &from, "dotnet/Client.csproj", COMPILING);
+    let (base, _) = stand_in_client(&tree, SDK, COMPILING);
     fs::write(tree.work().join("unowned.txt"), "").unwrap();
     let own = commit(&tree.work(), "Change a file the build doesn't own");
     let result = check_under(
@@ -1655,10 +1663,12 @@ impl ClientFlow {
     const RUN: &'static str = "client";
 
     fn new(name: &str, statement: &str) -> Self {
+        Self::with_sdk(name, statement, SDK)
+    }
+
+    fn with_sdk(name: &str, statement: &str, sdk: &str) -> Self {
         let tree = Tree::new(name);
-        tree.install_engine();
-        let from = format!("FROM {SDK}");
-        let (base, own) = client_project(&tree, "graph", &from, "dotnet/Client.csproj", statement);
+        let (base, own) = stand_in_client(&tree, sdk, statement);
         let (build, validation) = validation_under(&tree, (&base, &own), "graph", "58");
         let step = "build-the-fake";
         let command = [vec!["prompts".to_owned()], validation].concat();
@@ -1701,15 +1711,12 @@ impl ClientFlow {
 
     /// The runner, in the tree's environment with `vars` after it.
     fn runner(&self, vars: &[(&str, &str)]) -> Command {
-        let mut command = Command::new(crate::walk::build_runner());
-        self.tree.environment(&mut command);
+        let mut command = build_check_command(crate::walk::build_runner(), &self.tree);
         command
             .env("HOME", &self.tree.root)
             .env("USERPROFILE", &self.tree.root)
             .env_remove("FACTORY_RUNNER_MINUTE")
-            .envs(vars.iter().copied())
-            .current_dir(self.tree.work())
-            .stdin(Stdio::null());
+            .envs(vars.iter().copied());
         command
     }
 
@@ -1764,6 +1771,19 @@ impl ClientFlow {
             .unwrap_or_default()
             .lines()
             .count()
+    }
+
+    fn assert_counted_failure(&self, name: &str, out: &Output, record: &Value) {
+        assert_eq!(out.status.code(), Some(3), "{name}: {}", shown(out));
+        assert_eq!(record["status"], "blocked", "{name}: {record}");
+        assert_eq!(record["blocked"]["cause"], "attempts", "{name}: {record}");
+        assert_eq!(self.dispatched(), 2, "{name}: {record}");
+        let results = record["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2, "{name}: {record}");
+        for (at, result) in results.iter().enumerate() {
+            assert_eq!(result["attempt"], at + 1, "{name}: {record}");
+            assert_eq!(result["passed"], false, "{name}: {record}");
+        }
     }
 }
 
@@ -1841,34 +1861,17 @@ pub(crate) fn a_client_build_defect_under_the_runner_counts_an_attempt() {
         ),
         ("client-compile-counts", &[][..], CSHARP_ERROR),
     ] {
-        let flow = ClientFlow::new(name, statement);
-        let out = flow.start(vars);
-        assert!(!out.status.success(), "{name}: {}", shown(&out));
-        let record = flow.status();
-        assert_ne!(
-            record["blocked"]["cause"], "environment",
-            "{name}: {record}"
-        );
-        let results = record["results"].as_array().unwrap();
-        assert_eq!(results.len(), 2, "{name}: {record}");
-        for (at, result) in results.iter().enumerate() {
-            assert_eq!(result["attempt"], at + 1, "{name}: {record}");
-            assert_eq!(result["passed"], false, "{name}: {record}");
-        }
-        assert_eq!(flow.dispatched(), 2, "{name}");
+        client_build_counts(name, statement, vars);
     }
 }
 
-/// What Podman prints when it can't pull the SDK image because the registry's address refuses
-/// the connection.
+/// An example of a Podman pull error when the SDK registry's address refuses the connection.
 const PULL_REFUSED: &str = "Error: initializing source docker://mcr.microsoft.com/dotnet/sdk:10.0.405: pinging container registry mcr.microsoft.com: Get \"https://mcr.microsoft.com/v2/\": dial tcp 10.0.0.1:443: connect: connection refused";
 
-/// What Podman prints when it can't pull the SDK image because the registry's TLS handshake
-/// times out.
+/// An example of a Podman pull error when the SDK registry's TLS handshake times out.
 const PULL_TIMED_OUT: &str = "Error: initializing source docker://mcr.microsoft.com/dotnet/sdk:10.0.405: pinging container registry mcr.microsoft.com: Get \"https://mcr.microsoft.com/v2/\": net/http: TLS handshake timeout";
 
-/// What a locked `dotnet restore` prints when it can't load the service index of a feed other
-/// than `NuGet`'s public one.
+/// An example of a locked restore error when a private feed's service index can't be loaded.
 const PRIVATE_FEED: &str = "/build/tests/acceptance/graph/dotnet/Client.csproj : error NU1301: Unable to load the service index for source https://packages.example.com/v3/index.json.";
 
 /// An SDK image the engine can't pull because the registry's address refuses the connection
@@ -1883,17 +1886,7 @@ pub(crate) fn a_client_sdk_pull_refused_at_an_address_is_not_the_builds_failure(
 /// `environment-unprovisioned`, and the marker the script prints comes before the error.
 pub(crate) fn a_client_build_error_after_the_marker_stays_the_builds_failure() {
     let tree = Tree::new("client-build-marker");
-    tree.install_engine();
-    let from = format!("FROM {SDK}");
-    let (base, own) = client_project(&tree, "graph", &from, "dotnet/Client.csproj", COMPILING);
-    let result = check_under(
-        &tree,
-        &base,
-        &own,
-        "graph",
-        "58",
-        &[(BUILD_FAILS, FEED_FAILED)],
-    );
+    let result = check_client_setup(&tree, SDK, &[(BUILD_FAILS, FEED_FAILED)]);
     assert_eq!(result.code, Some(1), "{}", result.stderr);
     let failed = "build-the-fake: client-tests-build-failed: ";
     assert!(result.stderr.contains(failed), "{}", result.stderr);
@@ -1916,31 +1909,20 @@ pub(crate) fn a_client_sdk_pull_tls_timeout_is_not_the_builds_failure() {
     client_setup_fails("client-pull-tls", (SDK_PULL_FAILS, PULL_TIMED_OUT), 6);
 }
 
-/// Under the real runner, a client test program that would compile, with `vars` set for the
-/// stand-in engine, fails the build's check as an ordinary counted attempt: the run isn't
-/// blocked on its environment, and the build is dispatched again.
-fn client_setup_counts(name: &str, vars: &[(&str, &str)]) {
-    let flow = ClientFlow::new(name, COMPILING);
+fn client_build_counts(name: &str, statement: &str, vars: &[(&str, &str)]) {
+    let flow = ClientFlow::new(name, statement);
     let out = flow.start(vars);
-    assert!(!out.status.success(), "{name}: {}", shown(&out));
-    let record = flow.status();
-    assert_ne!(
-        record["blocked"]["cause"], "environment",
-        "{name}: {record}"
-    );
-    let results = record["results"].as_array().unwrap();
-    assert_eq!(results.len(), 2, "{name}: {record}");
-    for (at, result) in results.iter().enumerate() {
-        assert_eq!(result["attempt"], at + 1, "{name}: {record}");
-        assert_eq!(result["passed"], false, "{name}: {record}");
-    }
-    assert_eq!(flow.dispatched(), 2, "{name}");
+    flow.assert_counted_failure(name, &out, &flow.status());
 }
 
 /// Under the real runner, a `dotnet build` that prints a `NuGet` feed error after the script's
 /// build marker fails the build's check as an ordinary counted attempt.
 pub(crate) fn a_client_build_feed_error_under_the_runner_counts_an_attempt() {
-    client_setup_counts("client-build-feed", &[(BUILD_FAILS, FEED_FAILED)]);
+    client_build_counts(
+        "client-build-feed",
+        COMPILING,
+        &[(BUILD_FAILS, FEED_FAILED)],
+    );
 }
 
 /// Under the real runner, a restore that reports the public feed's service index unavailable
@@ -1948,13 +1930,148 @@ pub(crate) fn a_client_build_feed_error_under_the_runner_counts_an_attempt() {
 /// ordinary counted attempt.
 pub(crate) fn a_public_feed_error_beside_a_lock_error_counts_an_attempt() {
     let said = format!("{FEED_FAILED}\n{LOCK_STALE}");
-    client_setup_counts("client-feed-lock", &[(RESTORE_FAILS, said.as_str())]);
+    client_build_counts("client-feed-lock", COMPILING, &[(RESTORE_FAILS, &said)]);
 }
 
 /// Under the real runner, a restore that can't load the service index of a feed other than
 /// `NuGet`'s public one fails the build's check as an ordinary counted attempt.
 pub(crate) fn a_private_feed_error_counts_an_attempt() {
-    client_setup_counts("client-private-feed", &[(RESTORE_FAILS, PRIVATE_FEED)]);
+    client_build_counts(
+        "client-private-feed",
+        COMPILING,
+        &[(RESTORE_FAILS, PRIVATE_FEED)],
+    );
+}
+
+/// Checks the same setup fault directly and under the runner before asserting either outcome.
+fn client_setup_failure_counts(
+    name: &str,
+    sdk: &str,
+    (var, said): (&str, &str),
+    diagnostics: &[&str],
+) {
+    let tree = Tree::new(name);
+    let vars = [(var, said)];
+    let direct = check_client_setup(&tree, sdk, &vars);
+    let flow = ClientFlow::with_sdk(&format!("{name}-runner"), COMPILING, sdk);
+    let out = flow.start(&vars);
+    let record = flow.status();
+    assert_eq!(sdk_containers(&tree), [sdk]);
+    assert!(
+        sdk_containers(&flow.tree).iter().any(|image| image == sdk),
+        "{name}: {}",
+        shown(&out)
+    );
+    assert!(
+        !direct.stderr.contains(".NET client build started."),
+        "{}",
+        direct.stderr
+    );
+    assert_eq!(
+        direct.code,
+        Some(1),
+        "{name}: {}\nRunner output:\n{}\nRunner record: {record}",
+        direct.stderr,
+        shown(&out)
+    );
+    let finding = "build-the-fake: client-tests-build-failed: ";
+    direct.names(finding);
+    assert!(!direct.stderr.contains("environment-unprovisioned"));
+    flow.assert_counted_failure(name, &out, &record);
+    let repairs = record["repairs"].as_array().unwrap();
+    assert_eq!(repairs.len(), 2, "{name}: {record}");
+    for (at, repair) in repairs.iter().enumerate() {
+        assert_eq!(repair["attempt"], at + 1, "{name}: {record}");
+        let actual = repair["actual"].as_str().unwrap();
+        assert!(actual.contains("exited with status 1"), "{actual}");
+        let (_, mut rest) = actual
+            .split_once(finding)
+            .unwrap_or_else(|| panic!("{actual}"));
+        for diagnostic in diagnostics {
+            rest = rest
+                .split_once(*diagnostic)
+                .unwrap_or_else(|| {
+                    panic!("Missing or out-of-order diagnostic: {diagnostic}\n{actual}")
+                })
+                .1;
+        }
+    }
+}
+
+/// A pinned SDK image from a registry other than the default one that the engine can't pull
+/// stays the build's failure, directly and under the runner, as an ordinary counted attempt.
+pub(crate) fn a_non_default_client_sdk_registry_failure_counts_an_attempt() {
+    let sdk = SDK.replace("mcr.microsoft.com", "registry.example.test");
+    let said = PULL_FAILED.replace("mcr.microsoft.com", "registry.example.test");
+    client_setup_failure_counts(
+        "client-other-registry",
+        &sdk,
+        (SDK_PULL_FAILS, &said),
+        &[&said],
+    );
+}
+
+/// The public feed's error with the same project's indented connection detail still parks the
+/// build, but beside another project's feed error indented the same way it counts an attempt.
+pub(crate) fn a_public_feed_error_beside_an_indented_other_project_feed_error_counts_an_attempt() {
+    // The examples use the same indentation for a connection detail and an independent error.
+    let detail = "/build/tests/acceptance/graph/dotnet/Client.csproj : error NU1301:   Connection refused (api.nuget.org:443)";
+    let public = format!("{FEED_FAILED}\n{detail}");
+    // Run the control first so the mixed case's assertion cannot prevent it from running.
+    client_setup_parks("client-feed-with-detail-parks", (RESTORE_FAILS, &public));
+
+    let other = "/build/tests/acceptance/graph/dotnet/Other.csproj : error NU1301:   Unable to load the service index for source https://packages.example.com/v3/index.json.";
+    let mixed = format!("{FEED_FAILED}\n{other}");
+    client_setup_failure_counts(
+        "client-feed-with-other-project",
+        SDK,
+        (RESTORE_FAILS, &mixed),
+        &[FEED_FAILED, other],
+    );
+}
+
+/// The test binary's entry point for running both checks with inherited stand-in faults.
+pub(crate) const INHERITED_SDK_FAILURES_MODE: &str = "check-inherited-sdk-stand-in-failures";
+
+/// Stand-in SDK faults that the test process inherits don't reach the checks of a compiling
+/// client program, directly or under the runner.
+pub(crate) fn inherited_sdk_stand_in_failures_do_not_leak_into_client_checks() {
+    let build_example = "Program.cs(1,1): error CS1002: Inherited stand-in build failure.";
+    let out = Command::new(env::current_exe().unwrap())
+        .arg(INHERITED_SDK_FAILURES_MODE)
+        .env(SDK_PULL_FAILS, PULL_FAILED)
+        .env(RESTORE_FAILS, FEED_FAILED)
+        .env(BUILD_FAILS, build_example)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", shown(&out));
+}
+
+/// Runs and checks the two build paths inside the process that inherited the stand-in faults.
+pub(crate) fn check_inherited_sdk_stand_in_failures() {
+    let tree = Tree::new("client-inherited-direct");
+    let direct = check_client_setup(&tree, SDK, &[]);
+    let flow = ClientFlow::new("client-inherited-runner", COMPILING);
+    let out = flow.start(&[]);
+    let record = flow.status();
+    assert_eq!(sdk_containers(&tree), [SDK]);
+    assert_eq!(sdk_containers(&flow.tree), [SDK]);
+    assert_eq!(
+        direct.code,
+        Some(0),
+        "{}\nRunner output:\n{}\nRunner record: {record}",
+        direct.stderr,
+        shown(&out)
+    );
+    direct.passes("build-the-fake");
+    assert!(out.status.success(), "{}\n{record}", shown(&out));
+    assert_eq!(record["status"], "complete", "{record}");
+    let results = record["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1, "{record}");
+    assert_eq!(results[0]["attempt"], 1, "{record}");
+    assert_eq!(results[0]["passed"], true, "{record}");
+    assert_eq!(flow.dispatched(), 1, "{record}");
 }
 
 /// Package builds of two fixtures whose packages share a name, run with a shared target folder,
