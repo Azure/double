@@ -83,6 +83,9 @@
   "python-unconfigured-vault-name": [
     "tests/acceptance/key-vault/run.py::test_python_unconfigured_vault_name_is_misdirected"
   ],
+  "python-wrong-typed-secret-property": [
+    "tests/acceptance/key-vault/run.py::test_python_wrong_typed_secret_properties"
+  ],
   "python-wildcard-vault-name": [
     "tests/acceptance/key-vault/run.py::test_python_wildcard_vault_names"
   ]

@@ -6,7 +6,7 @@ use azure_double_provider::{Call, Response, http::StatusCode};
 use azure_double_state::Precondition;
 use serde_json::{Value, json};
 
-use crate::{DeletedSecret, KeyVault, Secret, SecretState, SecretVersion, paging};
+use crate::{DeletedSecret, KeyVault, Secret, SecretState, SecretVersion, paging, properties};
 
 pub(crate) fn set(
     vault: &KeyVault,
@@ -41,33 +41,27 @@ pub(crate) fn set(
             Some(SecretState::Deleted(_)) => return vault.recoverable_conflict(),
             None => None,
         };
+        // Read only after the conflict check, so that a deleted name answers `409` for any body.
+        let properties = match properties::read(&input) {
+            Ok(properties) => properties,
+            Err(message) => return vault.bad_parameter(&message),
+        };
         let precondition = entry.as_ref().map_or(Precondition::Absent, |entry| {
             Precondition::Matches(entry.version)
         });
         let version = vault.version_identifier();
         let mut versions = current.map_or_else(Vec::new, |secret| secret.versions.clone());
-        let attributes = input.get("attributes");
         let now = vault.now();
         versions.push(SecretVersion {
             version,
             value: value.to_owned(),
-            content_type: input
-                .get("contentType")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            enabled: attributes
-                .and_then(|v| v.get("enabled"))
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
-            not_before: attributes
-                .and_then(|v| v.get("nbf"))
-                .and_then(Value::as_i64),
-            expires: attributes
-                .and_then(|v| v.get("exp"))
-                .and_then(Value::as_i64),
+            content_type: properties.content_type,
+            enabled: properties.enabled.unwrap_or(true),
+            not_before: properties.not_before,
+            expires: properties.expires,
             created: now,
             updated: now,
-            tags: KeyVault::tags(input.get("tags")),
+            tags: properties.tags.unwrap_or_default(),
         });
         let secret = Secret {
             name: name.to_owned(),
@@ -182,23 +176,24 @@ pub(crate) fn update(
                 &json!({"error":{"code":"SecretNotFound","message":format!("UpdateSecret: version '{version}' of secret '{name}' was not found.")}}),
             );
         };
-        if let Some(tags) = input.get("tags") {
-            item.tags = KeyVault::tags(Some(tags));
+        // Read only after the lookups, so that a missing secret or version answers `404` for any body.
+        let properties = match properties::read(&input) {
+            Ok(properties) => properties,
+            Err(message) => return vault.bad_parameter(&message),
+        };
+        if let Some(tags) = &properties.tags {
+            item.tags.clone_from(tags);
         }
-        if let Some(content_type) = input.get("contentType").and_then(Value::as_str) {
-            item.content_type = Some(content_type.to_owned());
+        if let Some(content_type) = &properties.content_type {
+            item.content_type = Some(content_type.clone());
         }
-        if let Some(enabled) = input
-            .get("attributes")
-            .and_then(|v| v.get("enabled"))
-            .and_then(Value::as_bool)
-        {
+        if let Some(enabled) = properties.enabled {
             item.enabled = enabled;
         }
-        if let Some(not_before) = input["attributes"]["nbf"].as_i64() {
+        if let Some(not_before) = properties.not_before {
             item.not_before = Some(not_before);
         }
-        if let Some(expires) = input["attributes"]["exp"].as_i64() {
+        if let Some(expires) = properties.expires {
             item.expires = Some(expires);
         }
         item.updated = vault.now();

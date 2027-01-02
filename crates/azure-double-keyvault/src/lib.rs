@@ -26,6 +26,7 @@ mod authority;
 mod backup;
 mod declaration;
 mod paging;
+mod properties;
 mod routing;
 mod store;
 mod vault_origin;
@@ -195,6 +196,13 @@ impl KeyVault {
         }
     }
 
+    fn bad_parameter(&self, message: &str) -> Response {
+        self.response(
+            StatusCode::BAD_REQUEST,
+            &json!({"error":{"code":"BadParameter","message":message}}),
+        )
+    }
+
     fn recoverable_conflict(&self) -> Response {
         self.response(
             StatusCode::CONFLICT,
@@ -358,15 +366,6 @@ impl KeyVault {
                 &json!({"error":{"code":"InvalidRequest","message":format!("The {operation} request body must be valid JSON.")}}),
             )
         })
-    }
-
-    fn tags(value: Option<&Value>) -> BTreeMap<String, String> {
-        value
-            .and_then(Value::as_object)
-            .into_iter()
-            .flat_map(|object| object.iter())
-            .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
-            .collect()
     }
 
     /// Checks `name` against the published secret-name pattern (`SECRET_NAME_PATTERN`), without a

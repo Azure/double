@@ -980,6 +980,180 @@ fn disabled_secret_get_returns_the_sourced_forbidden_error() {
     );
 }
 
+/// Request properties of a type the pinned contract doesn't give them, each with the name the
+/// refusal has to give.
+fn wrong_typed_properties() -> Vec<(Value, &'static str)> {
+    vec![
+        (json!({"contentType": 7}), "contentType"),
+        (json!({"contentType": {}}), "contentType"),
+        (json!({"attributes": "enabled"}), "attributes"),
+        (json!({"attributes": []}), "attributes"),
+        (
+            json!({"attributes": {"enabled": "false"}}),
+            "attributes.enabled",
+        ),
+        (json!({"attributes": {"enabled": 0}}), "attributes.enabled"),
+        (json!({"attributes": {"nbf": "1"}}), "attributes.nbf"),
+        (json!({"attributes": {"nbf": 1.5}}), "attributes.nbf"),
+        (
+            json!({"attributes": {"exp": "2030-01-01T00:00:00Z"}}),
+            "attributes.exp",
+        ),
+        (json!({"attributes": {"exp": u64::MAX}}), "attributes.exp"),
+        (json!({"tags": "owner"}), "tags"),
+        (json!({"tags": ["owner"]}), "tags"),
+        (json!({"tags": {"kept": "yes", "count": 1}}), "tags"),
+        (json!({"tags": {"owner": null}}), "tags"),
+    ]
+}
+
+fn assert_refused(status: u16, error: &Value, property: &str) {
+    assert_eq!(status, 400, "{property}: {error}");
+    assert_eq!(error["error"]["code"], "BadParameter", "{error}");
+    let message = error["error"]["message"].as_str().expect("a message");
+    assert!(
+        message.starts_with(&format!("Property {property} has invalid value.")),
+        "{message}"
+    );
+}
+
+#[test]
+fn set_secret_refuses_a_wrong_typed_property_and_stores_nothing() {
+    let server = Server::start();
+    for (mut body, property) in wrong_typed_properties() {
+        body["value"] = json!("synthetic");
+        let (status, error) = server.request("PUT", "/secrets/sample-secret", &body);
+        assert_refused(status, &error, property);
+        let (status, read) = server.request("GET", "/secrets/sample-secret", &json!({}));
+        assert_eq!(status, 404, "{body}: {read}");
+    }
+}
+
+#[test]
+fn update_secret_refuses_a_wrong_typed_property_and_changes_nothing() {
+    let mut server = Server::start();
+    server.pin_clock("2026-01-01T00:00:00Z");
+    let (status, set) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic", "contentType": "text/plain", "tags": {"owner": "test"}}),
+    );
+    assert_eq!(status, 200, "{set}");
+    // A later instant, so that a refused update that stamped `updated` would show.
+    server.pin_clock("2026-01-01T00:00:01Z");
+    let versioned = format!("/secrets/sample-secret/{}", version_of(&set));
+    for path in [versioned.as_str(), "/secrets/sample-secret/"] {
+        for (mut body, property) in wrong_typed_properties() {
+            // A valid change beside the invalid one must not be applied either.
+            if property == "contentType" {
+                body["tags"] = json!({"owner": "changed"});
+            } else {
+                body["contentType"] = json!("application/json");
+            }
+            let (status, error) = server.request("PATCH", path, &body);
+            assert_refused(status, &error, property);
+        }
+        for body in [json!([]), json!("enabled"), json!(null)] {
+            let (status, error) = server.request("PATCH", path, &body);
+            assert_eq!(status, 400, "{body}: {error}");
+            assert_eq!(error["error"]["code"], "BadParameter", "{error}");
+        }
+    }
+    let (status, read) = server.request("GET", "/secrets/sample-secret", &json!({}));
+    assert_eq!(status, 200, "{read}");
+    for member in ["id", "attributes", "contentType", "tags"] {
+        assert_eq!(read[member], set[member], "{member}");
+    }
+}
+
+#[test]
+fn malformed_update_of_a_missing_secret_is_not_found() {
+    let server = Server::start();
+    for (body, property) in wrong_typed_properties() {
+        let (status, error) = server.request("PATCH", "/secrets/absent-secret/", &body);
+        assert_eq!(status, 404, "{property}: {error}");
+        assert_eq!(error["error"]["code"], "SecretNotFound", "{error}");
+    }
+}
+
+#[test]
+fn malformed_update_of_a_missing_version_is_not_found() {
+    let server = Server::start();
+    let (status, set) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic"}),
+    );
+    assert_eq!(status, 200, "{set}");
+    for (body, property) in wrong_typed_properties() {
+        let (status, error) = server.request(
+            "PATCH",
+            "/secrets/sample-secret/00000000000000000000000000000000",
+            &body,
+        );
+        assert_eq!(status, 404, "{property}: {error}");
+        assert_eq!(error["error"]["code"], "SecretNotFound", "{error}");
+    }
+}
+
+#[test]
+fn malformed_set_of_a_deleted_name_conflicts() {
+    let server = Server::start();
+    let (status, set) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic"}),
+    );
+    assert_eq!(status, 200, "{set}");
+    let (status, deleted) = server.request("DELETE", "/secrets/sample-secret", &json!({}));
+    assert_eq!(status, 200, "{deleted}");
+    for (mut body, property) in wrong_typed_properties() {
+        body["value"] = json!("synthetic");
+        let (status, error) = server.request("PUT", "/secrets/sample-secret", &body);
+        assert_eq!(status, 409, "{property}: {error}");
+        assert_eq!(error["error"]["code"], "Conflict", "{error}");
+    }
+}
+
+#[test]
+fn null_secret_properties_are_read_as_omitted() {
+    let server = Server::start();
+    let nulls = json!({"enabled": null, "nbf": null, "exp": null});
+    let (status, set) = server.request(
+        "PUT",
+        "/secrets/sample-secret",
+        &json!({"value": "synthetic", "contentType": null, "attributes": nulls, "tags": null}),
+    );
+    assert_eq!(status, 200, "{set}");
+    assert_eq!(set["attributes"]["enabled"], true);
+    let path = format!("/secrets/sample-secret/{}", version_of(&set));
+    let (status, before) = server.request(
+        "PATCH",
+        &path,
+        &json!({
+            "contentType": "text/plain",
+            "attributes": {"enabled": false, "nbf": 1, "exp": 2},
+            "tags": {"owner": "test"}
+        }),
+    );
+    assert_eq!(status, 200, "{before}");
+    let (status, updated) = server.request(
+        "PATCH",
+        &path,
+        &json!({"contentType": null, "attributes": null}),
+    );
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated["contentType"], before["contentType"]);
+    // Every update stamps `updated`, so it can differ between the two responses.
+    let mut attributes = updated["attributes"].clone();
+    attributes["updated"] = before["attributes"]["updated"].clone();
+    assert_eq!(attributes, before["attributes"]);
+    assert_eq!(updated["tags"], before["tags"]);
+    let (status, untagged) = server.request("PATCH", &path, &json!({"tags": null}));
+    assert_eq!(status, 200, "{untagged}");
+    assert!(untagged.get("tags").is_none(), "{untagged}");
+}
+
 /// The maxresults standing decision: the real service rejects an out-of-range `maxresults`
 /// rather than silently clamping it (confirmed via azure-sdk-for-net#19802, a customer report
 /// that the service itself throws for values outside 1-25), so this provider does the same.
