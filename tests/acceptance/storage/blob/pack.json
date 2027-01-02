@@ -341,6 +341,244 @@
           "version": "12.29.1"
         }
       }
+    },
+    {
+      "case": {
+        "id": "container-get-properties",
+        "kind": "positive",
+        "initial_state": "The account from arm-create-storage-account exists, with no container named container-properties.",
+        "action": "BlobContainerClient creates container container-properties with metadata origin=test, then calls GetProperties().",
+        "expected_result": "Create 201; Get Container Properties 200 with the metadata, the ETag of the creation, Last-Modified, lease state available, and lease status unlocked.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L789",
+          "license": "MIT",
+          "version": "2026-04-06"
+        },
+        "comparison_rules": "Compare each status, the metadata, the ETags, and the lease values. Dates and request IDs are generated and ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "container-set-metadata",
+        "kind": "state-transition",
+        "initial_state": "The account exists, with no container named container-metadata.",
+        "action": "BlobContainerClient creates the container with metadata origin=test, calls SetMetadata with stage=two, reads the properties, calls SetMetadata with an empty dictionary, and reads the properties again.",
+        "expected_result": "Set Container Metadata answers 200 with a new ETag; the properties then hold only stage=two. The empty set answers 200 and leaves no metadata.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L1026",
+          "license": "MIT",
+          "version": "2026-04-06"
+        },
+        "comparison_rules": "Compare each status, the metadata, and that the ETag changes. Dates and request IDs are generated and ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "container-set-metadata-invalid",
+        "kind": "negative",
+        "initial_state": "The account exists, with no container named container-metadata-invalid.",
+        "action": "BlobContainerClient creates the container with metadata origin=test, calls SetMetadata with the name not-valid, and reads the properties.",
+        "expected_result": "400 InvalidMetadata, and the metadata stays origin=test.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/storageservices/common-rest-api-error-codes",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2027-01-01",
+          "content": "InvalidMetadata | Bad Request (400) | The specified metadata is invalid. It includes characters that aren't permitted."
+        },
+        "comparison_rules": "Compare the status, x-ms-error-code, the body's Code, and the unchanged metadata. The Message is ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-set-metadata",
+        "kind": "state-transition",
+        "initial_state": "The account exists, with no container named blob-metadata.",
+        "action": "After uploading greeting.txt with metadata origin=test, BlobClient calls SetMetadata with stage=two, reads the properties, calls SetMetadata with an empty dictionary, and reads the properties again.",
+        "expected_result": "Set Blob Metadata answers 200 with a new ETag; the properties then hold only stage=two and the same content type. The empty set answers 200 and leaves no metadata.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L5168",
+          "license": "MIT",
+          "version": "2026-04-06"
+        },
+        "comparison_rules": "Compare each status, the metadata, the content type, and that the ETag changes. Dates and request IDs are generated and ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-set-metadata-invalid",
+        "kind": "negative",
+        "initial_state": "The account exists, with no container named blob-metadata-invalid.",
+        "action": "After uploading greeting.txt with metadata origin=test, BlobClient calls SetMetadata with the name not-valid and reads the properties.",
+        "expected_result": "400 InvalidMetadata, and the metadata stays origin=test.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/storageservices/common-rest-api-error-codes",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2027-01-01",
+          "content": "InvalidMetadata | Bad Request (400) | The specified metadata is invalid. It includes characters that aren't permitted."
+        },
+        "comparison_rules": "Compare the status, x-ms-error-code, the body's Code, and the unchanged metadata. The Message is ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-set-http-headers",
+        "kind": "state-transition",
+        "initial_state": "The account exists, with no container named blob-headers.",
+        "action": "After uploading greeting.txt, BlobClient calls SetHttpHeaders with a content type, encoding, language, disposition, cache control, and the MD5 of the content, reads the properties, calls SetHttpHeaders with none, reads the properties again, and downloads the blob.",
+        "expected_result": "Each call answers 200. The properties first hold each value, and then none of them, with the metadata unchanged. The download answers the content type application/octet-stream.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L4774",
+          "license": "MIT",
+          "version": "2026-04-06"
+        },
+        "comparison_rules": "Compare each status and each content property. ETags, dates, and request IDs are generated and ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-set-http-headers-invalid-md5",
+        "kind": "negative",
+        "initial_state": "The account exists, with no container named blob-headers-invalid-md5.",
+        "action": "After uploading greeting.txt as text/plain, BlobClient calls SetHttpHeaders with a 3-byte ContentHash and reads the properties.",
+        "expected_result": "400 InvalidMd5, and the content type stays text/plain.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/storageservices/common-rest-api-error-codes",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2027-01-01",
+          "content": "InvalidMd5 | Bad Request (400) | The MD5 value specified in the request is invalid. The MD5 value must be 128 bits and Base64-encoded."
+        },
+        "comparison_rules": "Compare the status, x-ms-error-code, the body's Code, and the unchanged content type. The Message is ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-download-range",
+        "kind": "positive",
+        "initial_state": "The account exists, with no container named range.",
+        "action": "After uploading the 13 bytes \"Hello, world!\", BlobClient downloads the range of 5 bytes at offset 7, and the range from offset 7 to the end.",
+        "expected_result": "Each answers 206: \"world\" with Content-Range bytes 7-11/13, and \"world!\" with bytes 7-12/13.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/storageservices/specifying-the-range-header-for-blob-service-operations",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2027-01-01",
+          "content": "If the offset is valid and does not exceed the blob's total length, the request will return an status code 206 (Partial Content)."
+        },
+        "comparison_rules": "Compare each status, the bytes, and Content-Range.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-download-range-invalid",
+        "kind": "negative",
+        "initial_state": "The account exists, with no container named range-invalid.",
+        "action": "After uploading 13 bytes, BlobClient downloads from offset 13.",
+        "expected_result": "416 InvalidRange.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/storageservices/common-rest-api-error-codes",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2027-01-01",
+          "content": "InvalidRange | Requested Range Not Satisfiable (416) | The range specified is invalid for the current size of the resource."
+        },
+        "comparison_rules": "Compare the status, x-ms-error-code, and the body's Code. The Message is ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-download-chunked",
+        "kind": "positive",
+        "initial_state": "The account exists, with no container named chunked.",
+        "action": "After uploading 13 bytes and an empty blob, BlobClient calls DownloadTo for each with initial and maximum transfer sizes of 4 bytes and one transfer at a time.",
+        "expected_result": "The 13-byte blob arrives whole in four ranged requests, and the empty blob as no bytes.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/storageservices/specifying-the-range-header-for-blob-service-operations",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2027-01-01",
+          "content": "If the offset is invalid and exceeds the blob's total length, the request will return status code 416 (Requested Range Not Satisfiable)."
+        },
+        "comparison_rules": "Compare the downloaded bytes and the number of requests for the 13-byte blob.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "blob-download-if-match-stale",
+        "kind": "negative",
+        "initial_state": "The account exists, with no container named if-match.",
+        "action": "BlobClient uploads greeting.txt, overwrites it, and downloads it with IfMatch set to the first upload's ETag.",
+        "expected_result": "412 ConditionNotMet.",
+        "source": {
+          "location": "https://learn.microsoft.com/rest/api/storageservices/specifying-conditional-headers-for-blob-service-operations",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2027-01-01",
+          "content": "If-Match | An ETag value. Specify this header to perform the operation only if the resource's ETag matches the value specified. [...] Consider a Get Blob request containing the If-Match and If-Modified-Since headers. [...] If-Match | 412 (Precondition Failed)"
+        },
+        "comparison_rules": "Compare the status, x-ms-error-code, and the body's Code. The Message is ignored.",
+        "api_version": "2026-10-06",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; no outbound network.",
+        "client": {
+          "name": "Azure.Storage.Blobs",
+          "version": "12.30.2"
+        }
+      }
     }
   ]
 }
