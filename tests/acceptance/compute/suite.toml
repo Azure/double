@@ -17,6 +17,8 @@ required = [
     "group-delete-after-sets",
     "subscription-pages",
     "update-tags-and-capacity",
+    "power-actions-and-instance-view",
+    "power-action-local-boundary",
 ]
 
 [excluded]

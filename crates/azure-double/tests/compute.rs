@@ -305,6 +305,163 @@ fn assert_patch_refused(body: &str, named: &str) {
     assert_eq!(request("GET", &item, "").json(), stored);
 }
 
+/// An instance with one scale set, and the set's path without the API version.
+fn start_with_set() -> (Graph, String, String) {
+    let (graph, bearer) = start();
+    let group = format!("/subscriptions/{SUBSCRIPTION}/resourceGroups/Builders");
+    let created = send_as(
+        &graph,
+        &bearer,
+        "PUT",
+        &format!("{group}?api-version=2024-11-01"),
+        &[],
+        r#"{"location":"westus"}"#,
+    );
+    assert_eq!(created.status, 201, "{}", created.text());
+    let set = format!("{group}/providers/Microsoft.Compute/virtualMachineScaleSets/Agents");
+    let put = send_as(
+        &graph,
+        &bearer,
+        "PUT",
+        &format!("{set}?api-version=2026-03-01"),
+        &[],
+        &uniform(&group).to_string(),
+    );
+    assert_eq!(put.status, 201, "{}", put.text());
+    (graph, bearer, set)
+}
+
+fn instance_view(capacity: u64) -> Value {
+    json!({
+        "virtualMachine":{"statusesSummary":[
+            {"code":"ProvisioningState/succeeded","count":capacity}
+        ]},
+        "statuses":[{"code":"ProvisioningState/succeeded","level":"Info",
+            "displayStatus":"Provisioning succeeded"}]
+    })
+}
+
+// covers: compute VirtualMachineScaleSets_Start
+// covers: compute VirtualMachineScaleSets_PowerOff
+// covers: compute VirtualMachineScaleSets_Deallocate
+// covers: compute VirtualMachineScaleSets_Restart
+// covers: compute VirtualMachineScaleSets_GetInstanceView
+#[test]
+fn power_actions_on_the_whole_set_complete_through_their_poll() {
+    let (graph, bearer, set) = start_with_set();
+    let request =
+        |method: &str, path: &str, body: &str| send_as(&graph, &bearer, method, path, &[], body);
+    let origin = graph
+        .instance
+        .endpoint("resourceManager")
+        .trim_end_matches('/');
+    let item = format!("{set}?api-version=2026-03-01");
+    let view = format!("{set}/instanceView?api-version=2026-03-01");
+    let model = request("GET", &item, "").json();
+
+    for (action, body) in [
+        ("poweroff?skipShutdown=false&", r#"{"instanceIds":["*"]}"#),
+        ("start?", ""),
+        ("restart?", r#"{"instanceIds":["*"]}"#),
+        ("deallocate?hibernate=false&", "{}"),
+        ("poweroff?skipShutdown=true&", ""),
+        ("deallocate?", ""),
+        ("start?", "{}"),
+    ] {
+        let accepted = request(
+            "POST",
+            &format!("{set}/{action}api-version=2026-03-01"),
+            body,
+        );
+        assert_eq!(accepted.status, 202, "{action}: {}", accepted.text());
+        assert_eq!(accepted.header("retry-after"), Some("1"), "{action}");
+        let link = accepted.header("location").expect("action location");
+        let result = request("GET", link.strip_prefix(origin).expect("local link"), "");
+        assert_eq!(result.status, 204, "{action}: {}", result.text());
+        let read = request("GET", &view, "");
+        assert_eq!(read.status, 200, "{action}: {}", read.text());
+        assert_eq!(read.json(), instance_view(3), "{action}");
+        assert_eq!(request("GET", &item, "").json(), model, "{action}");
+    }
+
+    let patched = request("PATCH", &item, r#"{"sku":{"capacity":5}}"#);
+    assert_eq!(patched.status, 200, "{}", patched.text());
+    let view = view.to_ascii_lowercase();
+    assert_eq!(request("GET", &view, "").json(), instance_view(5));
+}
+
+#[test]
+fn power_actions_refuse_instances_hibernation_and_missing_sets() {
+    let (graph, bearer, set) = start_with_set();
+    let request =
+        |method: &str, path: &str, body: &str| send_as(&graph, &bearer, method, path, &[], body);
+
+    for (action, body, named) in [
+        ("start?", r#"{"instanceIds":["0"]}"#, "instanceIds"),
+        ("poweroff?", r#"{"instanceIds":["*","1"]}"#, "instanceIds"),
+        ("deallocate?", r#"{"instanceIds":[]}"#, "instanceIds"),
+        ("restart?", r#"{"instances":["*"]}"#, "instanceIds"),
+        ("restart?", "not JSON", "instanceIds"),
+        ("deallocate?hibernate=true&", "", "hibernate"),
+        ("deallocate?hibernate=True&", "", "hibernate"),
+        ("poweroff?skipShutdown=maybe&", "", "skipShutdown"),
+        ("start?skipShutdown=false&", "", "skipShutdown"),
+        ("restart?hibernate=false&", "", "hibernate"),
+    ] {
+        let refused = request(
+            "POST",
+            &format!("{set}/{action}api-version=2026-03-01"),
+            body,
+        );
+        assert_not_implemented(&refused, named);
+        assert_eq!(refused.header("location"), None, "{action}");
+    }
+
+    let absent = set.replace("Agents", "absent");
+    for action in ["start", "poweroff", "deallocate", "restart"] {
+        let path = format!("{absent}/{action}?api-version=2026-03-01");
+        assert_not_implemented(&request("POST", &path, ""), "existing scale sets");
+    }
+    let view = format!("{absent}/instanceView?api-version=2026-03-01");
+    assert_not_implemented(&request("GET", &view, ""), "existing scale sets");
+    let item = format!("{absent}?api-version=2026-03-01");
+    assert_eq!(request("GET", &item, "").status, 501);
+}
+
+#[test]
+fn a_power_action_racing_a_delete_never_restores_the_set() {
+    let (graph, bearer, set) = start_with_set();
+    let request =
+        |method: &str, path: &str, body: &str| send_as(&graph, &bearer, method, path, &[], body);
+    let item = format!("{set}?api-version=2026-03-01");
+    let stop = format!("{set}/deallocate?api-version=2026-03-01");
+
+    // `Graph` can't cross threads, so the actions take only the port and the credential.
+    let (port, authorization) = (graph.instance.port("resourceManager"), bearer.as_str());
+    let act = || {
+        send(
+            port,
+            "POST",
+            &stop,
+            &[("Authorization", authorization)],
+            b"",
+        )
+    };
+    let started = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let actions = scope.spawn(|| {
+            started.wait();
+            // Stop at the first action that finds the set gone.
+            while act().status == 202 {}
+            act()
+        });
+        started.wait();
+        assert_eq!(request("DELETE", &item, "").status, 202);
+        assert_not_implemented(&actions.join().expect("actions"), "existing scale sets");
+    });
+    assert_eq!(request("GET", &item, "").status, 501);
+}
+
 fn assert_not_implemented(refused: &Answer, named: &str) {
     assert_eq!(refused.status, 501, "{}", refused.text());
     assert_eq!(refused.json()["error"]["code"], "NotImplemented");

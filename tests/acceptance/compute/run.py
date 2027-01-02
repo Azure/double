@@ -303,6 +303,57 @@ class ScaleSets(unittest.TestCase):
                 self.assertIn(f"'{field}'", raised.exception.error.message)
                 self.check_model(self.sets.get("workers", "pool"), model)
 
+    def test_power_actions_and_instance_view(self):
+        self.create_groups()
+        model = uniform(self.subscription)
+        self.put(model)
+        every = {"instanceIds": ["*"]}
+        succeeded = "ProvisioningState/succeeded"
+        expected = {
+            "virtualMachine": {"statusesSummary": [{"code": succeeded, "count": 2}]},
+            "statuses": [{"code": succeeded, "level": "Info",
+                          "displayStatus": "Provisioning succeeded"}]}
+        for action, ids, options in (
+                ("power_off", None, {}),
+                ("start", None, {}),
+                ("restart", every, {}),
+                ("deallocate", every, {"hibernate": False}),
+                ("power_off", every, {"skip_shutdown": False}),
+                ("deallocate", None, {}),
+                ("start", every, {})):
+            with self.subTest(action=action, ids=ids, options=options):
+                self.calls.clear()
+                begin = getattr(self.sets, f"begin_{action}")
+                poller = begin("workers", "pool", ids, polling_interval=1, **options)
+                self.assertIsNone(poller.result())
+                self.assertEqual(self.calls[0][:2], ("POST", 202))
+                self.check_poll()
+                view = self.sets.get_instance_view("workers", "pool")
+                self.assertEqual(view.as_dict(), expected)
+        self.check_model(self.sets.get("workers", "pool"), model)
+
+    def test_power_action_local_boundary(self):
+        self.create_groups()
+        model = uniform(self.subscription)
+        self.put(model)
+        for name, call, word in (
+                ("pool", lambda name: self.sets.begin_deallocate(
+                    "workers", name, {"instanceIds": ["0"]}), "instanceIds"),
+                ("pool", lambda name: self.sets.begin_deallocate(
+                    "workers", name, hibernate=True), "hibernate"),
+                ("absent", lambda name: self.sets.begin_start("workers", name),
+                 "existing scale sets"),
+                ("absent", lambda name: self.sets.get_instance_view("workers", name),
+                 "existing scale sets")):
+            with self.subTest(name=name, word=word):
+                with self.assertRaises(HttpResponseError) as raised:
+                    call(name)
+                self.assertEqual((raised.exception.status_code, raised.exception.error.code),
+                                 (501, "NotImplemented"))
+                self.assertIn(word, raised.exception.error.message)
+        self.check_model(self.sets.get("workers", "pool"), model)
+        self.assertEqual([item.name for item in self.sets.list("workers")], ["pool"])
+
     def test_delete_and_confirm(self):
         self.create_groups()
         model = uniform(self.subscription)

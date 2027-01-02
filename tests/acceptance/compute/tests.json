@@ -34,5 +34,11 @@
   ],
   "update-tags-and-capacity": [
     "tests/acceptance/compute/run.py::test_update_tags_and_capacity"
+  ],
+  "power-actions-and-instance-view": [
+    "tests/acceptance/compute/run.py::test_power_actions_and_instance_view"
+  ],
+  "power-action-local-boundary": [
+    "tests/acceptance/compute/run.py::test_power_action_local_boundary"
   ]
 }
