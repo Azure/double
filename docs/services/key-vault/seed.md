@@ -154,6 +154,6 @@ A new vault answers `201 Created`. Sending the same request again updates the va
 
 The vault's access policies decide which secret operations each caller may run, as the grants do for the [configured vault](connect.md#configure-the-vault). Set `enableRbacAuthorization` to `false`.
 
-If you leave it out, a new vault uses Azure role-based access control, as [vaults created at api-version 2026-02-01 and later do](https://learn.microsoft.com/en-us/azure/key-vault/general/access-control-default). Azure Double doesn't model role assignments, so such a vault refuses every secret request until you update it with `enableRbacAuthorization` set to `false` and an access policy.
+If you leave it out, a new vault uses Azure role-based access control, as [vaults created at api-version 2026-02-01 and later do](https://learn.microsoft.com/en-us/azure/key-vault/general/access-control-default). Azure Double doesn't check Azure role assignments, so such a vault refuses every secret request until you update it with `enableRbacAuthorization` set to `false` and an access policy.
 
 Pass `properties.vaultUri` to the client as the vault URL. [Vaults through Resource Manager](operations.md#vaults-through-resource-manager) lists the settings a vault accepts and how to read, delete, and use it.

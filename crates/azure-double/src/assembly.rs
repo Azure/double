@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use azure_double_ambient::{ServiceClock, Space};
-use azure_double_directory::{DIRECTORY, Directory};
+use azure_double_directory::{DIRECTORY, Directory, ROLES};
 use azure_double_flags::{FEATURE_FLAGS, Flags};
 use azure_double_monitor::{CAPTURE, Capture};
 use azure_double_provider::registry::{
@@ -79,6 +79,7 @@ impl Assembly {
             .with(&FEATURE_FLAGS, flags.clone())
             .with(&LISTENERS, listeners.clone())
             .with(&RESOURCES, resources.clone())
+            .with(&ROLES, azure_double_arm::is_role)
             .with(&SHOW_SECRETS, show_secrets)
             .with(&SPACE, space);
         let platform = if listening {

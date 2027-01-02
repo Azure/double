@@ -12,6 +12,7 @@ use std::net::TcpListener;
 use std::process::Stdio;
 
 use azure_double_ambient::{ServiceClock, Space};
+use azure_double_directory::ROLES;
 use azure_double_provider::registry::{CLOCK, Handles, MANIFESTS, Registry, SPACE};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use child::{Child, HANG_LIMIT};
@@ -48,6 +49,7 @@ fn key_vaults_manifest_starts_with_the_vault_type() {
         &["key-vault"],
         Handles::new()
             .with(&CLOCK, ServiceClock::new())
+            .with(&ROLES, azure_double_arm::is_role)
             .with(&RESOURCES, Resources::default())
             .with(&SPACE, Space::default()),
     )
@@ -87,6 +89,7 @@ fn the_support_test_providers_manifest_declares_microsoft_support() {
         &["support"],
         Handles::new()
             .with(&CLOCK, ServiceClock::new())
+            .with(&ROLES, azure_double_arm::is_role)
             .with(&RESOURCES, Resources::default())
             .with(&SPACE, Space::default()),
     )

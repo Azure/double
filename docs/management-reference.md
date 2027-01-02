@@ -62,14 +62,14 @@ command takes each field as an option, prints text by default, and prints the AP
 
 ## `azure-double tenant import`
 
-Create a tenant from a JSON file of Microsoft Graph resources and Azure Resource Manager (ARM) subscriptions, or replace one at the version you read.
+Create a tenant from a JSON file of Microsoft Graph resources and Azure Resource Manager (ARM) subscriptions and role assignments, or replace one at the version you read.
 
 - Request: `POST /api/management/tenants`
 - Changes state: yes
 
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
-| `--document <file>` | `document` | body | object | yes | The tenant as Microsoft Graph resources and its Azure Resource Manager (ARM) subscriptions: {"organization": {...}, "users": [...], "groups": [...], "applications": [...], "servicePrincipals": [...], "appRoleAssignments": [...], "oauth2PermissionGrants": [...], "subscriptions": [...]}. |
+| `--document <file>` | `document` | body | object | yes | The tenant as Microsoft Graph resources and its Azure Resource Manager (ARM) subscriptions and role assignments: {"organization": {...}, "users": [...], "groups": [...], "applications": [...], "servicePrincipals": [...], "appRoleAssignments": [...], "oauth2PermissionGrants": [...], "subscriptions": [...], "roleAssignments": [...]}. |
 
 Returns one JSON object with these fields, and its `etag` if it has a version:
 
@@ -84,6 +84,7 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | `appRoleAssignments` | integer | How many app role assignments the tenant has. |
 | `oauth2PermissionGrants` | integer | How many delegated permission grants the tenant has. |
 | `subscriptions` | integer | How many subscriptions the tenant has. |
+| `roleAssignments` | integer | How many Azure role assignments the tenant has. |
 | `changes` | object | Each field the tenant holds in another form than the document sent, by its path, such as applications[0].keyCredentials[0].key, with 'changed' or 'added'. Empty when the tenant holds the document as sent. |
 
 ## `azure-double tenant list`
@@ -107,6 +108,7 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `appRoleAssignments` | integer | How many app role assignments the tenant has. |
 | `oauth2PermissionGrants` | integer | How many delegated permission grants the tenant has. |
 | `subscriptions` | integer | How many subscriptions the tenant has. |
+| `roleAssignments` | integer | How many Azure role assignments the tenant has. |
 
 ## `azure-double tenant show`
 
@@ -150,15 +152,15 @@ List the resources of one kind in a tenant.
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
 | `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
-| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, or subscriptions. |
+| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, subscriptions, or roleAssignments. |
 
 Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `id` | string | The resource's id; for a subscription, its subscriptionId. |
+| `id` | string | The resource's id; for a subscription, its subscriptionId, and for a role assignment, its name. |
 | `displayName` | string | The displayName, or an empty string when there is none. |
-| `resource` | object | The resource as Microsoft Graph returns it, or, for a subscription, in the shape of the ARM Subscription model. |
+| `resource` | object | The resource as Microsoft Graph returns it, or, for a subscription or a role assignment, as ARM returns it. |
 | `document` | object | The resource as a tenant document holds it. Change it and send it back with 'azure-double tenant resource set'. |
 
 ## `azure-double tenant resource show`
@@ -171,16 +173,16 @@ Show one resource in a tenant.
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
 | `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
-| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, or subscriptions. |
-| `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
+| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, subscriptions, or roleAssignments. |
+| `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId, and for a role assignment, its name. |
 
 Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `id` | string | The resource's id; for a subscription, its subscriptionId. |
+| `id` | string | The resource's id; for a subscription, its subscriptionId, and for a role assignment, its name. |
 | `displayName` | string | The displayName, or an empty string when there is none. |
-| `resource` | object | The resource as Microsoft Graph returns it, or, for a subscription, in the shape of the ARM Subscription model. |
+| `resource` | object | The resource as Microsoft Graph returns it, or, for a subscription or a role assignment, as ARM returns it. |
 | `document` | object | The resource as a tenant document holds it. Change it and send it back with 'azure-double tenant resource set'. |
 
 ## `azure-double tenant resource set`
@@ -193,17 +195,17 @@ Create a resource in a tenant, or replace one at the version you read.
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
 | `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
-| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, or subscriptions. |
-| `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
+| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, subscriptions, or roleAssignments. |
+| `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId, and for a role assignment, its name. |
 | `--resource <file>` | `resource` | body | object | yes | The resource as a tenant document holds it, such as a user with passwordProfile.password or a group with members@odata.bind. |
 
 Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `id` | string | The resource's id; for a subscription, its subscriptionId. |
+| `id` | string | The resource's id; for a subscription, its subscriptionId, and for a role assignment, its name. |
 | `displayName` | string | The displayName, or an empty string when there is none. |
-| `resource` | object | The resource as Microsoft Graph returns it, or, for a subscription, in the shape of the ARM Subscription model. |
+| `resource` | object | The resource as Microsoft Graph returns it, or, for a subscription or a role assignment, as ARM returns it. |
 | `document` | object | The resource as a tenant document holds it. Change it and send it back with 'azure-double tenant resource set'. |
 
 ## `azure-double tenant resource delete`
@@ -216,8 +218,8 @@ Delete a resource that nothing else refers to, at the version you read.
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
 | `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
-| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, or subscriptions. |
-| `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
+| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, subscriptions, or roleAssignments. |
+| `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId, and for a role assignment, its name. |
 
 Returns nothing (`204 No Content`).
 

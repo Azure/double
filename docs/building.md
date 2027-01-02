@@ -315,6 +315,7 @@ A *tenant* is one [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/f
    appRoleAssignments      2
    oauth2PermissionGrants  0
    subscriptions           0
+   roleAssignments         0
    etag                    "1"
 
    changes:

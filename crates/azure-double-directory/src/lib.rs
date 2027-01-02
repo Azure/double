@@ -1,6 +1,6 @@
 //! Azure Double's Microsoft Entra directory: tenants, and the users, groups, applications, service
 //! principals, app role assignments, and delegated permission grants in each one, with the Azure
-//! subscriptions each tenant owns.
+//! subscriptions each tenant owns and the Azure role assignments in it.
 //!
 //! One [`Directory`] lives in each `azure-double start` process. A person or an agent fills the
 //! directory through the management API, the command line, or the portal, which [`Management`]
@@ -12,8 +12,8 @@
 //!
 //! A tenant document holds each resource in the shape Microsoft Graph v1.0 publishes for it,
 //! with the IDs the caller chooses, plus the few things Graph never returns, such as a user's
-//! password. Its subscriptions are in the shape of Azure Resource Manager's published Subscription model,
-//! and a provider reads them from a [`Tenant`] like any other resource. [`Tenant`] is one immutable version of a tenant: a provider takes one with
+//! password. Its subscriptions and role assignments are in the shape of Azure Resource Manager's
+//! published models, and a provider reads them from a [`Tenant`] like any other resource. [`Tenant`] is one immutable version of a tenant: a provider takes one with
 //! [`Directory::tenant`] per request, so the request sees one consistent state even while another
 //! request changes the directory.
 //!
@@ -30,6 +30,7 @@ mod certificate;
 mod declaration;
 mod federated;
 mod manage;
+mod role_assignment;
 mod subscription;
 mod tenant;
 
@@ -46,10 +47,11 @@ pub use build::changes;
 pub use certificate::KeyCredential;
 pub use declaration::{DIRECTORY, declaration};
 pub use manage::Management;
+pub use role_assignment::{ROLES, RoleLookup};
 pub use tenant::{Resource, Tenant};
 
 /// One kind of resource in a tenant, named as the tenant document names it: as Microsoft Graph
-/// names it, or, for subscriptions, as ARM does.
+/// names it, or, for subscriptions and role assignments, as ARM does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Collection {
     /// The tenant's one [organization](https://learn.microsoft.com/en-us/graph/api/resources/organization),
@@ -76,11 +78,15 @@ pub enum Collection {
     /// in the shape of ARM's `Microsoft.Resources` 2022-12-01 Subscription model and keyed by their
     /// `subscriptionId`. A subscription belongs to one tenant in the whole directory.
     Subscriptions,
+    /// [Role assignments](https://learn.microsoft.com/en-us/azure/role-based-access-control/role-assignments),
+    /// which give a principal an Azure role at a scope, as Resource Manager returns them. Each is
+    /// named by its `name`.
+    RoleAssignments,
 }
 
 impl Collection {
     /// Every collection, in the order a tenant document lists them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Organization,
         Self::Users,
         Self::Groups,
@@ -89,6 +95,7 @@ impl Collection {
         Self::AppRoleAssignments,
         Self::PermissionGrants,
         Self::Subscriptions,
+        Self::RoleAssignments,
     ];
 
     /// The collection's key in a tenant document, such as `servicePrincipals`.
@@ -103,6 +110,7 @@ impl Collection {
             Self::AppRoleAssignments => "appRoleAssignments",
             Self::PermissionGrants => "oauth2PermissionGrants",
             Self::Subscriptions => "subscriptions",
+            Self::RoleAssignments => "roleAssignments",
         }
     }
 
@@ -126,12 +134,13 @@ impl Collection {
             Self::AppRoleAssignments => "app role assignment",
             Self::PermissionGrants => "delegated permission grant",
             Self::Subscriptions => "subscription",
+            Self::RoleAssignments => "role assignment",
         }
     }
 
     /// The published reference for the collection's resource type: the Microsoft Graph v1.0
-    /// reference page, or, for subscriptions, ARM's `Microsoft.Resources` specification at the
-    /// commit Azure Double follows.
+    /// reference page, or, for subscriptions and role assignments, ARM's `Microsoft.Resources` or
+    /// `Microsoft.Authorization` specification at the commit Azure Double follows.
     #[must_use]
     pub const fn reference(self) -> &'static str {
         match self {
@@ -153,12 +162,13 @@ impl Collection {
                 "https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant"
             }
             Self::Subscriptions => SUBSCRIPTION_REFERENCE,
+            Self::RoleAssignments => ROLE_ASSIGNMENT_REFERENCE,
         }
     }
 
     /// Reports whether the collection holds directory objects, whose ids are GUIDs that are
     /// unique across users, groups, applications, and service principals.
-    const fn is_directory_object(self) -> bool {
+    pub(crate) const fn is_directory_object(self) -> bool {
         matches!(
             self,
             Self::Users | Self::Groups | Self::Applications | Self::ServicePrincipals
@@ -166,11 +176,13 @@ impl Collection {
     }
 
     /// The property that names a resource of the collection: `subscriptionId` for a
-    /// subscription, whose `id` is its ARM resource id, and `id` for everything else.
+    /// subscription and `name` for a role assignment, whose `id` is an ARM resource id, and `id`
+    /// for everything else.
     #[must_use]
     pub const fn key(self) -> &'static str {
         match self {
             Self::Subscriptions => "subscriptionId",
+            Self::RoleAssignments => "name",
             _ => "id",
         }
     }
@@ -184,10 +196,17 @@ impl Collection {
 /// azure-rest-api-specs, at the commit Azure Double follows.
 const SUBSCRIPTION_REFERENCE: &str = "https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json";
 
+/// ARM's published role assignments: `Microsoft.Authorization` API version 2022-04-01 in
+/// azure-rest-api-specs.
+const ROLE_ASSIGNMENT_REFERENCE: &str = "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/authorization/resource-manager/Microsoft.Authorization/Authorization/stable/2022-04-01/authorization-RoleAssignmentsCalls.json";
+
 /// The page that describes the tenant document as a whole: the tenant section of the management
 /// guide.
 pub const DOCUMENT_REFERENCE: &str =
     "https://github.com/Azure/double/blob/main/docs/management.md#tenants";
+
+/// How many references a refused delete lists before it only counts the others.
+const REFERENCES_SHOWN: usize = 10;
 
 /// The pages that describe the properties a problem names more precisely than its resource type,
 /// by property name: a Microsoft Graph v1.0 reference page, or [`DOCUMENT_REFERENCE`] for
@@ -232,8 +251,8 @@ pub struct Problem {
     pub message: String,
     /// The page that describes the field. A path that names a property with its own Microsoft
     /// Graph v1.0 reference here, such as `passwordProfile`, links to that reference, even inside
-    /// a subscription. Otherwise it links to the reference for its resource type, Azure's
-    /// Subscription specification for a subscription, or [`DOCUMENT_REFERENCE`] for the
+    /// a subscription. Otherwise it links to the reference for its resource type, which is ARM's
+    /// specification for a subscription or a role assignment, or [`DOCUMENT_REFERENCE`] for the
     /// document's own keys.
     /// `registeredProviders`, which Azure Double adds, links to the Tenants page.
     pub reference: &'static str,
@@ -298,8 +317,8 @@ fn reference(path: &str) -> &'static str {
 ///
 /// The first problem in the document, as the import reports it, with the field's path and the
 /// page that describes the field.
-pub fn check(document: &Map<String, Value>) -> Result<Tenant, Problem> {
-    build::build(document, None, &AtomicU64::new(0))
+pub fn check(document: &Map<String, Value>, roles: RoleLookup) -> Result<Tenant, Problem> {
+    build::build(document, None, &AtomicU64::new(0), Some(roles))
 }
 
 /// The tenants of one Azure Double environment.
@@ -309,6 +328,8 @@ pub struct Directory {
     tenants: Store<Arc<Tenant>>,
     /// The last resource version handed out. Resource versions are unique across the directory.
     versions: AtomicU64,
+    /// The roles an assignment can name. Without them the directory takes no role assignment.
+    roles: Option<RoleLookup>,
 }
 
 impl Directory {
@@ -316,6 +337,13 @@ impl Directory {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The directory with `roles` as the roles an assignment can name.
+    #[must_use]
+    pub fn with_roles(mut self, roles: RoleLookup) -> Self {
+        self.roles = Some(roles);
+        self
     }
 
     /// Creates a directory with no tenants whose store calls `yield_point` wherever two changes
@@ -328,6 +356,7 @@ impl Directory {
         Self {
             tenants: Store::with_yield_point(yield_point),
             versions: AtomicU64::new(0),
+            roles: None,
         }
     }
 
@@ -500,12 +529,13 @@ impl Directory {
                 if_match,
                 Some(resource.version()),
             )?;
-            let references = if collection == Collection::Subscriptions {
-                Vec::new()
-            } else {
-                current.references(&id)
-            };
+            let mut references = current.references(collection, &id);
             if !references.is_empty() {
+                let more = references.len().saturating_sub(REFERENCES_SHOWN);
+                if more > 0 {
+                    references.truncate(REFERENCES_SHOWN);
+                    references.push(format!("and {more} more"));
+                }
                 return Err(ManagementError::new(
                     StatusCode::CONFLICT,
                     "InUse",
@@ -585,7 +615,7 @@ impl Directory {
             )?;
             let previous = current.as_ref().map(|entry| &**entry.value);
             let tenant = Arc::new(
-                build::build(document, previous, &self.versions)
+                build::build(document, previous, &self.versions, self.roles)
                     .map_err(|problem| ManagementError::invalid_input(problem.message))?,
             );
             let precondition = current.as_ref().map_or(Precondition::Absent, |entry| {
@@ -626,8 +656,13 @@ impl Directory {
         loop {
             let current = self.tenants.get(&id).ok_or_else(|| missing_tenant(&id))?;
             let document = edit(&current.value)?;
-            let mut next = build::build(&document, Some(&**current.value), &self.versions)
-                .map_err(|problem| ManagementError::invalid_input(problem.message))?;
+            let mut next = build::build(
+                &document,
+                Some(&**current.value),
+                &self.versions,
+                self.roles,
+            )
+            .map_err(|problem| ManagementError::invalid_input(problem.message))?;
             amend(&mut next);
             let next = Arc::new(next);
             match self.tenants.put_checked(
@@ -698,12 +733,13 @@ fn check_version(
 }
 
 /// Checks and normalizes a resource id from a path: a GUID in lowercase for a directory object,
-/// the organization, or a subscription, and any text without `/` for an assignment or a grant.
+/// the organization, a subscription, or a role assignment, and any text without `/` for an app
+/// role assignment or a grant.
 fn resource_id(collection: Collection, id: &str) -> Result<String, ManagementError> {
     if collection.is_directory_object()
         || matches!(
             collection,
-            Collection::Organization | Collection::Subscriptions
+            Collection::Organization | Collection::Subscriptions | Collection::RoleAssignments
         )
     {
         if id.parse::<Guid>().is_ok() {

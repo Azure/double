@@ -9,8 +9,8 @@
 //! Graph v1.0 user property holds a guest's home tenant. The `OData` JSON format lets a service define its own
 //! instance annotations, and tells clients to ignore ones they don't know.
 //!
-//! Its subscriptions are in the shape of ARM's Subscription model instead; [`crate::subscription`]
-//! checks them.
+//! Its subscriptions and role assignments are in the shape of ARM's models instead:
+//! [`crate::subscription`] and [`crate::role_assignment`] check them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,6 +20,7 @@ use serde_json::{Map, Value};
 
 use crate::certificate;
 use crate::federated;
+use crate::role_assignment::{self, RoleLookup};
 use crate::subscription;
 use crate::tenant::{ClientSecret, Resource, Tenant};
 use crate::{Collection, Problem};
@@ -53,7 +54,7 @@ pub(crate) fn tenant_id(document: &Object) -> Result<String, Problem> {
         return Err(Problem::new(
             key.as_str(),
             format!(
-                "The document has '{key}', which isn't a collection Azure Double imports. A tenant document has organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, and subscriptions."
+                "The document has '{key}', which isn't a collection Azure Double imports. A tenant document has organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, subscriptions, and roleAssignments."
             ),
         ));
     }
@@ -69,11 +70,12 @@ pub(crate) fn tenant_id(document: &Object) -> Result<String, Problem> {
 
 /// Builds the tenant a document describes, or says what is wrong with the document. A resource
 /// whose import form is the same as in `previous` keeps its version; every other resource gets
-/// the next version from `versions`.
+/// the next version from `versions`. `roles` says which roles a role assignment can name.
 pub(crate) fn build(
     document: &Object,
     previous: Option<&Tenant>,
     versions: &AtomicU64,
+    roles: Option<RoleLookup>,
 ) -> Result<Tenant, Problem> {
     let mut parts = Parts {
         tenant: tenant_id(document)?,
@@ -110,6 +112,7 @@ pub(crate) fn build(
     parts.assignments(document)?;
     parts.grants(document)?;
     parts.subscriptions(document)?;
+    parts.role_assignments(document, roles)?;
     let mut tenant = parts.finish(previous, versions);
     if let Some(previous) = previous {
         tenant.keep_generated_secrets(previous);
@@ -186,7 +189,7 @@ struct Parts {
     tenant: String,
     domains: Vec<String>,
     /// Each resource's import form and Graph form, by collection and id.
-    forms: [BTreeMap<String, (Object, Object)>; 8],
+    forms: [BTreeMap<String, (Object, Object)>; Collection::ALL.len()],
     /// Each directory object's collection, and where the document has it.
     objects: BTreeMap<String, (Collection, String)>,
     /// Where the document has each user principal name, in lowercase.
@@ -760,8 +763,39 @@ impl Parts {
         Ok(())
     }
 
+    /// Checks the document's role assignments, which ARM, not Graph, describes.
+    fn role_assignments(
+        &mut self,
+        document: &Object,
+        roles: Option<RoleLookup>,
+    ) -> Result<(), Problem> {
+        let collection = Collection::RoleAssignments;
+        let items = match document.get(collection.name()) {
+            None | Some(Value::Null) => return Ok(()),
+            Some(Value::Array(items)) => items,
+            Some(_) => {
+                return Err(Problem::new(
+                    collection.name(),
+                    format!(
+                        "{} needs to be an array of ARM role assignments.",
+                        collection.name()
+                    ),
+                ));
+            }
+        };
+        let known = role_assignment::Known {
+            object: &|id| self.objects.get(id).map(|(collection, _)| *collection),
+            subscription: &|id| self.graph(Collection::Subscriptions, id).is_some(),
+            roles,
+        };
+        for (name, assignment) in role_assignment::check(items, &known)? {
+            self.insert(collection, name, (assignment.clone(), assignment));
+        }
+        Ok(())
+    }
+
     fn finish(self, previous: Option<&Tenant>, versions: &AtomicU64) -> Tenant {
-        let mut resources: [BTreeMap<String, Resource>; 8] = Default::default();
+        let mut resources: [BTreeMap<String, Resource>; Collection::ALL.len()] = Default::default();
         for (collection, forms) in Collection::ALL.into_iter().zip(self.forms) {
             for (id, (document, graph)) in forms {
                 let version = previous

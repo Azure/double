@@ -67,6 +67,7 @@ fn a_resource_id_that_cannot_name_a_resource_is_refused() {
         ("applications", "application"),
         ("servicePrincipals", "service principal"),
         ("subscriptions", "subscription"),
+        ("roleAssignments", "role assignment"),
     ] {
         let message = format!(
             "'riley' isn't a GUID, so it isn't the id of any {singular}. Run 'azure-double tenant resource list --tenant <tenant> --collection {collection}' to see the ids."

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use azure_double_provider::registry::{Built, CLOCK, Declaration, Handle};
 
-use crate::{Directory, Management};
+use crate::{Directory, Management, ROLES};
 
 /// The instance's one tenant store. The sign-in authority, Microsoft Graph, and Key Vault read
 /// it, so they all see the same tenants.
@@ -19,7 +19,7 @@ pub fn declaration() -> Declaration {
         "directory",
         "The tenant store, and the tenant management operations.",
         |handles| {
-            let directory = Arc::new(Directory::new());
+            let directory = Arc::new(Directory::new().with_roles(handles.require(&ROLES)?));
             let clock = handles.require(&CLOCK)?;
             Ok(Built::new()
                 .provider(Box::new(Management::with_clock(
@@ -30,6 +30,7 @@ pub fn declaration() -> Declaration {
         },
     )
     .needs(&CLOCK)
+    .needs(&ROLES)
     .offers(&DIRECTORY)
     .management(&["tenants"])
 }

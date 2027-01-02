@@ -12,13 +12,20 @@ import { browserIn, openPage, press, settled } from "./pages.mjs";
 
 const PAGES = ["management.html", "directory.html", "faults.html", "flags.html"];
 const COLLECTIONS = ["Users", "Groups", "Applications", "Service principals", "App role assignments", "Permission grants", "Subscriptions",
-  "Tenant settings"];
+  "Role assignments", "Tenant settings"];
 
-// The seed tenant has no subscription, so one is added for the Subscriptions editor to open.
-async function startWithSubscription(t) {
+// The seed tenant has no subscription or role assignment, so one of each is added for its editor to open.
+async function startWithEveryCollection(t) {
   const instance = await startWithContent(t);
   const document = await seed();
   document.subscriptions = [{ subscriptionId: "f0c2d8a4-6c1e-4a52-9a43-2a4b0d1c7e01", displayName: "Contoso Test" }];
+  document.roleAssignments = [{
+    name: "0a1b2c3d-0000-4000-8000-000000000001",
+    properties: {
+      principalId: document.users[0].id, scope: "/",
+      roleDefinitionId: "/providers/Microsoft.Authorization/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7",
+    },
+  }];
   await resetDirectory(instance.portal, document);
   return instance;
 }
@@ -26,7 +33,7 @@ async function startWithSubscription(t) {
 test("keyboard_reaches_every_control_with_a_visible_ring", async (t) => {
   for (const theme of Object.keys(themes)) {
     await t.test(theme, async (t) => {
-      const instance = await startWithSubscription(t);
+      const instance = await startWithEveryCollection(t);
       const context = await browserIn(t, theme);
       const failures = [];
       for (const file of PAGES) {
@@ -68,7 +75,7 @@ function nextRequest(page) {
 // The skip link (WCAG 2.2 SC 2.4.1) moves focus past the navigation and leaves the page as it is,
 // and Back from it returns to the same page as it is, with no request.
 test("skip_link_keeps_what_the_page_shows", async (t) => {
-  const instance = await startWithSubscription(t);
+  const instance = await startWithEveryCollection(t);
   const context = await browserIn(t);
   for (const file of [...PAGES, `directory.html?tenant=${TENANT}&collection=users`]) {
     const { page } = await openPage(t, instance.portal, file, context);
@@ -96,7 +103,7 @@ test("skip_link_keeps_what_the_page_shows", async (t) => {
 test("axe_finds_nothing_after_each_interaction", async (t) => {
   for (const theme of Object.keys(themes)) {
     await t.test(theme, async (t) => {
-      const instance = await startWithSubscription(t);
+      const instance = await startWithEveryCollection(t);
       const context = await browserIn(t, theme);
       const found = [];
       const management = (await openPage(t, instance.portal, "management.html", context)).page;
@@ -136,7 +143,7 @@ test("axe_finds_nothing_after_each_interaction", async (t) => {
 });
 
 test("ai_scan_passes_pages_with_content", async (t) => {
-  const instance = await startWithSubscription(t);
+  const instance = await startWithEveryCollection(t);
   const { scan } = await import("../../ai-scan.mjs");
   const report = await scan(new URL("../../ai-scan-report/with-content/", import.meta.url), {
     origin: instance.portal,

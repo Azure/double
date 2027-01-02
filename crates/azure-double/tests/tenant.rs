@@ -39,6 +39,7 @@ fn summary() -> Value {
         "appRoleAssignments": 2,
         "oauth2PermissionGrants": 1,
         "subscriptions": 0,
+        "roleAssignments": 0,
     })
 }
 
@@ -218,6 +219,7 @@ fn commands_print_text_for_a_person() {
             "APP-ROLE-ASSIGNMENTS",
             "OAUTH2-PERMISSION-GRANTS",
             "SUBSCRIPTIONS",
+            "ROLE-ASSIGNMENTS",
             "ETAG"
         ],
         "{text}"
@@ -614,7 +616,7 @@ fn reads_of_what_the_directory_lacks_say_where_to_look() {
             format!("{TENANT}/devices"),
             400,
             "InvalidInput",
-            "'devices' isn't a collection. Use one of organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, and subscriptions.".to_owned(),
+            "'devices' isn't a collection. Use one of organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, subscriptions, and roleAssignments.".to_owned(),
         ),
         (
             format!("{TENANT}/users/{MISSING}"),

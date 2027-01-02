@@ -65,5 +65,6 @@ mod start;
 mod storage;
 mod tenant;
 mod tenant_refusals;
+mod tenant_role_assignments;
 mod time;
 mod version;

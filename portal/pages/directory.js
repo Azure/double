@@ -16,7 +16,8 @@ const REMOVE = "azure-double tenant resource delete";
 // The collections every editor may need to name or pick a directory object from.
 const LOOKUPS = ["users", "groups", "servicePrincipals"];
 const COUNTS = [["users", "Users"], ["groups", "Groups"], ["applications", "Applications"], ["servicePrincipals", "Service principals"],
-  ["appRoleAssignments", "App role assignments"], ["oauth2PermissionGrants", "Permission grants"], ["subscriptions", "Subscriptions"]];
+  ["appRoleAssignments", "App role assignments"], ["oauth2PermissionGrants", "Permission grants"], ["subscriptions", "Subscriptions"],
+  ["roleAssignments", "Role assignments"]];
 
 // Marks `region` busy while `work` runs, so a screen reader, and a test, knows it's still loading.
 async function loading(region, work) {
@@ -148,7 +149,7 @@ void start([IMPORT, LIST, SHOW, DELETE, ITEMS, SET, REMOVE], "No directory servi
       let base = structuredClone(item?.document ?? kind.create());
       const working = structuredClone(base);
       const form = kind.form(working, !item, state.lookup);
-      // The property that names a new resource: its id, or a subscription's subscriptionId.
+      // The property that names a new resource: its id, a subscription's subscriptionId, or a role assignment's name.
       const key = kind.key ?? "id";
       // Each read starts again from the resource as it was, so reading never changes it.
       const read = () => {
@@ -275,7 +276,7 @@ void start([IMPORT, LIST, SHOW, DELETE, ITEMS, SET, REMOVE], "No directory servi
     const imported = h("div", { role: "status", className: "result notice", "aria-live": "polite" });
     const importer = h("form", { noValidate: true, className: "panel", "data-command": IMPORT, "aria-labelledby": "import-heading" },
       importHeading,
-      field("Tenant document file", picker, "A JSON file with organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, and subscriptions."),
+      field("Tenant document file", picker, "A JSON file with organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, subscriptions, and roleAssignments."),
       h("p", { className: "label" }, "Command"), importLine,
       h("div", { className: "actions" }, h("button", { type: "submit", className: "primary" }, "Import")), imported);
     const importCommand = () => {
