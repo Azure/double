@@ -996,6 +996,165 @@ fn a_normal_and_build_dependency_of_one_name_is_not_ambiguous() {
     assert!(stderr.contains("VERUS_Z3_PATH"), "{stderr}");
 }
 
+fn listing_a_tool_with_support_roles(name: &str, dependencies: &str) -> Scratch {
+    let pair = listing_a_tool_copy(name, r#"["support/extra"]"#);
+    write_support(&pair, "crates/proof-sample/support", "0.1.0");
+    lock_supports(&pair, &["0.1.0"], "");
+    add_to_sample_manifest(&pair, dependencies);
+    pair.write("crates/proof-sample/build.rs", "fn main() {}\n");
+    pair
+}
+
+fn assert_support_role_features(pair: &Scratch, normal: (&str, bool), build: (&str, bool)) {
+    let mut both = [normal, build];
+    both.sort_unstable();
+    for (edges, expected) in [
+        ("normal,build", both.as_slice()),
+        ("normal", std::slice::from_ref(&normal)),
+        ("build", std::slice::from_ref(&build)),
+    ] {
+        let output = std::process::Command::new(env!("CARGO"))
+            .current_dir(pair)
+            .args([
+                "tree",
+                "--locked",
+                "--offline",
+                "--manifest-path",
+                "Cargo.toml",
+                "--package",
+                "proof-sample",
+                "--edges",
+                edges,
+                "--depth=1",
+                "--prefix=depth",
+                "--no-dedupe",
+                "--format=|{p}|{f}",
+            ])
+            .output()
+            .expect("run Cargo tree");
+        let tree = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{edges}:\n{tree}{stderr}");
+        let mut rows: Vec<_> = tree
+            .lines()
+            .filter_map(|line| line.strip_prefix("1|"))
+            .map(|row| {
+                let (package, features) = row
+                    .rsplit_once('|')
+                    .unwrap_or_else(|| panic!("missing feature column for {edges}:\n{tree}"));
+                let (release, _) = package
+                    .split_once(" (")
+                    .unwrap_or_else(|| panic!("missing package path for {edges}:\n{tree}"));
+                (
+                    release,
+                    features.split(',').any(|feature| feature == "extra"),
+                )
+            })
+            .collect();
+        rows.sort_unstable();
+        assert_eq!(rows.as_slice(), expected, "{edges}:\n{tree}{stderr}");
+    }
+}
+
+fn assert_role_binary_is_production(pair: &Scratch, production: bool) {
+    let output = pair
+        .command()
+        .env("CARGO", env!("CARGO"))
+        .env_remove("VERUS_Z3_PATH")
+        .output()
+        .expect("run the check");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if production {
+        assert!(stderr.contains("set VERUS_Z3_PATH"), "{stderr}");
+        assert!(!stderr.contains("only through binary"), "{stderr}");
+    } else {
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains(
+                "crates/proof-sample/src/copy.rs is a module of proof-sample only through binary \
+                 sample-tool, whose required-features [\"support/extra\"] a default build doesn't enable"
+            ),
+            "{stderr}"
+        );
+        assert!(
+            !stderr.contains("share one resolved dependency"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_feature_only_the_normal_role_enables_is_production() {
+    let pair = listing_a_tool_with_support_roles(
+        "binary-normal-role-extra",
+        "[dependencies]\nsupport = { path = \"support\", features = [\"extra\"] }\n\
+         [build-dependencies]\nsupport = { path = \"support\" }\n",
+    );
+    assert_support_role_features(&pair, ("support v0.1.0", true), ("support v0.1.0", false));
+    assert_role_binary_is_production(&pair, true);
+}
+
+#[test]
+fn a_feature_only_the_build_role_enables_is_production() {
+    let pair = listing_a_tool_with_support_roles(
+        "binary-build-role-extra",
+        "[dependencies]\nsupport = { path = \"support\" }\n\
+         [build-dependencies]\nsupport = { path = \"support\", features = [\"extra\"] }\n",
+    );
+    assert_support_role_features(&pair, ("support v0.1.0", false), ("support v0.1.0", true));
+    assert_role_binary_is_production(&pair, true);
+}
+
+#[test]
+fn a_feature_neither_role_enables_is_not_production() {
+    let pair = listing_a_tool_with_support_roles(
+        "binary-neither-role-extra",
+        "[dependencies]\nsupport = { path = \"support\" }\n\
+         [build-dependencies]\nsupport = { path = \"support\" }\n",
+    );
+    assert_support_role_features(&pair, ("support v0.1.0", false), ("support v0.1.0", false));
+    assert_role_binary_is_production(&pair, false);
+}
+
+#[test]
+fn a_build_role_alias_of_the_same_package_does_not_lend_its_features() {
+    let pair = listing_a_tool_with_support_roles(
+        "binary-build-role-alias",
+        "[dependencies]\nsupport = { path = \"support\" }\n\
+         [build-dependencies]\n\
+         secondary = { package = \"support\", path = \"support\", features = [\"extra\"] }\n",
+    );
+    assert_support_role_features(&pair, ("support v0.1.0", false), ("support v0.1.0", true));
+    let output = pair
+        .command()
+        .env("CARGO", env!("CARGO"))
+        .env_remove("VERUS_Z3_PATH")
+        .output()
+        .expect("run the check");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("multiple times with different names"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("set VERUS_Z3_PATH"), "{stderr}");
+    assert!(!stderr.contains("only through binary"), "{stderr}");
+}
+
+#[test]
+fn a_build_role_alias_of_another_version_does_not_lend_its_features() {
+    let pair = aliasing_two_supports(
+        "binary-build-role-alias-other-version",
+        "support/extra",
+        "[dependencies]\nsupport = { path = \"support\" }\n\
+         [build-dependencies]\n\
+         secondary = { package = \"support\", path = \"support-next\", features = [\"extra\"] }\n",
+    );
+    pair.write("crates/proof-sample/build.rs", "fn main() {}\n");
+    assert_support_role_features(&pair, ("support v0.1.0", false), ("support v0.2.0", true));
+    assert_role_binary_is_production(&pair, false);
+}
+
 #[test]
 fn a_pre_release_dependency_without_a_version_requirement_is_found() {
     let pair = listing_a_tool_copy("binary-pre-release", "[\"support/extra\"]");
@@ -1031,5 +1190,279 @@ fn a_skipped_binary_that_cannot_be_followed_does_not_count_as_reaching_the_sourc
         stderr.contains("couldn't follow binary sample-tool")
             && stderr.contains("mod copy; is behind cfg(feature = \"tool\")"),
         "{stderr}"
+    );
+}
+
+#[test]
+fn a_normal_dependency_does_not_borrow_features_from_the_same_version_at_another_git_source() {
+    use std::process::Command;
+
+    let fixture = Scratch::new("xtask-verus", "git-sources");
+    fixture.write(
+        "gitconfig",
+        "[user]\nname = Test\nemail = test@example.invalid\n",
+    );
+    let workspace = Scratch(fixture.path("workspace"));
+    write_git_source_workspace(&workspace);
+    git_source_git(
+        &fixture,
+        workspace.as_ref(),
+        &["init", "--quiet", "--template="],
+    );
+
+    let (support_url, support_rev) = commit_git_support(&fixture, "primary");
+    let (secondary_url, secondary_rev) = commit_git_support(&fixture, "secondary");
+    workspace.write(
+        "crates/proof-sample/Cargo.toml",
+        &format!(
+            "[package]\nname = \"proof-sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             [[bin]]\nname = \"sample-tool\"\npath = \"src/main.rs\"\n\
+             required-features = [\"support/extra\"]\n\
+             [dependencies]\nsupport = {{ git = \"{support_url}\", rev = \"{support_rev}\" }}\n\
+             secondary = {{ package = \"support\", git = \"{secondary_url}\", \
+             rev = \"{secondary_rev}\", features = [\"extra\"] }}\n"
+        ),
+    );
+
+    let cargo = || git_source_command(&fixture, Command::new(env!("CARGO")), workspace.as_ref());
+    let version = git_source_stdout(cargo().arg("--version"));
+    let pin: toml::Table = workspace
+        .read("rust-toolchain.toml")
+        .parse()
+        .expect("the toolchain pin is TOML");
+    let channel = pin["toolchain"]["channel"].as_str().expect("a channel");
+    assert_eq!(version.split_whitespace().nth(1), Some(channel));
+    git_source_stdout(
+        cargo()
+            .env("CARGO_NET_OFFLINE", "false")
+            .arg("generate-lockfile"),
+    );
+
+    let probe = |subcommand: &str, args: &[&str]| {
+        git_source_stdout(
+            cargo()
+                .arg(subcommand)
+                .args(["--locked", "--offline", "--manifest-path", "Cargo.toml"])
+                .args(args),
+        )
+    };
+    assert_git_support_metadata(
+        &probe("metadata", &["--format-version=1"]),
+        [
+            ("support", &support_url, &support_rev, false),
+            ("secondary", &secondary_url, &secondary_rev, true),
+        ],
+    );
+    let build = probe(
+        "build",
+        &["--package", "proof-sample", "--message-format=json"],
+    );
+    for line in build.lines() {
+        let message: serde_json::Value = serde_json::from_str(line).expect("Cargo build JSON");
+        assert!(
+            !(message["reason"] == "compiler-artifact"
+                && message["target"]["kind"] == serde_json::json!(["bin"])
+                && message["target"]["name"] == "sample-tool"),
+            "a default build compiled sample-tool: {line}"
+        );
+    }
+
+    let output = git_source_command(&fixture, workspace.command(), workspace.as_ref())
+        .env_remove("VERUS_Z3_PATH")
+        .output()
+        .expect("run the check");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(
+            "crates/proof-sample/src/copy.rs is a module of proof-sample only through binary \
+             sample-tool, whose required-features [\"support/extra\"] a default build doesn't enable"
+        ),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("set VERUS_Z3_PATH"), "{stderr}");
+}
+
+fn write_git_source_workspace(workspace: &Scratch) {
+    let copy = "crates/proof-sample/src/copy.rs";
+    for (path, text) in [
+        (
+            "Cargo.toml",
+            "[workspace]\nresolver = \"3\"\nmembers = [\"crates/proof-sample\"]\n",
+        ),
+        (SAMPLE, "//! Sample library.\n"),
+        (
+            "crates/proof-sample/src/main.rs",
+            "mod copy;\nfn main() {}\n",
+        ),
+        (copy, "pub fn larger(a: u64, b: u64) -> u64 { a.max(b) }\n"),
+        (
+            SAMPLE_PROOF,
+            "[package]\nname = \"proof-sample-proof\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+          [package.metadata.verus]\nverify = true\n[lib]\nname = \"proof_sample\"\npath = \"../src/copy.rs\"\n\
+          [features]\ndefault = [\"verus\"]\nverus = [\"dep:vstd\"]\n\
+          [dependencies]\nvstd = { path = \"vstd\", optional = true }\n\
+          [workspace]\nexclude = [\"vstd\"]\n",
+        ),
+        (
+            "crates/proof-sample/verus/Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"proof-sample-proof\"\nversion = \"0.1.0\"\n\
+          dependencies = [\"vstd\"]\n\n[[package]]\nname = \"vstd\"\nversion = \"0.1.0\"\n",
+        ),
+        (
+            "crates/proof-sample/verus/vstd/Cargo.toml",
+            "[package]\nname = \"vstd\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        (
+            "crates/proof-sample/verus/vstd/src/lib.rs",
+            "//! Local proof dependency stub.\n",
+        ),
+        (
+            "rust-toolchain.toml",
+            include_str!("../../rust-toolchain.toml"),
+        ),
+        ("deny.toml", include_str!("../../deny.toml")),
+    ] {
+        workspace.write(path, text);
+    }
+    let (pins, _) = include_str!("../ci/verus.toml")
+        .split_once("[[proofs]]")
+        .expect("the pins list proofs");
+    let list = SAMPLE_LIST
+        .replace(SAMPLE, copy)
+        .replace(SAMPLE_TARGET, "sample_tool::copy::larger");
+    workspace.write(PINS, &format!("{pins}{list}"));
+}
+
+fn commit_git_support(fixture: &Scratch, name: &str) -> (String, String) {
+    let path = fixture.path(name);
+    write_support(fixture, name, "0.1.0");
+    let git = |args: &[&str]| git_source_git(fixture, &path, args);
+    git(&["init", "--quiet", "--template="]);
+    git(&["add", "Cargo.toml", "src/lib.rs"]);
+    git(&["commit", "--quiet", "-m", name]);
+    let rev = git(&["rev-parse", "HEAD"]);
+
+    assert!(path.is_absolute(), "Git source path must be absolute");
+    let path = path
+        .to_str()
+        .expect("Git source path is UTF-8")
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    let mut url = String::from(if path.starts_with('/') {
+        "file://"
+    } else {
+        "file:///"
+    });
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/:-._~".contains(&byte) {
+            url.push(char::from(byte));
+        } else {
+            write!(url, "%{byte:02X}").expect("write to a string");
+        }
+    }
+    (url, rev.trim_end().to_owned())
+}
+
+fn git_source_git(fixture: &Scratch, dir: &std::path::Path, args: &[&str]) -> String {
+    let git = std::process::Command::new("git");
+    git_source_stdout(git_source_command(fixture, git, dir).args(args))
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness passes platform essentials to otherwise isolated children"
+)]
+fn git_source_command(
+    fixture: &Scratch,
+    mut command: std::process::Command,
+    dir: &std::path::Path,
+) -> std::process::Command {
+    let cargo = env!("CARGO");
+    let rustc = std::path::Path::new(cargo)
+        .with_file_name(format!("rustc{}", std::env::consts::EXE_SUFFIX));
+    command
+        .current_dir(dir)
+        .env_clear()
+        .envs(
+            ["PATH", "SystemRoot"]
+                .into_iter()
+                .filter_map(|key| std::env::var_os(key).map(|value| (key, value))),
+        )
+        .envs(["TMPDIR", "TEMP", "TMP"].map(|key| (key, fixture.as_ref())))
+        .env("GIT_CONFIG_GLOBAL", fixture.path("gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .env("CARGO", cargo)
+        .env("CARGO_HOME", fixture.path("cargo-home"))
+        .env("CARGO_TARGET_DIR", fixture.path("target"))
+        .env("CARGO_BUILD_BUILD_DIR", fixture.path("build"))
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("CARGO_NET_GIT_FETCH_WITH_CLI", "true")
+        .env("RUSTC", rustc)
+        .env("RUSTC_WRAPPER", "")
+        .env("RUSTC_WORKSPACE_WRAPPER", "")
+        .env("CARGO_ENCODED_RUSTFLAGS", "");
+    command
+}
+
+fn git_source_stdout(command: &mut std::process::Command) -> String {
+    let output = command.output().expect("start the fixture command");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "{command:?}: {}\n{stderr}",
+        output.status
+    );
+    String::from_utf8(output.stdout).expect("fixture command output is UTF-8")
+}
+
+fn assert_git_support_metadata(metadata: &str, expected: [(&str, &str, &str, bool); 2]) {
+    use serde_json::{Value, json};
+
+    let metadata: Value = serde_json::from_str(metadata).expect("Cargo metadata JSON");
+    let packages = metadata["packages"].as_array().expect("metadata packages");
+    let nodes = metadata["resolve"]["nodes"]
+        .as_array()
+        .expect("resolve nodes");
+    let node = |id: &Value| {
+        nodes
+            .iter()
+            .find(|node| node["id"] == *id)
+            .expect("resolved package node")
+    };
+    let edges = node(&metadata["workspace_members"][0])["deps"]
+        .as_array()
+        .expect("sample dependency edges");
+    assert_eq!(edges.len(), 2, "{edges:?}");
+    let ids = expected.map(|(alias, url, rev, extra)| {
+        let edge = edges
+            .iter()
+            .find(|edge| edge["name"] == alias)
+            .expect(alias);
+        assert_eq!(
+            edge["dep_kinds"],
+            json!([{ "kind": null, "target": null }]),
+            "{edge}"
+        );
+        let id = &edge["pkg"];
+        let package = packages
+            .iter()
+            .find(|package| package["id"] == *id)
+            .expect(alias);
+        let source = format!("git+{url}?rev={rev}#{rev}");
+        assert_eq!(package["name"], "support", "{package}");
+        assert_eq!(package["version"], "0.1.0", "{package}");
+        assert_eq!(package["source"], source, "{package}");
+        let features = node(id)["features"].as_array().expect("resolved features");
+        assert_eq!(
+            features.iter().any(|feature| feature == "extra"),
+            extra,
+            "{alias}: {features:?}"
+        );
+        id
+    });
+    assert_ne!(
+        ids[0], ids[1],
+        "the two Git sources must resolve separately"
     );
 }

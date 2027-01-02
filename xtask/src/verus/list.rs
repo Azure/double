@@ -1,7 +1,8 @@
 //! The proof list in the pins file, the packages that opt in, and the production source each
 //! proof package builds.
 
-use std::collections::BTreeSet;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -366,110 +367,156 @@ fn crates(root: &Path, package: &Value, name: &str) -> Result<(Vec<Crate>, Vec<S
 }
 
 /// The features that Cargo resolves for a default build of a package, without dev-dependencies.
-struct DefaultBuild {
+struct DefaultBuild<'a> {
+    name: &'a str,
+    production_label: String,
     features: BTreeSet<String>,
-    /// Each direct dependency's package, as `cargo tree` prints it, and features.
-    dependencies: Vec<(String, BTreeSet<String>)>,
+    metadata: Option<Value>,
+    dependencies: BTreeMap<String, DependencyFeatures>,
 }
 
-impl DefaultBuild {
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum DependencyKind {
+    Normal,
+    Build,
+}
+
+type DependencyFeatures = BTreeMap<DependencyKind, BTreeSet<String>>;
+
+impl<'a> DefaultBuild<'a> {
     /// Reads `cargo tree`, because the resolve data of `cargo metadata` also turns on the
     /// features that dev-dependencies and other workspace members ask for.
-    fn resolve(root: &Path, name: &str) -> Result<Self> {
-        let tree = output(Command::new(cargo()).current_dir(root).args([
-            "tree",
-            "--locked",
-            "--offline",
-            "--manifest-path",
-            "Cargo.toml",
-            "--package",
+    fn resolve(root: &Path, name: &'a str) -> Result<Self> {
+        let tree = cargo_tree(root, name, None)?;
+        let (_, production, features) = tree_rows(&tree)
+            .find(|(kind, ..)| kind.is_none())
+            .ok_or("cargo tree didn't print the production package")?;
+        Ok(Self {
             name,
-            "--edges=normal,build",
-            "--depth=1",
-            "--prefix=depth",
-            "--format=|{p}|{f}",
-        ]))?;
-        let mut build = Self {
-            features: BTreeSet::new(),
-            dependencies: Vec::new(),
-        };
-        for line in tree.lines() {
-            let Some((depth, (package, features))) = line
-                .split_once('|')
-                .and_then(|(depth, rest)| Some((depth, rest.rsplit_once('|')?)))
-            else {
-                continue;
-            };
-            // Cargo marks a repeated package with ` (*)`.
-            let features = features
-                .trim_end_matches(" (*)")
-                .split(',')
-                .map(str::to_owned)
-                .collect();
-            if depth == "0" {
-                build.features = features;
-            } else {
-                build.dependencies.push((package.to_owned(), features));
-            }
-        }
-        Ok(build)
+            production_label: production.to_owned(),
+            features: features.split(',').map(str::to_owned).collect(),
+            metadata: None,
+            dependencies: BTreeMap::new(),
+        })
     }
 
     /// Whether the build enables an entry of `required-features`: a feature of `package`, or
     /// `dependency/feature`.
-    fn enables(&self, root: &Path, package: &Value, required: &str) -> Result<bool> {
+    fn enables(&mut self, root: &Path, package: &Value, required: &str) -> Result<bool> {
         let Some((dependency, feature)) = required.split_once('/') else {
             return Ok(self.features.contains(required));
         };
-        let named = named_packages(root, package, dependency)?;
-        let mut found = self
-            .dependencies
-            .iter()
-            .filter(|(printed, _)| named.iter().any(|named| named.is_printed_as(printed)))
-            .peekable();
-        // A package that is both a normal and a build dependency is listed once for each.
-        Ok(found.peek().is_some() && found.all(|(_, features)| features.contains(feature)))
-    }
-}
-
-/// A resolved package, told apart from others as far as `cargo tree` tells them apart.
-struct Resolved {
-    /// The name and version, as in `serde v1.0.0`.
-    release: String,
-    /// The directory of a path package.
-    directory: Option<String>,
-}
-
-impl Resolved {
-    fn is_printed_as(&self, printed: &str) -> bool {
-        let Some(rest) = printed.strip_prefix(&self.release) else {
-            return false;
+        let metadata = match &mut self.metadata {
+            Some(metadata) => metadata,
+            empty => empty.insert(resolved_metadata(root)?),
         };
-        if !rest.is_empty() && !rest.starts_with(' ') {
-            return false;
+        for named in named_packages(metadata, package, dependency)? {
+            if named.kinds.is_empty() {
+                continue;
+            }
+            let features = match self.dependencies.entry(named.id) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let tree = cargo_tree(root, self.name, Some(entry.key()))?;
+                    entry.insert(incoming_features(&tree, &self.production_label))
+                }
+            };
+            if named
+                .kinds
+                .iter()
+                .any(|kind| features.get(kind).is_some_and(|set| set.contains(feature)))
+            {
+                return Ok(true);
+            }
         }
-        match &self.directory {
-            Some(directory) => rest.ends_with(&format!(" ({directory})")),
-            None => !rest
-                .rsplit_once(" (")
-                .is_some_and(|(_, last)| Path::new(last.trim_end_matches(')')).is_absolute()),
-        }
+        Ok(false)
     }
 }
 
-/// The packages that `package`'s normal and build dependencies called `dependency` resolve to.
-/// The name is the one the manifest gives, so a renamed dependency's is its alias. An inactive
-/// optional dependency resolves to none.
-fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<Resolved>> {
-    let metadata: Value =
-        serde_json::from_str(&output(Command::new(cargo()).current_dir(root).args([
-            "metadata",
-            "--locked",
-            "--offline",
-            "--format-version=1",
-            "--manifest-path",
-            "Cargo.toml",
-        ]))?)?;
+fn cargo_tree(root: &Path, name: &str, invert: Option<&str>) -> Result<String> {
+    let mut command = Command::new(cargo());
+    command.current_dir(root).args([
+        "tree",
+        "--locked",
+        "--offline",
+        "--manifest-path",
+        "Cargo.toml",
+        "--package",
+        name,
+        "--edges=normal,build",
+        "--depth=1",
+        "--prefix=indent",
+        "--charset=ascii",
+        "--format=:{p}|{f}",
+    ]);
+    if let Some(id) = invert {
+        command.args(["--invert", id, "--no-dedupe"]);
+    }
+    output(&mut command)
+}
+
+/// The root rows and depth-one edges in the tree, with the edge kind on each child row.
+fn tree_rows(tree: &str) -> impl Iterator<Item = (Option<DependencyKind>, &str, &str)> {
+    let mut kind = DependencyKind::Normal;
+    tree.lines().filter_map(move |line| {
+        if line == "[build-dependencies]" {
+            kind = DependencyKind::Build;
+            return None;
+        }
+        // The ASCII branches can contain `|`, so the first separator is `:`.
+        let (prefix, row) = line.split_once(':')?;
+        let (package, features) = row.rsplit_once('|')?;
+        let edge = if prefix.is_empty() {
+            kind = DependencyKind::Normal;
+            None
+        } else {
+            Some(kind)
+        };
+        Some((edge, package, features.trim_end_matches(" (*)")))
+    })
+}
+
+/// Features of the exact package selected by inversion, grouped by its direct role in production.
+fn incoming_features(tree: &str, production_label: &str) -> DependencyFeatures {
+    let mut features = DependencyFeatures::new();
+    let mut root_features = "";
+    for (kind, package, active) in tree_rows(tree) {
+        match kind {
+            None => root_features = active,
+            Some(kind) if package == production_label => {
+                features
+                    .entry(kind)
+                    .or_default()
+                    .extend(root_features.split(',').map(str::to_owned));
+            }
+            Some(_) => {}
+        }
+    }
+    features
+}
+
+/// A resolved package ID from Cargo metadata and the roles its declaration can claim.
+struct Resolved {
+    id: String,
+    kinds: BTreeSet<DependencyKind>,
+}
+
+fn resolved_metadata(root: &Path) -> Result<Value> {
+    let metadata = output(Command::new(cargo()).current_dir(root).args([
+        "metadata",
+        "--locked",
+        "--offline",
+        "--format-version=1",
+        "--manifest-path",
+        "Cargo.toml",
+    ]))?;
+    Ok(serde_json::from_str(&metadata)?)
+}
+
+/// The resolved packages and kinds for the normal and build declarations called `dependency`
+/// in `package`. A renamed dependency uses its alias. An inactive optional dependency can still
+/// appear in metadata, so the tree checks whether the default build uses it.
+fn named_packages(metadata: &Value, package: &Value, dependency: &str) -> Result<Vec<Resolved>> {
     let node = entries(&metadata["resolve"]["nodes"])
         .find(|node| node["id"] == package["id"])
         .ok_or("cargo metadata didn't resolve the production package")?;
@@ -482,7 +529,6 @@ fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<
         else {
             continue;
         };
-        let version = found["version"].as_str().ok_or("missing package version")?;
         let claimed = claimants(&declared, linked, found)?;
         let declarations: BTreeSet<&str> =
             claimed.iter().copied().filter_map(declared_name).collect();
@@ -494,9 +540,8 @@ fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<
         if own.peek().is_none() {
             continue;
         }
-        if declarations.len() > 1
-            && !own.any(|entry| entry["optional"] == false && entry["target"].is_null())
-        {
+        let unconditional = |entry: &Value| entry["optional"] == false && entry["target"].is_null();
+        if declarations.len() > 1 && !own.clone().any(unconditional) {
             let quoted: Vec<_> = declarations.into_iter().collect();
             return Err(format!(
                 "the declarations `{}` share one resolved dependency, so the check can't tell \
@@ -505,14 +550,28 @@ fn named_packages(root: &Path, package: &Value, dependency: &str) -> Result<Vec<
             )
             .into());
         }
-        let directory = found["manifest_path"]
+        // An unconditional declaration in one kind can't settle competing names in another.
+        let kinds = own
+            .filter(|entry| {
+                unconditional(entry)
+                    || !claimed.iter().any(|other| {
+                        other["kind"] == entry["kind"] && declared_name(other) != Some(dependency)
+                    })
+            })
+            .map(|entry| {
+                if entry["kind"] == "build" {
+                    DependencyKind::Build
+                } else {
+                    DependencyKind::Normal
+                }
+            })
+            .collect();
+        let id = linked["pkg"]
             .as_str()
-            .filter(|_| found["source"].is_null())
-            .and_then(|manifest| Path::new(manifest).parent())
-            .map(|directory| directory.display().to_string());
+            .ok_or("missing dependency package ID")?;
         named.push(Resolved {
-            release: format!("{} v{version}", found["name"].as_str().unwrap_or_default()),
-            directory,
+            id: id.to_owned(),
+            kinds,
         });
     }
     Ok(named)
