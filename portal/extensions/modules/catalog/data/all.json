@@ -2826,8 +2826,8 @@
         "tests/acceptance/storage/update/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 116,
-        "passedRecorded": 28,
+        "requiredScenarios": 131,
+        "passedRecorded": 40,
         "clients": [
           "Azure.Storage.Common 12.29.1",
           "Azure.Storage.Queues 12.28.2",
@@ -3211,8 +3211,164 @@
         },
         {
           "service": "storage",
+          "id": "blob-sas-blocks",
+          "name": "Blob sas blocks",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blocks-commit",
+          "name": "Blocks commit",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blocks-uncommitted-blob-missing",
+          "name": "Blocks uncommitted blob missing",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blocks-commit-again",
+          "name": "Blocks commit again",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blocks-staged-again",
+          "name": "Blocks staged again",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blocks-unknown-refused",
+          "name": "Blocks unknown refused",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blocks-invalid-id-refused",
+          "name": "Blocks invalid id refused",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blocks-empty-refused",
+          "name": "Blocks empty refused",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#request-headers",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blocks-upload-drops-staged",
+          "name": "Blocks upload drops staged",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blocks-delete-drops-staged",
+          "name": "Blocks delete drops staged",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blocks-if-none-match",
+          "name": "Blocks if none match",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blocks-missing-container-refused",
+          "name": "Blocks missing container refused",
+          "apiVersion": "2026-10-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-error-codes",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
           "id": "a-blob-storage-test-uses-account-or-user-delegation-shared-a",
-          "name": "A Blob Storage test uses account or user delegation shared access signatures, block lists, page or append blobs, leases, snapshots, versions, soft delete, tags, access tiers, copy, access policies, public access, Entra ID data-plane authorization, or hierarchical namespace.",
+          "name": "A Blob Storage test uses account or user delegation shared access signatures, Get Block List, page or append blobs, leases, snapshots, versions, soft delete, tags, access tiers, copy, access policies, public access, Entra ID data-plane authorization, or hierarchical namespace.",
           "apiVersion": "2026-10-06",
           "surface": "data-plane",
           "state": "discovered",

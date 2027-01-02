@@ -24,6 +24,7 @@ use table::TableRoute;
 
 mod accounts;
 mod blob;
+mod blocks;
 mod queue;
 mod sas;
 mod table;

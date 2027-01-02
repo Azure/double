@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as blob from "./blob.mjs";
+import * as blocks from "./blocks.mjs";
 import { takeExchanges, takeResponses } from "./exchanges.mjs";
 import { ACCOUNT, BLOB_ENDPOINT, get, ON_AZURE, QUEUE_ENDPOINT, signatures, waitForAccount } from "./fixture.mjs";
 import * as queue from "./queue.mjs";
@@ -19,6 +20,7 @@ const TIMEOUT = 120_000;
 const suites = [
   ["blob.mjs", blob.tests, false],
   ["sas.mjs", sas.tests, false],
+  ["blocks.mjs", blocks.tests, false],
   ["queue.mjs", queue.tests, false],
   ["tests/acceptance/storage/javascript/table.mjs", table.tests, true],
 ];
@@ -46,7 +48,7 @@ function signedDetail(error) {
   const failed = error instanceof assert.AssertionError
     ? `An assertion failed. It got ${whole(error.actual)} and expected ${whole(error.expected)}.`
     : `The test failed with ${Number.isInteger(error?.statusCode) ? `status ${error.statusCode}` : "no status"}.`;
-  const lines = String(error?.stack).matchAll(/\/(blob|fixture|run|sas)\.mjs:(\d{1,4}):\d/g);
+  const lines = String(error?.stack).matchAll(/\/(blob|blocks|fixture|run|sas)\.mjs:(\d{1,4}):\d/g);
   const places = Array.from(lines, ([, file, line]) => `${file}.mjs:${line}`).slice(0, 10);
   return `${failed} Lines: ${places.join(", ") || "none"}. The error isn't shown, because it could hold a signature.`;
 }

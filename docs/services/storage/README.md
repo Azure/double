@@ -17,6 +17,8 @@ The Blob Storage listener serves containers and block blobs of the Blob Storage 
 | [Service_ListContainersSegment](https://learn.microsoft.com/en-us/rest/api/storageservices/list-containers2) | `GET /?comp=list` | Azure Storage Blob listener, `2026-10-06` |
 | [Container_ListBlobFlatSegment](https://learn.microsoft.com/en-us/rest/api/storageservices/list-blobs) | `GET /{containerName}?restype=container&comp=list` | Azure Storage Blob listener, `2026-10-06` |
 | [BlockBlob_Upload](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob) | `PUT /{containerName}/{blob}` | Azure Storage Blob listener, `2026-10-06` |
+| [BlockBlob_StageBlock](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block) | `PUT /{containerName}/{blob}?comp=block` | Azure Storage Blob listener, `2026-10-06` |
+| [BlockBlob_CommitBlockList](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list) | `PUT /{containerName}/{blob}?comp=blocklist` | Azure Storage Blob listener, `2026-10-06` |
 | [Blob_Download](https://learn.microsoft.com/en-us/rest/api/storageservices/get-blob) | `GET /{containerName}/{blob}` | Azure Storage Blob listener, `2026-10-06` |
 | [Blob_GetProperties](https://learn.microsoft.com/en-us/rest/api/storageservices/get-blob-properties) | `HEAD /{containerName}/{blob}` | Azure Storage Blob listener, `2026-10-06` |
 | [Blob_Delete](https://learn.microsoft.com/en-us/rest/api/storageservices/delete-blob) | `DELETE /{containerName}/{blob}` | Azure Storage Blob listener, `2026-10-06` |
@@ -24,13 +26,13 @@ The Blob Storage listener serves containers and block blobs of the Blob Storage 
 ## Full Storage Operation Reference
 
 <!-- operations:start -->
-Azure Double implements 19 of 86 operations of Azure Storage 2026-10-06, from [azure-rest-api-specs at a0af72e](https://github.com/Azure/azure-rest-api-specs/tree/a0af72e72c4467678f58e404670c18a3f00ce2e1). `blob.json` at the newer stable version 2026-06-06 isn't pinned. `generated_blob.json` at the newer stable version 2026-06-06 isn't pinned. More APIs have no pinned specification and aren't counted: Table Storage, File Storage, Data Lake Storage, Storage resource provider.
+Azure Double implements 21 of 86 operations of Azure Storage 2026-10-06, from [azure-rest-api-specs at a0af72e](https://github.com/Azure/azure-rest-api-specs/tree/a0af72e72c4467678f58e404670c18a3f00ce2e1). `blob.json` at the newer stable version 2026-06-06 isn't pinned. `generated_blob.json` at the newer stable version 2026-06-06 isn't pinned. More APIs have no pinned specification and aren't counted: Table Storage, File Storage, Data Lake Storage, Storage resource provider.
 
 ✅ Implemented; the icon links to a test. ❌ Not implemented.
 
 ### Data Plane
 
-19 of 86 implemented.
+21 of 86 implemented.
 
 |  | Operation |
 |---|---|
@@ -53,6 +55,8 @@ Azure Double implements 19 of 86 operations of Azure Storage 2026-10-06, from [a
 | [✅](../../../crates/azure-double/tests/storage/blob.rs "block_blob_round_trip_overwrite_and_delete") | [Blob_GetProperties](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L3306)<br>`HEAD /{containerName}/{blob}` |
 | [✅](../../../crates/azure-double/tests/storage/blob.rs "block_blob_round_trip_overwrite_and_delete") | [Blob_Delete](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L3678)<br>`DELETE /{containerName}/{blob}` |
 | [✅](../../../crates/azure-double/tests/storage/blob.rs "block_blob_round_trip_overwrite_and_delete") | [BlockBlob_Upload](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L4162)<br>`PUT /{containerName}/{blob}?BlockBlob` |
+| [✅](../../../crates/azure-double/tests/storage/blocks.rs "staging_changes_nothing_that_a_read_returns_until_the_commit") | [BlockBlob_StageBlock](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L6767)<br>`PUT /{containerName}/{blob}?comp=block` |
+| [✅](../../../crates/azure-double/tests/storage/blocks.rs "staging_changes_nothing_that_a_read_returns_until_the_commit") | [BlockBlob_CommitBlockList](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L7084)<br>`PUT /{containerName}/{blob}?comp=blocklist` |
 | ❌ | [Queue_GetAccessPolicy](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json#L700)<br>`GET ?comp=acl` |
 | ❌ | [Queue_SetAccessPolicy](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json#L775)<br>`PUT ?comp=acl&_overload=setAccessPolicy` |
 | ❌ | [Service_SetProperties](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json#L1140)<br>`PUT ?restype=service&comp=properties` |
@@ -102,9 +106,7 @@ Azure Double implements 19 of 86 operations of Azure Storage 2026-10-06, from [a
 | ❌ | [Blob_AbortCopyFromURL](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L6435)<br>`PUT /{containerName}/{blob}?comp=copy&copyid` |
 | ❌ | [Blob_SetTier](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L6530)<br>`PUT /{containerName}/{blob}?comp=tier` |
 | ❌ | [Blob_GetAccountInfo](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L6640)<br>`GET /{containerName}/{blob}?restype=account&comp=properties&blob` |
-| ❌ | [BlockBlob_StageBlock](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L6767)<br>`PUT /{containerName}/{blob}?comp=block` |
 | ❌ | [BlockBlob_StageBlockFromURL](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L6913)<br>`PUT /{containerName}/{blob}?comp=block&fromURL` |
-| ❌ | [BlockBlob_CommitBlockList](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L7084)<br>`PUT /{containerName}/{blob}?comp=blocklist` |
 | ❌ | [BlockBlob_GetBlockList](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L7261)<br>`GET /{containerName}/{blob}?comp=blocklist` |
 | ❌ | [PageBlob_UploadPages](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L7372)<br>`PUT /{containerName}/{blob}?comp=page&update` |
 | ❌ | [PageBlob_ClearPages](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L7573)<br>`PUT /{containerName}/{blob}?comp=page&clear` |
@@ -134,7 +136,7 @@ Start Azure Double with `azure-double start --blob-port 7407`. Each client below
 
 ## Coverage
 
-The matrix lists each acceptance scenario of the Blob Storage build with its result against the released clients, from the [Blob Storage acceptance suite](../../../tests/acceptance/storage/blob/README.md). The `blob-sas` rows are from the [JavaScript suite](../../../tests/acceptance/storage/javascript/README.md). The request tests are in [`blob.rs`](../../../crates/azure-double/tests/storage/blob.rs) and send signed HTTP requests.
+The matrix lists each acceptance scenario of the Blob Storage build with its result against the released clients, from the [Blob Storage acceptance suite](../../../tests/acceptance/storage/blob/README.md). The `blob-sas` and `blocks` rows are from the [JavaScript suite](../../../tests/acceptance/storage/javascript/README.md). The request tests are in [`blob.rs`](../../../crates/azure-double/tests/storage/blob.rs) and [`blocks.rs`](../../../crates/azure-double/tests/storage/blocks.rs) and send signed HTTP requests.
 
 <!-- coverage-matrix:start -->
 | Behavior | Status | Evidence or reason |
@@ -167,7 +169,19 @@ The matrix lists each acceptance scenario of the Blob Storage build with its res
 | `blob-sas-other-blob-refused` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-the-signed-resource-field-blob-storage-only). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
 | `blob-sas-permission-refused` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-permissions). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
 | `blob-sas-container-operation-refused` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
-| A Blob Storage test uses account or user delegation shared access signatures, block lists, page or append blobs, leases, snapshots, versions, soft delete, tags, access tiers, copy, access policies, public access, Entra ID data-plane authorization, or hierarchical namespace. | Unsupported | The use case names these as later work outside this slice. Leaving them out keeps the double to proven behavior ([Support only proven behavior](../../design/principles.md#p3-support-only-proven-behavior)); a request for them gets no emulated behavior. Sources: https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-rest-api; docs/design/principles.md |
+| `blob-sas-blocks` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| `blocks-commit` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| `blocks-uncommitted-blob-missing` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| `blocks-commit-again` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| `blocks-staged-again` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| `blocks-unknown-refused` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| `blocks-invalid-id-refused` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| `blocks-empty-refused` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#request-headers). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| `blocks-upload-drops-staged` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| `blocks-delete-drops-staged` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| `blocks-if-none-match` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| `blocks-missing-container-refused` | Supported | Required. [Source](https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-error-codes). Acceptance: passed with @azure/storage-blob 12.34.0 on runner javascript-storage. |
+| A Blob Storage test uses account or user delegation shared access signatures, Get Block List, page or append blobs, leases, snapshots, versions, soft delete, tags, access tiers, copy, access policies, public access, Entra ID data-plane authorization, or hierarchical namespace. | Unsupported | The use case names these as later work outside this slice. Leaving them out keeps the double to proven behavior ([Support only proven behavior](../../design/principles.md#p3-support-only-proven-behavior)); a request for them gets no emulated behavior. Sources: https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-rest-api; docs/design/principles.md |
 | `token` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |
 | `ResourceGroups_CreateOrUpdate` | Provided by [Azure Resource Manager](../arm/README.md) | Azure Resource Manager serves this operation; this service's build doesn't implement it. |
 <!-- coverage-matrix:end -->
@@ -200,6 +214,13 @@ A row that names a queue request covers Queue Storage, and the other rows cover 
 | An upload over a blob with only permission `c` | `403 UnauthorizedBlobOverwrite` | [`create_permission_writes_only_a_new_blob`](../../../crates/azure-double/tests/storage/sas.rs) |
 | Container creation or deletion with a signature for the container | `403 AuthorizationFailure` | [`a_container_signature_does_not_create_or_delete_the_container`](../../../crates/azure-double/tests/storage/sas.rs) |
 | Any other form of blob signature | `501 NotImplemented` | [`a_signature_that_is_not_emulated_is_not_implemented`](../../../crates/azure-double/tests/storage/sas.rs) |
+| A block staged for a blob | Nothing that a read or a list returns changes until a commit | [`staging_changes_nothing_that_a_read_returns_until_the_commit`](../../../crates/azure-double/tests/storage/blocks.rs) |
+| A block ID of another length | `400 InvalidBlobOrBlock`, or `400 InvalidBlockList` if the list mixes lengths | [`a_list_names_ids_of_one_length`](../../../crates/azure-double/tests/storage/blocks.rs) |
+| A block ID in a list that isn't Base64 | `400 InvalidBlockId` with the ID and its position | [`a_list_with_an_id_that_is_not_base64_says_where_it_is`](../../../crates/azure-double/tests/storage/blocks.rs) |
+| A block list with an invalid metadata name | `400 InvalidMetadata` | [`a_list_with_an_invalid_metadata_name_is_refused`](../../../crates/azure-double/tests/storage/blocks.rs) |
+| A block request that Azure Double doesn't emulate | `501 NotImplemented`, and nothing changes | [`block_requests_that_are_not_emulated_are_refused_and_change_nothing`](../../../crates/azure-double/tests/storage/blocks.rs) |
+| A block or a block list with a service signature | As an upload with the same permissions | [`blocks_need_the_permissions_of_an_upload`](../../../crates/azure-double/tests/storage/sas.rs) |
+| Blocks of one blob staged at the same time | All are kept | [`blocks_staged_at_the_same_time_are_all_kept`](../../../crates/azure-double-storage/src/blob.rs) |
 | A queue query value outside its range, or not an integer | `400 OutOfRangeQueryParameterValue` or `400 InvalidQueryParameterValue` | [`query_parameters_are_checked_and_unsupported_requests_are_not_implemented`](../../../crates/azure-double/tests/storage/queue.rs) |
 | Queue `timeout` of 0 or text, a signature (SAS), or an account `POST` | `501 NotImplemented` | [`query_parameters_are_checked_and_unsupported_requests_are_not_implemented`](../../../crates/azure-double/tests/storage/queue.rs) |
 | A queue created again | `204` with the metadata it has, or `409 QueueAlreadyExists` with other metadata | [`a_queue_is_created_again_only_with_its_own_metadata`](../../../crates/azure-double/tests/storage/queue.rs) |
@@ -363,7 +384,7 @@ DefaultEndpointsProtocol=http;AccountName=contosoblobs;AccountKey=<key1 or key2>
 
 The listener verifies [Shared Key requests](https://learn.microsoft.com/en-us/rest/api/storageservices/authorize-with-shared-key) without contacting Azure, and keeps containers and blobs in memory until the process exits. A request for an account that wasn't created, or signed with another key, gets `403 AuthenticationFailed`. It supports the requests sent by `Azure.Storage.Blobs` 12.30.2 with `Azure.Storage.Common` 12.29.1 at API version `2026-10-06`. The [pinned Blob Storage REST specification](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json), version `2026-04-06`, describes the operation shapes. A request with another `x-ms-version`, or for an operation the table below lists as not implemented, gets `501 NotImplemented`. An answer to a request at that version returns it as `x-ms-version`, as the [Put Blob response headers](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob#response) describe. Requests without an `Authorization` header, request IDs, and `timeout` behave as for [Queue Storage](#use-queue-storage-in-azure-double). A request can carry a [shared access signature](#use-a-shared-access-signature) instead of that header.
 
-It creates, lists, and deletes containers, and uploads, downloads, reads the properties of, lists, and deletes block blobs. These follow the [Blob Storage error codes](https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-error-codes):
+It creates, lists, and deletes containers, and uploads, downloads, reads the properties of, lists, and deletes block blobs. It also makes a blob [from blocks](#upload-a-blob-in-blocks). These follow the [Blob Storage error codes](https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-error-codes):
 
 - Creating a container that exists gets `409 ContainerAlreadyExists`, and an invalid [container name](https://learn.microsoft.com/en-us/rest/api/storageservices/naming-and-referencing-containers--blobs--and-metadata#container-names) gets `400 InvalidResourceName`.
 - A request for a missing container gets `404 ContainerNotFound`, and for a missing blob `404 BlobNotFound`. Deleting a container deletes its blobs.
@@ -372,6 +393,19 @@ It creates, lists, and deletes containers, and uploads, downloads, reads the pro
 
 Container metadata and public access, page and append blobs, ranges, copies, conditional requests other than `If-None-Match: *`, leases, tiers, tags, checksums, encryption scopes, and content properties other than the content type get `501 NotImplemented`. A client call that sends a range to download a whole blob gets `501` too, so download with `DownloadContent`. A blob keeps the `x-ms-meta-*` metadata of its upload. It also keeps the MD5 of its content, which the upload, a download, a properties read, and List Blobs return as `Content-MD5`, as [Put Blob](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob) documents. An upload that sends its own `Content-MD5` gets `501 NotImplemented`. An upload larger than 16 MiB gets `413`. A blob name with a control character, which Azure [doesn't allow](https://learn.microsoft.com/en-us/rest/api/storageservices/naming-and-referencing-containers--blobs--and-metadata#blob-names), gets `501 NotImplemented`, and so does a `prefix` with a control character, or a `marker` with a control character, U+FFFE, or U+FFFF. A list returns a name or `prefix` with U+FFFE or U+FFFF percent-encoded and marked `Encoded="true"`, and the client decodes names. Each answer in an acceptance scenario has the headers and the body of [Azure's recorded answer](../../../tests/acceptance/storage/blob/azure-exchanges.json), and the [acceptance suite](../../../tests/acceptance/storage/blob/README.md) compares them. So an answer also has values for features that Azure Double doesn't emulate, as a new Azure account answers them: a blob and a container report no lease, a blob reports the `Hot` access tier, an upload answers the CRC64 of its content, and a delete answers `x-ms-delete-type-permanent: true`. An error's message ends with the request's ID and the service's time, and a refused signature quotes the signature and the string that the listener signed, with [secrets redacted](#answers-in-azures-recorded-form). A list is sent in chunks, and its `ServiceEndpoint` is the address the client used. Two differences remain. Azure answers that it encrypts each blob, and Azure Double answers `false`, because it keeps blobs in memory and doesn't encrypt them. Azure answers a `HEAD` request for a missing blob with `Transfer-Encoding: chunked`, and Azure Double sends no such header. The recording has no `Transfer-Encoding` header, so the suite compares only the first. A blob name has at most four `/`-separated segments; a deeper name gets `501 NotImplemented`.
 
+### Upload a Blob in Blocks
+
+A released client uploads a large blob in blocks. [Put Block](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block) stages each block under an ID, and [Put Block List](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list) names the blocks that make the blob, in order. Azure Double answers as Azure answered `@azure/storage-blob` 12.34.0:
+
+- A staged block isn't part of the blob. Until the first commit, a download gets `404 BlobNotFound` and a list leaves the blob out.
+- A commit replaces the blob's content, content type, and metadata, and drops every staged block. It sets the content type from `x-ms-blob-content-type`. The blob has no `Content-MD5`.
+- A list can name staged blocks and blocks of the blob's last commit, and can name one more than once. A staged block replaces a committed one with the same ID. An empty list makes an empty blob.
+- An ID is Base64 text for at most 64 bytes. All staged blocks of a blob have IDs of one length, and another length gets `400 InvalidBlobOrBlock`.
+- A list that names an unknown block gets `400 InvalidBlockList`, and the staged blocks stay. When no block is staged and the blob came from a single upload, the answer is `400 InvalidBlobOrBlock`.
+- A single upload to the blob or its deletion also drops the staged blocks.
+
+Azure Double doesn't emulate Get Block List, a block from a URL, a checksum sent with a block or a list, or anything in a list but `Latest` elements. These get `501 NotImplemented`, and so does a list of more than 50,000 blocks, which Azure refuses. A block larger than 16 MiB gets `413`, the [body limit](../../providers.md#body-limit) of Azure Double. Azure also limits a blob to 100,000 uncommitted blocks and removes them after a week. Azure Double does neither. It keeps the whole committed blob in memory, and a block that a list names more than once takes memory each time.
+
 ### Use a Shared Access Signature
 
 A [service shared access signature](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas) is an address that lets a client use one blob or one container without the account key. Make it with a released client and either key of the account, such as with `generateBlobSASQueryParameters` of `@azure/storage-blob`. Azure Double checks the signature, its times, and its permissions, and reads the time from its [service clock](../../cli.md#control-the-service-time). A request that it accepts gets the same answer as with Shared Key.
@@ -379,8 +413,8 @@ A [service shared access signature](https://learn.microsoft.com/en-us/rest/api/s
 | Operation | Permission |
 | --- | --- |
 | Download a blob or read its properties | `r` |
-| Upload a new blob | `c` or `w` |
-| Replace a blob | `w` |
+| Upload a new blob, or stage or commit its blocks | `c` or `w` |
+| Replace a blob, or stage or commit blocks for one that exists | `w` |
 | Delete a blob | `d` |
 | List a container's blobs | `l`, in a signature for the container |
 | Create or delete a container, or list containers | No service signature allows it |
@@ -465,7 +499,7 @@ Azure Double does not emulate invalid annotation handling beyond this refusal. T
 
 ## JavaScript Storage Tests
 
-Azure Double runs tests ported from Azurite's Blob and Queue Storage tests with the JavaScript Storage libraries, and its own tests of shared access signatures. The [suite's guide](../../../tests/acceptance/storage/javascript/README.md) says which tests it holds and how to run them.
+Azure Double runs tests ported from Azurite's Blob and Queue Storage tests with the JavaScript Storage libraries, and its own tests of shared access signatures and blocks. The [suite's guide](../../../tests/acceptance/storage/javascript/README.md) says which tests it holds and how to run them.
 
 ## Storage Accounts
 

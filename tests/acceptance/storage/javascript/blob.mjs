@@ -11,6 +11,8 @@ import { assertNoCredential, blobService, bytes, refusal, uniqueName, withContai
 
 const CONTENT = "Hello World";
 
+const base64encode = (text) => Buffer.from(text).toString("base64");
+
 // The beforeEach of blob/apis/blob.test.ts.
 const withBlob = (test) =>
   withContainer(async (containerClient) => {
@@ -218,6 +220,35 @@ export const tests = {
     await containerClient.create();
     await containerClient.delete();
   },
+
+  // blob/apis/blockblob.test.ts
+  "blockblob-stage-block-crc64": () =>
+    withBlockBlob(async ({ blockBlobClient }) => {
+      const body = "HelloWorld";
+      const result = await blockBlobClient.stageBlock(base64encode("1"), body, body.length);
+      assert.equal(result._response.status, 201);
+      assert.strictEqual(Buffer.from(result.xMsContentCrc64).toString("base64"), "8R2aIe9T07E=");
+    }),
+
+  "blockblob-commit-version-id-absent": () =>
+    withBlockBlob(async ({ blobClient, blockBlobClient }) => {
+      const body = "HelloWorld";
+      await blockBlobClient.stageBlock(base64encode("1"), body, body.length);
+      await blockBlobClient.stageBlock(base64encode("2"), body, body.length);
+      const commit = await blockBlobClient.commitBlockList([base64encode("1"), base64encode("2")]);
+      assert.strictEqual(commit.versionId, undefined);
+      const properties = await blockBlobClient.getProperties();
+      assert.strictEqual(properties.versionId, undefined);
+      const download = await blobClient.download(0);
+      assert.strictEqual(download.versionId, undefined);
+    }),
+
+  "blockblob-commit-empty-if-none-match": () =>
+    withBlockBlob(async ({ blockBlobClient }) => {
+      await blockBlobClient.commitBlockList([]);
+      const error = await refusal(() => blockBlobClient.commitBlockList([], { conditions: { ifNoneMatch: "*" } }));
+      assert.deepStrictEqual(error.statusCode, 409);
+    }),
 
   // blob/blockblob.highlevel.test.ts
   "blockblob-upload-file": () =>

@@ -195,6 +195,37 @@ fn create_permission_writes_only_a_new_blob() {
     assert_error(&answer, 409, "BlobAlreadyExists");
 }
 
+/// Permission `c` stages and commits the blocks of a new blob. `w` also replaces a blob.
+#[test]
+fn blocks_need_the_permissions_of_an_upload() {
+    let fixture = Fixture::start();
+    let list = b"<BlockList><Latest>MQ==</Latest></BlockList>";
+    let write = |path: &str, permissions: &str, query: &str, body: &[u8]| {
+        let signature = sas(&fixture.keys[0], path, &fields("b", permissions));
+        let path = with(&format!("{path}?{query}"), &signature);
+        fixture.send("PUT", &path, &[VERSION], body)
+    };
+    let stage = |path, permissions| write(path, permissions, "comp=block&blockid=MQ%3D%3D", b"one");
+    let commit = |path, permissions| write(path, permissions, "comp=blocklist", list);
+
+    let new = "/blobfixture/reports/new.txt";
+    for refused in [stage(new, "rd"), commit(new, "rd")] {
+        assert_error(&refused, 403, "AuthorizationPermissionMismatch");
+    }
+    assert_eq!(stage(new, "c").status, 201);
+    assert_eq!(commit(new, "c").status, 201);
+    assert_eq!(fixture.content(new), "one");
+
+    for refused in [stage(BLOB, "c"), commit(BLOB, "c")] {
+        assert_error(&refused, 403, "UnauthorizedBlobOverwrite");
+    }
+    assert_eq!(stage(BLOB, "w").status, 201);
+    assert_error(&commit(BLOB, "c"), 403, "UnauthorizedBlobOverwrite");
+    assert_eq!(fixture.content(BLOB), "line");
+    assert_eq!(commit(BLOB, "w").status, 201);
+    assert_eq!(fixture.content(BLOB), "one");
+}
+
 #[test]
 fn an_operation_needs_its_permission() {
     let fixture = Fixture::start();

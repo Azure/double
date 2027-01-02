@@ -1,18 +1,19 @@
 //! The Blob Storage operations selected from the pinned Blob Storage REST specification: containers
-//! and block blobs uploaded in a single request.
+//! and block blobs uploaded in a single request or as blocks.
 
 use std::fmt::Write as _;
 use std::time::SystemTime;
 
 use azure_double_ambient::ServiceClock;
-use azure_double_provider::http::{HeaderValue, Method, StatusCode};
+use azure_double_provider::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use azure_double_provider::{Bytes, Call, Host, Request, Response, resources, routes};
-use azure_double_state::{Precondition, PreconditionFailed, Store, Version};
+use azure_double_state::{Precondition, PreconditionFailed, Store, Version, Versioned};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use md5::{Digest as _, Md5};
 
 use super::accounts::Accounts;
+use super::blocks::{self, Block};
 use super::sas::ServiceSas;
 use super::wire::{
     self, DECLARATION, Metadata, Query, element, empty, error, set_header, set_metadata,
@@ -71,6 +72,8 @@ routes! {
         #[route(GET, "/{account}/{container}", operation = "Container_ListBlobFlatSegment")]
         Container { account, container } = "container",
         #[route(PUT, "/{account}/{container}/{blob}", operation = "BlockBlob_Upload")]
+        #[route(PUT, "/{account}/{container}/{blob}", operation = "BlockBlob_StageBlock")]
+        #[route(PUT, "/{account}/{container}/{blob}", operation = "BlockBlob_CommitBlockList")]
         #[route(GET, "/{account}/{container}/{blob}", operation = "Blob_Download")]
         #[route(HEAD, "/{account}/{container}/{blob}", operation = "Blob_GetProperties")]
         #[route(DELETE, "/{account}/{container}/{blob}", operation = "Blob_Delete")]
@@ -132,7 +135,11 @@ fn operation(
         | BlobRoute::Blob2 { .. }
         | BlobRoute::Blob3 { .. }
         | BlobRoute::Blob4 { .. } => match *method {
-            Method::PUT => ("upload", None, None, &[]),
+            Method::PUT => match query.get("comp").map(String::as_str) {
+                Some("block") => ("stage-block", None, Some("block"), &["comp", "blockid"]),
+                Some("blocklist") => ("commit-block-list", None, Some("blocklist"), &["comp"]),
+                _ => ("upload", None, None, &[]),
+            },
             Method::GET => ("download", None, None, &[]),
             Method::HEAD => ("properties", None, None, &[]),
             Method::DELETE => ("delete-blob", None, None, &[]),
@@ -203,8 +210,8 @@ struct BlobRequest<'a> {
 pub(super) struct Contents {
     /// Each account's containers, keyed by the account name, a slash, and the container name.
     containers: Store<Container>,
-    /// Each blob, keyed by its container's scope and the blob name.
-    blobs: Store<Blob>,
+    /// Each blob with its staged blocks, keyed by its container's scope and the blob name.
+    blobs: Store<Stored>,
 }
 
 #[derive(Clone)]
@@ -212,17 +219,57 @@ struct Container {
     modified: SystemTime,
 }
 
+/// What one name in a container holds. One entry has both the blob and its staged blocks, so every
+/// change to them is one write.
+struct Stored {
+    /// The blob that requests read, or `None` while the name has only staged blocks.
+    blob: Option<Blob>,
+    /// The version of the write that stored `blob`, or `None` when that write stored this entry.
+    /// Staging a block doesn't change the blob's entity tag.
+    version: Option<Version>,
+    staged: Vec<Block>,
+}
+
 #[derive(Clone)]
 struct Blob {
     content: Bytes,
     /// The base64 MD5 of the content, which
     /// [Put Blob](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob#response)
-    /// computes and later reads return.
-    content_md5: String,
+    /// computes and later reads return. A blob made from a block list has none.
+    content_md5: Option<String>,
+    /// The blocks that make the content, or `None` for a blob uploaded in a single request.
+    blocks: Option<Vec<Block>>,
     media_type: HeaderValue,
     metadata: Metadata,
     created: SystemTime,
     modified: SystemTime,
+}
+
+impl Stored {
+    /// The entry that a write of `blob` stores, which keeps no staged block.
+    fn written(blob: Blob) -> Self {
+        Self {
+            blob: Some(blob),
+            version: None,
+            staged: Vec::new(),
+        }
+    }
+
+    /// The entry that staging `block` stores, which keeps the blob in `entry` and its version.
+    fn with_block(entry: Option<&Versioned<Self>>, block: &Block) -> Result<Self, Response> {
+        let existing = entry.and_then(current);
+        Ok(Self {
+            staged: blocks::stage(entry.map_or(&[], |entry| &entry.value.staged), block)?,
+            blob: existing.map(|(blob, _)| blob.clone()),
+            version: existing.map(|(_, version)| version),
+        })
+    }
+}
+
+/// The blob in `entry` and the version that its entity tag names.
+fn current(entry: &Versioned<Stored>) -> Option<(&Blob, Version)> {
+    let blob = entry.value.blob.as_ref()?;
+    Some((blob, entry.value.version.unwrap_or(entry.version)))
 }
 
 impl Blobs {
@@ -362,7 +409,9 @@ impl Blobs {
             "create-container" => blob.create_container(&container),
             "delete-container" => blob.delete_container(&container),
             "list-blobs" => blob.list_blobs(call, &container, query),
-            _ => blob.blob(call, action, &container, &blob_name),
+            "stage-block" => blob.stage_block(request, query, &container, &blob_name),
+            "commit-block-list" => blob.commit_block_list(request, &container, &blob_name),
+            _ => blob.blob(request, action, &container, &blob_name),
         }
     }
 }
@@ -434,7 +483,7 @@ impl BlobRequest<'_> {
         let snapshot = self.contents.blobs.snapshot();
         let entries = snapshot
             .iter()
-            .filter_map(|(key, entry)| Some((key.strip_prefix(&scope)?, entry)));
+            .filter_map(|(key, entry)| Some((key.strip_prefix(&scope)?, current(entry)?)));
         let (account, name) = container.split_once('/').unwrap_or_default();
         let mut body = format!(
             r#"{DECLARATION}<EnumerationResults ServiceEndpoint="{}" ContainerName="{name}">"#,
@@ -442,8 +491,7 @@ impl BlobRequest<'_> {
         );
         let page = Page::new(query, entries, &mut body);
         let mut blobs = String::new();
-        for (name, entry) in page.items {
-            let blob = &entry.value;
+        for (name, (blob, version)) in page.items {
             let mut body = String::new();
             body.push_str("<Blob>");
             encodable_element(&mut body, "Name", name);
@@ -452,7 +500,7 @@ impl BlobRequest<'_> {
             for (field, value) in [
                 ("Creation-Time", httpdate::fmt_http_date(blob.created)),
                 ("Last-Modified", httpdate::fmt_http_date(blob.modified)),
-                ("Etag", etag(entry.version)),
+                ("Etag", etag(version)),
                 ("Content-Length", blob.content.len().to_string()),
                 (
                     "Content-Type",
@@ -461,7 +509,7 @@ impl BlobRequest<'_> {
                 ("Content-Encoding", String::new()),
                 ("Content-Language", String::new()),
                 ("Content-CRC64", String::new()),
-                ("Content-MD5", blob.content_md5.clone()),
+                ("Content-MD5", blob.content_md5.clone().unwrap_or_default()),
                 ("Cache-Control", String::new()),
                 ("Content-Disposition", String::new()),
                 ("BlobType", "BlockBlob".to_owned()),
@@ -483,8 +531,7 @@ impl BlobRequest<'_> {
         wire::listing(StatusCode::OK, &body)
     }
 
-    fn blob(&self, call: &Call<'_>, action: &str, container: &str, name: &str) -> Response {
-        let request = call.request;
+    fn blob(&self, request: &Request, action: &str, container: &str, name: &str) -> Response {
         let Some(generation) = self.contents.generation(container) else {
             return container_missing();
         };
@@ -500,12 +547,15 @@ impl BlobRequest<'_> {
                 }
                 Err(_) => blob_missing(),
             },
-            _ => {
-                let Some(entry) = self.contents.blobs.get(key) else {
-                    return blob_missing();
-                };
-                read(&entry.value, entry.version, action == "download")
-            }
+            _ => self
+                .contents
+                .blobs
+                .get(key)
+                .as_ref()
+                .and_then(current)
+                .map_or_else(blob_missing, |(blob, version)| {
+                    read(blob, version, action == "download")
+                }),
         }
     }
 
@@ -520,69 +570,128 @@ impl BlobRequest<'_> {
         if wire::header(headers, "x-ms-blob-type") != "BlockBlob" {
             return not_modeled(request);
         }
-        let overwrite = self.overwrites && !headers.contains_key("if-none-match");
         let Some(metadata) = wire::metadata(headers) else {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "InvalidMetadata",
-                "The metadata specified is invalid. It has characters that are not permitted.",
-            );
+            return invalid_metadata();
         };
-        let content_type = [
-            headers.get("x-ms-blob-content-type"),
-            headers.get("content-type"),
-        ]
-        .into_iter()
-        .flatten()
-        .find(|value| !value.is_empty())
-        .cloned()
-        .unwrap_or(HeaderValue::from_static(DEFAULT_CONTENT_TYPE));
         let now = self.clock.now();
         let content_md5 = STANDARD.encode(Md5::digest(request.body()));
         let blob = Blob {
-            content_md5: content_md5.clone(),
+            content_md5: Some(content_md5.clone()),
             content: request.body().clone(),
-            media_type: content_type,
+            blocks: None,
+            media_type: media_type(headers, &["x-ms-blob-content-type", "content-type"]),
             metadata,
             created: now,
             modified: now,
         };
-        let precondition = if overwrite {
-            Precondition::None
-        } else {
-            Precondition::Absent
-        };
-        let Some(stored) = self
-            .contents
-            .put_blob(container, generation, name, blob, precondition)
-        else {
-            return container_missing();
-        };
+        let stored = self.contents.change(container, generation, name, |entry| {
+            let existing = entry.and_then(|entry| entry.value.blob.as_ref());
+            self.replaceable(headers, existing)?;
+            Ok(Stored::written(Blob {
+                created: existing.map_or(now, |blob| blob.created),
+                ..blob.clone()
+            }))
+        });
         match stored {
             Ok(version) => {
-                let mut response = empty(StatusCode::CREATED);
+                let mut response = write_answer(request);
                 set_version(&mut response, version, now);
                 set_header(&mut response, "content-md5", &content_md5);
-                set_header(
-                    &mut response,
-                    "x-ms-content-crc64",
-                    &STANDARD.encode(crc64(request.body()).to_le_bytes()),
-                );
-                // Azure answers true for every blob. Azure Double keeps blobs in memory and
-                // doesn't encrypt them.
-                set_header(&mut response, "x-ms-request-server-encrypted", "false");
                 response
             }
-            Err(_) if !self.overwrites => error(
+            Err(refused) => refused,
+        }
+    }
+
+    fn stage_block(
+        &self,
+        request: &Request,
+        query: &Query,
+        container: &str,
+        name: &str,
+    ) -> Response {
+        let Some(id) = query.get("blockid").filter(|id| !id.is_empty()) else {
+            return not_modeled(request);
+        };
+        let block = match Block::new(id, request.body().clone()) {
+            Ok(block) => block,
+            Err(refused) => return refused,
+        };
+        let Some(generation) = self.contents.generation(container) else {
+            return container_missing();
+        };
+        let staged = self.contents.change(container, generation, name, |entry| {
+            let existing = entry.and_then(|entry| entry.value.blob.as_ref());
+            self.replaceable(request.headers(), existing)?;
+            Stored::with_block(entry, &block)
+        });
+        match staged {
+            Ok(_) => write_answer(request),
+            Err(refused) => refused,
+        }
+    }
+
+    fn commit_block_list(&self, request: &Request, container: &str, name: &str) -> Response {
+        let headers = request.headers();
+        let ids = match blocks::listed(request.body()) {
+            Some(Ok(ids)) => ids,
+            Some(Err(refused)) => return refused,
+            None => return not_modeled(request),
+        };
+        let Some(metadata) = wire::metadata(headers) else {
+            return invalid_metadata();
+        };
+        let Some(generation) = self.contents.generation(container) else {
+            return container_missing();
+        };
+        let now = self.clock.now();
+        let stored = self.contents.change(container, generation, name, |entry| {
+            let (existing, staged) = entry.map_or((None, &[][..]), |entry| {
+                (entry.value.blob.as_ref(), &entry.value.staged)
+            });
+            self.replaceable(headers, existing)?;
+            let committed = existing.map_or(Some(&[][..]), |blob| blob.blocks.as_deref());
+            let (content, blocks) = blocks::commit(&ids, staged, committed)?;
+            Ok(Stored::written(Blob {
+                content,
+                content_md5: None,
+                blocks: Some(blocks),
+                // `Content-Type` describes the list.
+                media_type: media_type(headers, &["x-ms-blob-content-type"]),
+                metadata: metadata.clone(),
+                created: existing.map_or(now, |blob| blob.created),
+                modified: now,
+            }))
+        });
+        match stored {
+            Ok(version) => {
+                let mut response = write_answer(request);
+                set_version(&mut response, version, now);
+                response
+            }
+            Err(refused) => refused,
+        }
+    }
+
+    /// Refuses a write over `existing` that the request's signature or its `If-None-Match: *`
+    /// doesn't allow.
+    fn replaceable(&self, headers: &HeaderMap, existing: Option<&Blob>) -> Result<(), Response> {
+        if existing.is_none() {
+            Ok(())
+        } else if !self.overwrites {
+            Err(error(
                 StatusCode::FORBIDDEN,
                 "UnauthorizedBlobOverwrite",
                 "This request is not authorized to perform blob overwrites.",
-            ),
-            Err(_) => error(
+            ))
+        } else if headers.contains_key("if-none-match") {
+            Err(error(
                 StatusCode::CONFLICT,
                 "BlobAlreadyExists",
                 "The specified blob already exists.",
-            ),
+            ))
+        } else {
+            Ok(())
         }
     }
 }
@@ -627,32 +736,40 @@ impl Contents {
         deleted
     }
 
-    /// Stores the blob `name` in the lifetime `generation` of the container at `key`, keeping the
-    /// creation time of a blob it replaces. Returns `None`, and keeps nothing, when that lifetime
-    /// ended.
-    fn put_blob(
+    /// Stores what `next` makes of the entry `name` in the lifetime `generation` of the container
+    /// at `key`, and runs `next` again when another write changed the entry first. Keeps nothing
+    /// when `next` refuses or that lifetime ended.
+    fn change(
         &self,
         key: &str,
         generation: Version,
         name: &str,
-        mut blob: Blob,
-        precondition: Precondition,
-    ) -> Option<Result<Version, PreconditionFailed>> {
+        next: impl Fn(Option<&Versioned<Stored>>) -> Result<Stored, Response>,
+    ) -> Result<Version, Response> {
         let blob_key = format!("{}{name}", scope(key, generation));
-        if let Some(existing) = self.blobs.get(&blob_key) {
-            blob.created = existing.value.created;
-        }
-        let stored = self.blobs.put(&blob_key, blob, precondition);
+        let stored = loop {
+            let entry = self.blobs.get(&blob_key);
+            let precondition = entry.as_ref().map_or(Precondition::Absent, |entry| {
+                Precondition::Matches(entry.version)
+            });
+            let value = match next(entry.as_ref()) {
+                Ok(value) => value,
+                Err(refused) => break Err(refused),
+            };
+            if let Ok(version) = self.blobs.put(&blob_key, value, precondition) {
+                break Ok(version);
+            }
+        };
         // A delete removes the container before its blobs. So when the container is still here,
         // the delete that ends it later also removes this blob.
         if self.generation(key) == Some(generation) {
-            return Some(stored);
+            return stored;
         }
         if let Ok(version) = stored {
             // The delete's cleanup may have run before this write, so remove it here.
             let _ = self.blobs.delete(&blob_key, Precondition::Matches(version));
         }
-        None
+        Err(container_missing())
     }
 
     fn remove_blobs(&self, scope: &str) {
@@ -712,21 +829,24 @@ fn encodable_element(body: &mut String, tag: &str, text: &str) {
 /// silently ignored.
 fn unmodeled(action: &str, name: &str, value: &HeaderValue) -> bool {
     let upload = action == "upload";
+    let commit = action == "commit-block-list";
+    let write = upload || commit || action == "stage-block";
     match name {
         "x-ms-version"
         | "x-ms-date"
         | "x-ms-client-request-id"
         | "x-ms-return-client-request-id" => false,
-        "x-ms-blob-type" | "x-ms-blob-content-type" => !upload,
+        "x-ms-blob-type" => !upload,
+        "x-ms-blob-content-type" => !(upload || commit),
         // Only the overwrite check that `If-None-Match: *` makes is emulated.
-        "if-none-match" => !(upload && value == "*"),
+        "if-none-match" => !((upload || commit) && value == "*"),
         "range" => true,
         "content-md5"
         | "content-encoding"
         | "content-language"
         | "content-disposition"
-        | "cache-control" => upload,
-        _ if name.starts_with("x-ms-meta-") => !upload,
+        | "cache-control" => write,
+        _ if name.starts_with("x-ms-meta-") => !(upload || commit),
         _ => name.starts_with("x-ms-") || name.starts_with("if-"),
     }
 }
@@ -810,7 +930,9 @@ fn read(blob: &Blob, version: Version, download: bool) -> Response {
         "x-ms-creation-time",
         &httpdate::fmt_http_date(blob.created),
     );
-    set_header(&mut response, "content-md5", &blob.content_md5);
+    if let Some(content_md5) = &blob.content_md5 {
+        set_header(&mut response, "content-md5", content_md5);
+    }
     set_header(&mut response, "accept-ranges", "bytes");
     for (name, value) in [
         ("x-ms-access-tier", "Hot"),
@@ -855,6 +977,30 @@ fn crc64(content: &[u8]) -> u64 {
     !register
 }
 
+/// The answer to a write, with the checksum of the request's body.
+fn write_answer(request: &Request) -> Response {
+    let mut response = empty(StatusCode::CREATED);
+    set_header(
+        &mut response,
+        "x-ms-content-crc64",
+        &STANDARD.encode(crc64(request.body()).to_le_bytes()),
+    );
+    // Azure answers true for every blob. Azure Double keeps blobs in memory and doesn't encrypt
+    // them.
+    set_header(&mut response, "x-ms-request-server-encrypted", "false");
+    response
+}
+
+/// The content type of a written blob: the first of the headers `names` that has a value.
+fn media_type(headers: &HeaderMap, names: &[&str]) -> HeaderValue {
+    names
+        .iter()
+        .filter_map(|name| headers.get(*name))
+        .find(|value| !value.is_empty())
+        .cloned()
+        .unwrap_or(HeaderValue::from_static(DEFAULT_CONTENT_TYPE))
+}
+
 /// The opaque entity tag of a stored version, unquoted as listings write it. It has the 15
 /// digits of Azure's.
 fn etag(version: Version) -> String {
@@ -875,6 +1021,14 @@ fn container_missing() -> Response {
         StatusCode::NOT_FOUND,
         "ContainerNotFound",
         "The specified container does not exist.",
+    )
+}
+
+fn invalid_metadata() -> Response {
+    error(
+        StatusCode::BAD_REQUEST,
+        "InvalidMetadata",
+        "The metadata specified is invalid. It has characters that are not permitted.",
     )
 }
 
@@ -926,8 +1080,9 @@ mod tests {
 
     fn blob() -> Blob {
         Blob {
-            content_md5: String::new(),
+            content_md5: None,
             content: Bytes::new(),
+            blocks: None,
             media_type: HeaderValue::from_static(DEFAULT_CONTENT_TYPE),
             metadata: Metadata::new(),
             created: SystemTime::UNIX_EPOCH,
@@ -943,8 +1098,8 @@ mod tests {
 
     fn upload(contents: &Contents, generation: Version, name: &str) -> bool {
         contents
-            .put_blob(CONTAINER, generation, name, blob(), Precondition::None)
-            .is_some_and(|stored| stored.is_ok())
+            .change(CONTAINER, generation, name, |_| Ok(Stored::written(blob())))
+            .is_ok()
     }
 
     fn stored(contents: &Contents) -> Vec<String> {
@@ -1006,6 +1161,69 @@ mod tests {
         create(&contents);
 
         assert!(!upload(&contents, first, "late"));
+
+        assert_eq!(stored(&contents), Vec::<String>::new());
+    }
+
+    /// Stages a block with the one-byte `id`, which is also its content.
+    fn stage(contents: &Contents, generation: Version, id: &str) -> bool {
+        let block = Block::new(&STANDARD.encode(id), Bytes::copy_from_slice(id.as_bytes()))
+            .expect("a valid block");
+        contents
+            .change(CONTAINER, generation, "blocks", |entry| {
+                Stored::with_block(entry, &block)
+            })
+            .is_ok()
+    }
+
+    /// The entry that [`stage`] writes.
+    fn entry(contents: &Contents, generation: Version) -> Versioned<Stored> {
+        let key = format!("{}blocks", scope(CONTAINER, generation));
+        contents.blobs.get(&key).expect("an entry")
+    }
+
+    #[test]
+    fn blocks_staged_at_the_same_time_are_all_kept() {
+        let contents = contents();
+        let generation = create(&contents);
+        assert!(stage(&contents, generation, "1"));
+        // Another request stages a block between this one's read of the entry and its write.
+        let other = Rc::clone(&contents);
+        arm(move || assert!(stage(&other, generation, "2")));
+
+        assert!(stage(&contents, generation, "3"));
+
+        let ids = ["1", "2", "3"].map(|id| id.as_bytes().to_vec());
+        let (content, _) = blocks::commit(&ids, &entry(&contents, generation).value.staged, None)
+            .expect("all three blocks");
+        assert_eq!(content, "123");
+    }
+
+    #[test]
+    fn a_block_staged_during_an_upload_keeps_the_uploaded_blob_and_its_version() {
+        let contents = contents();
+        let generation = create(&contents);
+        assert!(stage(&contents, generation, "1"));
+        let other = Rc::clone(&contents);
+        arm(move || assert!(upload(&other, generation, "blocks")));
+
+        assert!(stage(&contents, generation, "2"));
+
+        let entry = entry(&contents, generation);
+        let (_, version) = current(&entry).expect("the uploaded blob");
+        assert!(version < entry.version);
+        // The upload dropped the first block.
+        assert_eq!(entry.value.staged.len(), 1);
+    }
+
+    #[test]
+    fn a_block_staged_after_its_container_is_deleted_is_not_kept() {
+        let contents = contents();
+        let generation = create(&contents);
+        let deleting = Rc::clone(&contents);
+        arm(move || assert!(deleting.delete_container(CONTAINER)));
+
+        assert!(!stage(&contents, generation, "1"));
 
         assert_eq!(stored(&contents), Vec::<String>::new());
     }

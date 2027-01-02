@@ -152,7 +152,7 @@ impl<'a> ServiceSas<'a> {
     pub(super) fn permit(&self, action: &str) -> Result<(), Response> {
         let granting: &[char] = match action {
             "download" | "properties" => &['r'],
-            "upload" => &['c', 'w'],
+            "upload" | "stage-block" | "commit-block-list" => &['c', 'w'],
             "delete-blob" => &['d'],
             "list-blobs" => &['l'],
             _ => {
@@ -174,7 +174,7 @@ impl<'a> ServiceSas<'a> {
         }
     }
 
-    /// Whether an upload may replace a blob. Permission `c` alone writes only a new one.
+    /// Whether a write may replace a blob. Permission `c` alone writes only a new one.
     pub(super) fn overwrites(&self) -> bool {
         self.permissions.contains('w')
     }
