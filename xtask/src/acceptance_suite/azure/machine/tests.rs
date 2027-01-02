@@ -289,33 +289,63 @@ fn a_link_on_the_path_of_a_tracked_file_is_refused() {
 }
 
 #[cfg(unix)]
+fn write_cloud_init(dir: &Path, contents: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    fs::create_dir(dir).expect("create a folder for the cloud-init fixture");
+    let path = std::path::absolute(dir.join("cloud-init")).expect("an absolute fixture path");
+    fs::write(&path, contents).expect("write the cloud-init fixture");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
+        .expect("make the cloud-init fixture executable");
+    path
+}
+
+#[cfg(unix)]
+fn preflight_cloud_init(folder: &Scratch, stubs: &Path, bin: &Path) {
+    let stub = write_cloud_init(stubs, "#!/bin/sh\nexit 1\n");
+    let canary = write_cloud_init(
+        bin,
+        "#!/bin/sh\nprintf '%s\\n' 'would wait' >\"$CLOUD_INIT_MARKER\"\nexit 124\n",
+    );
+    // Mode bits alone do not establish that a fixture can run on a noexec mount.
+    let stub_status = Command::new(stub)
+        .args(["status", "--wait"])
+        .status()
+        .expect("run the cloud-init stub by absolute path");
+    assert_eq!(stub_status.code(), Some(1), "cloud-init stub exit code");
+    let marker = folder.path("would-wait-preflight");
+    let canary_status = Command::new(canary)
+        .args(["status", "--wait"])
+        .env("CLOUD_INIT_MARKER", &marker)
+        .status()
+        .expect("run the cloud-init canary by absolute path");
+    assert_eq!(
+        canary_status.code(),
+        Some(124),
+        "cloud-init canary exit code"
+    );
+    assert_eq!(
+        fs::read_to_string(marker).expect("read the cloud-init preflight marker"),
+        "would wait\n"
+    );
+}
+
+#[cfg(unix)]
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness reads PATH to prepend its private fixtures for the child"
 )]
 fn machine_shell(folder: &Scratch, out: &Path) -> Command {
     use std::env;
-    use std::os::unix::fs::PermissionsExt as _;
 
     let suite = folder.path("suite");
     let bin = folder.path("bin");
+    let stubs = folder.path("stubs");
     let tmp = folder.path("tmp");
     fs::create_dir_all(suite.join("python/obj")).expect("a suite");
-    fs::create_dir(&bin).expect("a folder for programs");
     fs::create_dir(&tmp).expect("a folder for shell temporary files");
     fs::create_dir(out).expect("a folder for Podman output");
-    let canary = bin.join("cloud-init");
-    fs::write(
-        &canary,
-        "#!/bin/sh\nprintf '%s\\n' 'would wait' >\"$CLOUD_INIT_MARKER\"\nexit 124\n",
-    )
-    .expect("a cloud-init canary");
-    fs::set_permissions(&canary, fs::Permissions::from_mode(0o700)).expect("an executable canary");
-    let stubs = folder.path("stubs");
-    fs::create_dir(&stubs).expect("a folder for stubs");
-    let stub = stubs.join("cloud-init");
-    fs::write(&stub, "#!/bin/sh\nexit 1\n").expect("a cloud-init stub");
-    fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).expect("an executable stub");
+    preflight_cloud_init(folder, &stubs, &bin);
     let inherited_path = env::var_os("PATH").expect("a PATH for shell utilities");
     let path = env::join_paths(
         [stubs, bin]
