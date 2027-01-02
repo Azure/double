@@ -26,6 +26,10 @@ pub(super) const ALLOWED: &[(&str, &str)] = &[
         "It installs the Rust toolchain in the Podman machine, so it runs before Rust is installed there.",
     ),
     (
+        "factory/checks/acceptance/tdnf-install.sh",
+        "It retries rate-limited package installs during the acceptance tools image build, where Rust is unavailable.",
+    ),
+    (
         "factory/checks/plugin/install.ps1",
         "It runs the factory README's PowerShell installation steps, so the test drives the commands a person runs.",
     ),

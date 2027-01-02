@@ -7,8 +7,8 @@
 #
 # AZURE_LINUX_IMAGE and RUST_TOOLCHAIN have no default. xtask/ci/build-args.sh prints them from
 # xtask/ci/azure-linux-image and rust-toolchain.toml. The build downloads the Rust toolchain and
-# system packages. The program uses only the standard library, so it builds with rustc and no
-# crates.
+# system packages. Each package install retries up to twice when packages.microsoft.com returns
+# HTTP 429. The program uses only the standard library, so it builds with rustc and no crates.
 ARG AZURE_LINUX_IMAGE
 FROM ${AZURE_LINUX_IMAGE} AS build
 
@@ -20,8 +20,8 @@ ARG RUST_TOOLCHAIN
 # The base image defines no PATH, so the image sets the whole search path.
 ENV PATH=/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-RUN : "${RUST_TOOLCHAIN:?pass the build arguments that xtask/ci/build-args.sh prints}" \
-    && tdnf install -y ca-certificates curl gcc glibc-devel \
+RUN --mount=type=bind,source=tdnf-install.sh,target=tdnf-install.sh : "${RUST_TOOLCHAIN:?pass the build arguments that xtask/ci/build-args.sh prints}" \
+    && sh ./tdnf-install.sh -y ca-certificates curl gcc glibc-devel \
     && tdnf clean all \
     && arch=$(uname -m) \
     && case "$arch" in \
@@ -44,6 +44,7 @@ FROM ${AZURE_LINUX_IMAGE}
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # The address setup mode adds a suite's link-local addresses with iproute2's /usr/sbin/ip.
-RUN tdnf install -y iproute && tdnf clean all
+RUN --mount=type=bind,source=tdnf-install.sh,target=tdnf-install.sh sh ./tdnf-install.sh -y iproute \
+    && tdnf clean all
 
 COPY --from=build /acceptance-tools /usr/local/bin/acceptance-tools
