@@ -157,6 +157,30 @@ fn power_actions_record_a_state_that_writes_keep_and_a_new_set_resets() {
 }
 
 #[test]
+fn each_power_and_instance_view_route_requires_its_own_action() {
+    let compute = compute();
+    let (origins, gate) = (Origins::default(), Gate::standard());
+    let params = [
+        ("subscriptionId", "sub".to_owned()),
+        ("resourceGroupName", "group".to_owned()),
+        ("vmScaleSetName", "agents".to_owned()),
+    ];
+    let request = Request::new(Bytes::new());
+
+    for (route, action) in [
+        ("scale-set-start", "start/action"),
+        ("scale-set-power-off", "powerOff/action"),
+        ("scale-set-deallocate", "deallocate/action"),
+        ("scale-set-restart", "restart/action"),
+        ("scale-set-instance-view", "instanceView/read"),
+    ] {
+        let call = Call::new(route, &params, &request, &origins, &gate);
+        let access = compute.access(&call).expect("checks for the route");
+        assert_eq!(access.action, format!("{TYPE}/{action}"), "{route}");
+    }
+}
+
+#[test]
 fn only_the_scale_set_lists_accept_a_continuation() {
     let compute = compute();
     let (origins, gate) = (Origins::default(), Gate::standard());

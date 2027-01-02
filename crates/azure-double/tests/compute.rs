@@ -467,6 +467,47 @@ fn a_power_action_racing_a_delete_never_restores_the_set() {
     assert_eq!(request("GET", &item, "").status, 501);
 }
 
+#[test]
+fn the_request_list_shows_each_accepted_power_action() {
+    let (graph, bearer, set) = start_with_set();
+    let actions = ["poweroff", "start", "restart", "deallocate"];
+    for action in actions {
+        let path = format!("{set}/{action}?api-version=2026-03-01");
+        let accepted = send_as(&graph, &bearer, "POST", &path, &[], "");
+        assert_eq!(accepted.status, 202, "{action}: {}", accepted.text());
+    }
+
+    let logged = graph
+        .instance
+        .run_json(&["request", "list", "--host", "resourceManager"]);
+    let posts: Vec<_> = logged
+        .as_array()
+        .expect("a list of requests")
+        .iter()
+        .filter(|entry| entry["method"] == "POST")
+        .map(|entry| json!([entry["path"], entry["status"]]))
+        .collect();
+    assert_eq!(
+        posts,
+        actions.map(|action| json!([format!("{set}/{action}"), 202])),
+        "{logged}"
+    );
+
+    // The guide sends a reader to the request list because the Activity Log has no such event.
+    let events = graph
+        .instance
+        .run_json(&["monitor", "activity-log", "list"])
+        .to_string()
+        .to_ascii_lowercase();
+    assert!(events.contains("virtualmachinescalesets/write"), "{events}");
+    for action in actions {
+        assert!(
+            !events.contains(&format!("/{action}")),
+            "{action}: {events}"
+        );
+    }
+}
+
 fn assert_not_implemented(refused: &Answer, named: &str) {
     assert_eq!(refused.status, 501, "{}", refused.text());
     assert_eq!(refused.json()["error"]["code"], "NotImplemented");
