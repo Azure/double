@@ -5,13 +5,13 @@
 Every REST operation in the pinned specifications, and whether Azure Double implements it. [Operations](operations.md) describes what each implemented request does. The table leaves out the Resource Manager account operations and Table Storage, which have no pinned specification here; [Operations](operations.md#resource-manager) lists them.
 
 <!-- operations:start -->
-Azure Double implements 19 of 86 operations of Azure Storage 2026-10-06, from [azure-rest-api-specs at a0af72e](https://github.com/Azure/azure-rest-api-specs/tree/a0af72e72c4467678f58e404670c18a3f00ce2e1). `blob.json` at the newer stable version 2026-06-06 isn't pinned. `generated_blob.json` at the newer stable version 2026-06-06 isn't pinned. More APIs have no pinned specification and aren't counted: Table Storage, File Storage, Data Lake Storage, Storage resource provider.
+Azure Double implements 21 of 86 operations of Azure Storage 2026-10-06, from [azure-rest-api-specs at a0af72e](https://github.com/Azure/azure-rest-api-specs/tree/a0af72e72c4467678f58e404670c18a3f00ce2e1). `blob.json` at the newer stable version 2026-06-06 isn't pinned. `generated_blob.json` at the newer stable version 2026-06-06 isn't pinned. More APIs have no pinned specification and aren't counted: Table Storage, File Storage, Data Lake Storage, Storage resource provider.
 
 ✅ Implemented; the icon links to a test. ❌ Not implemented.
 
 ### Data Plane
 
-19 of 86 implemented.
+21 of 86 implemented.
 
 |  | Operation |
 |---|---|
@@ -34,6 +34,8 @@ Azure Double implements 19 of 86 operations of Azure Storage 2026-10-06, from [a
 | [✅](../../../crates/azure-double/tests/storage/blob.rs "block_blob_round_trip_overwrite_and_delete") | [Blob_GetProperties](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L3306)<br>`HEAD /{containerName}/{blob}` |
 | [✅](../../../crates/azure-double/tests/storage/blob.rs "block_blob_round_trip_overwrite_and_delete") | [Blob_Delete](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L3678)<br>`DELETE /{containerName}/{blob}` |
 | [✅](../../../crates/azure-double/tests/storage/blob.rs "block_blob_round_trip_overwrite_and_delete") | [BlockBlob_Upload](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L4162)<br>`PUT /{containerName}/{blob}?BlockBlob` |
+| [✅](../../../crates/azure-double/tests/storage/blocks.rs "staging_changes_nothing_that_a_read_returns_until_the_commit") | [BlockBlob_StageBlock](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L6767)<br>`PUT /{containerName}/{blob}?comp=block` |
+| [✅](../../../crates/azure-double/tests/storage/blocks.rs "staging_changes_nothing_that_a_read_returns_until_the_commit") | [BlockBlob_CommitBlockList](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L7084)<br>`PUT /{containerName}/{blob}?comp=blocklist` |
 | ❌ | [Queue_GetAccessPolicy](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json#L700)<br>`GET ?comp=acl` |
 | ❌ | [Queue_SetAccessPolicy](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json#L775)<br>`PUT ?comp=acl&_overload=setAccessPolicy` |
 | ❌ | [Service_SetProperties](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/QueueStorage/stable/2026-04-06/generated_queue.json#L1140)<br>`PUT ?restype=service&comp=properties` |
@@ -83,9 +85,7 @@ Azure Double implements 19 of 86 operations of Azure Storage 2026-10-06, from [a
 | ❌ | [Blob_AbortCopyFromURL](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L6435)<br>`PUT /{containerName}/{blob}?comp=copy&copyid` |
 | ❌ | [Blob_SetTier](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L6530)<br>`PUT /{containerName}/{blob}?comp=tier` |
 | ❌ | [Blob_GetAccountInfo](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L6640)<br>`GET /{containerName}/{blob}?restype=account&comp=properties&blob` |
-| ❌ | [BlockBlob_StageBlock](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L6767)<br>`PUT /{containerName}/{blob}?comp=block` |
 | ❌ | [BlockBlob_StageBlockFromURL](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L6913)<br>`PUT /{containerName}/{blob}?comp=block&fromURL` |
-| ❌ | [BlockBlob_CommitBlockList](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L7084)<br>`PUT /{containerName}/{blob}?comp=blocklist` |
 | ❌ | [BlockBlob_GetBlockList](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L7261)<br>`GET /{containerName}/{blob}?comp=blocklist` |
 | ❌ | [PageBlob_UploadPages](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L7372)<br>`PUT /{containerName}/{blob}?comp=page&update` |
 | ❌ | [PageBlob_ClearPages](https://github.com/Azure/azure-rest-api-specs/blob/a0af72e72c4467678f58e404670c18a3f00ce2e1/specification/storage/data-plane/Microsoft.BlobStorage/stable/2026-04-06/blob.json#L7573)<br>`PUT /{containerName}/{blob}?comp=page&clear` |

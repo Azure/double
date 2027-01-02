@@ -401,6 +401,69 @@
   },
   {
    "case": {
+    "id": "blockblob-stage-block-crc64",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 stages a block without sending a checksum.",
+    "expected_result": "The answer holds the CRC64 of the block.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blockblob.test.ts#L2125",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blockblob-commit-version-id-absent",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 stages two blocks, commits them, and reads the blob.",
+    "expected_result": "No answer holds a version ID.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blockblob.test.ts#L2166",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blockblob-commit-empty-if-none-match",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 commits an empty block list, and commits it again with If-None-Match: *.",
+    "expected_result": "The first commit makes an empty blob. The second gets 409.",
+    "source": {
+     "location": "https://github.com/Azure/Azurite/blob/b84d407df0df5901a4ab8cb2141db6bbde408d8d/tests/blob/apis/blockblob.test.ts#L2303",
+     "license": "MIT",
+     "version": "b84d407df0df5901a4ab8cb2141db6bbde408d8d"
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
     "id": "blockblob-upload-file",
     "kind": "positive",
     "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
@@ -674,6 +737,270 @@
      "license": "CC-BY-4.0",
      "retrieved_on": "2026-12-31",
      "content": "A service signature cannot authorize creating or deleting a container."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blocks-commit",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 stages two blocks, commits them in the other order with a content type and metadata, and reads the blob.",
+    "expected_result": "The blob has the content in the order of the list, the content type, and the metadata, and no MD5.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "The Put Block List operation enforces the order in which blocks are to be combined to create a blob."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blocks-uncommitted-blob-missing",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 stages a block for a new blob, reads and lists the blob, deletes it twice, and then commits the block.",
+    "expected_result": "The reads get 404 BlobNotFound and the listing is empty. Azure accepts the first delete, which drops the block. The second gets 404 BlobNotFound, and the list gets 400 InvalidBlockList.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "The blocks are not committed until Put Block List is called on the new blob, and only include=uncommittedblobs lists it."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blocks-commit-again",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 commits a list that names a committed block twice beside a new one, and then a list that names a block the blob no longer has.",
+    "expected_result": "The blob has the content that the list names and the default content type and no metadata. The last list gets 400 InvalidBlockList and changes nothing.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "You can specify block IDs from both the current committed block list and the uncommitted block list. The blob's existing properties and metadata are overwritten."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blocks-staged-again",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 stages a block twice under one ID and commits it, and then stages and commits that ID again.",
+    "expected_result": "Each commit uses the block staged last.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "The last uploaded block with that ID will be committed on the next successful Put Block List operation."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blocks-unknown-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 commits a list with an ID that no block has, and then a list that leaves out a staged block.",
+    "expected_result": "An unknown ID gets 400 InvalidBlockList and keeps the staged blocks. A successful commit drops the block it leaves out.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "Any uncommitted blocks that weren't specified in the block list for the blob are garbage collected and removed from Blob Storage."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blocks-invalid-id-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 stages blocks and commits lists with IDs that have another length, aren't Base64, or are longer than 64 bytes, and stages an ID of another length after a commit.",
+    "expected_result": "Each invalid ID gets 400: InvalidBlobOrBlock for another length, InvalidQueryParameterValue or InvalidBlockId for one that isn't Base64, OutOfRangeInput for a long one, and InvalidBlockList for a list that mixes lengths. After a commit a block with another length of ID is accepted, and only its length can be committed.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "For a specified blob, all block IDs must be the same length."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blocks-empty-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 stages an empty block.",
+    "expected_result": "The request gets 400.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#request-headers",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "Content-Length is required and is the length of the block content in bytes."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blocks-upload-drops-staged",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 stages a block, uploads the blob in one request, and commits the block.",
+    "expected_result": "The first list gets 400 InvalidBlobOrBlock, because Put Blob dropped the block. The second list replaces the blob.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "If Put Blob is called on the blob, any uncommitted blocks are garbage collected."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blocks-delete-drops-staged",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 commits a block, stages another, deletes the blob, and commits each block again.",
+    "expected_result": "Each commit gets 400 InvalidBlockList.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "If the Put Block List operation fails because of a missing block, you need to upload the missing block."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blocks-if-none-match",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 commits blocks with If-None-Match: * to a new blob and to one that exists, and then without it.",
+    "expected_result": "The commit to the blob that exists gets 409 BlobAlreadyExists and keeps its staged block, which the last commit uses.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "You can use the conditional request headers to perform the operation only if a specified condition is met."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blocks-missing-container-refused",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 stages and commits a block in a container that doesn't exist.",
+    "expected_result": "Each request gets 404 ContainerNotFound.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-error-codes",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "ContainerNotFound is 404: The specified container does not exist."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-10-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.34.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-sas-blocks",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.34.0 stages and commits blocks with signatures for the blob with permission c, w, and r.",
+    "expected_result": "Permission c makes a new blob and can't replace it, w replaces it, and r does neither.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "Create permission covers writing a new blob. Write permission covers creating a blob and replacing its content and block list."
     },
     "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
     "api_version": "2026-10-06",

@@ -10,6 +10,7 @@ use child::{Child, HANG_LIMIT};
 use instance::{Instance, send};
 
 mod blob;
+mod blocks;
 mod queue;
 mod sas;
 mod table;

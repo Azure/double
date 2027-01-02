@@ -107,6 +107,13 @@ A row that names a queue request covers Queue Storage, and the other rows cover 
 | Request IDs and a blob's `Content-MD5` | New `x-ms-request-id`, and the content's MD5 | [`responses_carry_request_ids_and_the_content_md5`](../../crates/azure-double/tests/storage/blob.rs) |
 | Blob `timeout` of 0 or less, or not an integer | `501 NotImplemented` | [`a_timeout_that_is_not_a_positive_integer_is_not_implemented`](../../crates/azure-double/tests/storage/blob.rs) |
 | A blob `POST` | `501 NotImplemented` | [`post_requests_are_not_implemented`](../../crates/azure-double/tests/storage/blob.rs) |
+| A block staged for a blob | Nothing that a read or a list returns changes until a commit | [`staging_changes_nothing_that_a_read_returns_until_the_commit`](../../crates/azure-double/tests/storage/blocks.rs) |
+| A block ID of another length | `400 InvalidBlobOrBlock`, or `400 InvalidBlockList` if the list mixes lengths | [`a_list_names_ids_of_one_length`](../../crates/azure-double/tests/storage/blocks.rs) |
+| A block ID in a list that isn't Base64 | `400 InvalidBlockId` with the ID and its position | [`a_list_with_an_id_that_is_not_base64_says_where_it_is`](../../crates/azure-double/tests/storage/blocks.rs) |
+| A block list with an invalid metadata name | `400 InvalidMetadata` | [`a_list_with_an_invalid_metadata_name_is_refused`](../../crates/azure-double/tests/storage/blocks.rs) |
+| A block request that Azure Double doesn't emulate | `501 NotImplemented`, and nothing changes | [`block_requests_that_are_not_emulated_are_refused_and_change_nothing`](../../crates/azure-double/tests/storage/blocks.rs) |
+| A block or a block list with a service signature | As an upload with the same permissions | [`blocks_need_the_permissions_of_an_upload`](../../crates/azure-double/tests/storage/sas.rs) |
+| Blocks of one blob staged at the same time | All are kept | [`blocks_staged_at_the_same_time_are_all_kept`](src/blob.rs) |
 | A blob request with a service signature (SAS) | As the same request with Shared Key | [`either_account_key_signs_for_a_blob_or_its_container`](../../crates/azure-double/tests/storage/sas.rs) |
 | A blob signature that is expired, early, or wrong | `403 AuthenticationFailed` with an `AuthenticationErrorDetail` | [`a_refused_signature_says_what_is_wrong_with_it`](../../crates/azure-double/tests/storage/sas.rs) |
 | A blob signature without the needed permission | `403 AuthorizationPermissionMismatch` | [`an_operation_needs_its_permission`](../../crates/azure-double/tests/storage/sas.rs) |
