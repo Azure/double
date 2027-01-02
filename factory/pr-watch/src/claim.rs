@@ -12,8 +12,8 @@
 //! pull request.
 //!
 //! People and other tools review pull requests too, without a marker. A watcher reads the
-//! contribution reports and the review decisions of the same authors, and leaves a head that
-//! already has one alone.
+//! contribution reports and the review decisions of the same authors. New maintainer discussion
+//! can refresh the signed-in watcher's own report.
 use azure_double_markdown::{Block, top_level};
 use serde::{Deserialize, Serialize};
 
@@ -43,25 +43,101 @@ const NOTE_START: &str = "\n\n---\n";
 const DOCS: &str = "https://github.com/Azure/double/blob/main/docs/factory/pr-watch.md";
 
 /// Where the watcher is in a head's review.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum State {
     /// A watcher claimed the head and is reviewing it.
     Reviewing,
-    /// The comment holds the head's review.
+    /// The comment holds a legacy review without a discussion cutoff.
     Reviewed,
+    /// The recorded discussion cutoffs, with legacy omissions preserved.
+    Answered {
+        comments: Option<String>,
+        reviews: Option<String>,
+    },
+}
+
+impl State {
+    fn is_reviewed(&self) -> bool {
+        !matches!(self, Self::Reviewing)
+    }
+
+    fn cutoffs<'a>(&'a self, posted: &'a str) -> (&'a str, &'a str) {
+        match self {
+            Self::Answered { comments, reviews } => {
+                let comments = comments.as_deref().unwrap_or(posted);
+                (comments, reviews.as_deref().unwrap_or(comments))
+            }
+            _ => (posted, posted),
+        }
+    }
 }
 
 /// What a marker line records.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "MarkerFields", into = "MarkerFields")]
 pub(crate) struct Marker {
     pub(crate) head: String,
     pub(crate) state: State,
     pub(crate) at: u64,
     /// The base that the head's review compared it with. A claim has none, and neither has the
     /// marker of an older watcher.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) base: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MarkerState {
+    Reviewing,
+    Reviewed,
+}
+
+/// Both kinds of completed review use `reviewed` on GitHub.
+#[derive(Serialize, Deserialize)]
+struct MarkerFields {
+    head: String,
+    state: MarkerState,
+    at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answered: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answered_reviews: Option<String>,
+}
+
+impl From<MarkerFields> for Marker {
+    fn from(fields: MarkerFields) -> Self {
+        Self {
+            head: fields.head,
+            state: match fields.state {
+                MarkerState::Reviewing => State::Reviewing,
+                MarkerState::Reviewed => match (fields.answered, fields.answered_reviews) {
+                    (None, None) => State::Reviewed,
+                    (comments, reviews) => State::Answered { comments, reviews },
+                },
+            },
+            at: fields.at,
+            base: fields.base,
+        }
+    }
+}
+
+impl From<Marker> for MarkerFields {
+    fn from(marker: Marker) -> Self {
+        let (state, answered, answered_reviews) = match marker.state {
+            State::Reviewing => (MarkerState::Reviewing, None, None),
+            State::Reviewed => (MarkerState::Reviewed, None, None),
+            State::Answered { comments, reviews } => (MarkerState::Reviewed, comments, reviews),
+        };
+        Self {
+            head: marker.head,
+            state,
+            at: marker.at,
+            base: marker.base,
+            answered,
+            answered_reviews,
+        }
+    }
 }
 
 /// What a review read: the head, and the base it names, if it names one.
@@ -129,10 +205,15 @@ impl Comment {
     /// review dates from when it was created, because a later edit, such as a fixed typo, doesn't
     /// make it a newer review.
     fn posted(&self) -> &str {
-        let edited = self.updated_at.as_deref().filter(|_| {
-            Marker::read(&self.body).is_some_and(|marker| marker.state == State::Reviewed)
-        });
+        let edited = self
+            .updated_at
+            .as_deref()
+            .filter(|_| Marker::read(&self.body).is_some_and(|marker| marker.state.is_reviewed()));
         edited.unwrap_or(&self.created_at)
+    }
+
+    fn is_submitted_review(&self) -> bool {
+        self.state.is_some() || self.commit_id.is_some()
     }
 
     /// The head and base that the comment's contribution report is of, if it holds a report. The report's
@@ -142,12 +223,7 @@ impl Comment {
         if self.state.as_deref() == Some("DISMISSED") {
             return None;
         }
-        let read = header(&self.body)?
-            .into_iter()
-            .find_map(|paragraph| paragraph.strip_prefix(REVISION))?;
-        let (head, rest) = read.split_once('`')?;
-        let (base, _) = rest.strip_prefix(BASE)?.split_once('`')?;
-        (full_sha(head) && full_sha(base)).then_some((head, base))
+        report_revisions(&self.body)
     }
 
     /// The head and the base that the comment's `reviewed` marker or its contribution report is of.
@@ -160,7 +236,7 @@ impl Comment {
                     .filter(|(head, _)| *head == marker.head)
                     .map(|(_, base)| base.to_owned())
             };
-            return (marker.state == State::Reviewed).then(|| Read {
+            return marker.state.is_reviewed().then(|| Read {
                 base: marker.base.clone().or_else(named),
                 head: marker.head.clone(),
             });
@@ -192,6 +268,16 @@ impl Comment {
         };
         Some(Earlier { head, report })
     }
+}
+
+/// The head and base in a contribution report's revision paragraph.
+pub(crate) fn report_revisions(body: &str) -> Option<(&str, &str)> {
+    let read = header(body)?
+        .into_iter()
+        .find_map(|paragraph| paragraph.strip_prefix(REVISION))?;
+    let (head, rest) = read.split_once('`')?;
+    let (base, _) = rest.strip_prefix(BASE)?.split_once('`')?;
+    (full_sha(head) && full_sha(base)).then_some((head, base))
 }
 
 /// The paragraphs under the heading of the contribution report in `body`, up to the next `#`
@@ -263,6 +349,8 @@ pub(crate) enum Decision {
     Skip(&'static str),
     /// Review the head, as a re-review of `earlier` when it's given.
     Review { earlier: Option<Earlier> },
+    /// Refresh the watcher's own review comment with new maintainer discussion.
+    Update { id: u64, earlier: Earlier },
 }
 
 /// What a watcher reads from the comments and submitted reviews: when it reads them, how old a
@@ -288,6 +376,13 @@ impl Reading<'_> {
                 .user
                 .as_ref()
                 .is_some_and(|user| user.login.eq_ignore_ascii_case(self.author))
+    }
+
+    fn reviewed(&self, comment: &Comment, head: &str) -> bool {
+        self.reads(comment)
+            && comment.reviewed().is_some_and(|read| {
+                read.head == head && read.base.is_none_or(|base| self.bases.contains(&base))
+            })
     }
 }
 
@@ -328,6 +423,177 @@ pub(crate) fn decide(comments: &[Comment], head: &str, reading: &Reading<'_>) ->
     Decision::Review { earlier }
 }
 
+/// Decides as [`decide`] does, except that a head the signed-in `watcher_login` reviewed is looked
+/// at again when a maintainer's entry is newer than the cutoff for its discussion stream.
+/// Only the watcher's own review comment is updated in place.
+pub(crate) fn decide_with_discussion(
+    comments: &[Comment],
+    head: &str,
+    reading: &Reading<'_>,
+    watcher_login: &str,
+) -> Decision {
+    let decision = decide(comments, head, reading);
+    if decision != Decision::Skip("reviewed") {
+        return decision;
+    }
+    let own = comments
+        .iter()
+        .filter(|comment| {
+            !comment.is_submitted_review()
+                && comment
+                    .user
+                    .as_ref()
+                    .is_some_and(|user| user.login.eq_ignore_ascii_case(watcher_login))
+                && reading.reviewed(comment, head)
+        })
+        .filter_map(|comment| {
+            let marker = Marker::read(&comment.body)?;
+            Some((comment, marker))
+        })
+        .max_by_key(|&(comment, _)| (comment.posted(), comment.id));
+    if let Some((comment, marker)) = own
+        && has_new_discussion(comments, reading.author, watcher_login, &marker, comment)
+        && let Some(earlier) = comment.earlier()
+    {
+        return Decision::Update {
+            id: comment.id,
+            earlier,
+        };
+    }
+    decision
+}
+
+fn has_new_discussion(
+    comments: &[Comment],
+    pr_author: &str,
+    watcher_login: &str,
+    marker: &Marker,
+    own: &Comment,
+) -> bool {
+    let (issue_cutoff, review_cutoff) = marker.state.cutoffs(own.posted());
+    maintainer_entries(comments, pr_author, watcher_login).any(|(_, comment)| {
+        let cutoff = if comment.is_submitted_review() {
+            review_cutoff
+        } else {
+            issue_cutoff
+        };
+        comment.created_at.as_str() > cutoff
+    })
+}
+
+/// The issue comment with this ID. Submitted reviews can have an ID in common with a comment.
+pub(crate) fn issue_comment(comments: &[Comment], id: u64) -> Option<&Comment> {
+    comments
+        .iter()
+        .find(|comment| comment.id == id && !comment.is_submitted_review())
+}
+
+/// The earliest cutoff among the streams in the refresh input, if the marker records `answered`.
+pub(crate) fn discussion_cutoff(
+    comments: &[Comment],
+    id: u64,
+    discussion: &[DiscussionEntry],
+) -> Option<String> {
+    let comment = issue_comment(comments, id)?;
+    let marker = Marker::read(&comment.body)?;
+    let State::Answered {
+        comments: Some(_), ..
+    } = &marker.state
+    else {
+        return None;
+    };
+    let (issue_cutoff, review_cutoff) = marker.state.cutoffs(comment.posted());
+    Some(
+        discussion
+            .iter()
+            .map(|entry| {
+                if entry.submitted_review {
+                    review_cutoff
+                } else {
+                    issue_cutoff
+                }
+            })
+            .min()
+            .unwrap_or(issue_cutoff)
+            .to_owned(),
+    )
+}
+
+/// A maintainer's comment or submitted review body, as the review's `discussion` input gives it.
+#[derive(Serialize)]
+pub(crate) struct DiscussionEntry {
+    author: String,
+    /// When the comment was created or the review was submitted, in GitHub's UTC format.
+    at: String,
+    body: String,
+    #[serde(skip)]
+    submitted_review: bool,
+}
+
+/// The newest delivered timestamp in each stream, or an empty string for an empty stream.
+#[derive(Default)]
+pub(crate) struct DiscussionCutoffs {
+    comments: String,
+    reviews: String,
+}
+
+impl DiscussionCutoffs {
+    pub(crate) fn delivered(discussion: &[DiscussionEntry]) -> Self {
+        let (mut comments, mut reviews) = ("", "");
+        for entry in discussion {
+            let cutoff = if entry.submitted_review {
+                &mut reviews
+            } else {
+                &mut comments
+            };
+            *cutoff = (*cutoff).max(entry.at.as_str());
+        }
+        Self {
+            comments: comments.to_owned(),
+            reviews: reviews.to_owned(),
+        }
+    }
+}
+
+/// The maintainers' comments and submitted review bodies in `comments`, oldest first. The pull
+/// request's author, the signed-in watcher, markers, contribution reports, drafts, and empty
+/// reviews don't count.
+pub(crate) fn discussion(
+    comments: &[Comment],
+    pr_author: &str,
+    watcher_login: &str,
+) -> Vec<DiscussionEntry> {
+    let mut entries: Vec<_> = maintainer_entries(comments, pr_author, watcher_login)
+        .map(|(user, comment)| DiscussionEntry {
+            author: user.login.clone(),
+            at: comment.created_at.clone(),
+            body: comment.body.clone(),
+            submitted_review: comment.is_submitted_review(),
+        })
+        .collect();
+    entries.sort_by(|left, right| left.at.cmp(&right.at));
+    entries
+}
+
+fn maintainer_entries<'a>(
+    comments: &'a [Comment],
+    pr_author: &str,
+    watcher_login: &str,
+) -> impl Iterator<Item = (&'a User, &'a Comment)> {
+    comments.iter().filter_map(move |comment| {
+        let user = comment.user.as_ref()?;
+        (Trust::ASSOCIATIONS.contains(&comment.author_association.as_str())
+            && !user.login.eq_ignore_ascii_case(pr_author)
+            && !user.login.eq_ignore_ascii_case(watcher_login)
+            && !comment.created_at.is_empty()
+            && comment.state.as_deref() != Some("PENDING")
+            && (!comment.is_submitted_review() || !comment.body.trim().is_empty())
+            && Marker::read(&comment.body).is_none()
+            && header(&comment.body).is_none())
+        .then_some((user, comment))
+    })
+}
+
 /// The bases that the reviews of `head` in `comments` name, each once. A marker can hold anything as
 /// its base, and only a full SHA is one.
 pub(crate) fn bases(comments: &[Comment], head: &str, reading: &Reading<'_>) -> Vec<String> {
@@ -345,12 +611,9 @@ pub(crate) fn bases(comments: &[Comment], head: &str, reading: &Reading<'_>) -> 
 /// Whether `comments` hold a contribution report of `head`, whoever posted it and with whatever
 /// tool, against one of the bases that fit. A review that names no base counts.
 pub(crate) fn reviewed_already(comments: &[Comment], head: &str, reading: &Reading<'_>) -> bool {
-    comments.iter().any(|comment| {
-        reading.reads(comment)
-            && comment.reviewed().is_some_and(|read| {
-                read.head == head && read.base.is_none_or(|base| reading.bases.contains(&base))
-            })
-    })
+    comments
+        .iter()
+        .any(|comment| reading.reviewed(comment, head))
 }
 
 /// Whether, after a watcher posted its claim `mine`, anyone's review or an earlier claim of `head`
@@ -426,6 +689,7 @@ pub(crate) fn claim(head: &str, at: u64, login: &str, agent: &str) -> String {
 }
 
 /// The comment that holds the review of `head` against `base`, done at `at`.
+#[cfg(test)]
 pub(crate) fn reviewed(
     head: &str,
     base: &str,
@@ -434,9 +698,33 @@ pub(crate) fn reviewed(
     login: &str,
     agent: &str,
 ) -> String {
+    reviewed_with_discussion(
+        head,
+        base,
+        at,
+        report,
+        login,
+        agent,
+        &DiscussionCutoffs::default(),
+    )
+}
+
+/// The review comment and the cutoff for each discussion stream the review received.
+pub(crate) fn reviewed_with_discussion(
+    head: &str,
+    base: &str,
+    at: u64,
+    report: &str,
+    login: &str,
+    agent: &str,
+    answered: &DiscussionCutoffs,
+) -> String {
     let marker = Marker {
         head: head.to_owned(),
-        state: State::Reviewed,
+        state: State::Answered {
+            comments: Some(answered.comments.clone()),
+            reviews: Some(answered.reviews.clone()),
+        },
         at,
         base: Some(base.to_owned()),
     };
@@ -446,6 +734,7 @@ pub(crate) fn reviewed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
 
     const HEAD: &str = "1111111111111111111111111111111111111111";
     const OLD: &str = "2222222222222222222222222222222222222222";
@@ -503,6 +792,323 @@ mod tests {
             bases: &fits,
         };
         decide(comments, HEAD, &reading)
+    }
+
+    const BEFORE_ANSWER: &str = "2026-12-30T09:59:59Z";
+    const ANSWER_TIME: &str = "2026-12-30T10:00:00Z";
+    const AFTER_ANSWER: &str = "2026-12-30T10:00:01Z";
+
+    fn marked_review(answered: Option<&str>, posted: &str) -> Comment {
+        let mut marker = json!({"head": HEAD, "base": OLDER, "state": "reviewed", "at": 10});
+        if let Some(answered) = answered {
+            marker["answered"] = json!(answered);
+        }
+        let body = format!(
+            "{OPEN}{marker}{CLOSE}\n{}{}",
+            report_of(HEAD),
+            note("watcher", "copilot")
+        );
+        Comment {
+            created_at: "2026-12-30T09:00:00Z".to_owned(),
+            updated_at: Some(posted.to_owned()),
+            ..by(42, body, "watcher", "MEMBER")
+        }
+    }
+
+    fn decide_after_discussion(comments: &[Comment], head: &str) -> Decision {
+        let trust = Trust { logins: Vec::new() };
+        let fits = [OLDER.to_owned()];
+        let reading = Reading {
+            now: 10,
+            stale: HOUR,
+            trust: &trust,
+            author: "author",
+            decisions: true,
+            bases: &fits,
+        };
+        decide_with_discussion(comments, head, &reading, "watcher")
+    }
+
+    fn earlier_report() -> Earlier {
+        Earlier {
+            head: HEAD.to_owned(),
+            report: report_of(HEAD),
+        }
+    }
+
+    #[test]
+    fn discussion_keeps_only_maintainer_comments_and_submitted_review_bodies() {
+        let comments: Vec<Comment> = serde_json::from_value(json!([
+            {"id": 1, "body": "Later answer", "user": {"login": "member"}, "author_association": "MEMBER",
+             "created_at": "2026-12-30T10:00:03Z", "updated_at": "2026-12-30T10:00:10Z"},
+            {"id": 2, "body": "Review answer", "user": {"login": "owner"}, "author_association": "OWNER",
+             "submitted_at": "2026-12-30T10:00:01Z", "state": "COMMENTED", "commit_id": HEAD},
+            {"id": 3, "body": "Another answer", "user": {"login": "collaborator"}, "author_association": "COLLABORATOR",
+             "created_at": "2026-12-30T10:00:02Z"},
+            {"id": 4, "body": "Outsider comment", "user": {"login": "outsider"}, "author_association": "CONTRIBUTOR",
+             "created_at": "2026-12-30T10:00:04Z"},
+            {"id": 5, "body": "Author comment", "user": {"login": "AuThOr"}, "author_association": "OWNER",
+             "created_at": "2026-12-30T10:00:05Z"},
+            {"id": 6, "body": "Watcher comment", "user": {"login": "WaTcHeR"}, "author_association": "MEMBER",
+             "created_at": "2026-12-30T10:00:06Z"},
+            {"id": 7, "body": claim(HEAD, 9, "member", "copilot"), "user": {"login": "member"},
+             "author_association": "MEMBER", "created_at": "2026-12-30T10:00:07Z"},
+            {"id": 8, "body": report_of(HEAD), "user": {"login": "member"}, "author_association": "MEMBER",
+             "created_at": "2026-12-30T10:00:08Z"},
+            {"id": 9, "body": "Draft answer", "user": {"login": "owner"}, "author_association": "OWNER",
+             "submitted_at": "2026-12-30T10:00:09Z", "state": "PENDING", "commit_id": HEAD},
+            {"id": 10, "body": "", "user": {"login": "owner"}, "author_association": "OWNER",
+             "submitted_at": "2026-12-30T10:00:11Z", "state": "COMMENTED", "commit_id": HEAD}
+        ]))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(discussion(&comments, "author", "watcher")).unwrap(),
+            json!([
+                {"author": "owner", "at": "2026-12-30T10:00:01Z", "body": "Review answer"},
+                {"author": "collaborator", "at": "2026-12-30T10:00:02Z", "body": "Another answer"},
+                {"author": "member", "at": "2026-12-30T10:00:03Z", "body": "Later answer"}
+            ])
+        );
+    }
+
+    #[test]
+    fn a_reviewed_marker_round_trips_answered_and_reads_an_old_marker() {
+        let old = r#"<!-- pr-watch {"head":"1111111111111111111111111111111111111111","state":"reviewed","at":10,"base":"4444444444444444444444444444444444444444"} -->"#;
+        let answered = r#"<!-- pr-watch {"head":"1111111111111111111111111111111111111111","state":"reviewed","at":10,"base":"4444444444444444444444444444444444444444","answered":"2026-12-30T10:00:00Z"} -->"#;
+        let marker_json = |line: &str| -> Value {
+            serde_json::from_str(
+                line.strip_prefix(OPEN)
+                    .unwrap()
+                    .strip_suffix(CLOSE)
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+
+        let old_marker = Marker::read(old).unwrap();
+        assert_eq!(old_marker.head, HEAD);
+        assert_eq!(old_marker.state, State::Reviewed);
+        assert_eq!(old_marker.at, 10);
+        assert_eq!(old_marker.base.as_deref(), Some(BASE));
+        let old_json = marker_json(&old_marker.line());
+        assert!(old_json.get("answered").is_none());
+        assert_eq!(old_json, marker_json(old));
+
+        let answered_marker = Marker::read(answered).unwrap();
+        let rendered = answered_marker.line();
+        let mut expected = old_json;
+        expected["answered"] = json!(ANSWER_TIME);
+        assert_eq!(marker_json(&rendered), expected);
+        assert_eq!(Marker::read(&rendered), Some(answered_marker));
+    }
+
+    #[test]
+    fn a_reviewed_marker_round_trips_an_empty_answer_cursor() {
+        let report = format!(
+            "### Contribution review: no problems found\n\nReviewed head `{HEAD}` against base `{BASE}`."
+        );
+        let body = reviewed(HEAD, BASE, 10, &report, "watcher", "copilot");
+        let marker = Marker::read(&body).unwrap();
+        let rendered = marker.line();
+        let legacy = r#"<!-- pr-watch {"head":"1111111111111111111111111111111111111111","state":"reviewed","at":10,"base":"4444444444444444444444444444444444444444"} -->"#;
+        let legacy_marker = Marker::read(legacy).unwrap();
+        let marker_json = |line: &str| -> Value {
+            serde_json::from_str(
+                line.strip_prefix(OPEN)
+                    .unwrap()
+                    .strip_suffix(CLOSE)
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+
+        assert_eq!(Marker::read(&rendered).as_ref(), Some(&marker));
+        assert_eq!(marker_json(&legacy_marker.line()), marker_json(legacy));
+        let expected = json!({"head": HEAD, "base": BASE, "at": 10, "state": "reviewed", "answered": "", "answered_reviews": ""});
+        assert_eq!(marker_json(body.lines().next().unwrap()), expected);
+        assert_eq!(marker_json(&rendered), expected);
+        assert_ne!(legacy_marker, marker);
+    }
+
+    #[test]
+    fn a_reviewed_marker_round_trips_both_answer_cutoffs_and_reads_an_answer_only_marker() {
+        let empty = r#"<!-- pr-watch {"head":"1111111111111111111111111111111111111111","state":"reviewed","at":10,"base":"4444444444444444444444444444444444444444","answered":"","answered_reviews":""} -->"#;
+        let comments = r#"<!-- pr-watch {"head":"1111111111111111111111111111111111111111","state":"reviewed","at":10,"base":"4444444444444444444444444444444444444444","answered":"2026-12-30T10:00:00Z","answered_reviews":""} -->"#;
+        let reviews = r#"<!-- pr-watch {"head":"1111111111111111111111111111111111111111","state":"reviewed","at":10,"base":"4444444444444444444444444444444444444444","answered":"","answered_reviews":"2026-12-30T10:00:00Z"} -->"#;
+        let only = r#"<!-- pr-watch {"head":"1111111111111111111111111111111111111111","state":"reviewed","at":10,"base":"4444444444444444444444444444444444444444","answered":"2026-12-30T10:00:00Z"} -->"#;
+        let marker_json = |line: &str| -> Value {
+            serde_json::from_str(
+                line.strip_prefix(OPEN)
+                    .unwrap()
+                    .strip_suffix(CLOSE)
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+
+        let literals = [empty, comments, reviews, only];
+        let markers = literals.map(|literal| Marker::read(literal).unwrap());
+        for (&literal, marker) in literals.iter().zip(&markers) {
+            let rendered = marker.line();
+            assert_eq!(marker_json(&rendered), marker_json(literal), "{literal}");
+            assert_eq!(Marker::read(&rendered).as_ref(), Some(marker), "{literal}");
+        }
+        for (index, marker) in markers.iter().enumerate() {
+            for other in &markers[index + 1..] {
+                assert_ne!(marker, other);
+            }
+        }
+        let only_json = marker_json(&markers[3].line());
+        assert!(only_json.get("answered_reviews").is_none(), "{only_json}");
+    }
+
+    #[test]
+    fn an_answered_review_updates_only_for_strictly_newer_discussion() {
+        let answer = Comment {
+            created_at: ANSWER_TIME.to_owned(),
+            ..comment(43, "The check is required.".to_owned())
+        };
+        // Older eligible entries before and after the newest one in input order, each no newer
+        // than the earliest answered time below, so a cutoff taken from the first or the last
+        // entry instead of the newest one skips.
+        let older_first = Comment {
+            created_at: "2026-12-30T09:59:58Z".to_owned(),
+            ..by(44, "Is this covered?".to_owned(), "owner", "OWNER")
+        };
+        let older_last = Comment {
+            created_at: BEFORE_ANSWER.to_owned(),
+            ..by(
+                45,
+                "It is covered.".to_owned(),
+                "collaborator",
+                "COLLABORATOR",
+            )
+        };
+        for answered in [ANSWER_TIME, AFTER_ANSWER] {
+            let comments = [
+                marked_review(Some(answered), BEFORE_ANSWER),
+                older_first.clone(),
+                answer.clone(),
+                older_last.clone(),
+            ];
+            assert_eq!(
+                decide_after_discussion(&comments, HEAD),
+                Decision::Skip("reviewed"),
+                "answered at {answered}"
+            );
+        }
+        let comments = [
+            marked_review(Some(BEFORE_ANSWER), AFTER_ANSWER),
+            older_first,
+            answer,
+            older_last,
+        ];
+        assert_eq!(
+            decide_after_discussion(&comments, HEAD),
+            Decision::Update {
+                id: 42,
+                earlier: earlier_report()
+            }
+        );
+    }
+
+    #[test]
+    fn an_excluded_newer_entry_does_not_trigger_an_update() {
+        let mut comments: Vec<Comment> = serde_json::from_value(json!([
+            {"id": 44, "body": "Author comment", "user": {"login": "AuThOr"}, "author_association": "MEMBER",
+             "created_at": AFTER_ANSWER},
+            {"id": 45, "body": "Watcher comment", "user": {"login": "WaTcHeR"}, "author_association": "MEMBER",
+             "created_at": AFTER_ANSWER},
+            {"id": 46, "body": "Outsider comment", "user": {"login": "outsider"}, "author_association": "CONTRIBUTOR",
+             "created_at": AFTER_ANSWER},
+            {"id": 47, "body": claim(OLD, 10, "maintainer", "copilot"), "user": {"login": "maintainer"},
+             "author_association": "MEMBER", "created_at": AFTER_ANSWER},
+            {"id": 48, "body": report_of(OLD), "user": {"login": "maintainer"},
+             "author_association": "MEMBER", "created_at": AFTER_ANSWER},
+            {"id": 49, "body": "Draft answer", "user": {"login": "maintainer"}, "author_association": "MEMBER",
+             "submitted_at": AFTER_ANSWER, "state": "PENDING", "commit_id": HEAD},
+            {"id": 50, "body": "", "user": {"login": "maintainer"}, "author_association": "MEMBER",
+             "submitted_at": AFTER_ANSWER, "state": "COMMENTED", "commit_id": HEAD}
+        ]))
+        .unwrap();
+        comments.insert(0, marked_review(Some(ANSWER_TIME), ANSWER_TIME));
+        let trust = Trust {
+            logins: vec!["outsider".to_owned()],
+        };
+        let fits = [OLDER.to_owned()];
+        let reading = Reading {
+            now: 10,
+            stale: HOUR,
+            trust: &trust,
+            author: "author",
+            decisions: true,
+            bases: &fits,
+        };
+        assert_eq!(
+            decide_with_discussion(&comments, HEAD, &reading, "watcher"),
+            Decision::Skip("reviewed")
+        );
+    }
+
+    #[test]
+    fn an_old_review_uses_its_posted_time_as_the_answer_cutoff() {
+        let review = marked_review(None, ANSWER_TIME);
+        let mut answer = Comment {
+            created_at: BEFORE_ANSWER.to_owned(),
+            updated_at: Some(AFTER_ANSWER.to_owned()),
+            ..comment(43, "The check is required.".to_owned())
+        };
+        assert_eq!(
+            decide_after_discussion(&[review.clone(), answer.clone()], HEAD),
+            Decision::Skip("reviewed")
+        );
+        ANSWER_TIME.clone_into(&mut answer.created_at);
+        assert_eq!(
+            decide_after_discussion(&[review.clone(), answer], HEAD),
+            Decision::Skip("reviewed")
+        );
+        let answer: Comment = serde_json::from_value(json!({
+            "id": 44, "body": "The check also runs on main.", "user": {"login": "someone"},
+            "author_association": "MEMBER", "submitted_at": AFTER_ANSWER,
+            "state": "COMMENTED", "commit_id": HEAD
+        }))
+        .unwrap();
+        assert_eq!(
+            decide_after_discussion(&[review, answer], HEAD),
+            Decision::Update {
+                id: 42,
+                earlier: earlier_report()
+            }
+        );
+    }
+
+    #[test]
+    fn only_the_signed_in_watcher_can_update_its_review_and_a_new_head_is_reviewed_normally() {
+        let mut review = marked_review(None, BEFORE_ANSWER);
+        let answer = Comment {
+            created_at: ANSWER_TIME.to_owned(),
+            ..comment(43, "The check is required.".to_owned())
+        };
+        "other-reviewer".clone_into(&mut review.user.as_mut().unwrap().login);
+        assert_eq!(
+            decide_after_discussion(&[review.clone(), answer.clone()], HEAD),
+            Decision::Skip("reviewed")
+        );
+        "watcher".clone_into(&mut review.user.as_mut().unwrap().login);
+        let comments = [review, answer];
+        assert_eq!(
+            decide_after_discussion(&comments, OLD),
+            Decision::Review {
+                earlier: Some(earlier_report())
+            }
+        );
+        assert_eq!(
+            decide_after_discussion(&comments, HEAD),
+            Decision::Update {
+                id: 42,
+                earlier: earlier_report()
+            }
+        );
     }
 
     #[test]

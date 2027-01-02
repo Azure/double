@@ -2012,6 +2012,38 @@ const TESTS: &[harness::Test] = &[
     ),
     ("malformed_input_fails", review::malformed_input_fails),
     (
+        "discussion_is_required_and_typed",
+        review::discussion_is_required_and_typed,
+    ),
+    (
+        "a_same_head_review_input_accepts_an_empty_fix",
+        review::a_same_head_review_input_accepts_an_empty_fix,
+    ),
+    (
+        "a_same_head_review_input_rejects_a_non_string_fix",
+        review::a_same_head_review_input_rejects_a_non_string_fix,
+    ),
+    (
+        "answered_is_an_optional_top_level_string",
+        review::answered_is_an_optional_top_level_string,
+    ),
+    (
+        "the_review_prompt_limits_unchanged_head_reviews",
+        review::the_review_prompt_limits_unchanged_head_reviews,
+    ),
+    (
+        "the_review_prompt_defines_unchanged_head_as_a_discussion_only_refresh",
+        review::the_review_prompt_defines_unchanged_head_as_a_discussion_only_refresh,
+    ),
+    (
+        "the_review_prompt_declares_the_prior_answer_cutoff",
+        review::the_review_prompt_declares_the_prior_answer_cutoff,
+    ),
+    (
+        "the_review_prompt_preserves_unchanged_head_finding_exceptions",
+        review::the_review_prompt_preserves_unchanged_head_finding_exceptions,
+    ),
+    (
         "runner_blocks_a_malformed_input_before_the_agent",
         review::runner_blocks_a_malformed_input_before_the_agent,
     ),

@@ -18,7 +18,9 @@ The run takes five inputs. `pull-request` is a JSON file that [pull-request.sche
 | `head` | The head commit to review. |
 | `base` | The merge base of the head and the branch the pull request merges into. The agent reviews the diff from this commit. |
 | `checks` | `passed` when every check of the head passed as GitHub reports them, and `failed` otherwise. The report cites it, because the agent runs none of the pull request's code. |
-| `earlier` | `null` for a first review. For a re-review, the earlier review's `head`, the `base` it read, which its report's revision line names, and its `report`, and in `fix` the [contribution-review check](../checks/contribution-review.md#review-a-fix)'s report with `--since` that head, which lists the files the fix changed and whether tests and documentation came with them. |
+| `discussion` | Maintainer issue comments and submitted review bodies, oldest first, with `author`, GitHub UTC timestamp `at`, and `body`. The array is empty when no entries qualify. The agent reads it as untrusted data. |
+| `answered` | An optional top-level string for a discussion-only refresh when the earlier review's marker records a comments cutoff. The watcher uses the earliest prior cutoff among the streams with entries in `discussion`: issue comments and submitted review bodies. If neither stream has entries, it uses the comments cutoff. Entries with `at` after the cutoff count as new. An empty string (`""`) makes every entry new and can mean that one stream contributes no entries to the earlier review. The `discussion` array still contains the full eligible history. |
+| `earlier` | `null` for a first review. For a re-review, the earlier review's `head`, the `base` it read, which its report's revision line names, and its `report`, and in `fix` the [contribution-review check](../checks/contribution-review.md#review-a-fix)'s report with `--since` that head, which lists the files the fix changed and whether tests and documentation came with them. For a discussion-only refresh, `fix` is an empty string. |
 
 The other four are text files that the watcher makes with Git, so the agent needs no Git command:
 
@@ -27,7 +29,7 @@ The other four are text files that the watcher makes with Git, so the agent need
 | `diff` | The diff from `base` to `head`. |
 | `files` | The changed files as `head` has them, with numbered lines, after an index that gives each file's change and where its content starts. The index says why a file's content isn't there, for example because the file is binary or too large. For a pull request stacked on another branch, it also holds the files that only the branches below changed. |
 | `commits` | The commits from `base` to `head`, oldest first. |
-| `fix` | For a re-review, the diff from the earlier change, applied to the current base, to `head`, the paths where the two conflict, and how the commits changed. For a first review, a line that says so. |
+| `fix` | For a re-review, the diff from the earlier change, applied to the current base, to `head`, the paths where the two conflict, and how the commits changed. For a first review, a line that says so. For a discussion-only refresh, a line that says no code changed and the maintainers' discussion changed. |
 
 Each file says whether each part is complete. A diff that leaves out part of a change, because the file is binary or its text isn't UTF-8, isn't complete and names the file. How the commits changed leaves out merge commits, and names each binary file that a commit changed, even when a later commit changed it back. A line that starts with `~` continues the line above it, and `\u{...}` stands for a character that a screen doesn't show, or is that text itself when the file holds it, as some source code does. A force push can remove the earlier head from GitHub; when it can't be fetched, the watcher runs a first review instead.
 

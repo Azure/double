@@ -7,7 +7,7 @@
 //! docs/factory/workflows/pr-review.md describes. The workflow, the prompt, the agent, and the
 //! checks come from the trusted branch, so a pull request stacked on a branch nobody reviewed
 //! can't supply anything that runs; that branch's changes reach the agent only as text.
-use crate::claim::Earlier;
+use crate::claim::{self, DiscussionCutoffs, DiscussionEntry, Earlier};
 use crate::evidence::{self, Revisions};
 use crate::process::{self, text};
 use serde::Deserialize;
@@ -23,9 +23,20 @@ pub(crate) struct Request<'a> {
     pub(crate) head: &'a str,
     pub(crate) checks: &'a str,
     pub(crate) pull: &'a crate::github::Pull,
-    pub(crate) earlier: Option<Earlier>,
+    pub(crate) discussion: Vec<DiscussionEntry>,
     /// The run's name, unique in the state directory.
     pub(crate) run: String,
+}
+
+/// The review that this one follows.
+pub(crate) enum Prior {
+    /// A first review, or a re-review of an earlier head or base.
+    Ordinary(Option<Earlier>),
+    /// A refresh of the watcher's own review of the same head after new maintainer discussion.
+    Refresh {
+        earlier: Earlier,
+        answered: Option<String>,
+    },
 }
 
 /// Where the watcher keeps its files, where it fetches from, and the agent program's arguments.
@@ -67,11 +78,13 @@ pub(crate) struct Prepared {
     pub(crate) contract: u8,
     /// The base that the review compares the head with: where it left the target branch.
     pub(crate) base: String,
+    /// The newest delivered timestamp in each stream of maintainer discussion.
+    pub(crate) answered: DiscussionCutoffs,
 }
 
 /// What preparing a review found.
 pub(crate) enum Preparation {
-    Ready(Prepared),
+    Ready(Box<Prepared>),
     /// The review can't run, for the reason given, and nothing went wrong.
     Skip(String),
 }
@@ -85,7 +98,11 @@ const WORKFLOW: &str = "factory/workflows/pr-review.yaml";
 
 /// Fetches the pull request, its target branch, and the trusted branch and prepares the run, as far as it can go
 /// before a watcher claims the head.
-pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Preparation, String> {
+pub(crate) fn prepare(
+    setup: &Setup<'_>,
+    request: Request<'_>,
+    prior: Prior,
+) -> Result<Preparation, String> {
     supports_read_only()?;
     let repository = repository(setup)?;
     let number = request.number;
@@ -144,26 +161,45 @@ pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Pre
         base: &base,
         trusted: &trusted_base,
     };
-    let earlier = request
-        .earlier
-        .take()
-        .and_then(|earlier| fetch_earlier(setup, &revisions, number, &target, earlier));
+    let earlier = resolve_earlier(setup, &revisions, number, &target, prior);
     let dir = setup.state.join("runs").join(&request.run);
-    fs::create_dir_all(&dir)
-        .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
-    let diff = earlier.as_ref().map(|again| again.diff.as_str());
-    let texts = evidence::write(&dir, &revisions, diff)?;
+    let (texts, input, work) =
+        prepare_run_files(&dir, &revisions, &request, earlier.as_ref(), &trusted)?;
+    Ok(Preparation::Ready(Box::new(Prepared {
+        answered: DiscussionCutoffs::delivered(&request.discussion),
+        run: request.run,
+        dir,
+        work,
+        input,
+        texts,
+        contract,
+        base,
+    })))
+}
+
+/// Writes the workflow's inputs and isolates the run's repository at `trusted`. Returns the
+/// text files, the `pull-request` input, and the run's repository.
+fn prepare_run_files(
+    dir: &Path,
+    revisions: &Revisions<'_>,
+    request: &Request<'_>,
+    earlier: Option<&Again>,
+    trusted: &str,
+) -> Result<([PathBuf; 4], PathBuf, PathBuf), String> {
+    fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+    let diff = earlier.map(|again| again.diff.as_str());
+    let texts = evidence::write(dir, revisions, diff)?;
     let input = dir.join("pull-request.json");
-    write_input(&input, &request, &base, earlier.as_ref())?;
+    write_input(&input, request, revisions.base, earlier)?;
     let work = dir.join("work");
     process::run(
         "runner",
         &[
             "isolate",
             "--source",
-            path(&repository)?,
+            path(revisions.repository)?,
             "--base",
-            &trusted,
+            trusted,
             "--branch",
             "review",
             "--dir",
@@ -172,15 +208,7 @@ pub(crate) fn prepare(setup: &Setup<'_>, mut request: Request<'_>) -> Result<Pre
         None,
         &[],
     )?;
-    Ok(Preparation::Ready(Prepared {
-        run: request.run,
-        dir,
-        work,
-        input,
-        texts,
-        contract,
-        base,
-    }))
+    Ok((texts, input, work))
 }
 
 /// Fails unless the `agent-dispatch` that the run would start sets the limits of a `read_only`
@@ -272,6 +300,40 @@ struct Again {
     fix: String,
     /// The text of the `fix` input: the fix diff and how the commits changed.
     diff: String,
+    /// The earlier review's discussion cutoff, if recorded and this is a refresh.
+    answered: Option<String>,
+}
+
+/// Prepares an earlier review for comparison, or keeps it as context for a same-head refresh.
+fn resolve_earlier(
+    setup: &Setup<'_>,
+    revisions: &Revisions<'_>,
+    number: u64,
+    target: &str,
+    prior: Prior,
+) -> Option<Again> {
+    match prior {
+        Prior::Ordinary(earlier) => {
+            earlier.and_then(|earlier| fetch_earlier(setup, revisions, number, target, earlier))
+        }
+        Prior::Refresh { earlier, answered } => {
+            Some(discussion_refresh(earlier, revisions.base, answered))
+        }
+    }
+}
+
+/// Prepares the earlier review for a refresh of the same head after new maintainer discussion.
+fn discussion_refresh(earlier: Earlier, base: &str, answered: Option<String>) -> Again {
+    Again {
+        base: claim::report_revisions(&earlier.report)
+            .filter(|(head, _)| *head == earlier.head)
+            .map_or_else(|| base.to_owned(), |(_, base)| base.to_owned()),
+        earlier,
+        fix: String::new(),
+        diff: "No code changed since the earlier review; the maintainers' discussion changed."
+            .to_owned(),
+        answered,
+    }
 }
 
 /// Fetches the earlier head into `earlier-NUMBER` and reports what the fix changed with the
@@ -325,6 +387,7 @@ fn fetch_earlier(
             base,
             fix,
             diff,
+            answered: None,
         }),
         Err(error) => {
             crate::log(&format!(
@@ -376,7 +439,7 @@ fn write_input(
     base: &str,
     earlier: Option<&Again>,
 ) -> Result<(), String> {
-    let earlier = earlier.map_or(Value::Null, |again| {
+    let earlier_review = earlier.map_or(Value::Null, |again| {
         json!({
             "head": again.earlier.head,
             "base": again.base,
@@ -384,7 +447,7 @@ fn write_input(
             "fix": again.fix,
         })
     });
-    let input = json!({
+    let mut input = json!({
         "repository": crate::gh::REPOSITORY,
         "number": request.number,
         "title": request.pull.title,
@@ -392,8 +455,12 @@ fn write_input(
         "head": request.head,
         "base": base,
         "checks": request.checks,
-        "earlier": earlier,
+        "earlier": earlier_review,
+        "discussion": request.discussion,
     });
+    if let Some(answered) = earlier.and_then(|again| again.answered.as_deref()) {
+        input["answered"] = json!(answered);
+    }
     fs::write(file, format!("{input:#}\n"))
         .map_err(|error| format!("cannot write {}: {error}", file.display()))
 }
