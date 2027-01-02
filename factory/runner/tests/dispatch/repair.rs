@@ -941,6 +941,44 @@ pub(crate) fn interrupted_answer_is_not_asked_again() {
     );
 }
 
+/// Runs `REVIEWED`, with `extra` in the review's transitions, over a review whose first attempt
+/// is still working when the runner stops it at its time limit. Returns the dispatched steps.
+fn review_stopped_at_its_limit(test: &str, extra: &str) -> Vec<String> {
+    let scratch = Scratch::new(test);
+    scratch.minute("1");
+    let flow = REVIEWED.replace(
+        "success: complete, failure: build",
+        &format!("success: complete, failure: build{extra}"),
+    );
+    fs::write(scratch.work.join("flow.yaml"), flow).unwrap();
+    fs::write(scratch.work.join("review.json"), REVIEW).unwrap();
+    let build = json!({ "output": BUILD, "spent": 1 });
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 1 }],
+        "build": [build, build],
+        "review": [{ "work": 30000 }, { "output": REVIEW, "spent": 1 }],
+    }));
+    let out = scratch.start(test, "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    scratch.dispatched_steps()
+}
+
+/// Work stopped at its limit judged nothing, so a step with `output_failure` takes it and the
+/// build isn't sent back.
+pub(crate) fn stop_at_the_limit_takes_the_output_failure_step() {
+    assert_eq!(
+        review_stopped_at_its_limit("stopped-own-output", ", output_failure: review"),
+        ["plan", "build", "review", "review"]
+    );
+}
+
+pub(crate) fn stop_at_the_limit_without_output_failure_takes_failure() {
+    assert_eq!(
+        review_stopped_at_its_limit("stopped-failure", ""),
+        ["plan", "build", "review", "build", "review"]
+    );
+}
+
 /// A build step and an evaluation step whose check, `graded`, reads the verdict in the output.
 /// The evaluation's failure goes back to the build; `{extra}` is added to its transitions.
 const GRADED: &str = r#"

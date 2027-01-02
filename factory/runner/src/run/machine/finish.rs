@@ -28,6 +28,7 @@ impl Run {
         output: Option<String>,
         spent: u64,
         failure: Option<(Vec<String>, String)>,
+        stopped: bool,
     ) -> Result<(), String> {
         let mut held = None;
         if failure.is_none()
@@ -64,14 +65,19 @@ impl Run {
             return self.park_unprovisioned(pending, cited, spent, failure, validated.reports);
         }
         let unlisted = status == Some(UNLISTED);
-        let own_output = status == Some(OWN_OUTPUT);
+        // Work stopped at its limit judged nothing, so it names no defect in an earlier step.
+        let own_output = stopped || status == Some(OWN_OUTPUT);
         let asked = failure
             .as_ref()
             .and_then(|_| self.ask_again(pending, unlisted));
         let halt = match (&failure, &asked) {
-            (Some((_, detail)), None) => {
-                self.halt(step, pending, output.as_deref(), (status, detail), &named)
-            }
+            (Some((_, detail)), None) => self.halt(
+                step,
+                pending,
+                output.as_deref(),
+                (own_output, detail),
+                &named,
+            ),
             _ => None,
         };
         let (next, exhausted, route, holds) = match (&asked, &halt) {
@@ -81,17 +87,9 @@ impl Run {
                 self.settled_move(step, &pending.step, failure.is_some(), own_output, &bytes)
             }
         };
-        if let Some((program, actual)) = &failure {
+        if let Some(failure) = &failure {
             let role = self.role(step, &next);
-            self.record.repairs.push(Repair {
-                step: pending.step.clone(),
-                attempt: pending.attempt,
-                inputs: pending.inputs.clone(),
-                expected: expected(program, asked.as_deref()),
-                actual: actual.clone(),
-                artifacts: output.iter().cloned().collect(),
-                role,
-            });
+            self.record_repair(pending, failure, asked.as_deref(), output.as_deref(), role);
         }
         self.record.budget.settle(pending.reserved, spent);
         self.record.results.push(StepResult {
@@ -130,6 +128,25 @@ impl Run {
             .filter(|detail| detail.starts_with(CANNOT_START));
         let why = unstarted.map(Why::Unstarted).or(holds);
         self.advance(&pending.step, next, passed, false, why, route)
+    }
+
+    fn record_repair(
+        &mut self,
+        pending: &Pending,
+        (program, actual): &(Vec<String>, String),
+        asked: Option<&str>,
+        output: Option<&str>,
+        role: String,
+    ) {
+        self.record.repairs.push(Repair {
+            step: pending.step.clone(),
+            attempt: pending.attempt,
+            inputs: pending.inputs.clone(),
+            expected: expected(program, asked),
+            actual: actual.clone(),
+            artifacts: output.map(str::to_owned).into_iter().collect(),
+            role,
+        });
     }
 
     /// The step a settled result moves to, as `next_step` decides it, and why the run waits when

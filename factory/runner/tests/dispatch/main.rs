@@ -382,6 +382,14 @@ const TESTS: &[harness::Test] = &[
         repair::interrupted_answer_is_not_asked_again,
     ),
     (
+        "stop_at_the_limit_takes_the_output_failure_step",
+        repair::stop_at_the_limit_takes_the_output_failure_step,
+    ),
+    (
+        "stop_at_the_limit_without_output_failure_takes_failure",
+        repair::stop_at_the_limit_without_output_failure_takes_failure,
+    ),
+    (
         "shipped_check_asks_a_committed_build_for_its_list",
         shipped::shipped_check_asks_a_committed_build_for_its_list,
     ),

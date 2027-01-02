@@ -22,7 +22,7 @@
 //!   error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 58` to every step, the official-integration
+//!   The service-build workflow passes `--contract 64` to every step, the official-integration
 //!   workflow `--contract 52`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
@@ -95,6 +95,15 @@
 //!   runner asks the build once for the list that describes its committed work instead of
 //!   counting a failed attempt. A run that started under an earlier contract exits 1 for that
 //!   output.
+//!
+//!   From contract 64, the check-and-repair output's `package.record` is the JSON record its
+//!   own package run wrote when it exited, `{"exit": STATUS, "image": DIGEST}`. An evaluation
+//!   whose record is missing, older than the attempt, not that JSON, without an integer `exit`,
+//!   or with exit 0 and an image other than `package.image` didn't finish: the check reports
+//!   `evaluation-unfinished` and exits 4, and judges none of the package and scenario results,
+//!   so the runner asks the evaluation again instead of sending the build back. A finished
+//!   record with a non-zero `exit` fails `package-failed`. A run that started under an earlier
+//!   contract judges every result and exits 1.
 //!
 //!   From contract 9, a step that routes back accepts a question result: the output
 //!   `agent-dispatch` writes when the agent's reply ends by asking the operator a question,
@@ -289,6 +298,8 @@
 //!   of sending the build back. Any other defect, `package-failed`, `scenario-failed`,
 //!   `scenario-unevaluated`, `unknown-scenario`, `evaluation-file-stale`,
 //!   `package-record-stale`, or, from contract 51, `repair-open`, keeps exit status 1 and the build.
+//!   From contract 64, findings that include `evaluation-unfinished` exit 4 whatever else they
+//!   hold.
 //!
 //!   From contract 42, write-service-docs reconciles the page with the guides, the Markdown files
 //!   directly under `docs/` other than `docs/services.md`. A claim names the service when it holds
@@ -536,7 +547,8 @@ const OWN_OUTPUT: u8 = 4;
 /// other finding keeps the existing route to the build. `scenario-failed` and `package-failed`
 /// name defects in the build; the rest, such as a scenario the evaluation left out and a file
 /// from an earlier attempt, are outside the codes issue 1042 names and stay on that route until
-/// a run shows they need a retry.
+/// a run shows they need a retry. From contract 64, findings that include
+/// `evaluation-unfinished` exit 4 whatever else they hold.
 const OWN_OUTPUT_CODES: [&str; 6] = [
     "output-not-json",
     "evidence-missing",
@@ -546,15 +558,15 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
     "package-record-missing",
 ];
 
-/// The newest step contract this check knows, [`docs::MATRIX_WORDING`]. Contract 19 adds
+/// The newest step contract this check knows, [`late::UNFINISHED_FROM`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
 /// the evaluation to name the record of its own package run, contract 27 has the build-the-fake
 /// check build the package and run its tests itself, contract 28,
 /// [`scope::CLIENT_ROUTE`], routes a scope client that sends no requests from discovery back to
-/// scope, contract 38 fails a build that reads the process environment or holds a credential
-/// constant, contract 42, [`guides::FROM`], reconciles the service page with the
+/// scope, contract 38 fails a build that reads the process environment or holds a
+/// credential constant, contract 42, [`guides::FROM`], reconciles the service page with the
 /// repository's guides, contract 43, [`driver::FROM`], routes a defect in the locked
 /// scenarios' comparison from the build back to the scenarios step, contract 44,
 /// [`review::FROM`], holds a review's result to its maintainer line, contract 48,
@@ -566,9 +578,10 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// protocol is implemented in the protocol registry, contract 54, [`late::NOT_EMULATED`], lets a
 /// build remove its own service from the services that aren't emulated, contract 56,
 /// [`docs::MATRIX_WORDING`], holds the scope text the coverage matrix copies to the content wording
-/// rules, and contract 58, [`clients::CLIENT_TESTS`], has the build-the-fake check compile the
-/// client test programs.
-const CURRENT: u8 = clients::CLIENT_TESTS;
+/// rules, contract 58, [`clients::CLIENT_TESTS`], has the build-the-fake check compile the
+/// client test programs, and contract 64, [`late::UNFINISHED_FROM`], reports an evaluation whose
+/// package run didn't finish as unfinished rather than as failures.
+const CURRENT: u8 = late::UNFINISHED_FROM;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
@@ -1763,9 +1776,13 @@ fn main() -> ExitCode {
                 let own_output = step == "check-and-repair"
                     && contract >= OWN_OUTPUT_FROM
                     && !defects.is_empty()
-                    && defects
+                    // An unfinished evaluation judged no result, so nothing names the build.
+                    && (defects
                         .iter()
-                        .all(|found| OWN_OUTPUT_CODES.contains(&found.code));
+                        .any(|found| found.code == "evaluation-unfinished")
+                        || defects
+                            .iter()
+                            .all(|found| OWN_OUTPUT_CODES.contains(&found.code)));
                 let status = report(
                     &step,
                     defects,

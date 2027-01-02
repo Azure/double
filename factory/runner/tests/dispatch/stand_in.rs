@@ -167,6 +167,7 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     if let Some(check) = answer.get("check") {
         run_check(script_path(&log), &order, check);
     }
+    write_file(&answer["write"]);
     if let Some(output) = answer["output"].as_str() {
         let output = match answer["commit"].as_str().or(answer["at"].as_str()) {
             Some(dir) => output.replace("{head}", &crate::support::head(Path::new(dir))),
@@ -182,6 +183,14 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     }
     let code = answer["exit"].as_u64().unwrap_or(0);
     ExitCode::from(u8::try_from(code).unwrap())
+}
+
+/// `"write": {"path": FILE, "text": "..."}` makes the answer leave that file.
+fn write_file(write: &Value) {
+    if let Some(file) = write["path"].as_str() {
+        fs::create_dir_all(Path::new(file).parent().unwrap()).unwrap();
+        fs::write(file, write["text"].as_str().unwrap()).unwrap();
+    }
 }
 
 fn script_path(log: &str) -> &str {

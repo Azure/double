@@ -5,7 +5,6 @@
 use super::Run;
 use super::calls::beside;
 use super::finish::failure_target;
-use super::reask::OWN_OUTPUT;
 use crate::{
     run::{
         record::{Cause, Pending, Transition},
@@ -31,13 +30,14 @@ impl Run {
     /// transition: its check named run inputs in `named` as the only fix, its agent reported a
     /// block that names a run input the step reads, or it returned the same `output` and got
     /// the same exit status and `detail` as the step's previous attempt on the same inputs.
+    /// `own_output` says this failure takes the step's `output_failure` transition.
     /// `None` when another attempt might pass.
     pub(super) fn halt(
         &self,
         step: &Step,
         pending: &Pending,
         output: Option<&str>,
-        (status, detail): (Option<i32>, &str),
+        (own_output, detail): (bool, &str),
         named: &[String],
     ) -> Option<Halt> {
         let findings = findings(detail);
@@ -72,7 +72,7 @@ impl Run {
                 });
             }
         }
-        let previous = self.repeated(step, pending, output?, (status, detail))?;
+        let previous = self.repeated(step, pending, output?, (own_output, detail))?;
         Some(Halt {
             cause: Cause::Attempts,
             when: format!(
@@ -112,7 +112,7 @@ impl Run {
     /// The number of the previous attempt of agent step `step` on the same inputs when that
     /// attempt failed its check with the same output bytes and the same `detail`, which holds
     /// the exit status, its own output's path aside, and this failure's transition, `failure`
-    /// or `output_failure` as `status` decides, leads back to the step. A command step's
+    /// or `output_failure` as `own_output` decides, leads back to the step. A command step's
     /// attempts aren't compared: a program that failed the same way twice can still pass, as
     /// after a passing network fault. Nor is a result `revalidate` rejected, which no attempt
     /// failed.
@@ -121,9 +121,9 @@ impl Run {
         step: &Step,
         pending: &Pending,
         output: &str,
-        (status, detail): (Option<i32>, &str),
+        (own_output, detail): (bool, &str),
     ) -> Option<u32> {
-        let target = failure_target(step, status == Some(OWN_OUTPUT));
+        let target = failure_target(step, own_output);
         if step.kind != Some(Kind::Agent) || beside(&pending.step, target) != pending.step {
             return None;
         }

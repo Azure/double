@@ -430,9 +430,19 @@ fn evaluation_orders(name: &str, answers: &[String]) -> Vec<Value> {
     fs::write(&scenarios, locked.to_string()).unwrap();
     let prompts = prompts_binary();
     scratch.use_checks(prompts.parent().unwrap());
+    // The evaluation's package run finished; its other cited files are still missing.
+    let record = json!({
+        "path": scratch.state.join("runs").join(name).join("package.log"),
+        "text": json!({ "exit": 0, "image": "1".repeat(64) }).to_string(),
+    });
     let evaluations: Vec<Value> = answers
         .iter()
-        .map(|output| json!({ "output": output, "spent": 1 }))
+        .map(|output| {
+            // The check reads only a record under this run's folder.
+            let output =
+                output.replace("runs/flow/package.log", &format!("runs/{name}/package.log"));
+            json!({ "output": output, "spent": 1, "write": record })
+        })
         .collect();
     scratch.answers(&json!({
         "check-and-repair": evaluations,
