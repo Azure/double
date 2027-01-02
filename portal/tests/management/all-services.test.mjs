@@ -80,10 +80,13 @@ test("every_link_the_page_shows_opens_its_page", async (t) => {
     await page.getByRole("heading", { level: 1, name: heading, exact: true }).waitFor();
   };
 
+  await settled(page);
+  const links = await main.locator("table a").evaluateAll((found) =>
+    found.map((link) => `${link.textContent} ${link.getAttribute("href")}`));
+  assert.deepEqual(links.sort(), ["Azure DevOps ./devops.html", "Fault rules ./faults.html", "Tenants ./directory.html"]);
   await follow("Tenants", /\/directory\.html$/, "Directory");
   await follow("Fault rules", /\/faults\.html$/, "Faults");
   await follow("Azure DevOps", /\/devops\.html$/, "Azure DevOps");
-  assert.equal(await page.locator("main").getByRole("link", { name: "Azure Key Vault", exact: true }).count(), 0);
 });
 
 // The rail's All services link, clicked on every page, opens the All services page.

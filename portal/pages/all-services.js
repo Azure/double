@@ -9,7 +9,7 @@ import { PREFIX, count, h, send, table, uid } from "./api.js";
 const PAGES = { directory: "directory.html", faults: "faults.html", devops: "devops.html" };
 
 function service(listing) {
-  const page = PAGES[listing.name];
+  const page = Object.hasOwn(PAGES, listing.name) ? PAGES[listing.name] : undefined;
   return h("td", {}, page ? h("a", { href: `./${page}` }, listing.title) : listing.title);
 }
 
