@@ -1,0 +1,490 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "arm-topic-create-event-grid-schema",
+        "kind": "positive",
+        "initial_state": "Azure Double runs alone in the acceptance environment. The arm provider has a subscription, and the test created a resource group in it. The resource group holds no topic with the test's name.",
+        "action": "The test runs on the same machine as Azure Double, offline, with network egress denied, and with No Azure subscription. Using the released .NET management client (an ArmClient from Azure.ResourceManager 1.14.0 with the Azure.ResourceManager.EventGrid 1.1.0 extension, holding a bearer token from the entra provider), the test creates a custom topic in the resource group. It calls EventGridTopicCollection.CreateOrUpdateAsync(WaitUntil.Completed, topicName, data with location and inputSchema EventGridSchema), which sends PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}?api-version=2025-02-15 and polls until the long-running operation finishes.",
+        "expected_result": "The PUT returns 201 Created, and the long-running operation completes. The returned topic has id /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}, name {topicName}, type Microsoft.EventGrid/topics, the requested location, properties.inputSchema EventGridSchema, and properties.provisioningState Succeeded. Azure Double on the same machine answers every request. Nothing leaves the machine while it is offline with network egress denied, and No Azure subscription is used.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json#L15555-L15807",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare id, name, type, location, properties.inputSchema, and properties.provisioningState exactly, after substituting the test's subscription, resource group, and topic name. Polling header URLs, intermediate polling statuses, and the generated systemData and endpoint values aren't compared.",
+        "api_version": "2025-02-15",
+        "conditions": "Default client options; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager",
+          "version": "1.14.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "arm-topic-create-cloudevents-schema",
+        "kind": "positive",
+        "initial_state": "The test's resource group exists and holds no topic with the second topic's name.",
+        "action": "Using the released .NET management client (Azure.ResourceManager 1.14.0 with Azure.ResourceManager.EventGrid 1.1.0), the test creates a second custom topic for the CloudEvents 1.0 schema. It calls EventGridTopicCollection.CreateOrUpdateAsync(WaitUntil.Completed, topicName, data with location and inputSchema CloudEventSchemaV1_0), which sends PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}?api-version=2025-02-15 and polls to completion.",
+        "expected_result": "The PUT returns 201 Created, and the long-running operation completes. The returned topic has name {topicName}, type Microsoft.EventGrid/topics, properties.inputSchema CloudEventSchemaV1_0, and properties.provisioningState Succeeded. This is the topic created for that schema that publish-cloudevents-key publishes to.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json#L15555-L15807",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare name, type, properties.inputSchema, and properties.provisioningState exactly. Polling header URLs, intermediate statuses, systemData, and endpoint aren't compared.",
+        "api_version": "2025-02-15",
+        "conditions": "Default client options; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager",
+          "version": "1.14.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "arm-topic-get",
+        "kind": "state-transition",
+        "initial_state": "arm-topic-create-event-grid-schema created the custom topic {topicName} in the test's resource group.",
+        "action": "With the released .NET management client (Azure.ResourceManager 1.14.0 with Azure.ResourceManager.EventGrid 1.1.0), the test reads it back. It calls EventGridTopicResource.GetAsync(), which sends GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}?api-version=2025-02-15, and then reads properties.endpoint.",
+        "expected_result": "Status 200 with the topic: name {topicName}, type Microsoft.EventGrid/topics, properties.inputSchema EventGridSchema, properties.provisioningState Succeeded, and properties.endpoint, an absolute https URL whose path is /api/events, which the publish scenarios use as the topic endpoint.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json#L15555-L15807",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare name, type, properties.inputSchema, and properties.provisioningState exactly. For properties.endpoint, compare only the https scheme and the /api/events path; the host is Azure Double's local address and isn't compared.",
+        "api_version": "2025-02-15",
+        "conditions": "Default client options; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager",
+          "version": "1.14.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "arm-topic-list-keys",
+        "kind": "state-transition",
+        "initial_state": "arm-topic-create-event-grid-schema created the custom topic {topicName}.",
+        "action": "With the released .NET management client (Azure.ResourceManager 1.14.0 with Azure.ResourceManager.EventGrid 1.1.0), the test lists its access keys. It calls EventGridTopicResource.GetSharedAccessKeysAsync(), which sends POST /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/topics/{topicName}/listKeys?api-version=2025-02-15.",
+        "expected_result": "Status 200 with a body whose key1 and key2 are both non-empty strings. The publish scenarios use key1 as the access key.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json#L15555-L15807",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Check only that key1 and key2 are present and non-empty. The key values are generated, so they aren't compared, and the test never prints or stores them.",
+        "api_version": "2025-02-15",
+        "conditions": "Default client options; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager",
+          "version": "1.14.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "publish-event-grid-one-key",
+        "kind": "state-transition",
+        "initial_state": "arm-topic-get returned the Event Grid schema topic's endpoint, and arm-topic-list-keys returned key1.",
+        "action": "With the released .NET client Azure.Messaging.EventGrid 5.0.0 and an access key credential (an AzureKeyCredential holding key1, sent as the aeg-sas-key header), the test publishes one event in the Event Grid schema. It calls EventGridPublisherClient.SendEventAsync with one EventGridEvent (id, subject, eventType, dataVersion, data, eventTime), which sends POST {endpoint}?api-version=2018-01-01 with Content-Type application/json and a JSON array holding the event.",
+        "expected_result": "Status 200, and the call returns without throwing, so each publish succeeds.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/5caa16f29e5953d7c2fcd5949168ed1bc1e48c91/sdk/eventgrid/Azure.Messaging.EventGrid/src/EventGridPublisherClient.cs#L164-L199",
+          "license": "MIT",
+          "version": "5.0.0"
+        },
+        "comparison_rules": "Compare the status code and whether the client throws. The response body isn't compared.",
+        "api_version": "2018-01-01",
+        "conditions": "Default client options; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid",
+          "version": "5.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "publish-event-grid-batch-key",
+        "kind": "state-transition",
+        "initial_state": "arm-topic-get returned the Event Grid schema topic's endpoint, and arm-topic-list-keys returned key1.",
+        "action": "With the released .NET client Azure.Messaging.EventGrid 5.0.0 and an access key credential (an AzureKeyCredential holding key1, sent as aeg-sas-key), the test publishes a batch of events in the Event Grid schema. It calls EventGridPublisherClient.SendEventsAsync with three EventGridEvent objects, which sends POST {endpoint}?api-version=2018-01-01 with Content-Type application/json and a JSON array of the three events.",
+        "expected_result": "Status 200, and the call returns without throwing, so each publish succeeds.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/5caa16f29e5953d7c2fcd5949168ed1bc1e48c91/sdk/eventgrid/Azure.Messaging.EventGrid/src/EventGridPublisherClient.cs#L164-L199",
+          "license": "MIT",
+          "version": "5.0.0"
+        },
+        "comparison_rules": "Compare the status code and whether the client throws. The response body isn't compared.",
+        "api_version": "2018-01-01",
+        "conditions": "Default client options; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid",
+          "version": "5.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "publish-cloudevents-key",
+        "kind": "state-transition",
+        "initial_state": "arm-topic-create-cloudevents-schema created the CloudEvents topic. The test read its endpoint with Topics_Get and its key1 with Topics_ListSharedAccessKeys.",
+        "action": "With Azure.Messaging.EventGrid 5.0.0 and an AzureKeyCredential holding key1 (sent as aeg-sas-key), the test publishes two events in the CloudEvents 1.0 schema to the topic created for that schema. It calls EventGridPublisherClient.SendEventsAsync with two CloudEvent objects (id, source, type, specversion 1.0, data), which sends POST {endpoint}?api-version=2018-01-01 with Content-Type application/cloudevents-batch+json; charset=utf-8.",
+        "expected_result": "Status 200, and the call returns without throwing.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/5caa16f29e5953d7c2fcd5949168ed1bc1e48c91/sdk/eventgrid/Azure.Messaging.EventGrid/src/EventGridPublisherClient.cs#L262-L301",
+          "license": "MIT",
+          "version": "5.0.0"
+        },
+        "comparison_rules": "Compare the status code and whether the client throws. The response body isn't compared.",
+        "api_version": "2018-01-01",
+        "conditions": "Default client options; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid",
+          "version": "5.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "publish-event-grid-sas-token",
+        "kind": "state-transition",
+        "initial_state": "The test has the Event Grid schema topic's endpoint and key1.",
+        "action": "With Azure.Messaging.EventGrid 5.0.0, the test builds a SAS token with new EventGridSasBuilder(endpoint, expiration one hour ahead).GenerateSas(AzureKeyCredential(key1)). That is an HMAC-SHA256 signature over the encoded resource and expiration, as EventGridSasBuilder writes it. The test passes the token as an AzureSasCredential and calls SendEventAsync with one EventGridEvent, which sends POST {endpoint}?api-version=2018-01-01 with the aeg-sas-token header.",
+        "expected_result": "Status 200, and the call returns without throwing.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/5caa16f29e5953d7c2fcd5949168ed1bc1e48c91/sdk/eventgrid/Azure.Messaging.EventGrid/src/EventGridSasBuilder.cs#L64-L90",
+          "license": "MIT",
+          "version": "5.0.0"
+        },
+        "comparison_rules": "Compare the status code and whether the client throws. The token is generated and isn't compared or stored.",
+        "api_version": "2018-01-01",
+        "conditions": "Default client options; the expiration is one hour after the acceptance host's clock; acceptance environment with network egress denied.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid",
+          "version": "5.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "publish-cloudevents-sas-token",
+        "kind": "state-transition",
+        "initial_state": "The test has the CloudEvents topic's endpoint and key1.",
+        "action": "With Azure.Messaging.EventGrid 5.0.0, the test builds a SAS token with new EventGridSasBuilder(endpoint, expiration one hour ahead).GenerateSas(AzureKeyCredential(key1)), passes it as an AzureSasCredential, and calls SendEventsAsync with two CloudEvent objects. That sends POST {endpoint}?api-version=2018-01-01 with Content-Type application/cloudevents-batch+json; charset=utf-8 and the aeg-sas-token header.",
+        "expected_result": "Status 200, and the call returns without throwing.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/5caa16f29e5953d7c2fcd5949168ed1bc1e48c91/sdk/eventgrid/Azure.Messaging.EventGrid/src/EventGridSasBuilder.cs#L64-L90",
+          "license": "MIT",
+          "version": "5.0.0"
+        },
+        "comparison_rules": "Compare the status code and whether the client throws. The token is generated and isn't compared or stored.",
+        "api_version": "2018-01-01",
+        "conditions": "Default client options; the expiration is one hour after the acceptance host's clock; acceptance environment with network egress denied.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid",
+          "version": "5.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "publish-event-grid-entra-token",
+        "kind": "state-transition",
+        "initial_state": "The test has the Event Grid schema topic's endpoint. The entra provider has an app registration whose client secret the test created through the provider's API.",
+        "action": "With Azure.Messaging.EventGrid 5.0.0 and a Microsoft Entra ID token credential (an Azure.Identity 1.21.0 ClientSecretCredential pointed at the entra provider) in place of the key, the test calls SendEventAsync with one EventGridEvent. That sends POST {endpoint}?api-version=2018-01-01 with Authorization: Bearer and a token for https://eventgrid.azure.net/.default.",
+        "expected_result": "Status 200, and the call returns without throwing.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/5caa16f29e5953d7c2fcd5949168ed1bc1e48c91/sdk/eventgrid/Azure.Messaging.EventGrid/src/EventGridPublisherClient.cs#L57-L67",
+          "license": "MIT",
+          "version": "5.0.0"
+        },
+        "comparison_rules": "Compare the status code and whether the client throws. The token is generated and isn't compared or stored.",
+        "api_version": "2018-01-01",
+        "conditions": "Default client options; token from the entra provider; acceptance environment with network egress denied.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid",
+          "version": "5.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "publish-cloudevents-entra-token",
+        "kind": "state-transition",
+        "initial_state": "The test has the CloudEvents topic's endpoint. The entra provider has an app registration whose client secret the test created through the provider's API.",
+        "action": "With Azure.Messaging.EventGrid 5.0.0 and a Microsoft Entra ID token credential (an Azure.Identity 1.21.0 ClientSecretCredential pointed at the entra provider), the test calls SendEventsAsync with two CloudEvent objects. That sends POST {endpoint}?api-version=2018-01-01 with Content-Type application/cloudevents-batch+json; charset=utf-8 and Authorization: Bearer with a token for https://eventgrid.azure.net/.default.",
+        "expected_result": "Status 200, and the call returns without throwing.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/5caa16f29e5953d7c2fcd5949168ed1bc1e48c91/sdk/eventgrid/Azure.Messaging.EventGrid/src/EventGridPublisherClient.cs#L57-L67",
+          "license": "MIT",
+          "version": "5.0.0"
+        },
+        "comparison_rules": "Compare the status code and whether the client throws. The token is generated and isn't compared or stored.",
+        "api_version": "2018-01-01",
+        "conditions": "Default client options; token from the entra provider; acceptance environment with network egress denied.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid",
+          "version": "5.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "publish-wrong-key",
+        "kind": "negative",
+        "initial_state": "The test has the Event Grid schema topic's endpoint. It generated a random base64 string that is neither key1 nor key2.",
+        "action": "With Azure.Messaging.EventGrid 5.0.0 and an AzureKeyCredential holding that wrong access key, sent as aeg-sas-key, the test calls SendEventAsync with one EventGridEvent, which sends POST {endpoint}?api-version=2018-01-01.",
+        "expected_result": "The status code is 401 Unauthorized, and the client throws RequestFailedException with Status 401. The response body is the documented error object, whose error member has code and message.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-grid/post-to-custom-topic",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Post events to custom topics lists 'Invalid access key' with the response '401 Unauthorized', and gives the error body as an object whose error member has code, message, and details."
+        },
+        "comparison_rules": "Compare the status code, RequestFailedException.Status, and the presence of error.code and error.message. The text of the error code and message isn't compared, because no source gives it (see publish-wrong-key-error-text).",
+        "api_version": "2018-01-01",
+        "conditions": "Default client options; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid",
+          "version": "5.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "publish-schema-mismatch-event-grid-to-cloudevents-topic",
+        "kind": "negative",
+        "initial_state": "The test has the CloudEvents topic's endpoint (inputSchema CloudEventSchemaV1_0) and its key1.",
+        "action": "With Azure.Messaging.EventGrid 5.0.0 and an AzureKeyCredential holding key1 (aeg-sas-key), the test publishes an event whose schema doesn't match the topic's input schema. It calls SendEventAsync with one EventGridEvent, which sends POST {endpoint}?api-version=2018-01-01 with Content-Type application/json and an Event Grid schema array.",
+        "expected_result": "Status 400 Bad Request with the documented error: the error object whose error member has code and message. The client throws RequestFailedException with Status 400.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-grid/post-to-custom-topic",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Post events to custom topics lists 'Incorrect event format' with the response '400 Bad Request', and gives the error body as an object whose error member has code, message, and details."
+        },
+        "comparison_rules": "Compare the status code, RequestFailedException.Status, and the presence of error.code and error.message. The text of the error code and message isn't compared, because no source gives it.",
+        "api_version": "2018-01-01",
+        "conditions": "Default client options; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid",
+          "version": "5.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "publish-schema-mismatch-cloudevents-to-event-grid-topic",
+        "kind": "negative",
+        "initial_state": "The test has the Event Grid schema topic's endpoint (inputSchema EventGridSchema) and its key1.",
+        "action": "With Azure.Messaging.EventGrid 5.0.0 and an AzureKeyCredential holding key1 (aeg-sas-key), the test publishes CloudEvents whose schema doesn't match the topic's input schema. It calls SendEventsAsync with two CloudEvent objects, which sends POST {endpoint}?api-version=2018-01-01 with Content-Type application/cloudevents-batch+json; charset=utf-8.",
+        "expected_result": "Status 400 Bad Request with the documented error: the error object whose error member has code and message. The client throws RequestFailedException with Status 400.",
+        "source": {
+          "location": "https://learn.microsoft.com/azure/event-grid/post-to-custom-topic",
+          "license": "CC-BY-4.0",
+          "retrieved_on": "2026-12-27",
+          "content": "Post events to custom topics lists 'Incorrect event format' with the response '400 Bad Request', and gives the error body as an object whose error member has code, message, and details."
+        },
+        "comparison_rules": "Compare the status code, RequestFailedException.Status, and the presence of error.code and error.message. The text of the error code and message isn't compared, because no source gives it.",
+        "api_version": "2018-01-01",
+        "conditions": "Default client options; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid",
+          "version": "5.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "arm-namespace-create",
+        "kind": "positive",
+        "initial_state": "The test's resource group exists and holds no Event Grid namespace with the test's name.",
+        "action": "With Azure.ResourceManager 1.14.0 and the Azure.ResourceManager.EventGrid 1.1.0 extension, the test creates a namespace. It calls EventGridNamespaceCollection.CreateOrUpdateAsync(WaitUntil.Completed, namespaceName, data with location), which sends PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}?api-version=2025-02-15 and polls the Azure-AsyncOperation URL to completion.",
+        "expected_result": "The long-running operation completes. The returned namespace has name {namespaceName}, type Microsoft.EventGrid/namespaces, the requested location, properties.provisioningState Succeeded, and a non-empty properties.topicsConfiguration.hostname, which the namespace data-plane scenarios use as their endpoint host.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json#L2202-L2290",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare name, type, location, and properties.provisioningState exactly. For properties.topicsConfiguration.hostname, check only that it is non-empty; the host is Azure Double's local address. Polling URLs, intermediate statuses, and systemData aren't compared.",
+        "api_version": "2025-02-15",
+        "conditions": "Default client options; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager",
+          "version": "1.14.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "arm-namespace-topic-create",
+        "kind": "state-transition",
+        "initial_state": "arm-namespace-create created the namespace {namespaceName}, which holds no topic with the test's name.",
+        "action": "With Azure.ResourceManager 1.14.0 and Azure.ResourceManager.EventGrid 1.1.0, the test creates a namespace topic. It calls NamespaceTopicCollection.CreateOrUpdateAsync(WaitUntil.Completed, topicName, data with publisherType Custom and inputSchema CloudEventSchemaV1_0), which sends PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}?api-version=2025-02-15 and polls to completion.",
+        "expected_result": "The long-running operation completes. The returned namespace topic has name {topicName}, type Microsoft.EventGrid/namespaces/topics, properties.publisherType Custom, properties.inputSchema CloudEventSchemaV1_0, and properties.provisioningState Succeeded.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json#L2202-L2290",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare name, type, properties.publisherType, properties.inputSchema, and properties.provisioningState exactly. Polling URLs, intermediate statuses, and systemData aren't compared.",
+        "api_version": "2025-02-15",
+        "conditions": "Default client options; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager",
+          "version": "1.14.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "arm-namespace-event-subscription-create",
+        "kind": "state-transition",
+        "initial_state": "arm-namespace-topic-create created the namespace topic {topicName}, which has no event subscriptions.",
+        "action": "With Azure.ResourceManager 1.14.0 and Azure.ResourceManager.EventGrid 1.1.0, the test creates an event subscription with queue delivery. It calls NamespaceTopicEventSubscriptionCollection.CreateOrUpdateAsync(WaitUntil.Completed, eventSubscriptionName, data with deliveryConfiguration.deliveryMode Queue, queue.receiveLockDurationInSeconds 60, queue.maxDeliveryCount 10, and eventDeliverySchema CloudEventSchemaV1_0), which sends PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.EventGrid/namespaces/{namespaceName}/topics/{topicName}/eventSubscriptions/{eventSubscriptionName}?api-version=2025-02-15 and polls the Azure-AsyncOperation URL to completion.",
+        "expected_result": "The long-running operation completes. The returned event subscription has name {eventSubscriptionName}, type Microsoft.EventGrid/namespaces/topics/eventSubscriptions, properties.deliveryConfiguration.deliveryMode Queue, properties.deliveryConfiguration.queue.receiveLockDurationInSeconds 60, properties.deliveryConfiguration.queue.maxDeliveryCount 10, and properties.provisioningState Succeeded.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json#L2202-L2290",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare name, type, the deliveryConfiguration fields listed, and properties.provisioningState exactly. Polling URLs, intermediate statuses, systemData, and properties the test didn't set aren't compared.",
+        "api_version": "2025-02-15",
+        "conditions": "Default client options; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.ResourceManager",
+          "version": "1.14.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-publish-one-and-receive",
+        "kind": "state-transition",
+        "initial_state": "arm-namespace-event-subscription-create created the queue event subscription on the namespace topic, which holds no events. The namespace endpoint is https://{topicsConfiguration.hostname}.",
+        "action": "With Azure.Messaging.EventGrid.Namespaces 1.1.0 and a bearer token from an Azure.Identity 1.21.0 ClientSecretCredential pointed at the entra provider, the test calls EventGridSenderClient.SendAsync with one CloudEvent. That sends POST /topics/{topicName}:publish?api-version=2024-06-01 with Content-Type application/cloudevents+json; charset=utf-8. The test then calls EventGridReceiverClient.ReceiveAsync with maxEvents 10 and maxWaitTime 10 seconds, which sends POST /topics/{topicName}/eventsubscriptions/{eventSubscriptionName}:receive?api-version=2024-06-01&maxEvents=10&maxWaitTime=10.",
+        "expected_result": "The publish returns 200 without throwing. The receive returns 200 with exactly one detail whose event has the published id, source, type, and data, and whose brokerProperties has a non-empty lockToken and deliveryCount 1.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json#L562-L776",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare the event's id, source, type, and data exactly, and deliveryCount exactly. For lockToken, check only that it is non-empty, because it's generated. The event's time and any service-added attributes aren't compared.",
+        "api_version": "2024-06-01",
+        "conditions": "Default client options; token from the entra provider; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid.Namespaces",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-publish-batch-and-receive",
+        "kind": "state-transition",
+        "initial_state": "The queue event subscription on the namespace topic holds no unsettled events.",
+        "action": "With the released .NET client Azure.Messaging.EventGrid.Namespaces 1.1.0 and a bearer token from the entra provider, the test publishes CloudEvents to the namespace topic. It calls EventGridSenderClient.SendAsync with three CloudEvent objects, which sends POST /topics/{topicName}:publish?api-version=2024-06-01 with Content-Type application/cloudevents-batch+json; charset=utf-8. The test then receives them from the event subscription with ReceiveAsync (maxEvents 10, maxWaitTime 10 seconds), which sends POST /topics/{topicName}/eventsubscriptions/{eventSubscriptionName}:receive?api-version=2024-06-01&maxEvents=10&maxWaitTime=10.",
+        "expected_result": "The publish returns 200 without throwing. The receive returns 200 with the three published events. Each event comes with a lock token in brokerProperties.lockToken, distinct across the three, and a delivery count of 1 in brokerProperties.deliveryCount.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json#L562-L776",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare the set of received event ids with the published ids, and each event's source, type, and data exactly. The order of events isn't compared. Lock tokens are generated, so check only that they are non-empty and distinct. Compare deliveryCount exactly.",
+        "api_version": "2024-06-01",
+        "conditions": "Default client options; token from the entra provider; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid.Namespaces",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-acknowledge",
+        "kind": "state-transition",
+        "initial_state": "namespace-publish-batch-and-receive received three events and holds their lock tokens.",
+        "action": "With Azure.Messaging.EventGrid.Namespaces 1.1.0 and a bearer token from the entra provider, the test acknowledges the received events. It calls EventGridReceiverClient.AcknowledgeAsync with the three lock tokens, which sends POST /topics/{topicName}/eventsubscriptions/{eventSubscriptionName}:acknowledge?api-version=2024-06-01 with body {\"lockTokens\": [...]}. The test then calls ReceiveAsync with maxEvents 10 and maxWaitTime 10 seconds.",
+        "expected_result": "The acknowledge returns 200 with an AcknowledgeResult whose succeededLockTokens holds the three lock tokens and whose failedLockTokens is empty. The later receive returns 200 with none of the acknowledged event ids.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json#L562-L776",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare succeededLockTokens as a set with the tokens sent, and check that failedLockTokens is empty. For the later receive, check that no returned event id is among the acknowledged ids. It may return no events after waiting up to maxWaitTime.",
+        "api_version": "2024-06-01",
+        "conditions": "Default client options; token from the entra provider; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid.Namespaces",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-release",
+        "kind": "state-transition",
+        "initial_state": "The test published one CloudEvent to the namespace topic and received it with deliveryCount 1 and a lock token.",
+        "action": "With Azure.Messaging.EventGrid.Namespaces 1.1.0 and a bearer token from the entra provider, the test releases the event. It calls EventGridReceiverClient.ReleaseAsync with its lock token and no release delay, which sends POST /topics/{topicName}/eventsubscriptions/{eventSubscriptionName}:release?api-version=2024-06-01 with body {\"lockTokens\": [...]}. The test then calls ReceiveAsync with maxEvents 10 and maxWaitTime 10 seconds.",
+        "expected_result": "The release returns 200 with a ReleaseResult whose succeededLockTokens holds the token and whose failedLockTokens is empty. The later receive returns the same event id with a higher delivery count: brokerProperties.deliveryCount is greater than the first receive's 1.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json#L562-L776",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare succeededLockTokens with the token sent, and check that failedLockTokens is empty. Compare the redelivered event's id exactly, and check that its deliveryCount is strictly greater than the first. The new lock token is generated and isn't compared.",
+        "api_version": "2024-06-01",
+        "conditions": "Default client options; release delay 0; token from the entra provider; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid.Namespaces",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-reject",
+        "kind": "state-transition",
+        "initial_state": "The test published one CloudEvent to the namespace topic and received it with a lock token. The event subscription has no dead-letter destination.",
+        "action": "With Azure.Messaging.EventGrid.Namespaces 1.1.0 and a bearer token from the entra provider, the test rejects the event. It calls EventGridReceiverClient.RejectAsync with its lock token, which sends POST /topics/{topicName}/eventsubscriptions/{eventSubscriptionName}:reject?api-version=2024-06-01 with body {\"lockTokens\": [...]}. The test then calls ReceiveAsync with maxEvents 10 and maxWaitTime 10 seconds.",
+        "expected_result": "The reject returns 200 with a RejectResult whose succeededLockTokens holds the token and whose failedLockTokens is empty. The later receive returns no event with the rejected event's id.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json#L562-L776",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare succeededLockTokens with the token sent, and check that failedLockTokens is empty. For the later receive, check that no returned event has the rejected id. It may return no events after waiting up to maxWaitTime.",
+        "api_version": "2024-06-01",
+        "conditions": "Default client options; token from the entra provider; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid.Namespaces",
+          "version": "1.1.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "namespace-acknowledge-unknown-lock-token",
+        "kind": "negative",
+        "initial_state": "The queue event subscription exists. The test generated a random string that no receive returned as a lock token.",
+        "action": "With Azure.Messaging.EventGrid.Namespaces 1.1.0 and a bearer token from the entra provider, the test acknowledges with a lock token that doesn't exist. It calls EventGridReceiverClient.AcknowledgeAsync with that string, which sends POST /topics/{topicName}/eventsubscriptions/{eventSubscriptionName}:acknowledge?api-version=2024-06-01 with body {\"lockTokens\": [\"<the string>\"]}.",
+        "expected_result": "Status 200 with an AcknowledgeResult that reports the failed token: failedLockTokens holds one entry whose lockToken is the string sent and whose error has code and message.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json#L562-L776",
+          "license": "MIT",
+          "version": "699b1cecd72ba8c3fb61586603b1225b0abfcb20"
+        },
+        "comparison_rules": "Compare the status, the number of failedLockTokens entries, and failedLockTokens[0].lockToken exactly. For failedLockTokens[0].error, check only that code and message are present; their text isn't compared, because no source settles it. succeededLockTokens isn't compared, because the only source that shows an unknown-token response, the specification's ack.json example, lists the same token as both failed and succeeded (see namespace-acknowledge-unknown-lock-token-error-text).",
+        "api_version": "2024-06-01",
+        "conditions": "Default client options; token from the entra provider; acceptance environment with network egress denied; no injected faults.",
+        "client": {
+          "name": "Azure.Messaging.EventGrid.Namespaces",
+          "version": "1.1.0"
+        }
+      }
+    }
+  ]
+}

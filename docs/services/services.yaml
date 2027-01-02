@@ -368,6 +368,35 @@ services:
       files:
         - specification/servicebus/resource-manager/Microsoft.ServiceBus/ServiceBus/stable/2026-01-01/servicebus.json
       unpinned: [Service Bus data plane]
+  - short: event-grid
+    name: Azure Event Grid
+    source: https://learn.microsoft.com/en-us/azure/event-grid/overview
+    aliases: []
+    provider_crate: azure-double-event-grid
+    paths:
+      - crates/azure-double/tests/event_grid.rs
+      - docs/services/event-grid/**
+      - tests/acceptance/event-grid/**
+    # The custom topic specification's host template `{topicHostname}` ends in `/api/events`. The
+    # namespace specification's `{endpoint}` is the namespace's host name, which Azure Double gives
+    # a path under the listener's origin.
+    spec:
+      name: Azure Event Grid
+      commit: 699b1cecd72ba8c3fb61586603b1225b0abfcb20
+      api_version: "2025-02-15"
+      files:
+        - specification/eventgrid/resource-manager/Microsoft.EventGrid/EventGrid/stable/2025-02-15/EventGrid.json
+        - specification/eventgrid/data-plane/EventGrid/stable/2018-01-01/EventGrid.json
+        - specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json
+      endpoint_paths:
+        PublishEventGridEvents: /api/events
+        PublishCloudEventEvents: /api/events
+        PublishCloudEvent: /namespaces/{subscriptionId}/{resourceGroupName}/{namespaceName}
+        PublishCloudEvents: /namespaces/{subscriptionId}/{resourceGroupName}/{namespaceName}
+        ReceiveCloudEvents: /namespaces/{subscriptionId}/{resourceGroupName}/{namespaceName}
+        AcknowledgeCloudEvents: /namespaces/{subscriptionId}/{resourceGroupName}/{namespaceName}
+        ReleaseCloudEvents: /namespaces/{subscriptionId}/{resourceGroupName}/{namespaceName}
+        RejectCloudEvents: /namespaces/{subscriptionId}/{resourceGroupName}/{namespaceName}
   - short: event-hubs
     name: Azure Event Hubs
     aliases: []

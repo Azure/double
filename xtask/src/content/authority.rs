@@ -208,6 +208,11 @@ pub(super) const ALLOWED: &[Allowed] = &[
         "Records the credential options that the token check runs Azure Identity for .NET with.",
     ),
     test_only(
+        "tests/acceptance/event-grid/Program.cs",
+        1,
+        "Signs Azure Identity for .NET in at the local authority, which it can't validate, to create Event Grid resources and to publish and receive events with a token.",
+    ),
+    test_only(
         "tests/acceptance/arm/azure-cli-sign-in.sh",
         1,
         "Signs the released Azure CLI in at the local authority, as the Azure CLI page's sample. The variable is the Azure CLI's only switch around instance discovery.",

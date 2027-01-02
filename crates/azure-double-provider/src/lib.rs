@@ -32,6 +32,7 @@ pub use serde_json;
 
 pub mod authority;
 mod authorization;
+pub mod duration;
 mod fetch;
 pub mod form;
 mod management;

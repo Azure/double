@@ -38,6 +38,10 @@
       "title": "Azure Service Bus"
     },
     {
+      "id": "event-grid",
+      "title": "Azure Event Grid"
+    },
+    {
       "id": "event-hubs",
       "title": "Azure Event Hubs"
     },
@@ -5163,6 +5167,469 @@
           "state": "discovered",
           "reason": "The use case names these later work outside this slice; they are refused, not faked. Support only proven behavior (docs/design/principles.md#p3-support-only-proven-behavior).",
           "source": "https://learn.microsoft.com/azure/service-bus-messaging/service-bus-messaging-overview",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
+    },
+    "event-grid": {
+      "schema": 1,
+      "service": "event-grid",
+      "title": "Azure Event Grid",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/event-grid/clients.md",
+        "docs/services/event-grid/operations.md",
+        "tests/acceptance/event-grid/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 23,
+        "passedRecorded": 23,
+        "clients": [
+          "Azure.Messaging.EventGrid 5.0.0",
+          "Azure.Messaging.EventGrid.Namespaces 1.1.0",
+          "Azure.ResourceManager.EventGrid 1.1.0",
+          "Azure.ResourceManager 1.14.0",
+          "Azure.Identity 1.21.0"
+        ]
+      },
+      "entries": [
+        {
+          "service": "event-grid",
+          "id": "arm-topic-create-event-grid-schema",
+          "name": "Arm topic create event grid schema",
+          "apiVersion": "2025-02-15",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "arm-topic-create-cloudevents-schema",
+          "name": "Arm topic create cloudevents schema",
+          "apiVersion": "2025-02-15",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "arm-topic-get",
+          "name": "Arm topic get",
+          "apiVersion": "2025-02-15",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "arm-topic-list-keys",
+          "name": "Arm topic list keys",
+          "apiVersion": "2025-02-15",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "publish-event-grid-one-key",
+          "name": "Publish event grid one key",
+          "apiVersion": "2018-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "publish-event-grid-batch-key",
+          "name": "Publish event grid batch key",
+          "apiVersion": "2018-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "publish-cloudevents-key",
+          "name": "Publish cloudevents key",
+          "apiVersion": "2018-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "publish-event-grid-sas-token",
+          "name": "Publish event grid sas token",
+          "apiVersion": "2018-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "publish-cloudevents-sas-token",
+          "name": "Publish cloudevents sas token",
+          "apiVersion": "2018-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "publish-event-grid-entra-token",
+          "name": "Publish event grid entra token",
+          "apiVersion": "2018-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "publish-cloudevents-entra-token",
+          "name": "Publish cloudevents entra token",
+          "apiVersion": "2018-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "publish-wrong-key",
+          "name": "Publish wrong key",
+          "apiVersion": "2018-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "publish-schema-mismatch-event-grid-to-cloudevents-topic",
+          "name": "Publish schema mismatch event grid to cloudevents topic",
+          "apiVersion": "2018-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "publish-schema-mismatch-cloudevents-to-event-grid-topic",
+          "name": "Publish schema mismatch cloudevents to event grid topic",
+          "apiVersion": "2018-01-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "arm-namespace-create",
+          "name": "Arm namespace create",
+          "apiVersion": "2025-02-15",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "arm-namespace-topic-create",
+          "name": "Arm namespace topic create",
+          "apiVersion": "2025-02-15",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "arm-namespace-event-subscription-create",
+          "name": "Arm namespace event subscription create",
+          "apiVersion": "2025-02-15",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "namespace-publish-one-and-receive",
+          "name": "Namespace publish one and receive",
+          "apiVersion": "2024-06-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "namespace-publish-batch-and-receive",
+          "name": "Namespace publish batch and receive",
+          "apiVersion": "2024-06-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "namespace-acknowledge",
+          "name": "Namespace acknowledge",
+          "apiVersion": "2024-06-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "namespace-release",
+          "name": "Namespace release",
+          "apiVersion": "2024-06-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "namespace-reject",
+          "name": "Namespace reject",
+          "apiVersion": "2024-06-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "namespace-acknowledge-unknown-lock-token",
+          "name": "Namespace acknowledge unknown lock token",
+          "apiVersion": "2024-06-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "publish-wrong-key-error-text",
+          "name": "Publish wrong key error text",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Microsoft's page gives 401 for a wrong key, not its code or message, so no scenario asserts them. Azure Double answers Unauthorized.",
+          "source": "https://learn.microsoft.com/en-us/azure/event-grid/post-to-custom-topic",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "publish-schema-mismatch-error-text",
+          "name": "Publish schema mismatch error text",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Microsoft's page gives 400 for the wrong schema, not its code or message, so no scenario asserts them. Azure Double answers BadRequest.",
+          "source": "https://learn.microsoft.com/en-us/azure/event-grid/post-to-custom-topic",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "namespace-acknowledge-unknown-lock-token-error-text",
+          "name": "Namespace acknowledge unknown lock token error text",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "No recording shows Azure's answer for an unknown lock token, so no scenario asserts its code or message. Azure Double answers BadToken, as the specification's example does.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json#L562-L776",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "accepted-events-review-request",
+          "name": "Accepted events review request",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The list of accepted events is Azure Double's own management operation, so no released client sends it. The publish scenarios read it, and a Rust request test covers it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "signing-in-again-after-a-claims-challenge",
+          "name": "Signing in again after a claims challenge.",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "No source shows Event Grid answering a token with a claims challenge, so Azure Double never sends one.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "push-delivery-to-event-handlers-event-subscriptions-of-custo",
+          "name": "Push delivery to event handlers, event subscriptions of custom topics, filters, and dead-letter destinations.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Azure Double pushes no event, and a namespace's subscriptions are queues.",
+          "source": "https://learn.microsoft.com/en-us/azure/event-grid/overview",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "domains-system-topics-partner-topics-and-the-mqtt-broker",
+          "name": "Domains, system topics, partner topics, and the MQTT broker.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Resource Manager answers 501 for them, and the listener serves only custom topics and namespace topics.",
+          "source": "https://learn.microsoft.com/en-us/azure/event-grid/overview",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "publishing-to-a-namespace-with-its-access-key",
+          "name": "Publishing to a namespace with its access key.",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The namespace routes accept only Microsoft Entra tokens, and Resource Manager doesn't serve a namespace's keys.",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/eventgrid/data-plane/EventGridNamespace/stable/2024-06-01/EventGrid.json",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "token",
+          "name": "token",
+          "apiVersion": null,
+          "surface": "cross-cutting",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "event-grid",
+          "id": "instance-discovery",
+          "name": "instance discovery",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
           "acceptance": {
             "result": "none",
             "clients": []
