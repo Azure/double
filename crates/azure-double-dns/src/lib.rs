@@ -17,9 +17,9 @@
 //!
 //! Where no source shows Azure DNS's answer, such as a malformed body, an `If-Match` for a resource
 //! that doesn't exist, a `PATCH` with a stale `If-Match`, a CNAME record set beside another record
-//! set of its name, a name or count outside Microsoft Learn's published limits, a `$top` of 0, or a
-//! delete of the apex NS record set, the provider answers Azure Double's own `501` and changes
-//! nothing.
+//! set of its name, a name, number or count outside the published limits, a `$top` of 0, a delete of
+//! the apex NS record set, or a change to the apex SOA record's host or to the name servers assigned
+//! to the zone, the provider answers Azure Double's own `501` and changes nothing.
 
 mod list;
 mod records;
@@ -41,7 +41,7 @@ use azure_double_state::{Precondition, PutRefused, Snapshot, Store, Version, Ver
 use serde_json::{Map, Value, json};
 
 use list::{Page, refuse_query};
-use records::{Actions, Kind, RecordSet, Refused, Segment};
+use records::{Actions, Kind, RecordSet, Refused};
 
 /// The service's short name in `docs/services/services.yaml`.
 const NAME: &str = "dns";
@@ -265,25 +265,18 @@ impl Provider for Dns {
 
 /// The actions of the record type a `{recordType}` segment names.
 fn actions(segment: &str) -> Actions {
-    match Kind::of(&decode(segment)) {
-        Segment::Served(kind) => kind.actions(),
-        Segment::Unserved(_) | Segment::Unknown => Actions::ANY,
-    }
+    Kind::of(&decode(segment)).map_or(Actions::ANY, Kind::actions)
 }
 
 /// The record type a `{recordType}` segment names, or the refusal of one the provider doesn't
 /// serve.
 fn served(segment: &str) -> Result<Kind, Answer> {
     let segment = decode(segment);
-    match Kind::of(&segment) {
-        Segment::Served(kind) => Ok(kind),
-        Segment::Unserved(name) => Err(Answer::unsupported(&format!(
-            "Azure Double serves A, AAAA, CNAME, MX, NS, SOA and TXT record sets, not {name}."
-        ))),
-        Segment::Unknown => Err(Answer::unsupported(&format!(
+    Kind::of(&segment).ok_or_else(|| {
+        Answer::unsupported(&format!(
             "Azure Double doesn't implement the record type or list '{segment}'."
-        ))),
-    }
+        ))
+    })
 }
 
 /// The answer to a request without the one api-version the routes serve: Resource Manager's
@@ -1037,12 +1030,6 @@ impl Dns {
         name: &str,
         replace: bool,
     ) -> Answer {
-        if !kind.writable() {
-            return Answer::unsupported(&format!(
-                "Azure Double doesn't implement writing a {} record set; the zone's apex NS and SOA record sets come with it.",
-                kind.name()
-            ));
-        }
         let input = match records::input(kind, call.request.body()) {
             Ok(input) => input,
             Err(Refused::Malformed(message)) => return Answer::malformed(&message),
@@ -1089,10 +1076,12 @@ impl Dns {
                     };
                     let records = match (&input.records, kind) {
                         (Some(records), _) => records.clone(),
-                        (None, Kind::Cname) => {
-                            return Answer::malformed(
-                                "A CNAME record set needs properties.CNAMERecord.",
-                            );
+                        (None, Kind::Cname | Kind::Soa) => {
+                            return Answer::malformed(&format!(
+                                "A record set of type {} needs properties.{}.",
+                                kind.name(),
+                                kind.property()
+                            ));
                         }
                         (None, _) => json!([]),
                     };
@@ -1116,6 +1105,11 @@ impl Dns {
                     ..existing.clone()
                 },
             };
+            if let Some(what) = records::refuse(&set, existing, &entry.value.name_servers) {
+                return Answer::unsupported(&format!(
+                    "Azure Double doesn't implement {what}. No published source gives Azure DNS's answer to it, so Azure Double answers 501 and changes nothing."
+                ));
+            }
             let status = if existing.is_some() {
                 StatusCode::OK
             } else {

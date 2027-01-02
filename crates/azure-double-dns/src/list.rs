@@ -257,11 +257,11 @@ mod tests {
                 "{query}"
             );
         }
-        for key in ["zz", "a/www", "PTR/www", "A/", "A/WWW", "A/w w", "A/a/b"] {
+        for key in ["zz", "a/www", "DS/www", "A/", "A/WWW", "A/w w", "A/a/b"] {
             let query = format!("?$skipToken={}", paging::encode(key));
             assert!(read_page(&query, "").is_err(), "{key}");
         }
-        for key in ["A/www", "NS/@", "TXT/*.dev"] {
+        for key in ["A/www", "NS/@", "PTR/1", "TXT/*.dev"] {
             let query = format!("?$skipToken={}", paging::encode(key));
             assert!(read_page(&query, "").is_ok(), "{key}");
         }

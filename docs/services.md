@@ -11,7 +11,7 @@ Each emulator carries out its service's operations, so a test can create resourc
 | 🟡 | [Azure App Configuration](services/app-configuration/README.md) | Read and write key-values with labels, locks, and revisions. | App Configuration, off unless selected |
 | 🟡 | [Azure Compute](services/compute/README.md) | Create, replace, update, read, list, and delete Uniform virtual machine scale sets. | Resource Manager |
 | 🟡 | [Azure DevOps](services/azure-devops/README.md) | Use projects, Git repositories, pipelines, agents, and extensions with local clients. No run compares the answers with Azure DevOps. | Azure DevOps, off unless selected |
-| 🟡 | [Azure DNS](services/dns/README.md) | Create, read, list, and delete public DNS zones, and their A, AAAA, CNAME, MX, and TXT record sets. | Resource Manager |
+| 🟡 | [Azure DNS](services/dns/README.md) | Create, read, list, and delete public DNS zones, and their record sets. | Resource Manager |
 | 🟡 | [Azure Event Hubs](services/event-hubs/README.md) | Publish events and read them by partition over AMQP 1.0, in the namespaces, event hubs, and consumer groups that hold them. | Resource Manager; Event Hubs, off unless `--event-hubs-port` or `--event-hubs-origin` selects it |
 | 🟡 | [Azure Key Vault](services/key-vault/README.md) | Use the secrets data plane, in [vaults created through Resource Manager](services/key-vault/operations.md#vaults-through-resource-manager). | Key Vault; Resource Manager for the vaults |
 | 🟡 | [Azure Resource Manager](services/arm/README.md) | Discover the cloud, list subscriptions, their locations, and tenants, and manage resource groups and the resources of the services on this page. Other resource operations return `501`. | Resource Manager |

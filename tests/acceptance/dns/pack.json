@@ -149,6 +149,90 @@
     },
     {
       "case": {
+        "id": "dns-record-sets-caa-ptr-srv",
+        "kind": "positive",
+        "initial_state": "A zone {zoneName} exists in the test's resource group with only its apex NS and SOA record sets, and the test holds its DnsZoneResource.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test creates three record sets with a TTL of 3600, using each type's collection CreateOrUpdate(WaitUntil.Completed, name, data), which sends PUT .../dnsZones/{zoneName}/{recordType}/{name}?api-version=2018-05-01: a CAA record set @ (caaRecords flags 0 tag issue value ca1.{zoneName}, and flags 1 tag issuewild value ca2.{zoneName}), a PTR record set 1 (PTRRecords host1.{zoneName} and host2.{zoneName}), and an SRV record set _sip._tcp (SRVRecords priority 0 weight 5 port 5060 target sip1.{zoneName}, and priority 10 weight 0 port 5061 target sip2.{zoneName}). It reads and lists each set, then calls Update with its ETag to set the TTL to 7200 and replace the records with 0 issue ca3.{zoneName}, host3.{zoneName}, or 20 10 5062 sip3.{zoneName}, respectively. It reads back each update, then calls Delete and tries to read each set again.",
+        "expected_result": "Each PUT answers 201 with an ETag and the record set as sent. Each list holds exactly the one record set of its type. Each PATCH answers 200 with an ETag, the new TTL, and only the replacement record. Each GET after a write answers 200 with the same record set and ETag. Each DELETE answers 200, and the following GET answers 404 NotFound.",
+        "source": {
+          "location": "https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests/TestRecordSetCAANonEmpty.json",
+          "license": "Apache-2.0",
+          "version": "a9aa14d8d366528dabfb833c28ecfd6de6678d13"
+        },
+        "comparison_rules": "Compare status codes, id, name, fqdn, TTL, and records exactly after substituting the subscription, resource group, and zone name; record arrays compare as sets. ETags are generated: each must be non-empty, and a GET's ETag must equal the preceding write's. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-record-sets-delegation",
+        "kind": "positive",
+        "initial_state": "A zone {zoneName} exists in the test's resource group with only its apex NS and SOA record sets, and the test holds its DnsZoneResource.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test creates an NS record set child with a TTL of 3600 and NSRecords ns1.fabrikam.example. and ns2.fabrikam.example., using DnsNSRecordCollection.CreateOrUpdate(WaitUntil.Completed, \"child\", data). It reads the record set and the zone, lists the NS record sets, and calls DnsNSRecordResource.Update with the ETag to set the TTL to 7200 and replace both servers with ns3.fabrikam.example. It reads back the update, deletes the record set with DnsNSRecordResource.Delete, and tries to read it again.",
+        "expected_result": "The PUT answers 201 with an ETag and the record set as sent. The zone's numberOfRecordSets is 3, and the NS list holds @ and child. The PATCH answers 200 with an ETag, the new TTL, and only the replacement server. Each GET after a write answers 200 with the same record set and ETag. The DELETE answers 200, and the last GET answers 404 NotFound.",
+        "source": {
+          "location": "https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.ZoneTests/TestZoneWithDelegation.json",
+          "license": "Apache-2.0",
+          "version": "a9aa14d8d366528dabfb833c28ecfd6de6678d13"
+        },
+        "comparison_rules": "Compare status codes, id, name, fqdn, TTL, and records exactly after substituting the subscription, resource group, and zone name; record arrays compare as sets. ETags are generated: each must be non-empty, and a GET's ETag must equal the preceding write's. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-zone-ns-update",
+        "kind": "positive",
+        "initial_state": "A zone {zoneName} exists in the test's resource group with only its apex NS and SOA record sets, and the test holds its DnsZoneResource.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test reads the zone's own NS record set @, sets its TTL to 3600 and its metadata to env=test, adds the name server ns1.fabrikam.example. after the zone's own, and writes it with DnsNSRecordCollection.CreateOrUpdate(WaitUntil.Completed, \"@\", data, ifMatch: etag), which sends PUT .../dnsZones/{zoneName}/NS/@ with If-Match. It then reads the record set.",
+        "expected_result": "The PUT answers 200 with a new ETag, the TTL 3600, the metadata, and every name server sent. The GET answers 200 with the same.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/dns/dns-zones-records#ns-records",
+          "license": "CC-BY-4.0",
+          "version": "2018-05-01"
+        },
+        "comparison_rules": "Compare status codes, id, name, fqdn, TTL, and records exactly after substituting the subscription, resource group, and zone name; record arrays compare as sets. ETags are generated: each must be non-empty, and a GET's ETag must equal its PUT's. x-ms-request-id and the token are ignored. The ETag must differ from the one before the write.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-zone-soa-update",
+        "kind": "positive",
+        "initial_state": "A zone {zoneName} exists in the test's resource group with only its apex NS and SOA record sets, and the test holds its DnsZoneResource.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test reads the zone's SOA record set @, sets its TTL to 110901, email to admin.contoso.example, serialNumber to 2, refreshTime to 13, retryTime to 666, expireTime to 42 and minimumTTL to 321, keeps its host, and writes it with DnsSoaRecordCollection.CreateOrUpdate(WaitUntil.Completed, \"@\", data, ifMatch: etag), which sends PUT .../dnsZones/{zoneName}/SOA/@ with If-Match. It then reads the record set.",
+        "expected_result": "The PUT answers 200 with a new ETag and the TTL and SOARecord as sent. The GET answers 200 with the same. The source session keeps the email and serialNumber. Microsoft Learn says that every property but the host can change: https://learn.microsoft.com/en-us/azure/dns/dns-zones-records#soa-records",
+        "source": {
+          "location": "https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests/TestRecordSetSOA.json",
+          "license": "Apache-2.0",
+          "version": "a9aa14d8d366528dabfb833c28ecfd6de6678d13"
+        },
+        "comparison_rules": "Compare status codes, id, name, fqdn, TTL, and records exactly after substituting the subscription, resource group, and zone name; record arrays compare as sets. ETags are generated: each must be non-empty, and a GET's ETag must equal its PUT's. x-ms-request-id and the token are ignored. The ETag must differ from the one before the write.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
         "id": "dns-record-sets-list",
         "kind": "state-transition",
         "initial_state": "dns-record-sets-create-read created the A www, AAAA www, CNAME alias, MX @, and TXT txt record sets in {zoneName}, which also holds its apex NS and SOA record sets.",
