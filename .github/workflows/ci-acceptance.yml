@@ -32,6 +32,7 @@ jobs:
           - { suite: storage }
           - { suite: storage/blob }
           - { suite: storage/artifact }
+          - { suite: storage/cache }
           - { suite: storage/javascript }
           - { suite: storage/lifecycle }
           - { suite: storage/listing }

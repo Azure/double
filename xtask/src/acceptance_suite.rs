@@ -301,6 +301,17 @@ const SUITES: &[Suite] = &[
         azure: None,
     },
     Suite {
+        name: "storage/cache",
+        product: "storage/Product.Containerfile",
+        clients: &[Client {
+            image: "localhost/storage-cache-client",
+            containerfile: "Client.Containerfile",
+            from_product: true,
+        }],
+        input: None,
+        azure: None,
+    },
+    Suite {
         name: "storage/javascript",
         product: "storage/Product.Containerfile",
         clients: &[Client {
