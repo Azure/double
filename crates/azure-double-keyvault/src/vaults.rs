@@ -42,7 +42,7 @@ const SECRET_PERMISSIONS: [&str; 8] = [
     "get", "list", "set", "delete", "backup", "restore", "recover", "purge",
 ];
 
-/// The soft-delete retention every vault here keeps deleted secrets and keys for, in days.
+/// The soft-delete retention every vault here keeps deleted secrets, keys and certificates for, in days.
 pub(crate) const RETENTION_DAYS: u64 = 90;
 
 /// The published `VaultProperties` describes `accessPolicies` as "an array of 0 to 1024 identities".
@@ -550,6 +550,7 @@ fn child(parent: &KeyVault, request: &Request<'_>) -> KeyVault {
     KeyVault {
         secrets: Store::new(),
         keys: Store::new(),
+        certificates: Store::new(),
         directory: Arc::clone(&parent.directory),
         configuration: Store::new(),
         authority_cache: Store::new(),

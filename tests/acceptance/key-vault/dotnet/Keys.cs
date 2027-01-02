@@ -397,17 +397,21 @@ static partial class Tests
 
   // Forgets the vault challenges the released client cached, so its next request is the first to the vault, as
   // on a fresh host. ChallengeBasedAuthenticationPolicy keeps them in a static cache by host and port.
-  static void ForgetChallenges() =>
-    typeof(KeyClient).Assembly.GetTypes().Single(type => type.Name == "ChallengeBasedAuthenticationPolicy")
+  // Each client library has its own copy of the policy, so `client` names the library that forgets.
+  static void ForgetChallenges(Type? client = null) =>
+    (client ?? typeof(KeyClient)).Assembly.GetTypes().Single(type => type.Name == "ChallengeBasedAuthenticationPolicy")
       .GetMethod("ClearCache", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null);
 
-  // The vault's keys, the versions and deleted key of each name the challenge flows use, each with its status and body,
-  // read with `token` through a transport the trace handler doesn't observe.
-  static async Task<string> VaultState(HttpClient quiet, Product server, string token)
+  // The vault's keys, and the versions and deleted key of each name the key challenge flows use.
+  static readonly string[] KeyState = ["keys", "keys/challenge-key/versions", "deletedkeys/challenge-key",
+      "keys/imported-challenge-key/versions", "deletedkeys/imported-challenge-key"];
+
+  // What the vault answers to a read of each of `paths`, each with its status and body, read with `token` through a
+  // transport the trace handler doesn't observe.
+  static async Task<string> VaultState(HttpClient quiet, Product server, string token, string[] paths)
   {
     var state = new StringBuilder();
-    foreach (var path in new[] { "keys", "keys/challenge-key/versions", "deletedkeys/challenge-key",
-        "keys/imported-challenge-key/versions", "deletedkeys/imported-challenge-key" })
+    foreach (var path in paths)
     {
       using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri(server.Vault), $"{path}?api-version=2026-04-01"));
       request.Headers.Authorization = new("Bearer", token);
@@ -428,7 +432,7 @@ static partial class Tests
     var client = Keys(server, http, credential);
     var token = (await credential.GetTokenAsync(new TokenRequestContext([$"{VaultAudience(server)}/.default"]))).Token;
     using var quiet = Trust(new Untraced(), server.Root, issuer.Root);
-    ProbeObserver = (new Uri(server.Vault).Host, () => VaultState(quiet, server, token));
+    ProbeObserver = (new Uri(server.Vault).Host, () => VaultState(quiet, server, token, KeyState));
     try { return await RunChallengeFlows(server, http, credential, client, result); }
     finally { ProbeObserver = null; }
   }

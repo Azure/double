@@ -10,6 +10,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use serde_json::{Value, json};
 
+use crate::certificates;
 use crate::keys;
 use crate::routing::{DataRoute, SecretRoute};
 use crate::{KeyVault, authority};
@@ -63,6 +64,7 @@ pub(crate) fn judge(
     let action = match route {
         DataRoute::Secret(route) => permission_for(route),
         DataRoute::Key(route) => keys::permission_for(route),
+        DataRoute::Certificate(route) => certificates::permission_for(route),
     };
     let Some(caller) = validate(vault, call, configuration, now) else {
         let response = challenge(vault, call, configuration);

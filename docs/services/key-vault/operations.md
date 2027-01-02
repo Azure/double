@@ -2,7 +2,7 @@
 
 [Azure Key Vault](README.md) / Operations
 
-What each request does and what it answers. The Key Vault listener serves the secrets and keys data planes, and the Azure Resource Manager listener creates, reads, and deletes vaults at api-version `2026-05-15`.
+What each request does and what it answers. The Key Vault listener serves the secrets, keys, and certificates data planes, and the Azure Resource Manager listener creates, reads, and deletes vaults at api-version `2026-05-15`.
 
 ## Secrets data plane
 
@@ -55,13 +55,13 @@ Backup bytes use an opaque local format. Restoring them into the same vault pres
 | List | `maxresults` | 25 | 1 to 25 |
 | Deleted secret | `recoverableDays` | 90 | 90 only |
 | Deleted secret | `recoveryLevel` | `Recoverable+Purgeable` | `Recoverable` with purge protection |
-| Vault | `purgeProtection` | Off | While on, deleted secrets and keys can't be purged |
+| Vault | `purgeProtection` | Off | While on, deleted secrets, keys, and certificates can't be purged |
 
 [Configure the vault](connect.md#configure-the-vault) lists the configured vault's fields.
 
 ### Tokens
 
-A request carries a bearer token that the configured authority signs, and the vault's grants decide which secret and key operations each caller may run.
+A request carries a bearer token that the configured authority signs, and the vault's grants decide which secret, key, and certificate operations each caller may run.
 
 | Check | Accepted |
 |---|---|
@@ -121,7 +121,7 @@ For a supported route at the configured vault name or a created vault's name, th
 |---|---|
 | A name that no vault on the listener serves | `421`, plain text, before the token check |
 | An unsupported method | `405 Method Not Allowed` |
-| A certificates or unknown path | `501 Not Implemented` |
+| An unknown path | `501 Not Implemented` |
 | No valid token | `401` with a bearer challenge and no `scope` |
 | A caller without the permission | `403` |
 | Any caller of a vault that uses Azure RBAC | `403` |
@@ -135,7 +135,7 @@ For a supported route at the configured vault name or a created vault's name, th
 
 - An authorized request at another API version, or without one, gets Azure Double's own `400` before any operation runs, so it reads and changes nothing. Its code is `BadParameter`, and its message names the requested version and the served ones, such as `Azure Double doesn't serve api-version 7.1. It serves 7.4, 7.5 and 2026-04-01, the newest.`
 - The `409` for a recoverable deleted secret follows [the .NET error-response sample](https://github.com/Azure/azure-sdk-for-net/blob/main/sdk/keyvault/Azure.Security.KeyVault.Secrets/samples/Sample4_ErrorResponse.md).
-- For requests routed to Key Vault, an unsupported method gets `405` and an unknown path gets `501` before Key Vault checks the configured vault name, and neither reaches the vault. Certificates requests get the `501` that every unrouted request gets.
+- For requests routed to Key Vault, an unsupported method gets `405` and an unknown path gets `501` before Key Vault checks the configured vault name, and neither reaches the vault.
 
 ### Misdirected requests
 
@@ -150,7 +150,7 @@ Two parts can answer a request for a supported route that names another host, ea
 
 ## Keys data plane
 
-The vault implements these operations of the pinned [keys contract](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json) at API versions `7.4`, `7.5`, and `2026-04-01`. Tokens, the challenge, answer headers, and misdirected requests work as they do for secrets. Keys and secrets have separate names, so a key and a secret can share one.
+The vault implements these operations of the pinned [keys contract](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json) at API versions `7.4`, `7.5`, and `2026-04-01`. Tokens, the challenge, answer headers, and misdirected requests work as they do for secrets. Keys and secrets have separate names, so a key and a secret can share one, unless [a certificate made them](#the-certificates-key-and-secret). Names and versions ignore letter case.
 
 | Operation | What it does |
 |---|---|
@@ -204,6 +204,78 @@ The vault implements these operations of the pinned [keys contract](https://gith
 | A purge that purge protection refuses | `403 Forbidden`, no inner code |
 
 The form of a key, the default operations, and the `KeyNotFound` message follow [sessions that the Azure SDK recorded against Azure](https://github.com/Azure/azure-sdk-assets/blob/cc9d54ed836f9129df63e6c73f02aedac8c20d61/net/sdk/keyvault/Azure.Security.KeyVault.Keys/tests/SessionRecords/KeyClientLiveTests). The `KeyOperationForbidden` answer follows [the SDK's troubleshooting guide](https://github.com/Azure/azure-sdk-for-net/blob/beb3c185ad8170f7459f53e51564f755995965d0/sdk/keyvault/TROUBLESHOOTING.md#L107-L119).
+
+## Certificates data plane
+
+The vault implements these operations of the pinned [certificates contract](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) at API versions `7.4`, `7.5`, and `2026-04-01`. Tokens, the challenge, answer headers, and misdirected requests work as they do for secrets.
+
+| Operation | What it does |
+|---|---|
+| [Create Certificate](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/create-certificate/create-certificate?view=rest-keyvault-certificates-2025-07-01) | Starts issuing a certificate, or a new version of one. |
+| [Import Certificate](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/import-certificate/import-certificate?view=rest-keyvault-certificates-2025-07-01) | Stores a certificate with its private key, as a new version. |
+| [Get Certificate](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/get-certificate/get-certificate?view=rest-keyvault-certificates-2025-07-01) | Reads the latest or a named version, with its public part. |
+| [Get Certificates](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/get-certificates/get-certificates?view=rest-keyvault-certificates-2025-07-01) | Lists the certificates' properties. |
+| [Get Certificate Versions](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/get-certificate-versions/get-certificate-versions?view=rest-keyvault-certificates-2025-07-01) | Lists a certificate's versions. |
+| [Update Certificate](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/update-certificate/update-certificate?view=rest-keyvault-certificates-2025-07-01) | Changes a version's enabled flag and tags. |
+| [Get Certificate Policy](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/get-certificate-policy/get-certificate-policy?view=rest-keyvault-certificates-2025-07-01) | Reads the policy. |
+| [Update Certificate Policy](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/update-certificate-policy/update-certificate-policy?view=rest-keyvault-certificates-2025-07-01) | Changes the policy that later versions use. |
+| [Get Certificate Operation](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/get-certificate-operation/get-certificate-operation?view=rest-keyvault-certificates-2025-07-01) | Reads the pending operation, and completes a self-signed one. |
+| [Update Certificate Operation](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/update-certificate-operation/update-certificate-operation?view=rest-keyvault-certificates-2025-07-01) | Asks to cancel the pending operation. |
+| [Delete Certificate Operation](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/delete-certificate-operation/delete-certificate-operation?view=rest-keyvault-certificates-2025-07-01) | Deletes the pending operation. |
+| [Merge Certificate](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/merge-certificate/merge-certificate?view=rest-keyvault-certificates-2025-07-01) | Adds the certificate that another authority signed. |
+| [Delete Certificate](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/delete-certificate/delete-certificate?view=rest-keyvault-certificates-2025-07-01) | Soft-deletes a certificate, its key and its secret. |
+| [Get Deleted Certificate](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/get-deleted-certificate/get-deleted-certificate?view=rest-keyvault-certificates-2025-07-01) | Reads a deleted certificate. |
+| [Get Deleted Certificates](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/get-deleted-certificates/get-deleted-certificates?view=rest-keyvault-certificates-2025-07-01) | Lists deleted certificates. |
+| [Recover Deleted Certificate](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/recover-deleted-certificate/recover-deleted-certificate?view=rest-keyvault-certificates-2025-07-01) | Restores a deleted certificate, its key and its secret. |
+| [Purge Deleted Certificate](https://learn.microsoft.com/en-us/rest/api/keyvault/certificates/purge-deleted-certificate/purge-deleted-certificate?view=rest-keyvault-certificates-2025-07-01) | Removes a deleted certificate, so its name can be used again. |
+
+Certificate contacts, certificate issuers, backup, and restore get `501 NotImplemented`.
+
+### Issue a certificate
+
+A create names a policy. A later create of the same name can leave it out and use the stored one. The policy's issuer decides what happens next:
+
+| Issuer | What the vault does |
+|---|---|
+| `Self` | Signs the certificate with its own key on the operation's first read |
+| `Unknown` | Returns a certificate signing request and waits for a merge |
+| Any other name | Answers `400 BadParameter`, because the vault holds no issuers |
+
+- The defaults are an RSA key of 2048 bits that can be exported, PKCS#12 content, and 12 months of validity. The policy can also ask for RSA 3072 or 4096, or for `EC` with the curve `P-256`.
+- The vault stores lifetime actions and returns them, but never renews a certificate or sends mail.
+- While an operation is in progress, another create or import of the name gets `409 Conflict`.
+- A cancelled operation reports `cancelled` from its next read. A merge, or a cancel, of an operation that isn't in progress gets `409 Conflict`.
+- A merge takes the signed certificate in `x5c`. A certificate for another key gets `400 BadParameter`.
+
+### The certificate's key and secret
+
+Each version comes with a key and a secret of the same name, as [Azure describes](https://learn.microsoft.com/en-us/azure/key-vault/certificates/about-certificates#composition-of-a-certificate). `kid` and `sid` in the certificate name them.
+
+- The secret holds the certificate with its private key, as PKCS#12 or PEM. Under a policy whose key can't be exported, it holds the certificate alone.
+- The key allows the operations that follow from the policy's `key_usage`. An elliptic curve key only signs and verifies.
+- Reading the secret needs the `get` permission for secrets, and using the key needs the key's own permissions. The certificate permissions don't grant them.
+- Disabling a certificate version disables its key and its secret too.
+- A change to the key or the secret itself gets `403 Forbidden`. Change the certificate instead.
+- A certificate can't take the name of a key or a secret that it didn't make, and they can't take its name. The request gets `409 Conflict`.
+
+### Import a certificate
+
+Import takes PKCS#12 in base64, with or without a password, or PEM text with the certificate and an unencrypted PKCS#8 key. A PKCS#12 file must be in DER and use AES encryption. The default `Export` of .NET uses Triple DES, which gets `501 NotImplemented`, so export with `ExportPkcs12` and `Pkcs12ExportPbeParameters.Pbes2Aes256Sha256`.
+
+A private key that doesn't match the certificate gets `400 BadParameter`.
+
+### Refused certificate requests
+
+| Request | Answer |
+|---|---|
+| A certificate, version, or deleted certificate that the vault doesn't have | `404 CertificateNotFound` |
+| A pending operation that the vault doesn't have | `404 PendingCertificateNotFound` |
+| A value that the specification doesn't allow | `400 BadParameter`, naming the field |
+| A setting that Azure Double doesn't serve, such as an HSM key | `501 NotImplemented`, naming the field |
+| A create or import of a name whose deleted certificate is recoverable | `409 Conflict`, `innererror.code` `ObjectIsDeletedButRecoverable` |
+| A purge that purge protection refuses | `403 Forbidden`, no inner code |
+
+The form of a certificate, its key, and its secret follows [sessions that the Azure SDK recorded against Azure](https://github.com/Azure/azure-sdk-assets/tree/716989a4a0ba44a509a7b66b5b81ed92fcd778fe/net/sdk/keyvault/Azure.Security.KeyVault.Certificates). [Differences from Azure](differences.md#certificates) lists what isn't compared.
 
 ## Vaults through Resource Manager
 

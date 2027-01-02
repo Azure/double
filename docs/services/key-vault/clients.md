@@ -8,10 +8,10 @@ The released client tests of Azure Key Vault, and how to run them again.
 
 | Language | Clients | Data | Run |
 |---|---|---|---|
-| .NET | `Azure.Security.KeyVault.Secrets` 4.12.0<br>`Azure.Security.KeyVault.Keys` 4.11.0<br>`Azure.Identity` 1.21.0<br>`Azure.Core` 1.64.0 | [suite.toml](../../../tests/acceptance/key-vault/suite.toml)<br>[tests.json](../../../tests/acceptance/key-vault/tests.json)<br>[pack.json](../../../tests/acceptance/key-vault/pack.json) | `cargo xtask acceptance-suite key-vault` |
+| .NET | `Azure.Security.KeyVault.Secrets` 4.12.0<br>`Azure.Security.KeyVault.Keys` 4.11.0<br>`Azure.Security.KeyVault.Certificates` 4.10.0<br>`Azure.Identity` 1.21.0<br>`Azure.Core` 1.64.0 | [suite.toml](../../../tests/acceptance/key-vault/suite.toml)<br>[tests.json](../../../tests/acceptance/key-vault/tests.json)<br>[pack.json](../../../tests/acceptance/key-vault/pack.json) | `cargo xtask acceptance-suite key-vault` |
 | Python | `azure-keyvault-secrets` 4.12.0<br>`azure-identity` 1.27.1<br>`azure-core` 1.41.0 | [suite.toml](../../../tests/acceptance/key-vault/suite.toml)<br>[tests.json](../../../tests/acceptance/key-vault/tests.json)<br>[pack.json](../../../tests/acceptance/key-vault/pack.json) | `cargo xtask acceptance-suite key-vault` |
 
-`suite.toml` pins the client versions and lists 40 required cases: thirty-two .NET cases and eight Python cases from the pack. It excludes `advanced-authorization-evidence`, `api-version-rejection-details`, and `authority-key-selection-and-audience-alias`. [cargo xtask acceptance-suite](../../xtask.md#cargo-xtask-acceptance-suite) runs both clients, offline, as [the acceptance suite](../../../tests/acceptance/key-vault/README.md) describes.
+`suite.toml` pins the client versions and lists 63 required cases: fifty-five .NET cases and eight Python cases from the pack. It excludes `advanced-authorization-evidence`, `api-version-rejection-details`, `authority-key-selection-and-audience-alias`, and `kvc-forbidden-code`. [cargo xtask acceptance-suite](../../xtask.md#cargo-xtask-acceptance-suite) runs both clients, offline, as [the acceptance suite](../../../tests/acceptance/key-vault/README.md) describes.
 
 - **Issuer.** The tests' issuer generates RSA keys in memory and serves the client's token endpoint over HTTPS. It serves discovery and signing keys over HTTP by default, and switches both to HTTPS in the `https-authority-metadata` scenario. It validates its tokens with `Microsoft.IdentityModel.JsonWebTokens` 8.23.0, fetching discovery and its `jwks_uri` before checking signatures, issuer, audience, and lifetime. The tests keep token validity within host-time bounds against the shared service clock, with no per-vault time override.
 - **Trust.** HTTPS tests export the product's installation root and keep certificate validation enabled. The tests start the product with `--trust-root` naming the issuer's root, which Key Vault uses only for an HTTPS authority. The clients trust the product's and the issuer's roots only through their own transport settings.
@@ -21,9 +21,10 @@ The released client tests of Azure Key Vault, and how to run them again.
 - **Keys.** The .NET key tests create RSA and `P-256` keys with `KeyClient` and use them with `CryptographyClient`. They check that no answer carries a private key, and they verify signatures with the public key as well as through the vault. A caller without `keys/get` makes the client send `verify`, `encrypt`, and `wrapKey` to the vault.
 - **Missing secrets and retries.** The missing-secret test checks an absent name, sets it, then reads its value and the successful `GET`'s request ID. Retry tests create rules through `azure-double fault set` with `Retry-After: 1`, clear the fault during the pending client call, and compare the returned version, value, and properties.
 - **API versions and pages.** The .NET lifecycle, deletion, backup, and pagination tests run independently with API versions `7.4`, `7.5`, and `2026-04-01`. Default metadata pages contain at most 25 items, and the .NET test seeds 30 matching items to exercise continuations. The Python pagination test requests `maxresults=2`, checks metadata-only pages, and follows local continuations until termination.
+- **Vault certificates.** The .NET certificate tests issue, import, download, and merge certificates with `CertificateClient`. They check a downloaded private key against the certificate's public key, and sign with the certificate's key through `CryptographyClient`.
 - **Other .NET tests.** Separate .NET tests exercise disabled-secret updates, the listener-derived audience and the Key Vault application ID alias for v1 and v2 tokens, malformed backups, and rejection of invalid bearer tokens without state changes.
 - **Plain HTTP.** The .NET plain-HTTP case passes against the portal listener, not the Key Vault listener.
-- **Certificates.** The certificate cases use the [local vault name and loopback transport](connect.md#client-settings). `Azure.Identity` 1.21.0 and `Azure.Security.KeyVault.Secrets` 4.12.0 set and read a secret with a registered test certificate, and an unregistered certificate gets HTTP `401` with code `700027`. With `azure-identity` 1.27.1 and `azure-keyvault-secrets` 4.12.0, Python stops before requesting a token. Neither client proves [cloud authority validation](../entra/differences.md#certificate-credentials).
+- **Certificate sign-in.** The sign-in certificate cases use the [local vault name and loopback transport](connect.md#client-settings). `Azure.Identity` 1.21.0 and `Azure.Security.KeyVault.Secrets` 4.12.0 set and read a secret with a registered test certificate, and an unregistered certificate gets HTTP `401` with code `700027`. With `azure-identity` 1.27.1 and `azure-keyvault-secrets` 4.12.0, Python stops before requesting a token. Neither client proves [cloud authority validation](../entra/differences.md#certificate-credentials).
 - **HTTP tests.** The [HTTP regression tests](../../../crates/azure-double/tests/key_vault_backup.rs) start Azure Double and check that `GET` and `PATCH` with a trailing slash address only the latest secret version. They also check that purging a deleted secret removes it and makes its name reusable, that a write at an unsupported API version, or without one, is rejected and stores nothing, and that only the configured vault name reaches the vault. They take their tokens from the product's own authority and don't need .NET.
 
 ### Vaults through Resource Manager
@@ -37,13 +38,13 @@ The [released-client check](../../../tests/acceptance/key-vault-endpoint/README.
 
 The suite's recording, [azure-exchanges.json](../../../tests/acceptance/key-vault/azure-exchanges.json), holds Azure's answers to 11 cases in `eastus`: 9 .NET cases and 2 Python cases. It names each case it skips, with the reason. A run against Azure Double compares every exchange of those cases with it, following [exchange-rules.json](../../../tests/acceptance/key-vault/exchange-rules.json).
 
-The run skips the 13 key cases, because its application has only the Key Vault Secrets Officer role.
+The run skips the 13 key cases and the 23 certificate cases, because its application has only the Key Vault Secrets Officer role.
 
 To record again, run `cargo xtask acceptance-suite key-vault --azure <subscription> --test-tenant <tenant-id>`, as [Run suites against Azure](../../run-suites-against-azure.md) describes. The run uses a temporary vault, and a passing run replaces the recording.
 
 ## Cases by client
 
-The provider serves the secrets operations and 16 keys operations of the Key Vault data plane at API versions `7.4`, `7.5` and `2026-04-01`, and [vaults through the local Resource Manager](operations.md#vaults-through-resource-manager). The matrix below lists each scenario, what the emulator leaves out, and the operations that other services provide.
+The provider serves the secrets operations, 16 keys operations, and 17 certificates operations of the Key Vault data plane at API versions `7.4`, `7.5` and `2026-04-01`, and [vaults through the local Resource Manager](operations.md#vaults-through-resource-manager). The matrix below lists each scenario, what the emulator leaves out, and the operations that other services provide.
 
 - The matrix distinguishes required [acceptance scenarios](../../../tests/acceptance/key-vault/README.md) from behavior outside this provider, behavior the provider doesn't implement, and operations another service provides.
 - It records no acceptance run for the required scenarios, so each of their Supported rows says `Acceptance: not run`. Results that a change reports in its pull request, such as a hosted run of the packaged suite, are evidence for that change; they aren't recorded here and change no status. A local run changes no status either, even when the direct runners or the factory acceptance check pass locally.
@@ -53,79 +54,102 @@ The provider serves the secrets operations and 16 keys operations of the Key Vau
 <!-- table:coverage:start -->
 | Behavior | Summary | Status | Details |
 | --- | --- | --- | --- |
-| `secret-version-lifecycle` | Creates, reads, lists and updates secret versions. | Supported | [Details](clients.yaml#L362) |
-| `python-latest-property-update` | The Python client updates the latest version's properties. | Supported | [Details](clients.yaml#L367) |
-| `enumerate-secret-pages` | Lists secrets, versions and deleted secrets across pages. | Supported | [Details](clients.yaml#L372) |
-| `python-enumerate-secret-pages` | The Python client lists secrets across pages. | Supported | [Details](clients.yaml#L377) |
-| `delete-recover-purge` | Deletes, recovers and purges secrets. | Supported | [Details](clients.yaml#L382) |
-| `backup-restore-versions` | Backs up and restores a secret with its versions. | Supported | [Details](clients.yaml#L387) |
-| `disabled-secret-transition` | Disables a secret and refuses reads of it. | Supported | [Details](clients.yaml#L392) |
-| `read-outside-validity-window` | Refuses reads outside a secret's validity window. | Supported | [Details](clients.yaml#L397) |
-| `permission-isolation` | Refuses callers without a grant for the operation. | Supported | [Details](clients.yaml#L402) |
-| `https-bearer-challenge` | Answers an unauthenticated request with a bearer challenge. | Supported | [Details](clients.yaml#L407) |
-| `v1-v2-token-validation` | Accepts v1 and v2 tokens from the configured authority. | Supported | [Details](clients.yaml#L412) |
-| `key-vault-audience-alias` | Accepts the Key Vault audience aliases. | Supported | [Details](clients.yaml#L417) |
-| `missing-secret-error-and-request-id` | Answers a missing secret with its error and a request ID. | Supported | [Details](clients.yaml#L422) |
-| `malformed-backup-error` | Refuses a malformed backup. | Supported | [Details](clients.yaml#L427) |
-| `retry-read-without-mutation` | Retries a read without changing state. | Supported | [Details](clients.yaml#L432) |
-| `python-retry-read-without-mutation` | The Python client retries a read without changing state. | Supported | [Details](clients.yaml#L437) |
-| `dotnet-refuses-http-authentication` | The .NET client refuses to authenticate over plain HTTP. | Supported | [Details](clients.yaml#L442) |
-| `python-https-and-http-authentication` | The Python client authenticates over HTTPS and refuses plain HTTP. | Supported | [Details](clients.yaml#L447) |
-| `purge-protection-preserves-recovery` | Purge protection keeps a deleted secret recoverable. | Supported | [Details](clients.yaml#L452) |
-| `https-authority-metadata` | Reads the authority's metadata over HTTPS. | Supported | [Details](clients.yaml#L457) |
-| `certificate-client-credentials` | Signs in with a registered certificate, then sets and reads a secret. | Supported | [Details](clients.yaml#L462) |
-| `unregistered-certificate-refused` | Refuses a certificate the application doesn't register. | Supported | [Details](clients.yaml#L467) |
-| `python-certificate-needs-instance-discovery` | The Python certificate credential stops at instance discovery. | Supported | [Details](clients.yaml#L472) |
-| `advanced-authorization-evidence` | Nested groups, overage and inherited access control have no testable contract. | Not implemented | [Details](clients.yaml#L477) |
-| `api-version-rejection-details` | No pinned client can omit `api-version`; the vault answers its own `400`. | Not implemented | [Details](clients.yaml#L482) |
-| `unsupported-api-version-error` | The .NET client at service version `7.1` gets a `400`. | Supported | [Details](clients.yaml#L487) |
-| `python-unsupported-api-version-error` | The Python client at `api_version` `7.1` gets a `400`. | Supported | [Details](clients.yaml#L492) |
-| `python-wildcard-vault-name` | The Python client reaches a vault under a wildcard origin. | Supported | [Details](clients.yaml#L497) |
-| `python-unconfigured-vault-name` | The Python client at an unconfigured vault name gets a `421`. | Supported | [Details](clients.yaml#L502) |
-| `keys-create-and-read` | Creates RSA and `P-256` keys and reads back the public key only. | Supported | [Details](clients.yaml#L507) |
-| `keys-versions` | Creating a key again adds a version; older versions stay readable. | Supported | [Details](clients.yaml#L512) |
-| `keys-list-paged` | Lists keys across pages, without key material. | Supported | [Details](clients.yaml#L517) |
-| `keys-update` | Updates allowed operations, dates, tags, and enabled state. | Supported | [Details](clients.yaml#L522) |
-| `crypto-sign-and-verify` | Signs and verifies with `RS256` and `ES256`. | Supported | [Details](clients.yaml#L527) |
-| `crypto-wrap-and-encrypt` | Wraps, unwraps, encrypts, and decrypts with `RSA-OAEP`. | Supported | [Details](clients.yaml#L532) |
-| `import-key-and-sign` | Imports an RSA key and signs with it. | Supported | [Details](clients.yaml#L537) |
-| `soft-delete-lifecycle` | Deletes, reads, recovers, and purges a key. | Supported | [Details](clients.yaml#L542) |
-| `key-not-found` | A missing key gets `404` `KeyNotFound`. | Supported | [Details](clients.yaml#L547) |
-| `forbidden` | A caller without the key permission gets `403`. | Supported | [Details](clients.yaml#L552) |
-| `disabled-and-not-permitted` | A disabled key, or an operation outside `key_ops`, gets `403`. | Supported | [Details](clients.yaml#L557) |
-| `challenge-probe-without-token` | A keys request without a token gets a bearer challenge. | Supported | [Details](clients.yaml#L562) |
-| `bearer-after-challenge` | The client signs in after the challenge and resends the request. | Supported | [Details](clients.yaml#L567) |
-| `authority-key-selection-and-audience-alias` | Key Vault's own v1 metadata selection isn't documented. | Not implemented | [Details](clients.yaml#L572) |
-| Answer headers and body form | Answers with the headers and member order that Azure's recorded answers have. | Supported | [Details](clients.yaml#L577) |
-| Recorded error messages | Refuses with Azure's recorded error messages. | Supported | [Details](clients.yaml#L582) |
-| Bearer challenge without a scope | The `401` challenge names an authority and a resource, and no `scope`. | Supported | [Details](clients.yaml#L587) |
-| Vault region in an answer | `x-ms-keyvault-region` is `eastus` for the configured vault, as recorded. | Supported | [Details](clients.yaml#L592) |
-| Region of a vault whose location is a display name | A local choice. `West US 2` becomes `westus2`, without confirmed Azure parity. | Supported | [Details](clients.yaml#L597) |
-| Client request ID returned without being asked for | Returns `x-ms-client-request-id` whenever the request has one. | Supported | [Details](clients.yaml#L602) |
-| Network description of an IPv6 caller | `x-ms-keyvault-network-info` is left out for an IPv6 caller. | Unsupported | [Details](clients.yaml#L607) |
-| Vaults_CreateOrUpdate | Checked at api-version `2026-05-15`. | Supported | [Details](clients.yaml#L612) |
-| Vaults_Get | Checked at api-version `2026-05-15`. | Supported | [Details](clients.yaml#L617) |
-| Vaults_ListByResourceGroup | The Resource Manager listener answers `501`. | Unsupported | [Details](clients.yaml#L622) |
-| Vaults_ListBySubscription | The Resource Manager listener answers `501`. | Unsupported | [Details](clients.yaml#L627) |
-| Vaults_Delete | Checked at api-version `2026-05-15`. | Supported | [Details](clients.yaml#L632) |
-| Vaults_GetDeleted | The Resource Manager listener answers `501`. | Unsupported | [Details](clients.yaml#L637) |
-| Vaults_PurgeDeleted | The Resource Manager listener answers `501`. | Unsupported | [Details](clients.yaml#L642) |
-| Vaults_UpdateAccessPolicy | The Resource Manager listener answers `501`. | Unsupported | [Details](clients.yaml#L647) |
-| List vaults; inspect or purge deleted vaults; update access policies. | The Resource Manager listener answers `501` to these operations. | Unsupported | [Details](clients.yaml#L652) |
-| Register a cloud, sign in, and manage groups, vaults and secrets with az. | The Azure CLI isn't a supported client of this provider. | Unsupported | [Details](clients.yaml#L657) |
-| Sign in through the identity emulator and read group membership from Graph. | The vault doesn't call Microsoft Graph or issue tokens. | Unsupported | [Details](clients.yaml#L663) |
-| Inspect the same vault and secret state through the portal, CLI and API. | Secrets and keys are visible only through the data-plane API. | Unsupported | [Details](clients.yaml#L669) |
-| Manage certificates. | The provider serves no certificates routes. | Unsupported | [Details](clients.yaml#L674) |
-| `Vaults_List` | The Resource Manager listener answers `501`. | Unsupported | [Details](clients.yaml#L679) |
-| `Resources_List` | The Resource Manager listener answers `501`. | Unsupported | [Details](clients.yaml#L684) |
-| `POST /{tenant}/oauth2/v2.0/token` | Microsoft Entra ID serves this operation. | Entra ID | [Details](clients.yaml#L689) |
-| `GET /{tenant}/v2.0/.well-known/openid-configuration` | Microsoft Entra ID serves this operation. | Entra ID | [Details](clients.yaml#L694) |
-| `GET /{tenant}/.well-known/openid-configuration` | Microsoft Entra ID serves this operation. | Entra ID | [Details](clients.yaml#L699) |
-| `GET /metadata/endpoints` | Azure Resource Manager serves this operation. | Resource Manager | [Details](clients.yaml#L704) |
-| `ResourceGroups_CreateOrUpdate` | Azure Resource Manager serves this operation. | Resource Manager | [Details](clients.yaml#L709) |
-| `ResourceGroups_Get` | Azure Resource Manager serves this operation. | Resource Manager | [Details](clients.yaml#L714) |
-| `Subscriptions_List` | Azure Resource Manager serves this operation. | Resource Manager | [Details](clients.yaml#L719) |
-| `Tenants_List` | Azure Resource Manager serves this operation. | Resource Manager | [Details](clients.yaml#L724) |
+| `secret-version-lifecycle` | Creates, reads, lists and updates secret versions. | Supported | [Details](clients.yaml#L498) |
+| `python-latest-property-update` | The Python client updates the latest version's properties. | Supported | [Details](clients.yaml#L503) |
+| `enumerate-secret-pages` | Lists secrets, versions and deleted secrets across pages. | Supported | [Details](clients.yaml#L508) |
+| `python-enumerate-secret-pages` | The Python client lists secrets across pages. | Supported | [Details](clients.yaml#L513) |
+| `delete-recover-purge` | Deletes, recovers and purges secrets. | Supported | [Details](clients.yaml#L518) |
+| `backup-restore-versions` | Backs up and restores a secret with its versions. | Supported | [Details](clients.yaml#L523) |
+| `disabled-secret-transition` | Disables a secret and refuses reads of it. | Supported | [Details](clients.yaml#L528) |
+| `read-outside-validity-window` | Refuses reads outside a secret's validity window. | Supported | [Details](clients.yaml#L533) |
+| `permission-isolation` | Refuses callers without a grant for the operation. | Supported | [Details](clients.yaml#L538) |
+| `https-bearer-challenge` | Answers an unauthenticated request with a bearer challenge. | Supported | [Details](clients.yaml#L543) |
+| `v1-v2-token-validation` | Accepts v1 and v2 tokens from the configured authority. | Supported | [Details](clients.yaml#L548) |
+| `key-vault-audience-alias` | Accepts the Key Vault audience aliases. | Supported | [Details](clients.yaml#L553) |
+| `missing-secret-error-and-request-id` | Answers a missing secret with its error and a request ID. | Supported | [Details](clients.yaml#L558) |
+| `malformed-backup-error` | Refuses a malformed backup. | Supported | [Details](clients.yaml#L563) |
+| `retry-read-without-mutation` | Retries a read without changing state. | Supported | [Details](clients.yaml#L568) |
+| `python-retry-read-without-mutation` | The Python client retries a read without changing state. | Supported | [Details](clients.yaml#L573) |
+| `dotnet-refuses-http-authentication` | The .NET client refuses to authenticate over plain HTTP. | Supported | [Details](clients.yaml#L578) |
+| `python-https-and-http-authentication` | The Python client authenticates over HTTPS and refuses plain HTTP. | Supported | [Details](clients.yaml#L583) |
+| `purge-protection-preserves-recovery` | Purge protection keeps a deleted secret recoverable. | Supported | [Details](clients.yaml#L588) |
+| `https-authority-metadata` | Reads the authority's metadata over HTTPS. | Supported | [Details](clients.yaml#L593) |
+| `certificate-client-credentials` | Signs in with a registered certificate, then sets and reads a secret. | Supported | [Details](clients.yaml#L598) |
+| `unregistered-certificate-refused` | Refuses a certificate the application doesn't register. | Supported | [Details](clients.yaml#L603) |
+| `python-certificate-needs-instance-discovery` | The Python certificate credential stops at instance discovery. | Supported | [Details](clients.yaml#L608) |
+| `advanced-authorization-evidence` | Nested groups, overage and inherited access control have no testable contract. | Not implemented | [Details](clients.yaml#L613) |
+| `api-version-rejection-details` | No pinned client can omit `api-version`; the vault answers its own `400`. | Not implemented | [Details](clients.yaml#L618) |
+| `unsupported-api-version-error` | The .NET client at service version `7.1` gets a `400`. | Supported | [Details](clients.yaml#L623) |
+| `python-unsupported-api-version-error` | The Python client at `api_version` `7.1` gets a `400`. | Supported | [Details](clients.yaml#L628) |
+| `python-wildcard-vault-name` | The Python client reaches a vault under a wildcard origin. | Supported | [Details](clients.yaml#L633) |
+| `python-unconfigured-vault-name` | The Python client at an unconfigured vault name gets a `421`. | Supported | [Details](clients.yaml#L638) |
+| `keys-create-and-read` | Creates RSA and `P-256` keys and reads back the public key only. | Supported | [Details](clients.yaml#L643) |
+| `keys-versions` | Creating a key again adds a version; older versions stay readable. | Supported | [Details](clients.yaml#L648) |
+| `keys-list-paged` | Lists keys across pages, without key material. | Supported | [Details](clients.yaml#L653) |
+| `keys-update` | Updates allowed operations, dates, tags, and enabled state. | Supported | [Details](clients.yaml#L658) |
+| `crypto-sign-and-verify` | Signs and verifies with `RS256` and `ES256`. | Supported | [Details](clients.yaml#L663) |
+| `crypto-wrap-and-encrypt` | Wraps, unwraps, encrypts, and decrypts with `RSA-OAEP`. | Supported | [Details](clients.yaml#L668) |
+| `import-key-and-sign` | Imports an RSA key and signs with it. | Supported | [Details](clients.yaml#L673) |
+| `soft-delete-lifecycle` | Deletes, reads, recovers, and purges a key. | Supported | [Details](clients.yaml#L678) |
+| `key-not-found` | A missing key gets `404` `KeyNotFound`. | Supported | [Details](clients.yaml#L683) |
+| `forbidden` | A caller without the key permission gets `403`. | Supported | [Details](clients.yaml#L688) |
+| `disabled-and-not-permitted` | A disabled key, or an operation outside `key_ops`, gets `403`. | Supported | [Details](clients.yaml#L693) |
+| `challenge-probe-without-token` | A keys request without a token gets a bearer challenge. | Supported | [Details](clients.yaml#L698) |
+| `bearer-after-challenge` | The client signs in after the challenge and resends the request. | Supported | [Details](clients.yaml#L703) |
+| `kvc-create-self-signed` | Creates a self-signed certificate and waits for its operation. | Supported | [Details](clients.yaml#L708) |
+| `kvc-x509-public-part` | The certificate's public part matches its policy. | Supported | [Details](clients.yaml#L713) |
+| `kvc-download-pkcs12` | Downloads the certificate and its private key as PKCS#12. | Supported | [Details](clients.yaml#L718) |
+| `kvc-download-pem-versioned` | Downloads one version and its private key as PEM. | Supported | [Details](clients.yaml#L723) |
+| `kvc-existing-keeps-working` | Secrets keep working in a vault that holds certificates. | Supported | [Details](clients.yaml#L728) |
+| `kvc-second-version` | Creating a certificate again adds a version. | Supported | [Details](clients.yaml#L733) |
+| `kvc-list-pages` | Lists 26 certificates across pages. | Supported | [Details](clients.yaml#L738) |
+| `kvc-policy-read-update` | Reads the policy and updates it. | Supported | [Details](clients.yaml#L743) |
+| `kvc-update-properties` | Updates the enabled flag and the tags. | Supported | [Details](clients.yaml#L748) |
+| `kvc-import-pfx` | Imports a PKCS#12 certificate with a password. | Supported | [Details](clients.yaml#L753) |
+| `kvc-import-pem` | Imports a PEM certificate with its private key. | Supported | [Details](clients.yaml#L758) |
+| `kvc-pending-read` | Reads the pending operation of a create. | Supported | [Details](clients.yaml#L763) |
+| `kvc-pending-cancel` | Cancels a create. | Supported | [Details](clients.yaml#L768) |
+| `kvc-pending-delete` | Deletes a pending operation. | Supported | [Details](clients.yaml#L773) |
+| `kvc-soft-delete-cycle` | Deletes, recovers and purges a certificate. | Supported | [Details](clients.yaml#L778) |
+| `kvc-not-found` | A missing certificate gets `404`. | Supported | [Details](clients.yaml#L783) |
+| `kvc-forbidden-status` | A caller without certificate permissions gets `403`. | Supported | [Details](clients.yaml#L788) |
+| `kvc-merge` | Merges a certificate that another authority signed. | Supported | [Details](clients.yaml#L793) |
+| `kvc-mixed-case-name` | A certificate answers to its name in any case. | Supported | [Details](clients.yaml#L798) |
+| `kvc-key-signs` | The certificate's key signs through the keys client. | Supported | [Details](clients.yaml#L803) |
+| `kvc-deleted-name-conflict` | A deleted certificate keeps its name until it is purged. | Supported | [Details](clients.yaml#L808) |
+| `kvc-challenge-probe` | A certificates request without a token gets a bearer challenge. | Supported | [Details](clients.yaml#L813) |
+| `kvc-bearer-after-challenge` | The client signs in after the challenge and resends the request. | Supported | [Details](clients.yaml#L818) |
+| `authority-key-selection-and-audience-alias` | Key Vault's own v1 metadata selection isn't documented. | Not implemented | [Details](clients.yaml#L823) |
+| Answer headers and body form | Answers with the headers and member order that Azure's recorded answers have. | Supported | [Details](clients.yaml#L828) |
+| Recorded error messages | Refuses with Azure's recorded error messages. | Supported | [Details](clients.yaml#L833) |
+| Bearer challenge without a scope | The `401` challenge names an authority and a resource, and no `scope`. | Supported | [Details](clients.yaml#L838) |
+| Vault region in an answer | `x-ms-keyvault-region` is `eastus` for the configured vault, as recorded. | Supported | [Details](clients.yaml#L843) |
+| Region of a vault whose location is a display name | A local choice. `West US 2` becomes `westus2`, without confirmed Azure parity. | Supported | [Details](clients.yaml#L848) |
+| Client request ID returned without being asked for | Returns `x-ms-client-request-id` whenever the request has one. | Supported | [Details](clients.yaml#L853) |
+| Network description of an IPv6 caller | `x-ms-keyvault-network-info` is left out for an IPv6 caller. | Unsupported | [Details](clients.yaml#L858) |
+| Vaults_CreateOrUpdate | Checked at api-version `2026-05-15`. | Supported | [Details](clients.yaml#L863) |
+| Vaults_Get | Checked at api-version `2026-05-15`. | Supported | [Details](clients.yaml#L868) |
+| Vaults_ListByResourceGroup | The Resource Manager listener answers `501`. | Unsupported | [Details](clients.yaml#L873) |
+| Vaults_ListBySubscription | The Resource Manager listener answers `501`. | Unsupported | [Details](clients.yaml#L878) |
+| Vaults_Delete | Checked at api-version `2026-05-15`. | Supported | [Details](clients.yaml#L883) |
+| Vaults_GetDeleted | The Resource Manager listener answers `501`. | Unsupported | [Details](clients.yaml#L888) |
+| Vaults_PurgeDeleted | The Resource Manager listener answers `501`. | Unsupported | [Details](clients.yaml#L893) |
+| Vaults_UpdateAccessPolicy | The Resource Manager listener answers `501`. | Unsupported | [Details](clients.yaml#L898) |
+| List vaults; inspect or purge deleted vaults; update access policies. | The Resource Manager listener answers `501` to these operations. | Unsupported | [Details](clients.yaml#L903) |
+| Register a cloud, sign in, and manage groups, vaults and secrets with az. | The Azure CLI isn't a supported client of this provider. | Unsupported | [Details](clients.yaml#L908) |
+| Sign in through the identity emulator and read group membership from Graph. | The vault doesn't call Microsoft Graph or issue tokens. | Unsupported | [Details](clients.yaml#L914) |
+| Inspect the same vault and secret state through the portal, CLI and API. | Secrets, keys and certificates are visible only through the data-plane API. | Unsupported | [Details](clients.yaml#L920) |
+| Manage certificate contacts and issuers, and back up certificates. | The provider answers these requests with `501`. | Unsupported | [Details](clients.yaml#L925) |
+| `Vaults_List` | The Resource Manager listener answers `501`. | Unsupported | [Details](clients.yaml#L930) |
+| `Resources_List` | The Resource Manager listener answers `501`. | Unsupported | [Details](clients.yaml#L935) |
+| `POST /{tenant}/oauth2/v2.0/token` | Microsoft Entra ID serves this operation. | Entra ID | [Details](clients.yaml#L940) |
+| `GET /{tenant}/v2.0/.well-known/openid-configuration` | Microsoft Entra ID serves this operation. | Entra ID | [Details](clients.yaml#L945) |
+| `GET /{tenant}/.well-known/openid-configuration` | Microsoft Entra ID serves this operation. | Entra ID | [Details](clients.yaml#L950) |
+| `GET /metadata/endpoints` | Azure Resource Manager serves this operation. | Resource Manager | [Details](clients.yaml#L955) |
+| `ResourceGroups_CreateOrUpdate` | Azure Resource Manager serves this operation. | Resource Manager | [Details](clients.yaml#L960) |
+| `ResourceGroups_Get` | Azure Resource Manager serves this operation. | Resource Manager | [Details](clients.yaml#L965) |
+| `Subscriptions_List` | Azure Resource Manager serves this operation. | Resource Manager | [Details](clients.yaml#L970) |
+| `Tenants_List` | Azure Resource Manager serves this operation. | Resource Manager | [Details](clients.yaml#L975) |
 
 <details>
 <summary>The coverage matrix that the portal catalog reads</summary>
@@ -175,6 +199,29 @@ The provider serves the secrets operations and 16 keys operations of the Key Vau
 | `disabled-and-not-permitted` | Supported | Required. Acceptance: not run. |
 | `challenge-probe-without-token` | Supported | Required. Acceptance: not run. |
 | `bearer-after-challenge` | Supported | Required. Acceptance: not run. |
+| `kvc-create-self-signed` | Supported | Required. Acceptance: not run. |
+| `kvc-x509-public-part` | Supported | Required. Acceptance: not run. |
+| `kvc-download-pkcs12` | Supported | Required. Acceptance: not run. |
+| `kvc-download-pem-versioned` | Supported | Required. Acceptance: not run. |
+| `kvc-existing-keeps-working` | Supported | Required. Acceptance: not run. |
+| `kvc-second-version` | Supported | Required. Acceptance: not run. |
+| `kvc-list-pages` | Supported | Required. Acceptance: not run. |
+| `kvc-policy-read-update` | Supported | Required. Acceptance: not run. |
+| `kvc-update-properties` | Supported | Required. Acceptance: not run. |
+| `kvc-import-pfx` | Supported | Required. Acceptance: not run. |
+| `kvc-import-pem` | Supported | Required. Acceptance: not run. |
+| `kvc-pending-read` | Supported | Required. Acceptance: not run. |
+| `kvc-pending-cancel` | Supported | Required. Acceptance: not run. |
+| `kvc-pending-delete` | Supported | Required. Acceptance: not run. |
+| `kvc-soft-delete-cycle` | Supported | Required. Acceptance: not run. |
+| `kvc-not-found` | Supported | Required. Acceptance: not run. |
+| `kvc-forbidden-status` | Supported | Required. Acceptance: not run. |
+| `kvc-merge` | Supported | Required. Acceptance: not run. |
+| `kvc-mixed-case-name` | Supported | Required. Acceptance: not run. |
+| `kvc-key-signs` | Supported | Required. Acceptance: not run. |
+| `kvc-deleted-name-conflict` | Supported | Required. Acceptance: not run. |
+| `kvc-challenge-probe` | Supported | Required. Acceptance: not run. |
+| `kvc-bearer-after-challenge` | Supported | Required. Acceptance: not run. |
 | `authority-key-selection-and-audience-alias` | Not implemented | General Microsoft token-validation guidance does not establish Azure Key Vault's own metadata-selection algorithm for v1 tokens, so the vault validates tokens against the configured authority's discovery metadata and signing keys instead of reproducing it. Acceptance of the listener-derived audience and the application ID alias `cfa8b339-82a2-471a-a3c9-0fc0be7a4093` is tested in `key-vault-audience-alias`. |
 | Answer headers and body form | Supported | Source: the [recording from Azure](../../../tests/acceptance/key-vault/azure-exchanges.json), made with `Azure.Security.KeyVault.Secrets` 4.12.0 and `azure-keyvault-secrets` 4.12.0. The suite compares every exchange of both clients with it, and the [HTTP test](../../../crates/azure-double/tests/key_vault_authorization.rs) `an_answer_has_the_form_of_azures_recorded_answer` checks the headers and the order. See [Answer headers and bodies](operations.md#answer-headers-and-bodies). |
 | Recorded error messages | Supported | Source: the [recording from Azure](../../../tests/acceptance/key-vault/azure-exchanges.json), made with `Azure.Security.KeyVault.Secrets` 4.12.0 and `azure-keyvault-secrets` 4.12.0. The suite compares every exchange of both clients with it, and the [HTTP test](../../../crates/azure-double/tests/key_vault_authorization.rs) `a_refusal_has_the_message_of_azures_recorded_refusal` checks the messages, `a_disabled_version_is_refused_as_azure_refuses_it` checks a disabled version's, and the [backup test](../../../crates/azure-double/tests/key_vault_backup.rs) `malformed_backup_does_not_create_a_secret` checks a malformed backup's. See [Answer headers and bodies](operations.md#answer-headers-and-bodies). |
@@ -194,8 +241,8 @@ The provider serves the secrets operations and 16 keys operations of the Key Vau
 | List vaults; inspect or purge deleted vaults; update access policies. | Unsupported | The Resource Manager listener serves only [creating, reading and deleting vaults](operations.md#vaults-through-resource-manager); creating and reading return the vault's local `vaultUri`. It answers `501` to these operations. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json |
 | Register an Azure CLI cloud, sign in, create a resource group and manage vaults and secrets with az commands. | Unsupported | The Azure CLI isn't a supported client of this provider. Azure Resource Manager serves cloud discovery, `GET /metadata/endpoints`, the subscription reads and the [resource-group operations](../arm/operations.md#create-and-read-resource-groups) its guide lists, but the Resource Manager listener answers `501` to every vault operation except creating, reading and deleting a vault. Sources: https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py; https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/_client_factory.py |
 | Sign in through the identity emulator and look up group membership through Microsoft Graph. | Unsupported | The vault doesn't call Microsoft Graph or issue tokens. It resolves callers and direct group membership through the shared tenant directory that `azure-double tenant import` seeds, and it validates tokens from the configured authority. Sources: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow; https://learn.microsoft.com/en-us/azure/key-vault/general/assign-access-policy; https://learn.microsoft.com/en-us/azure/key-vault/general/rbac-guide |
-| Inspect the same vault and secret state through the portal, CLI and API. | Unsupported | Secrets and keys are visible only through the data-plane API. The provider adds no portal page, and its only commands, `azure-double key vault configure` and `azure-double key vault show`, manage the vault configuration. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview#supporting-interfaces; https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#create-and-manage-key-vaults |
-| Manage certificates. | Unsupported | The provider serves no certificates routes, so those requests get `501`. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#developer-scenarios |
+| Inspect the same vault and secret state through the portal, CLI and API. | Unsupported | Secrets, keys and certificates are visible only through the data-plane API. The provider adds no portal page, and its only commands, `azure-double key vault configure` and `azure-double key vault show`, manage the vault configuration. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview#supporting-interfaces; https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#create-and-manage-key-vaults |
+| Manage certificate contacts and issuers, and back up certificates. | Unsupported | The provider serves certificates from the `Self` and `Unknown` issuers only, and answers contacts, issuers, backup and restore requests with `501`. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#developer-scenarios |
 | `Vaults_List` | Unsupported | The Resource Manager listener answers `501`. Sources: [the service catalog](../../services.md) |
 | `Resources_List` | Unsupported | The Resource Manager listener answers `501`. Sources: [the service catalog](../../services.md) |
 | `POST /{tenant}/oauth2/v2.0/token` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. [Details](#coverage-details) |
@@ -261,15 +308,32 @@ The operations matrix lists each operation that the pinned REST specification, t
 | `POST /keys/{key-name}/{key-version}/unwrapkey` (`unwrapKey`) | Unwraps a symmetric key. | Implemented | [Details](clients.yaml#L248) |
 | `POST /keys/{key-name}/{key-version}/encrypt` (`encrypt`) | Encrypts data. | Implemented | [Details](clients.yaml#L256) |
 | `POST /keys/{key-name}/{key-version}/decrypt` (`decrypt`) | Decrypts data. | Implemented | [Details](clients.yaml#L264) |
-| `PUT …/vaults/{vaultName}` (`Vaults_CreateOrUpdate`) | Creates or updates a vault. | Implemented | [Details](clients.yaml#L272) |
-| `GET …/vaults/{vaultName}` (`Vaults_Get`) | Reads a vault. | Implemented | [Details](clients.yaml#L281) |
-| `GET …/resourceGroups/{resourceGroupName}/…/vaults` (`Vaults_ListByResourceGroup`) | Lists a resource group's vaults; answers `501`. | Not implemented | [Details](clients.yaml#L290) |
-| `GET /subscriptions/{subscriptionId}/…/vaults` (`Vaults_ListBySubscription`) | Lists a subscription's vaults; answers `501`. | Not implemented | [Details](clients.yaml#L299) |
-| `DELETE …/vaults/{vaultName}` (`Vaults_Delete`) | Deletes a vault. | Implemented | [Details](clients.yaml#L308) |
-| `GET …/deletedVaults/{vaultName}` (`Vaults_GetDeleted`) | Reads a deleted vault; answers `501`. | Not implemented | [Details](clients.yaml#L317) |
-| `POST …/deletedVaults/{vaultName}/purge` (`Vaults_PurgeDeleted`) | Purges a deleted vault; answers `501`. | Not implemented | [Details](clients.yaml#L326) |
-| `PUT …/accessPolicies/{operationKind}` (`Vaults_UpdateAccessPolicy`) | Updates a vault's access policies; answers `501`. | Not implemented | [Details](clients.yaml#L335) |
-| `POST {discovered-token-endpoint}` | A token request to a discovered endpoint; answers `501`. | Not implemented | [Details](clients.yaml#L344) |
+| `POST /certificates/{certificate-name}/create` (`create certificate`) | Starts creating a certificate or a new version. | Implemented | [Details](clients.yaml#L272) |
+| `POST /certificates/{certificate-name}/import` (`import certificate`) | Imports a certificate with its private key. | Implemented | [Details](clients.yaml#L280) |
+| `GET /certificates/{certificate-name}/{certificate-version}` (`get certificate`) | Gets a certificate; the version is optional. | Implemented | [Details](clients.yaml#L288) |
+| `PATCH /certificates/{certificate-name}/{certificate-version}` (`update properties`) | Updates the enabled flag and the tags. | Implemented | [Details](clients.yaml#L296) |
+| `GET /certificates` (`list certificates`) | Lists certificates, without their content. | Implemented | [Details](clients.yaml#L304) |
+| `GET /certificates/{certificate-name}/versions` (`list certificate versions`) | Lists the versions of a certificate. | Implemented | [Details](clients.yaml#L312) |
+| `GET /certificates/{certificate-name}/policy` (`get certificate policy`) | Gets the policy of a certificate. | Implemented | [Details](clients.yaml#L320) |
+| `PATCH /certificates/{certificate-name}/policy` (`update certificate policy`) | Updates the policy for later versions. | Implemented | [Details](clients.yaml#L328) |
+| `GET /certificates/{certificate-name}/pending` (`get certificate operation`) | Gets the pending operation of a certificate. | Implemented | [Details](clients.yaml#L336) |
+| `PATCH /certificates/{certificate-name}/pending` (`update certificate operation`) | Asks to cancel the pending operation. | Implemented | [Details](clients.yaml#L344) |
+| `DELETE /certificates/{certificate-name}/pending` (`delete certificate operation`) | Deletes the pending operation. | Implemented | [Details](clients.yaml#L352) |
+| `POST /certificates/{certificate-name}/pending/merge` (`merge certificate`) | Merges a certificate that another authority signed. | Implemented | [Details](clients.yaml#L360) |
+| `DELETE /certificates/{certificate-name}` (`delete certificate`) | Soft-deletes a certificate, its key and its secret. | Implemented | [Details](clients.yaml#L368) |
+| `GET /deletedcertificates` (`list deleted certificates`) | Lists deleted certificates. | Implemented | [Details](clients.yaml#L376) |
+| `GET /deletedcertificates/{certificate-name}` (`get deleted certificate`) | Gets a deleted certificate. | Implemented | [Details](clients.yaml#L384) |
+| `POST /deletedcertificates/{certificate-name}/recover` (`recover certificate`) | Recovers a deleted certificate. | Implemented | [Details](clients.yaml#L392) |
+| `DELETE /deletedcertificates/{certificate-name}` (`purge deleted certificate`) | Purges a deleted certificate. | Implemented | [Details](clients.yaml#L400) |
+| `PUT …/vaults/{vaultName}` (`Vaults_CreateOrUpdate`) | Creates or updates a vault. | Implemented | [Details](clients.yaml#L408) |
+| `GET …/vaults/{vaultName}` (`Vaults_Get`) | Reads a vault. | Implemented | [Details](clients.yaml#L417) |
+| `GET …/resourceGroups/{resourceGroupName}/…/vaults` (`Vaults_ListByResourceGroup`) | Lists a resource group's vaults; answers `501`. | Not implemented | [Details](clients.yaml#L426) |
+| `GET /subscriptions/{subscriptionId}/…/vaults` (`Vaults_ListBySubscription`) | Lists a subscription's vaults; answers `501`. | Not implemented | [Details](clients.yaml#L435) |
+| `DELETE …/vaults/{vaultName}` (`Vaults_Delete`) | Deletes a vault. | Implemented | [Details](clients.yaml#L444) |
+| `GET …/deletedVaults/{vaultName}` (`Vaults_GetDeleted`) | Reads a deleted vault; answers `501`. | Not implemented | [Details](clients.yaml#L453) |
+| `POST …/deletedVaults/{vaultName}/purge` (`Vaults_PurgeDeleted`) | Purges a deleted vault; answers `501`. | Not implemented | [Details](clients.yaml#L462) |
+| `PUT …/accessPolicies/{operationKind}` (`Vaults_UpdateAccessPolicy`) | Updates a vault's access policies; answers `501`. | Not implemented | [Details](clients.yaml#L471) |
+| `POST {discovered-token-endpoint}` | A token request to a discovered endpoint; answers `501`. | Not implemented | [Details](clients.yaml#L480) |
 
 <details>
 <summary>The operations matrix that the portal catalog reads</summary>
@@ -305,6 +369,23 @@ The operations matrix lists each operation that the pinned REST specification, t
 | `POST /keys/{key-name}/{key-version}/unwrapkey` (`unwrapKey`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/Cryptography/RemoteCryptographyClient.cs#L183, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json) | Implemented | test `test_dotnet_crypto_wrap_and_encrypt` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs) |
 | `POST /keys/{key-name}/{key-version}/encrypt` (`encrypt`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/Cryptography/RemoteCryptographyClient.cs#L59, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json) | Implemented | test `test_dotnet_crypto_wrap_and_encrypt` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs) |
 | `POST /keys/{key-name}/{key-version}/decrypt` (`decrypt`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/Cryptography/RemoteCryptographyClient.cs#L97, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json) | Implemented | test `test_dotnet_crypto_wrap_and_encrypt` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs) |
+| `POST /certificates/{certificate-name}/create` (`create certificate`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L226, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_create_self_signed` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `POST /certificates/{certificate-name}/import` (`import certificate`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1038, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_import_pfx` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `GET /certificates/{certificate-name}/{certificate-version}` (`get certificate`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L580, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_x509_public_part` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `PATCH /certificates/{certificate-name}/{certificate-version}` (`update properties`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L680, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_update_properties` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `GET /certificates` (`list certificates`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1084, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_list_pages` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `GET /certificates/{certificate-name}/versions` (`list certificate versions`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1120, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_second_version` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `GET /certificates/{certificate-name}/policy` (`get certificate policy`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1195, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_policy_read_update` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `PATCH /certificates/{certificate-name}/policy` (`update certificate policy`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1247, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_policy_read_update` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `GET /certificates/{certificate-name}/pending` (`get certificate operation`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1558, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_pending_read` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `PATCH /certificates/{certificate-name}/pending` (`update certificate operation`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1805, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_pending_cancel` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `DELETE /certificates/{certificate-name}/pending` (`delete certificate operation`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1836, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_pending_delete` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `POST /certificates/{certificate-name}/pending/merge` (`merge certificate`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1722, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_merge` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `DELETE /certificates/{certificate-name}` (`delete certificate`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L745, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_soft_delete_cycle` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `GET /deletedcertificates` (`list deleted certificates`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1150, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_soft_delete_cycle` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `GET /deletedcertificates/{certificate-name}` (`get deleted certificate`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L794, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_soft_delete_cycle` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `POST /deletedcertificates/{certificate-name}/recover` (`recover certificate`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L845, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_soft_delete_cycle` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
+| `DELETE /deletedcertificates/{certificate-name}` (`purge deleted certificate`) | Data | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L893, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json) | Implemented | test `test_kvc_soft_delete_cycle` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs) |
 | `PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}` (`Vaults_CreateOrUpdate`) | Control | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.ResourceManager.KeyVault 1.5.0: sdk/keyvault/Azure.ResourceManager.KeyVault/src/Generated/RestOperations/VaultsRestOperations.cs#L67, Azure SDK azure-mgmt-keyvault 14.1.0: sdk/keyvault/azure-mgmt-keyvault/azure/mgmt/keyvault/operations/_operations.py#L95, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json), [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json) | Implemented | test [a_vault_created_through_resource_manager_serves_secrets_at_its_uri_until_deleted](../../../crates/azure-double/tests/key_vault_endpoint.rs); test [resource_manager_checks_the_caller_the_subscription_and_the_vault_document](../../../crates/azure-double/tests/key_vault_endpoint.rs); case `dotnet.vault-create` in [Program.cs](../../../tests/acceptance/key-vault-endpoint/dotnet/Program.cs) |
 | `GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}` (`Vaults_Get`) | Control | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.ResourceManager 1.14.0: sdk/resourcemanager/Azure.ResourceManager/src/ArmClient.cs#L88; builder: https://github.com/Azure/azure-sdk-for-net/blob/1dca6e97df8ba41b7e5397ad835838a91198ee85/sdk/keyvault/Azure.ResourceManager.KeyVault/src/Generated/RestOperations/VaultsRestOperations.cs#L47, Azure SDK Azure.ResourceManager.KeyVault 1.5.0: sdk/keyvault/Azure.ResourceManager.KeyVault/src/Generated/RestOperations/VaultsRestOperations.cs#L47, Azure SDK azure-mgmt-keyvault 14.1.0: sdk/keyvault/azure-mgmt-keyvault/azure/mgmt/keyvault/operations/_operations.py#L67, Azure SDK azure-mgmt-core 1.6.0: sdk/core/azure-mgmt-core/azure/mgmt/core/policies/_authentication.py; builder: https://github.com/Azure/azure-sdk-for-python/blob/990e0be8976b04b4680769350862a6b0170233d4/sdk/keyvault/azure-mgmt-keyvault/azure/mgmt/keyvault/operations/_operations.py#L67, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json), [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json) | Implemented | test [a_vault_created_through_resource_manager_serves_secrets_at_its_uri_until_deleted](../../../crates/azure-double/tests/key_vault_endpoint.rs); case `dotnet.vault-get` in [Program.cs](../../../tests/acceptance/key-vault-endpoint/dotnet/Program.cs) |
 | `GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults` (`Vaults_ListByResourceGroup`) | Control | REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.ResourceManager.KeyVault 1.5.0: sdk/keyvault/Azure.ResourceManager.KeyVault/src/Generated/RestOperations/VaultsRestOperations.cs#L130, Azure SDK azure-mgmt-keyvault 14.1.0: sdk/keyvault/azure-mgmt-keyvault/azure/mgmt/keyvault/operations/_operations.py#L179, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json), [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json) | Not implemented | `501`, test [an_unrouted_path_on_a_service_listener_answers_501_naming_the_request](../../../crates/azure-double/tests/start.rs) |
@@ -326,21 +407,21 @@ Each row here adds what the matrix row that links it leaves out.
 <!-- table:coverage-details:start -->
 | Behavior | Summary | Details |
 | --- | --- | --- |
-| `dotnet-refuses-http-authentication` | Sends no authenticated request to the portal's plain-HTTP listener. | [Details](clients.yaml#L732) |
-| `api-version-rejection-details` | An HTTP regression test checks the `400`; Azure's answer is unknown. | [Details](clients.yaml#L735) |
-| `unsupported-api-version-error` | Azure Double's own `400` `BadParameter`; the write stores nothing. | [Details](clients.yaml#L738) |
-| `python-unsupported-api-version-error` | Azure Double's own `400` `BadParameter`; the write stores nothing. | [Details](clients.yaml#L741) |
-| `python-wildcard-vault-name` | Covers the Python challenge policy's resource check. | [Details](clients.yaml#L744) |
-| `python-unconfigured-vault-name` | Azure Double's own `421` naming both hosts; the write stores nothing. | [Details](clients.yaml#L747) |
-| `certificate-client-credentials` | Signs in at Azure Double's own HTTPS authority; cloud validation is unproven. | [Details](clients.yaml#L750) |
-| `unregistered-certificate-refused` | HTTP 401 with `invalid_client` and code `700027`. | [Details](clients.yaml#L753) |
-| `python-certificate-needs-instance-discovery` | Stops during discovery, before it requests a token. | [Details](clients.yaml#L756) |
-| `POST /{tenant}/oauth2/v2.0/token` | The authority listener serves it; the Key Vault listener doesn't. | [Details](clients.yaml#L759) |
-| `GET /{tenant}/v2.0/.well-known/openid-configuration` | The authority listener serves it; the Key Vault listener doesn't. | [Details](clients.yaml#L762) |
-| `GET /{tenant}/.well-known/openid-configuration` | The authority listener serves it; the Key Vault listener doesn't. | [Details](clients.yaml#L765) |
-| `GET /metadata/endpoints` | The Resource Manager listener serves it at `api-version=2022-09-01`. | [Details](clients.yaml#L768) |
-| `ResourceGroups_CreateOrUpdate` | The Resource Manager listener serves it at three api-versions. | [Details](clients.yaml#L771) |
-| `ResourceGroups_Get` | The Resource Manager listener serves it at three api-versions. | [Details](clients.yaml#L774) |
-| `Subscriptions_List` | The Resource Manager listener serves it at three api-versions. | [Details](clients.yaml#L777) |
-| `Tenants_List` | The Resource Manager listener serves it at three api-versions. | [Details](clients.yaml#L780) |
+| `dotnet-refuses-http-authentication` | Sends no authenticated request to the portal's plain-HTTP listener. | [Details](clients.yaml#L983) |
+| `api-version-rejection-details` | An HTTP regression test checks the `400`; Azure's answer is unknown. | [Details](clients.yaml#L986) |
+| `unsupported-api-version-error` | Azure Double's own `400` `BadParameter`; the write stores nothing. | [Details](clients.yaml#L989) |
+| `python-unsupported-api-version-error` | Azure Double's own `400` `BadParameter`; the write stores nothing. | [Details](clients.yaml#L992) |
+| `python-wildcard-vault-name` | Covers the Python challenge policy's resource check. | [Details](clients.yaml#L995) |
+| `python-unconfigured-vault-name` | Azure Double's own `421` naming both hosts; the write stores nothing. | [Details](clients.yaml#L998) |
+| `certificate-client-credentials` | Signs in at Azure Double's own HTTPS authority; cloud validation is unproven. | [Details](clients.yaml#L1001) |
+| `unregistered-certificate-refused` | HTTP 401 with `invalid_client` and code `700027`. | [Details](clients.yaml#L1004) |
+| `python-certificate-needs-instance-discovery` | Stops during discovery, before it requests a token. | [Details](clients.yaml#L1007) |
+| `POST /{tenant}/oauth2/v2.0/token` | The authority listener serves it; the Key Vault listener doesn't. | [Details](clients.yaml#L1010) |
+| `GET /{tenant}/v2.0/.well-known/openid-configuration` | The authority listener serves it; the Key Vault listener doesn't. | [Details](clients.yaml#L1013) |
+| `GET /{tenant}/.well-known/openid-configuration` | The authority listener serves it; the Key Vault listener doesn't. | [Details](clients.yaml#L1016) |
+| `GET /metadata/endpoints` | The Resource Manager listener serves it at `api-version=2022-09-01`. | [Details](clients.yaml#L1019) |
+| `ResourceGroups_CreateOrUpdate` | The Resource Manager listener serves it at three api-versions. | [Details](clients.yaml#L1022) |
+| `ResourceGroups_Get` | The Resource Manager listener serves it at three api-versions. | [Details](clients.yaml#L1025) |
+| `Subscriptions_List` | The Resource Manager listener serves it at three api-versions. | [Details](clients.yaml#L1028) |
+| `Tenants_List` | The Resource Manager listener serves it at three api-versions. | [Details](clients.yaml#L1031) |
 <!-- table:coverage-details:end -->

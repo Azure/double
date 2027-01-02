@@ -314,10 +314,13 @@ dependencies = [
  "azure-double-directory",
  "azure-double-provider",
  "azure-double-state",
+ "azure-double-tls",
  "base64 0.23.1",
  "percent-encoding",
+ "rcgen",
  "ring",
  "serde_json",
+ "time",
 ]
 
 [[package]]

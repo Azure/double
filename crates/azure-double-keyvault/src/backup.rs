@@ -9,6 +9,7 @@ use azure_double_state::Precondition;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 
+use crate::certificates::managed;
 use crate::{KeyVault, Secret, SecretState, SecretVersion};
 
 pub(crate) fn backup(vault: &KeyVault, name: &str) -> Response {
@@ -18,6 +19,9 @@ pub(crate) fn backup(vault: &KeyVault, name: &str) -> Response {
             &json!({"error":{"code":"SecretNotFound","message":format!("BackupSecret: secret '{name}' was not found.")}}),
         );
     };
+    if secret.managed {
+        return managed::refused(vault, "secret", name, "backup");
+    }
     let versions = secret
         .versions
         .iter()
@@ -80,10 +84,11 @@ pub(crate) fn restore(vault: &KeyVault, call: &Call<'_>, configuration: &Value) 
     // https://learn.microsoft.com/en-us/answers/questions/1328126/key-restoration-from-backup.
     // Unlike recover() (see its doc comment in store.rs), this path IS reachable: a backup blob
     // names an arbitrary secret, which can match a live secret that was never deleted at all.
-    if let Some(entry) = vault.secrets.get(name.as_str()) {
+    if let Some(entry) = vault.secrets.get(&KeyVault::stored(&name)) {
         return match &*entry.value {
             SecretState::Live(_) => vault.live_secret_conflict(),
             SecretState::Deleted(_) => vault.recoverable_conflict(),
+            SecretState::Certificate => managed::refused(vault, "secret", &name, "restore"),
         };
     }
     let Some(latest) = secret.versions.last() else {
@@ -95,7 +100,11 @@ pub(crate) fn restore(vault: &KeyVault, call: &Call<'_>, configuration: &Value) 
     let item = vault.item(call, configuration, &secret, latest, false, true);
     if vault
         .secrets
-        .put(&name, SecretState::Live(secret), Precondition::Absent)
+        .put(
+            &KeyVault::stored(&name),
+            SecretState::Live(secret),
+            Precondition::Absent,
+        )
         .is_err()
     {
         return vault.live_secret_conflict();
@@ -141,5 +150,6 @@ fn read_backup(bytes: &[u8]) -> Option<Secret> {
     Some(Secret {
         name: document.get("name")?.as_str()?.to_owned(),
         versions,
+        managed: false,
     })
 }

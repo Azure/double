@@ -1,4 +1,4 @@
-//! The Azure Key Vault secrets and keys data-plane provider.
+//! The Azure Key Vault secrets, keys and certificates data-plane provider.
 //!
 //! The [Key Vault provider](https://github.com/Azure/double/blob/main/docs/services/key-vault/README.md)
 //! keeps versioned secret and key state, performs the cryptographic operations of its keys, and
@@ -24,7 +24,9 @@ use serde_json::{Value, json};
 mod authentication;
 mod authority;
 mod backup;
+mod certificates;
 mod declaration;
+mod der;
 mod keys;
 mod paging;
 mod routing;
@@ -63,6 +65,8 @@ struct SecretVersion {
 struct Secret {
     name: String,
     versions: Vec<SecretVersion>,
+    /// Whether a certificate manages the secret.
+    managed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -76,14 +80,18 @@ struct DeletedSecret {
 enum SecretState {
     Live(Secret),
     Deleted(DeletedSecret),
+    /// The name belongs to a certificate, whose secret [`certificates::managed::secret`] reads.
+    Certificate,
 }
 
-/// A stateful Key Vault secrets and keys provider.
+/// A stateful Key Vault secrets, keys and certificates provider.
 #[derive(Debug)]
 pub struct KeyVault {
     secrets: Store<SecretState>,
     /// The vault's keys, live or deleted, by name.
     keys: Store<keys::KeyState>,
+    /// The vault's certificates, live or deleted, by name.
+    certificates: Store<certificates::CertificateState>,
     directory: Arc<Directory>,
     configuration: Store<Value>,
     /// Cached OIDC discovery documents and JWKS, keyed by their metadata URL, alongside the
@@ -148,6 +156,7 @@ impl KeyVault {
         Self {
             secrets: Store::new(),
             keys: Store::new(),
+            certificates: Store::new(),
             directory,
             configuration: Store::new(),
             authority_cache: Store::new(),
@@ -429,15 +438,33 @@ impl KeyVault {
         if include_value {
             item.insert("value".to_owned(), json!(version.value));
         }
+        if secret.managed {
+            item.insert("managed".to_owned(), json!(true));
+            if include_value {
+                let key = keys::identifier(&secret.name, Some(&version.version));
+                item.insert(
+                    "kid".to_owned(),
+                    json!(format!("{}keys/{key}", self.origin(call))),
+                );
+                item.insert("isPlatformManaged".to_owned(), json!(false));
+            }
+        }
         Value::Object(item)
+    }
+
+    /// The name that the vault's stores hold an object by, because Key Vault compares names without
+    /// regard to letter case. The object keeps the name it was created with.
+    fn stored(name: &str) -> String {
+        name.to_ascii_lowercase()
     }
 
     fn secret(&self, name: &str) -> Option<Secret> {
         self.secrets
-            .get(name)
+            .get(&Self::stored(name))
             .and_then(|entry| match &*entry.value {
                 SecretState::Live(secret) => Some(secret.clone()),
                 SecretState::Deleted(_) => None,
+                SecretState::Certificate => certificates::managed::secret(self, name, true),
             })
     }
 
@@ -530,9 +557,10 @@ impl Provider for KeyVault {
                                                 | "backup"
                                                 | "restore"
                                         )
-                                    ) || permission
-                                        .as_str()
-                                        .is_some_and(|name| keys::PERMISSIONS.contains(&name))
+                                    ) || permission.as_str().is_some_and(|name| {
+                                        keys::PERMISSIONS.contains(&name)
+                                            || certificates::PERMISSIONS.contains(&name)
+                                    })
                                 })
                             })
                         })
@@ -542,7 +570,7 @@ impl Provider for KeyVault {
                     .is_none_or(Value::is_boolean);
             if !valid {
                 return Err(ManagementError::invalid_input(
-                    "The vault configuration is invalid. Supply an imported tenant, an authority origin at localhost, 127.0.0.1 or the sign-in authority Azure Double serves, and operation grants: secret permissions such as get, and key permissions such as keys/get.",
+                    "The vault configuration is invalid. Supply an imported tenant, an authority origin at localhost, 127.0.0.1 or the sign-in authority Azure Double serves, and operation grants: secret permissions such as get, key permissions such as keys/get, and certificate permissions such as certificates/get.",
                 ));
             }
             if !vault_origin::accepts_vault_name(

@@ -47,6 +47,7 @@ mod graph_service_principals;
 mod init;
 mod key_vault_authorization;
 mod key_vault_backup;
+mod key_vault_certificates;
 mod key_vault_endpoint;
 mod key_vault_service_time;
 mod key_vault_wildcard_origin;

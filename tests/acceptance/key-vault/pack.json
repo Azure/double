@@ -918,6 +918,491 @@
           "version": "4.11.0"
         }
       }
+    },
+    {
+      "case": {
+        "id": "kvc-create-self-signed",
+        "kind": "state-transition",
+        "initial_state": "A vault in the double's configuration holds no certificate with the test's name. The service principal the test signs in as with ClientSecretCredential, registered with the Entra double, has certificate permissions on the vault. An earlier request in the process has already answered the vault's challenge.",
+        "action": "The test and Azure Double run on the same machine, offline, with network egress denied, and No Azure subscription is used. With the released .NET client Azure.Security.KeyVault.Certificates 4.10.0, StartCreateCertificate(name, policy) creates a self-signed certificate (issuer Self, x509_props.subject CN=<test name>, key_props.kty RSA, key_size 2048, secret_props.contentType application/x-pkcs12) with POST /certificates/{name}/create?api-version=2026-04-01. The test waits for the create operation to complete: WaitForCompletion polls GET /certificates/{name}/pending. GetCertificate(name) then sends GET /certificates/{name}.",
+        "expected_result": "POST create returns 202 with a CertificateOperation: id https://{vault}/certificates/{name}/pending, issuer.name Self, csr, cancellation_requested false, status inProgress, and request_id. Polling ends when GET pending returns status completed. GET /certificates/{name} returns 200 with a CertificateBundle: id https://{vault}/certificates/{name}/{version}, kid, sid, x5t (the base64url thumbprint), cer, policy (key_props, secret_props with contentType application/x-pkcs12, x509_props with the requested subject, issuer.name Self, attributes), and attributes (enabled true, nbf, exp, created, updated, recoveryLevel). The client's KeyVaultCertificateWithPolicy exposes the ID, the version (the last segment of id), the thumbprint, the policy, and the attributes.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare the statuses, issuer.name, cancellation_requested, status, policy.secret_props.contentType, subject, kty, key_size, and attributes.enabled exactly. The version, request_id, csr, cer, x5t, kid, and sid are generated: check that they're present, that the version in id also ends kid and sid, and that x5t is base64url. Unixtime attributes are checked as numbers with created <= updated and nbf < exp. The number of inProgress polls and Retry-After values aren't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults. Instance discovery by MSAL fails offline and MSAL continues, as discovery records.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-x509-public-part",
+        "kind": "positive",
+        "initial_state": "kvc-create-self-signed created the certificate with subject CN=<test name> and an RSA 2048 key policy.",
+        "action": "GetCertificate(name) sends GET /certificates/{name}?api-version=2026-04-01, and the test parses the bundle's cer, the certificate's public part, as an X.509 certificate.",
+        "expected_result": "cer parses as an X.509 certificate whose subject is the policy's x509_props.subject (CN=<test name>) and whose public key type is the policy's key_props.kty, RSA, with a 2048-bit modulus as key_size asked. For a self-signed certificate, issuer equals subject.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare the subject, issuer, key algorithm, and key size exactly. Serial number, validity instants, and signature bytes are generated and aren't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-download-pkcs12",
+        "kind": "positive",
+        "initial_state": "A completed self-signed certificate whose policy's secret_props.contentType is application/x-pkcs12. An earlier request in the process has already answered the vault's challenge.",
+        "action": "DownloadCertificate(name) sends GET /certificates/{name}/?api-version=2026-04-01 (with a trailing slash), then GET on the bundle's sid, /secrets/{name}/{version}?api-version=2026-04-01, to read the secret that holds the certificate.",
+        "expected_result": "GET /certificates/{name}/ returns 200 with the latest CertificateBundle. GET on the sid returns 200 with a SecretBundle whose contentType is application/x-pkcs12, the content type the policy named, and whose value is base64 PKCS#12 holding the certificate and its private key. The client returns an X509Certificate2 with HasPrivateKey true and the same public certificate as the bundle's cer.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L358-L410",
+          "license": "MIT",
+          "version": "4.10.0"
+        },
+        "comparison_rules": "Compare the statuses and contentType exactly, and that the decoded PKCS#12 holds a private key that matches the certificate's public key. The key, certificate bytes, version, and timestamps are generated and aren't compared by value.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-download-pem-versioned",
+        "kind": "positive",
+        "initial_state": "A completed self-signed certificate whose policy's secret_props.contentType is application/x-pem-file. An earlier request in the process has already answered the vault's challenge.",
+        "action": "DownloadCertificate(name, version) sends GET /certificates/{name}/{version}?api-version=2026-04-01, then GET on the bundle's sid, /secrets/{name}/{version}?api-version=2026-04-01, to read the secret that holds the certificate.",
+        "expected_result": "GET /certificates/{name}/{version} returns 200 with that version's CertificateBundle. GET on the sid returns 200 with a SecretBundle whose contentType is application/x-pem-file, the content type the policy named, and whose value is PEM text holding the private key and the certificate. The client returns an X509Certificate2 with HasPrivateKey true and the same public certificate as the bundle's cer.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L358-L410",
+          "license": "MIT",
+          "version": "4.10.0"
+        },
+        "comparison_rules": "Compare the statuses and contentType exactly, and that the PEM's private key matches the certificate's public key. Key and certificate bytes, the version, and timestamps are generated and aren't compared by value.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-existing-keeps-working",
+        "kind": "positive",
+        "initial_state": "A vault in the double's configuration, whose grants name the caller's certificate permissions, with no certificates. An earlier request in the process has already answered the vault's challenge.",
+        "action": "In that vault, the test creates a self-signed certificate with StartCreateCertificate and WaitForCompletion. DownloadCertificate(name) then reads the certificate's secret through the existing secrets endpoint, GET /secrets/{name}/{version}?api-version=2026-04-01.",
+        "expected_result": "Everything it does today keeps working: a configured vault serves the certificate operations once its grants name their permissions, and the existing secrets endpoint answers the certificate's secret with 200 and a SecretBundle with id https://{vault}/secrets/{name}/{version}, value, and contentType, as secrets.json defines.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare the status, the id's form, and contentType exactly. The secret's value and version are generated and are checked for presence.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults. The existing vault and secret scenarios of the Key Vault acceptance suite run in the same acceptance job and still pass.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-second-version",
+        "kind": "state-transition",
+        "initial_state": "kvc-create-self-signed created version v1 of the test's certificate. An earlier request in the process has already answered the vault's challenge.",
+        "action": "StartCreateCertificate(name, policy) and WaitForCompletion create a second version, v2. GetCertificate(name) reads the latest version by name with GET /certificates/{name}?api-version=2026-04-01. GetCertificateVersion(name, v1) reads the earlier version by its version with GET /certificates/{name}/{v1}. GetPropertiesOfCertificateVersions(name) lists the certificate's versions with GET /certificates/{name}/versions.",
+        "expected_result": "The second create returns 202 and completes. GET /certificates/{name} returns 200 with a bundle whose id ends in /{v2}, with its policy. GET /certificates/{name}/{v1} returns 200 with a bundle whose id ends in /{v1}, with v1's cer and x5t, which differ from v2's. GET versions returns 200 with CertificateListResult pages whose value items (id https://{vault}/certificates/{name}/{version}, attributes, x5t) are exactly v1 and v2, and the last page has no nextLink.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare the set of version IDs, the statuses, and which version each read returns. Version strings, cer, x5t, and timestamps are generated: compare them only for equality between reads of the same version and inequality between v1 and v2. Order within the version list and page boundaries aren't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-list-pages",
+        "kind": "positive",
+        "initial_state": "The vault holds 26 completed certificates that the test created, one more than the 25 items the specification lets one page hold. An earlier request in the process has already answered the vault's challenge.",
+        "action": "GetPropertiesOfCertificates() lists the certificates of a vault with GET /certificates?api-version=2026-04-01 and iterates AsPages(), following each nextLink.",
+        "expected_result": "Each page returns 200 with a CertificateListResult of at most 25 CertificateItems (id naming the certificate, attributes, tags, x5t), and a nextLink while more remain. With 26 certificates there are at least two pages, the last page's nextLink is absent or null, and every certificate appears exactly once across the pages.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare the set of certificate names, the page-size limit, and that there are at least two pages. Order, exact page boundaries, and the nextLink token's form aren't compared; generated x5t and timestamps are checked for presence.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-policy-read-update",
+        "kind": "state-transition",
+        "initial_state": "A completed self-signed certificate whose policy has x509_props.validity_months 12. An earlier request in the process has already answered the vault's challenge.",
+        "action": "The test reads and updates a certificate's policy: GetCertificatePolicy(name) sends GET /certificates/{name}/policy?api-version=2026-04-01; UpdateCertificatePolicy(name, policy) with validity_months 24 sends PATCH /certificates/{name}/policy; a second GetCertificatePolicy reads it back.",
+        "expected_result": "The first GET returns 200 with a CertificatePolicy: id https://{vault}/certificates/{name}/policy, key_props, secret_props, x509_props (subject, validity_months 12), issuer.name Self, and attributes. PATCH returns 200 with the CertificatePolicy now carrying validity_months 24, and the second GET returns the same updated policy.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare id, subject, validity_months, and issuer.name exactly. Policy attributes created and updated are unixtime values checked as numbers.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-update-properties",
+        "kind": "state-transition",
+        "initial_state": "A completed, enabled certificate with no tags. An earlier request in the process has already answered the vault's challenge.",
+        "action": "The test sets the enabled flag to false and tags {\"env\": \"test\"} on the properties that GetCertificate(name) returned, and UpdateCertificateProperties sends PATCH /certificates/{name}/{version}?api-version=2026-04-01 with attributes.enabled false and tags.",
+        "expected_result": "PATCH returns 200 with a CertificateBundle whose attributes.enabled is false and whose tags are exactly {\"env\": \"test\"}. The client's KeyVaultCertificate shows Properties.Enabled false and those tags.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare attributes.enabled and tags exactly. attributes.updated is a unixtime value no earlier than before the update.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-import-pfx",
+        "kind": "state-transition",
+        "initial_state": "The vault holds no certificate with the test's name. The test generated a self-signed RSA certificate with its private key locally and exported it as a password-protected PFX. An earlier request in the process has already answered the vault's challenge.",
+        "action": "The test imports a certificate with its private key: ImportCertificate with ImportCertificateOptions(name, pfx bytes), the password, and a policy whose secret_props.contentType is application/x-pkcs12 sends POST /certificates/{name}/import?api-version=2026-04-01 with value (base64 PFX) and pwd. GetCertificate(name) then reads it back with GET /certificates/{name}.",
+        "expected_result": "Import returns 200 with a CertificateBundle whose cer is the imported certificate's DER and whose policy.secret_props.contentType is application/x-pkcs12. GET /certificates/{name} reads it back with 200, the same id, and the same cer.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare cer to the imported certificate byte for byte, and contentType exactly. The version, kid, sid, x5t, and timestamps are generated and are checked for presence and agreement between the two reads.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-import-pem",
+        "kind": "state-transition",
+        "initial_state": "The vault holds no certificate with the test's name. The test generated a self-signed RSA certificate with its private key locally and wrote both as PEM text. An earlier request in the process has already answered the vault's challenge.",
+        "action": "The test imports a certificate with its private key: ImportCertificate with ImportCertificateOptions(name, PEM bytes) and a policy whose secret_props.contentType is application/x-pem-file sends POST /certificates/{name}/import?api-version=2026-04-01 with the PEM text as value. GetCertificate(name) then reads it back with GET /certificates/{name}.",
+        "expected_result": "Import returns 200 with a CertificateBundle whose cer is the imported certificate's DER and whose policy.secret_props.contentType is application/x-pem-file. GET /certificates/{name} reads it back with 200, the same id, and the same cer.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare cer to the imported certificate byte for byte, and contentType exactly. The version, kid, sid, x5t, and timestamps are generated and are checked for presence and agreement between the two reads.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-pending-read",
+        "kind": "positive",
+        "initial_state": "StartCreateCertificate has just started a self-signed create for the test's certificate. An earlier request in the process has already answered the vault's challenge.",
+        "action": "The test reads a pending create operation: GetCertificateOperation(name) sends GET /certificates/{name}/pending?api-version=2026-04-01.",
+        "expected_result": "200 with a CertificateOperation: id https://{vault}/certificates/{name}/pending, issuer.name Self, csr, cancellation_requested false, status inProgress or completed, and request_id.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare id, issuer.name, and cancellation_requested exactly; status is either inProgress or completed. csr and request_id are generated and checked for presence.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults. How long the operation stays inProgress is the double's choice, which no source settles.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-pending-cancel",
+        "kind": "state-transition",
+        "initial_state": "The vault holds no certificate with the test's name. An earlier request in the process has already answered the vault's challenge.",
+        "action": "StartCreateCertificate starts a self-signed create. While the operation is inProgress, the test cancels it: CertificateOperation.Cancel() sends PATCH /certificates/{name}/pending?api-version=2026-04-01 with {\"cancellation_requested\": true}. UpdateStatus() then sends GET /certificates/{name}/pending.",
+        "expected_result": "PATCH returns 200 with the CertificateOperation, cancellation_requested true and status inProgress. A later GET pending returns status cancelled, and the client's polling stops.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateOperation.cs#L117-L160",
+          "license": "MIT",
+          "version": "4.10.0"
+        },
+        "comparison_rules": "Compare cancellation_requested and the final status exactly. The number of GET polls before status reads cancelled isn't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults. The double keeps a self-signed create inProgress long enough for an immediate cancel, as the recording shows Azure doing.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-pending-delete",
+        "kind": "state-transition",
+        "initial_state": "The vault holds no certificate with the test's name. An earlier request in the process has already answered the vault's challenge.",
+        "action": "StartCreateCertificate starts a self-signed create. While the operation is inProgress, the test deletes one: CertificateOperation.Delete() sends DELETE /certificates/{name}/pending?api-version=2026-04-01. UpdateStatus() then sends GET /certificates/{name}/pending.",
+        "expected_result": "DELETE returns 200 with the CertificateOperation. The later GET pending returns 404 with error.code PendingCertificateNotFound, which the client treats as a deleted operation.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateOperation.cs#L117-L160",
+          "license": "MIT",
+          "version": "4.10.0"
+        },
+        "comparison_rules": "Compare the statuses and error.code exactly. Ignore error.message.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults. The double keeps a self-signed create inProgress long enough for an immediate delete, as the recording shows Azure doing.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-soft-delete-cycle",
+        "kind": "state-transition",
+        "initial_state": "A vault with soft delete in the double's configuration holds the test's completed certificate. An earlier request in the process has already answered the vault's challenge.",
+        "action": "In the vault with soft delete, StartDeleteCertificate(name) sends DELETE /certificates/{name}?api-version=2026-04-01, and WaitForCompletion polls GET /deletedcertificates/{name}. The test reads the deleted certificate with GetDeletedCertificate(name). It recovers it with StartRecoverDeletedCertificate(name), POST /deletedcertificates/{name}/recover, and WaitForCompletion polls GET /certificates/{name}. The test deletes it again with StartDeleteCertificate and WaitForCompletion, and purges it with PurgeDeletedCertificate(name), DELETE /deletedcertificates/{name}.",
+        "expected_result": "DELETE returns 200 with a DeletedCertificateBundle: id, recoveryId https://{vault}/deletedcertificates/{name}, deletedDate, scheduledPurgeDate, cer, x5t, and attributes with recoveryLevel. GET /deletedcertificates/{name} returns 200 with that DeletedCertificateBundle, and GET /certificates/{name} returns 404 while the certificate is deleted. Recover returns 200 with the CertificateBundle, and polling GET /certificates/{name} ends at 200 with the same id and cer. The second delete returns 200, and GET /deletedcertificates/{name} reaches 200. Purge returns 204, after which GET /deletedcertificates/{name} and GET /certificates/{name} both return 404.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare statuses, recoveryId, id, and cer exactly. deletedDate and scheduledPurgeDate are unixtime values, with scheduledPurgeDate later than deletedDate by the vault's recoverableDays. The number of polls isn't compared, and error bodies on the 404s are compared only by status.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults. The vault's soft delete allows recover and purge.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-not-found",
+        "kind": "negative",
+        "initial_state": "The vault has never held a certificate named missing-certificate. An earlier request in the process has already answered the vault's challenge.",
+        "action": "GetCertificate(\"missing-certificate\") sends GET /certificates/missing-certificate?api-version=2026-04-01.",
+        "expected_result": "404 with a KeyVaultError body whose error.code is CertificateNotFound. The client throws RequestFailedException with Status 404 and ErrorCode CertificateNotFound.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/dotnet/api/overview/azure/security.keyvault.certificates-readme?view=azure-dotnet",
+          "license": "Microsoft Learn content, under the terms at https://learn.microsoft.com/legal/termsofuse",
+          "retrieved_on": "2026-12-27",
+          "content": "A missing certificate returns 404 with {\"error\":{\"code\":\"CertificateNotFound\",\"message\":\"Certificate not found: MyCertificate\"}}."
+        },
+        "comparison_rules": "Compare the status and error.code exactly. Ignore error.message, whose text no REST contract or recording settles.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-forbidden-status",
+        "kind": "negative",
+        "initial_state": "The vault holds the test's certificate. A second service principal, registered with the Entra double, has no certificate permission under the vault's existing grant check. The process has already answered the vault's challenge.",
+        "action": "A CertificateClient with ClientSecretCredential for the ungranted principal calls GetCertificate(name), GET /certificates/{name}?api-version=2026-04-01.",
+        "expected_result": "403 Forbidden, which Learn documents as Insufficient Permissions, with a KeyVaultError body that carries error.code. The client throws RequestFailedException with Status 403, and the certificate is unchanged.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/key-vault/general/rest-error-codes",
+          "license": "Microsoft Learn content, under the terms at https://learn.microsoft.com/legal/termsofuse",
+          "retrieved_on": "2026-12-27",
+          "content": "HTTP 403: Insufficient Permissions."
+        },
+        "comparison_rules": "Compare the status exactly, and that the body is a KeyVaultError with a non-empty error.code. The error.code value is kvc-forbidden-code's open question and isn't compared here.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-merge",
+        "kind": "state-transition",
+        "initial_state": "A vault holds no certificate with the test's name. The service principal the test signs in as with ClientSecretCredential has certificate permissions on the vault, and an earlier request in the process has already answered the vault's challenge.",
+        "action": "StartCreateCertificate(name, policy) with issuer Unknown returns an operation with a certificate signing request. The test signs that request with a certificate authority it makes, and MergeCertificate(name, [leaf, authority]) sends both with POST /certificates/{name}/pending/merge. The test reads the operation and the certificate, and downloads the certificate with its private key.",
+        "expected_result": "The operation stays inProgress until the merge. The request has the policy's subject. The merge returns 201 with a CertificateBundle whose cer is the signed leaf. The operation then reads completed, GET /certificates/{name} returns 200 with the same id and cer, and the downloaded private key matches the leaf's public key.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json",
+          "license": "MIT",
+          "version": "fa06e2af4f58983b56fcafb486e902eb36601b8d"
+        },
+        "comparison_rules": "Compare the statuses, the subject, and cer exactly. The key, the serial number, and the signatures are generated.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-mixed-case-name",
+        "kind": "state-transition",
+        "initial_state": "A vault holds no certificate with the test's name. The service principal the test signs in as with ClientSecretCredential has certificate permissions on the vault, and an earlier request in the process has already answered the vault's challenge.",
+        "action": "The test creates a certificate with a name in mixed case. It reads the latest version, the version, and the list of versions with the name in mixed, lower, and upper case, and with the version in upper case. It creates the name again in upper case, lists the certificates, deletes the name in lower case, and reads the deleted certificate in upper case.",
+        "expected_result": "Each read returns 200 with the same certificate. The second create makes a second version of the one certificate. The list holds one certificate. The deleted certificate reads with 200, and GET /certificates/{name} then returns 404.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/key-vault/general/about-keys-secrets-certificates",
+          "license": "Microsoft Learn content, under the terms at https://learn.microsoft.com/legal/termsofuse",
+          "version": "retrieved 2027-01-02"
+        },
+        "comparison_rules": "Compare the statuses, cer, and the number of certificates and versions exactly. The casing of the name in a returned id isn't compared.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-key-signs",
+        "kind": "positive",
+        "initial_state": "A vault holds no certificate with the test's name. The service principal the test signs in as with ClientSecretCredential has certificate permissions on the vault, and an earlier request in the process has already answered the vault's challenge. The principal also has the keys/get and keys/sign permissions.",
+        "action": "The test creates a self-signed RSA certificate. A CryptographyClient 4.11.0 for the bundle's kid signs a message with RS256, and the test verifies the signature with the public key in cer.",
+        "expected_result": "The key of the certificate signs with 200, and the certificate's public key verifies the signature.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/key-vault/certificates/about-certificates",
+          "license": "Microsoft Learn content, under the terms at https://learn.microsoft.com/legal/termsofuse",
+          "version": "retrieved 2027-01-02"
+        },
+        "comparison_rules": "Compare the key ID of the result with kid exactly, and that the signature verifies. The signature is generated.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-deleted-name-conflict",
+        "kind": "negative",
+        "initial_state": "A vault holds no certificate with the test's name. The service principal the test signs in as with ClientSecretCredential has certificate permissions on the vault, and an earlier request in the process has already answered the vault's challenge. The principal also has the secret get and set permissions.",
+        "action": "The test creates a certificate and deletes it. It creates a certificate and sets a secret with the same name, purges the deleted certificate, and sets the secret again.",
+        "expected_result": "The create and the first set return 409 while the deleted certificate keeps the name. The purge returns 204, and the second set returns 200.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview",
+          "license": "Microsoft Learn content, under the terms at https://learn.microsoft.com/legal/termsofuse",
+          "version": "retrieved 2027-01-02"
+        },
+        "comparison_rules": "Compare the statuses exactly. Ignore error.code and error.message.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-challenge-probe",
+        "kind": "positive",
+        "initial_state": "For each operation, the vault holds only what the operation needs, which the test prepares with requests of its own. The client library's static challenge cache is empty.",
+        "action": "CertificateClient 4.10.0 sends each of CreateCertificate, GetCertificateOperation, UpdateCertificateOperation, DeleteCertificateOperation, GetCertificate, UpdateCertificate, GetCertificateVersions, GetCertificates, GetCertificatePolicy, UpdateCertificatePolicy, ImportCertificate, DeleteCertificate, GetDeletedCertificate, RecoverDeletedCertificate, and PurgeDeletedCertificate as its first request to the vault.",
+        "expected_result": "Each probe arrives without an Authorization header and without a body. The vault answers 401 with WWW-Authenticate: Bearer, whose authorization names the tenant's authority and whose resource is a host the vault host ends with. The client accepts the challenge and resends the request with a token. No probe changes vault state.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/dc4e478610ecbcf10a7235664a3000d770f9d7d9/sdk/keyvault/Azure.Security.KeyVault.Shared/src/ChallengeBasedAuthenticationPolicy.cs",
+          "license": "MIT",
+          "version": "4.10.0"
+        },
+        "comparison_rules": "Compare the 401 status and that WWW-Authenticate is a Bearer challenge with authorization and resource parameters. Compare the tenant in authorization with the fixture's tenant. Compare the lists of certificates and versions and the deleted certificate before and after each probe.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults. The test empties the library's challenge cache before each operation.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "kvc-bearer-after-challenge",
+        "kind": "positive",
+        "initial_state": "As kvc-challenge-probe.",
+        "action": "After the 401 Bearer challenge, CertificateClient 4.10.0 resends each of CreateCertificate, GetCertificateOperation, UpdateCertificateOperation, DeleteCertificateOperation, GetCertificate, UpdateCertificate, GetCertificateVersions, GetCertificates, GetCertificatePolicy, UpdateCertificatePolicy, ImportCertificate, DeleteCertificate, GetDeletedCertificate, RecoverDeletedCertificate, and PurgeDeletedCertificate with its original body and a token from the tenant in the challenge.",
+        "expected_result": "The vault accepts each resent request. CreateCertificate returns 202, PurgeDeletedCertificate returns 204, and every other operation returns 200.",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-for-net/blob/dc4e478610ecbcf10a7235664a3000d770f9d7d9/sdk/keyvault/Azure.Security.KeyVault.Shared/src/ChallengeBasedAuthenticationPolicy.cs",
+          "license": "MIT",
+          "version": "4.10.0"
+        },
+        "comparison_rules": "Compare each resent request's status exactly. Never compare or record token text.",
+        "api_version": "2026-04-01",
+        "conditions": "Offline, network egress denied, no injected faults. The test empties the library's challenge cache before each operation.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Certificates",
+          "version": "4.10.0"
+        }
+      }
     }
   ]
 }

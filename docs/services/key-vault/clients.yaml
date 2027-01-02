@@ -269,6 +269,142 @@ operations:
         plane: Data
         source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Keys 4.11.0: sdk/keyvault/Azure.Security.KeyVault.Keys/src/Cryptography/RemoteCryptographyClient.cs#L97, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Keys/stable/2026-04-01/keys.json)'
         evidence: test `test_dotnet_crypto_wrap_and_encrypt` in [Keys.cs](../../../tests/acceptance/key-vault/dotnet/Keys.cs)
+      - method: POST
+        path: /certificates/{certificate-name}/create
+        name: create certificate
+        summary: Starts creating a certificate or a new version.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L226, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_create_self_signed` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: POST
+        path: /certificates/{certificate-name}/import
+        name: import certificate
+        summary: Imports a certificate with its private key.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1038, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_import_pfx` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: GET
+        path: /certificates/{certificate-name}/{certificate-version}
+        name: get certificate
+        summary: Gets a certificate; the version is optional.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L580, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_x509_public_part` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: PATCH
+        path: /certificates/{certificate-name}/{certificate-version}
+        name: update properties
+        summary: Updates the enabled flag and the tags.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L680, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_update_properties` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: GET
+        path: /certificates
+        name: list certificates
+        summary: Lists certificates, without their content.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1084, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_list_pages` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: GET
+        path: /certificates/{certificate-name}/versions
+        name: list certificate versions
+        summary: Lists the versions of a certificate.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1120, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_second_version` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: GET
+        path: /certificates/{certificate-name}/policy
+        name: get certificate policy
+        summary: Gets the policy of a certificate.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1195, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_policy_read_update` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: PATCH
+        path: /certificates/{certificate-name}/policy
+        name: update certificate policy
+        summary: Updates the policy for later versions.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1247, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_policy_read_update` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: GET
+        path: /certificates/{certificate-name}/pending
+        name: get certificate operation
+        summary: Gets the pending operation of a certificate.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1558, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_pending_read` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: PATCH
+        path: /certificates/{certificate-name}/pending
+        name: update certificate operation
+        summary: Asks to cancel the pending operation.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1805, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_pending_cancel` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: DELETE
+        path: /certificates/{certificate-name}/pending
+        name: delete certificate operation
+        summary: Deletes the pending operation.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1836, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_pending_delete` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: POST
+        path: /certificates/{certificate-name}/pending/merge
+        name: merge certificate
+        summary: Merges a certificate that another authority signed.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1722, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_merge` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: DELETE
+        path: /certificates/{certificate-name}
+        name: delete certificate
+        summary: Soft-deletes a certificate, its key and its secret.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L745, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_soft_delete_cycle` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: GET
+        path: /deletedcertificates
+        name: list deleted certificates
+        summary: Lists deleted certificates.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L1150, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_soft_delete_cycle` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: GET
+        path: /deletedcertificates/{certificate-name}
+        name: get deleted certificate
+        summary: Gets a deleted certificate.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L794, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_soft_delete_cycle` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: POST
+        path: /deletedcertificates/{certificate-name}/recover
+        name: recover certificate
+        summary: Recovers a deleted certificate.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L845, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_soft_delete_cycle` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
+      - method: DELETE
+        path: /deletedcertificates/{certificate-name}
+        name: purge deleted certificate
+        summary: Purges a deleted certificate.
+        status: Implemented
+        plane: Data
+        source: 'REST API specification: Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d, Azure SDK Azure.Security.KeyVault.Certificates 4.10.0: sdk/keyvault/Azure.Security.KeyVault.Certificates/src/CertificateClient.cs#L893, [Published specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Certificates/stable/2026-04-01/certificates.json)'
+        evidence: test `test_kvc_soft_delete_cycle` in [CertificateScenarios.cs](../../../tests/acceptance/key-vault/dotnet/CertificateScenarios.cs)
       - method: PUT
         path: …/vaults/{vaultName}
         name: Vaults_CreateOrUpdate
@@ -569,6 +705,121 @@ behaviors:
         status: Supported
         coverage: Supported
         evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-create-self-signed`'
+        summary: 'Creates a self-signed certificate and waits for its operation.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-x509-public-part`'
+        summary: 'The certificate''s public part matches its policy.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-download-pkcs12`'
+        summary: 'Downloads the certificate and its private key as PKCS#12.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-download-pem-versioned`'
+        summary: 'Downloads one version and its private key as PEM.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-existing-keeps-working`'
+        summary: 'Secrets keep working in a vault that holds certificates.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-second-version`'
+        summary: 'Creating a certificate again adds a version.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-list-pages`'
+        summary: 'Lists 26 certificates across pages.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-policy-read-update`'
+        summary: 'Reads the policy and updates it.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-update-properties`'
+        summary: 'Updates the enabled flag and the tags.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-import-pfx`'
+        summary: 'Imports a PKCS#12 certificate with a password.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-import-pem`'
+        summary: 'Imports a PEM certificate with its private key.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-pending-read`'
+        summary: 'Reads the pending operation of a create.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-pending-cancel`'
+        summary: 'Cancels a create.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-pending-delete`'
+        summary: 'Deletes a pending operation.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-soft-delete-cycle`'
+        summary: 'Deletes, recovers and purges a certificate.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-not-found`'
+        summary: 'A missing certificate gets `404`.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-forbidden-status`'
+        summary: 'A caller without certificate permissions gets `403`.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-merge`'
+        summary: 'Merges a certificate that another authority signed.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-mixed-case-name`'
+        summary: 'A certificate answers to its name in any case.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-key-signs`'
+        summary: 'The certificate''s key signs through the keys client.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-deleted-name-conflict`'
+        summary: 'A deleted certificate keeps its name until it is purged.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-challenge-probe`'
+        summary: 'A certificates request without a token gets a bearer challenge.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
+      - behavior: '`kvc-bearer-after-challenge`'
+        summary: 'The client signs in after the challenge and resends the request.'
+        status: Supported
+        coverage: Supported
+        evidence: 'Required. Acceptance: not run.'
       - behavior: '`authority-key-selection-and-audience-alias`'
         summary: Key Vault's own v1 metadata selection isn't documented.
         status: Not implemented
@@ -667,15 +918,15 @@ behaviors:
         coverage: Unsupported
         evidence: 'The vault doesn''t call Microsoft Graph or issue tokens. It resolves callers and direct group membership through the shared tenant directory that `azure-double tenant import` seeds, and it validates tokens from the configured authority. Sources: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow; https://learn.microsoft.com/en-us/azure/key-vault/general/assign-access-policy; https://learn.microsoft.com/en-us/azure/key-vault/general/rbac-guide'
       - behavior: Inspect the same vault and secret state through the portal, CLI and API.
-        summary: Secrets and keys are visible only through the data-plane API.
+        summary: Secrets, keys and certificates are visible only through the data-plane API.
         status: Unsupported
         coverage: Unsupported
-        evidence: 'Secrets and keys are visible only through the data-plane API. The provider adds no portal page, and its only commands, `azure-double key vault configure` and `azure-double key vault show`, manage the vault configuration. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview#supporting-interfaces; https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#create-and-manage-key-vaults'
-      - behavior: Manage certificates.
-        summary: The provider serves no certificates routes.
+        evidence: 'Secrets, keys and certificates are visible only through the data-plane API. The provider adds no portal page, and its only commands, `azure-double key vault configure` and `azure-double key vault show`, manage the vault configuration. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview#supporting-interfaces; https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#create-and-manage-key-vaults'
+      - behavior: Manage certificate contacts and issuers, and back up certificates.
+        summary: The provider answers these requests with `501`.
         status: Unsupported
         coverage: Unsupported
-        evidence: 'The provider serves no certificates routes, so those requests get `501`. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#developer-scenarios'
+        evidence: 'The provider serves certificates from the `Self` and `Unknown` issuers only, and answers contacts, issuers, backup and restore requests with `501`. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#developer-scenarios'
       - behavior: '`Vaults_List`'
         summary: The Resource Manager listener answers `501`.
         status: Unsupported

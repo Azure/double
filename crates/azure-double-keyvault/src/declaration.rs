@@ -106,7 +106,7 @@ const MANIFEST: Manifest = Manifest {
 pub fn declaration() -> Declaration {
     Declaration::new(
         "key-vault",
-        "Azure Key Vault secrets and keys.",
+        "Azure Key Vault secrets, keys and certificates.",
         |handles| {
             let directory = handles.require(&DIRECTORY)?;
             let clock = handles.require(&CLOCK)?;

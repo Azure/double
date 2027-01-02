@@ -12,9 +12,17 @@ Users read [Azure Key Vault](../../docs/services/key-vault/README.md); this page
 
 ## Key store
 
-- The vault keeps each key name's versions, with their private keys, and its active or deleted state in memory. Keys and secrets have separate names.
+- The vault keeps each key name's versions, with their private keys, and its active or deleted state in memory. Keys and secrets have separate names, unless a certificate made them. Every name ignores letter case, and answers use the spelling of its first create.
 - `RS256` signatures are deterministic, so the vault verifies one by signing the digest again and comparing the bytes.
 - Key routes use the same token check, challenge, answer headers, and API versions as secret routes.
+
+## Certificate store
+
+- The certificate store holds each certificate's versions, policy, and pending operation. The certificate's key and secret are read from it, so they can't disagree with it.
+- While the vault holds the certificate, live or deleted, the key and secret stores hold a marker under its name. So each store still decides a name by itself, without a transaction across stores. The tests in [src/certificates/tests.rs](src/certificates/tests.rs) race these writes.
+- A name that is being taken gets `409`, and a write to a certificate's key or secret gets `403`.
+- A self-signed certificate is signed on the first read of its pending operation. Nothing runs in the background.
+- A field that the policy parser doesn't take gets `501`, so a new field of the specification is never ignored.
 
 ## Request details
 
@@ -51,20 +59,28 @@ The [recording from Azure](../../tests/acceptance/key-vault/azure-exchanges.json
 
 | Part | Test |
 |---|---|
-| Headers and their order, and the client request ID returned without being asked for | [`an_answer_has_the_form_of_azures_recorded_answer`](../azure-double/tests/key_vault_authorization.rs#L259) |
-| Recorded refusal messages | [`a_refusal_has_the_message_of_azures_recorded_refusal`](../azure-double/tests/key_vault_authorization.rs#L366)<br>[`a_disabled_version_is_refused_as_azure_refuses_it`](../azure-double/tests/key_vault_authorization.rs#L415)<br>[`malformed_backup_does_not_create_a_secret`](../azure-double/tests/key_vault_backup.rs#L403) |
-| The whole `401` challenge | [`a_request_without_a_valid_token_gets_the_documented_401_and_challenge`](../azure-double/tests/key_vault_authorization.rs#L118) |
+| Headers and their order, and the client request ID returned without being asked for | [`an_answer_has_the_form_of_azures_recorded_answer`](../azure-double/tests/key_vault_authorization.rs#L264) |
+| Recorded refusal messages | [`a_refusal_has_the_message_of_azures_recorded_refusal`](../azure-double/tests/key_vault_authorization.rs#L371)<br>[`a_disabled_version_is_refused_as_azure_refuses_it`](../azure-double/tests/key_vault_authorization.rs#L420)<br>[`malformed_backup_does_not_create_a_secret`](../azure-double/tests/key_vault_backup.rs#L403) |
+| The whole `401` challenge | [`a_request_without_a_valid_token_gets_the_documented_401_and_challenge`](../azure-double/tests/key_vault_authorization.rs#L123) |
 
-The recording holds no key cases. These tests check keys against answers that Azure gave elsewhere:
+The recording holds no key or certificate cases. These tests check keys against answers that Azure gave elsewhere:
 
 | Part | Source | Test |
 |---|---|---|
-| The form of a key and its default operations | [Sessions the Azure SDK recorded](https://github.com/Azure/azure-sdk-assets/tree/cc9d54ed836f9129df63e6c73f02aedac8c20d61/net/sdk/keyvault/Azure.Security.KeyVault.Keys/tests/SessionRecords) | [`a_key_has_the_form_and_the_default_operations_of_azures_recorded_answer`](../azure-double/tests/key_vault_authorization.rs#L970) |
-| The `KeyNotFound` message | The same sessions | [`a_missing_key_has_the_message_of_azures_recorded_refusal`](../azure-double/tests/key_vault_authorization.rs#L1015) |
-| A disabled key, and an operation outside `key_ops` | [Support article](https://github.com/Azure/SelfHelpContent/blob/1a8c3632f1744628abd9330b85fb9c0251026b0a/articles/apollo/16b14503-756a-4048-bbde-89fd051952ea.md#L90)<br>[SDK troubleshooting guide](https://github.com/Azure/azure-sdk-for-net/blob/beb3c185ad8170f7459f53e51564f755995965d0/sdk/keyvault/TROUBLESHOOTING.md#L107-L119) | [`a_disabled_key_and_an_operation_outside_key_ops_are_refused_as_azure_refuses_them`](../azure-double/tests/key_vault_authorization.rs#L1042) |
+| The form of a key and its default operations | [Sessions the Azure SDK recorded](https://github.com/Azure/azure-sdk-assets/tree/cc9d54ed836f9129df63e6c73f02aedac8c20d61/net/sdk/keyvault/Azure.Security.KeyVault.Keys/tests/SessionRecords) | [`a_key_has_the_form_and_the_default_operations_of_azures_recorded_answer`](../azure-double/tests/key_vault_authorization.rs#L975) |
+| The `KeyNotFound` message | The same sessions | [`a_missing_key_has_the_message_of_azures_recorded_refusal`](../azure-double/tests/key_vault_authorization.rs#L1020) |
+| A disabled key, and an operation outside `key_ops` | [Support article](https://github.com/Azure/SelfHelpContent/blob/1a8c3632f1744628abd9330b85fb9c0251026b0a/articles/apollo/16b14503-756a-4048-bbde-89fd051952ea.md#L90)<br>[SDK troubleshooting guide](https://github.com/Azure/azure-sdk-for-net/blob/beb3c185ad8170f7459f53e51564f755995965d0/sdk/keyvault/TROUBLESHOOTING.md#L107-L119) | [`a_disabled_key_and_an_operation_outside_key_ops_are_refused_as_azure_refuses_them`](../azure-double/tests/key_vault_authorization.rs#L1047) |
 
 ## Answers not checked against Azure
 
+- No certificate answer is compared with Azure. Their form follows [the sessions that the .NET SDK recorded](https://github.com/Azure/azure-sdk-assets/tree/716989a4a0ba44a509a7b66b5b81ed92fcd778fe/net/sdk/keyvault/Azure.Security.KeyVault.Certificates), which replace most error messages.
+- These certificate answers are Azure Double's own choice:
+  - `409` for a merge or a cancel of an operation that isn't in progress, and for a name that a key or a secret has.
+  - `403` for a change to a certificate's key or secret, and `404` for reading either of them once the certificate is deleted.
+  - `404 PendingCertificateNotFound` for another `request_id`.
+  - `400` for an issuer that the vault doesn't have.
+- These certificate settings get `501`, which Azure doesn't answer: contacts, issuers, backup, restore, HSM keys, curves other than `P-256`, `nbf` and `exp` in a request, a subject with a repeated or multi-valued attribute, and `preserveCertOrder` with the leaf not first. So do PKCS#12 files in BER or with an encryption that Azure Double can't read.
+- Azure's answer to a `pwd` for an import that isn't encrypted isn't checked. Azure Double ignores it.
 - Azure's messages for a key type, size, curve, algorithm, option, or `key_ops` that Azure Double refuses, and its answer to an attribute of the wrong JSON type or `null`, aren't checked.
 - Azure's answers to an update with an empty `key_ops`, and to an elliptic curve key whose `key_ops` names `encrypt` or `wrapKey`, aren't checked. Azure Double refuses the first. It stores the second and refuses the operation itself.
 - Azure's answer to recovering a key that isn't deleted, and the inner code of a purge that purge protection refuses, aren't checked.

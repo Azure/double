@@ -11,6 +11,15 @@
           "Azure.Core": "1.53.0"
         }
       },
+      "Azure.Security.KeyVault.Certificates": {
+        "type": "Direct",
+        "requested": "[4.10.0, )",
+        "resolved": "4.10.0",
+        "contentHash": "lIcfXr3L9iHQoPI9KxQYa67UrkvPmAviatbKPZ+C07C/c5RqWEuktdTuhkaPoxzqb5x4Bls9xP4Wfl7s51cQMg==",
+        "dependencies": {
+          "Azure.Core": "1.64.0"
+        }
+      },
       "Azure.Security.KeyVault.Keys": {
         "type": "Direct",
         "requested": "[4.11.0, )",

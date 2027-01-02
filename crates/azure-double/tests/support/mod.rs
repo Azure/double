@@ -11,7 +11,13 @@ pub mod markdown_tables;
 #[path = "../../../../xtask/tests/support/pipe.rs"]
 pub mod pipe;
 pub mod ports;
-#[cfg(target_os = "linux")]
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(
+        dead_code,
+        reason = "only the Linux trust tests need the installation root"
+    )
+)]
 pub mod root_certificate;
 pub mod shell;
 pub mod support_tickets;

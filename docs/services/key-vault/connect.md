@@ -2,7 +2,7 @@
 
 [Azure Key Vault](README.md) / Connect a client
 
-Start the vault over HTTPS, configure it, and point a released secrets or keys client at it.
+Start the vault over HTTPS, configure it, and point a released secrets, keys, or certificates client at it.
 
 ## Shared setup
 
@@ -22,12 +22,12 @@ azure-double key vault configure --document vault.json --portal http://localhost
 |---|---|
 | `tenant` | The imported tenant's synthetic ID. |
 | `authority` | The test issuer's loopback origin, or Azure Double's sign-in origin. |
-| `grants` | Maps user, service principal, or group IDs to secret and key permissions. |
-| `purgeProtection` | Optional. While `true`, deleted secrets and keys can't be purged. |
+| `grants` | Maps user, service principal, or group IDs to the object permissions they have. |
+| `purgeProtection` | Optional. While `true`, deleted secrets, keys, and certificates can't be purged. |
 | `vaultName` | The one vault name the instance serves; required under a wildcard origin. |
 
 - `authority` is the test issuer's HTTP or HTTPS origin at `localhost` or `127.0.0.1`, or the origin of the sign-in authority Azure Double serves, such as `https://login.team.localhost:7402/` under [`--addressing named`](../../start-azure-double.md#choose-the-addressing), with a trailing slash. Discovery and signing-key requests use IPv4 loopback or the address of the authority's own listener. The vault rejects every other host at configuration time, including another name under the same suffix and IPv6 origins such as `http://[::1]:7402/`.
-- `grants` maps user, service-principal object, or direct-member group IDs, in any letter case, to arrays of `set`, `get`, `list`, `delete`, `recover`, `purge`, `backup`, or `restore` permissions for secrets. Key permissions start with `keys/`: `keys/create`, `keys/import`, `keys/get`, `keys/list`, `keys/update`, `keys/delete`, `keys/recover`, `keys/purge`, `keys/sign`, `keys/verify`, `keys/wrapKey`, `keys/unwrapKey`, `keys/encrypt`, and `keys/decrypt`. A secret permission grants nothing on keys. For example, `["get", "keys/get", "keys/sign"]` reads secrets, reads keys, and signs.
+- `grants` maps user, service-principal object, or direct-member group IDs, in any letter case, to arrays of `set`, `get`, `list`, `delete`, `recover`, `purge`, `backup`, or `restore` permissions for secrets. Key permissions start with `keys/`: `keys/create`, `keys/import`, `keys/get`, `keys/list`, `keys/update`, `keys/delete`, `keys/recover`, `keys/purge`, `keys/sign`, `keys/verify`, `keys/wrapKey`, `keys/unwrapKey`, `keys/encrypt`, and `keys/decrypt`. Certificate permissions start with `certificates/`: `certificates/get`, `certificates/list`, `certificates/create`, `certificates/import`, `certificates/update`, `certificates/delete`, `certificates/recover`, and `certificates/purge`. A permission grants nothing on the other kinds, so a client that downloads a certificate with its private key needs `get` and `certificates/get`. For example, `["get", "keys/get", "keys/sign"]` reads secrets, reads keys, and signs.
 - `vaultName` follows [Azure's vault naming rules](https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules#microsoftkeyvault): 3 to 24 letters, digits, and hyphens that start with a letter, end with a letter or digit, and have no consecutive hyphens, in any case. Under a wildcard origin such as `https://*.vault.azure-double.localhost:7404`, it's required and takes the place of the `*`, so `contoso` serves `contoso.vault.azure-double.localhost`.
 - Under a concrete origin the origin's host names the vault, so `vaultName` is optional and, when given, equals the host's first label, such as `localhost` for `https://localhost:7404`. A name whose host a [vault created through Resource Manager](operations.md#vaults-through-resource-manager) serves is refused with `400 InvalidInput`, and that vault keeps its endpoint.
 
@@ -82,6 +82,7 @@ Leave `DisableChallengeResourceVerification` (.NET) and `verify_challenge_resour
 - `Azure.Identity` 1.21.0: set the credential's [`AuthorityHost` option](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.tokencredentialoptions.authorityhost) to the authority's origin, so token requests go to the local authority. Give `ClientSecretCredential` the tenant, client ID, and secret of an application in that tenant.
 - `Azure.Security.KeyVault.Secrets` 4.12.0: pass the vault URL as the `vaultUri` argument of the [`SecretClient` constructor](https://learn.microsoft.com/en-us/dotnet/api/azure.security.keyvault.secrets.secretclient.-ctor). The sample gives the credential and the client an `HttpClient` that trusts the installation root and the issuer's root and connects the vault's name to the loopback address. It sets `Retry.MaxRetries` to 3.
 - `Azure.Security.KeyVault.Keys` 4.11.0: pass the vault URL to the [`KeyClient` constructor](https://learn.microsoft.com/en-us/dotnet/api/azure.security.keyvault.keys.keyclient.-ctor), and a key's `Id` to the [`CryptographyClient` constructor](https://learn.microsoft.com/en-us/dotnet/api/azure.security.keyvault.keys.cryptography.cryptographyclient.-ctor), with the same credential and transport. It checks the challenge as the secrets client does.
+- `Azure.Security.KeyVault.Certificates` 4.10.0: pass the vault URL to the [`CertificateClient` constructor](https://learn.microsoft.com/en-us/dotnet/api/azure.security.keyvault.certificates.certificateclient.-ctor), with the same credential and transport. It checks the challenge as the secrets client does.
 - `Azure.Core` 1.64.0 has no endpoint setting of its own. It carries the requests of the clients built on it, through their [client options](https://learn.microsoft.com/en-us/dotnet/api/azure.core.clientoptions).
 - `Azure.ResourceManager` 1.14.0: create an [`ArmEnvironment`](https://learn.microsoft.com/en-us/dotnet/api/azure.resourcemanager.armenvironment) with the local Resource Manager origin and the audience `https://management.azure.com/`, and pass it in `ArmClientOptions.Environment`. The client asks the authority for a token for that audience, so the tenant's Resource Manager service principal must list it, as the [tenant document](seed.md#before-you-create-a-vault) does.
 - [`Azure.ResourceManager.KeyVault`](https://learn.microsoft.com/en-us/dotnet/api/overview/azure/resourcemanager.keyvault-readme) 1.5.0: through that `ArmClient`, creates, reads, and deletes [vaults](operations.md#vaults-through-resource-manager) at api-version `2026-05-15`.

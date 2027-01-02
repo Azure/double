@@ -50,7 +50,7 @@ test("asked_for_service_shows_why_each_service_runs", async (t) => {
   assert.doesNotMatch(row("key-vault")["Why it started"], /no service was selected/);
   // Key Vault serves its own host and more; the loop below compares every row with the report.
   assert.match(row("key-vault").Hosts, /(^|, )keyVault(, |$)/);
-  assert.equal(row("key-vault")["What it does"], "Azure Key Vault secrets and keys.");
+  assert.equal(row("key-vault")["What it does"], "Azure Key Vault secrets, keys and certificates.");
   assert.match(row("directory")["Why it started"], /^Needed by key-vault/);
   assert.match(row("directory")["Why it started"], /key-vault.*needs.*directory/);
   assert.match(row("clock")["Why it started"], /^Platform core/);

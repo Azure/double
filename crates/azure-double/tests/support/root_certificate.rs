@@ -1,6 +1,7 @@
 //! Certificates for the `trust --browser-profile --certificate` tests: one that matches the
 //! installation root `crates/azure-double-tls/src/root.rs` generates, field for field, and
-//! variants that differ from it in one way each.
+//! variants that differ from it in one way each. The Key Vault certificate tests share its keys
+//! and PEM blocks.
 
 use std::fmt::Write as _;
 use std::net::Ipv6Addr;
