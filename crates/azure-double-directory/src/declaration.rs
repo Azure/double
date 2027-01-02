@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Handle};
+use azure_double_provider::registry::{Built, CLOCK, Category, Declaration, Handle};
 
 use crate::{Directory, Management};
 
@@ -29,6 +29,7 @@ pub fn declaration() -> Declaration {
                 .offer(&DIRECTORY, directory))
         },
     )
+    .listed("Tenants", Category::Identity)
     .needs(&CLOCK)
     .offers(&DIRECTORY)
     .management(&["tenants"])

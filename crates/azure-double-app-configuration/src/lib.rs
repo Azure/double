@@ -18,7 +18,7 @@ use std::sync::Arc;
 use azure_double_ambient::ServiceClock;
 use azure_double_directory::{DIRECTORY, Directory};
 use azure_double_provider::http::StatusCode;
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol};
+use azure_double_provider::registry::{Built, CLOCK, Category, Declaration, Endpoint, Protocol};
 use azure_double_provider::{
     Call, Host, Manage, ManagementError, Operation, Provider, Reply, Response, Route,
 };
@@ -50,6 +50,7 @@ pub fn declaration() -> Declaration {
             })))
         },
     )
+    .listed("App Configuration", Category::DeveloperTools)
     .endpoints(&[Endpoint {
         host: Host::AppConfiguration,
         label: "Azure App Configuration",

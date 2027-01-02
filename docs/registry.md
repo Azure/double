@@ -30,6 +30,7 @@ pub fn declaration() -> Declaration {
 - `.management(&["mail"])` lists the management roots the service owns, the first path segment after `/api/management/`.
 - `.manifest(Manifest { ... })` declares what the service's Resource Manager routes can't say: the namespace, each resource type's locations and capabilities, and an optional default resource, as [Routes](providers.md#routes) describes.
 - `.core()` marks a service of the platform, which starts whatever you select. `--service` can't name it.
+- `.listed("Azure Key Vault", Category::Security)` gives the name a person knows the service by and the category the portal's [All services](portal.md#browse-all-services) page lists it under. The category names and their order follow the [Azure product categories](https://azure.microsoft.com/products/category) page, as read in December 2026: `Analytics`, `Compute`, `DeveloperTools`, `DevOps`, `Identity`, `Integration`, `ManagementAndGovernance`, `Security`, and `Storage`, with `Other` for what Azure Double adds that no Azure category names, such as its clock. A service without it is listed by its name under **Other**.
 
 A `Handle<T>` is a name and a type, defined once in a crate that both sides depend on, such as `MAILBOX` in the mail crate. The platform holds no mail type. A need whose type differs from what the offerer built is refused at startup.
 
@@ -67,6 +68,8 @@ A request for a service that isn't running gets `503` with an error that names t
 ## See what is running
 
 `azure-double service show` and `GET /api/management/service` list the running services and why each runs, the integrations and whether each is present or absent, and the services that aren't running. `GET /api/status` on the portal carries the same report in its `providers` field, so a portal extension can read it and show nothing for a service that isn't running.
+
+`azure-double service list` and `GET /api/management/services` list every service the build declares, running or not, ordered by category and then by title, so each category's services are together. Each entry has the service's `name`, `title`, `category`, and `summary`, whether it is `running`, and the `start` option for a service that isn't running. The portal's [All services](portal.md#browse-all-services) page shows the list.
 
 ## What this slice leaves out
 

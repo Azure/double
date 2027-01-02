@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use azure_double_provider::http::{HeaderValue, StatusCode};
-use azure_double_provider::registry::{Built, Declaration};
+use azure_double_provider::registry::{Built, Category, Declaration};
 use azure_double_provider::resources::{RESOURCES, Resources, decode};
 use azure_double_provider::serde_json::{self, Value, json};
 use azure_double_provider::{
@@ -49,6 +49,7 @@ pub fn declaration() -> Declaration {
             deletions: Store::new(),
         })))
     })
+    .listed("Virtual Machine Scale Sets", Category::Compute)
     .hosts(&[Host::ResourceManager])
     .needs(&RESOURCES)
     .needs(&ADMISSION)

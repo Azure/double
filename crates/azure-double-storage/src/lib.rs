@@ -7,7 +7,7 @@
 
 use azure_double_provider::Access;
 use azure_double_provider::registry::{
-    Built, CLOCK, Declaration, Endpoint, Protocol, SHOW_SECRETS,
+    Built, CLOCK, Category, Declaration, Endpoint, Protocol, SHOW_SECRETS,
 };
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::{Call, Host, Provider, Response, Route};
@@ -52,6 +52,7 @@ pub fn declaration() -> Declaration {
             })))
         },
     )
+    .listed("Azure Storage", Category::Storage)
     .hosts(&[Host::ResourceManager])
     .endpoints(&[
         Endpoint {

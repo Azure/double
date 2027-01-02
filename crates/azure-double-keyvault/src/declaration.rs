@@ -3,7 +3,9 @@
 //! checks for its vault routes.
 
 use azure_double_directory::DIRECTORY;
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Manifest, ManifestType, SPACE};
+use azure_double_provider::registry::{
+    Built, CLOCK, Category, Declaration, Manifest, ManifestType, SPACE,
+};
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::{ADMISSION, Host};
 
@@ -114,6 +116,7 @@ pub fn declaration() -> Declaration {
             .with_space(space);
         Ok(Built::new().provider(Box::new(vault)))
     })
+    .listed("Azure Key Vault", Category::Security)
     .needs(&DIRECTORY)
     .needs(&CLOCK)
     .needs(&RESOURCES)

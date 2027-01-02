@@ -9,7 +9,7 @@ use azure_double_directory::{DIRECTORY, Directory};
 use azure_double_flags::{FEATURE_FLAGS, Flags};
 use azure_double_monitor::{CAPTURE, Capture};
 use azure_double_provider::registry::{
-    Built, CLOCK, Declaration, Handle, Handles, Registry, SHOW_SECRETS, SPACE,
+    Built, CLOCK, Category, Declaration, Handle, Handles, Registry, SHOW_SECRETS, SPACE,
 };
 use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{ADMISSION, Provider, Standard};
@@ -46,6 +46,7 @@ pub(crate) fn clock() -> Declaration {
     Declaration::new("clock", "The instance's one service clock.", |_| {
         Ok(Built::new().offer(&CLOCK, ServiceClock::new()))
     })
+    .listed("Service clock", Category::Other)
     .core()
     .offers(&CLOCK)
 }
