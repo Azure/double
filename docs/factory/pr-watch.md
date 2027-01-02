@@ -12,7 +12,7 @@ From the root of a checkout of `main`, start the watcher with GitHub Copilot CLI
 cargo xtask watch pr-watch copilot
 ```
 
-The task builds the factory programs and starts `pr-watch watch`. While the watcher runs, the task also removes the checkout's worktrees whose pull request merged, with [cargo xtask worktrees](../xtask.md#cargo-xtask-worktrees). After the first cleanup, it prints only the worktrees it removed or failed to remove. [cargo xtask watch](../xtask.md#cargo-xtask-watch) describes it.
+The task builds the factory programs and starts `pr-watch watch` with its state in `pr-watch/copilot` or `pr-watch/claude` in Azure Double's [cache folder](../architecture.md#local-folders). While the watcher runs, the task also removes the checkout's worktrees whose pull request merged, with [cargo xtask worktrees](../xtask.md#cargo-xtask-worktrees). After the first cleanup, it prints only the worktrees it removed or failed to remove. [cargo xtask watch](../xtask.md#cargo-xtask-watch) describes it.
 
 Start the watcher this way or directly in a terminal, not by asking an agent session to run it. The watcher and its review agents never ask a question, but a session around them can turn a question in a posted review into one for you.
 
@@ -37,7 +37,7 @@ pr-watch watch --state DIR [--source URL] [--trust LOGIN]... [--dry-run] [--once
 The arguments after `--` go to `agent-dispatch`: the agent program, `copilot` or `claude`, and its arguments. The review agent [only reads and searches files](workflows/pr-review.md#limit-the-agents-tools), and `agent-dispatch` sets what it may use, so the only arguments for the agent program are a model and an effort, `--model` and `--effort`, for example:
 
 ```text
-pr-watch watch --state ~/pr-watch -- copilot --model MODEL
+pr-watch watch --state ~/.cache/azure-double/pr-watch/copilot -- copilot --model MODEL
 ```
 
 The [options of `agent-dispatch`](agent-dispatch.md#run-it), such as `--program`, go before them. The watcher refuses any other argument, such as `--allow-tool`, so remove those from a saved command or a scheduled task.
@@ -64,7 +64,7 @@ On Windows, register a Task Scheduler task from PowerShell. `IgnoreNew` keeps a 
 
 ```powershell
 $watch = "C:\path\to\target\debug\pr-watch.exe"
-$state = "$HOME\pr-watch"
+$state = "$HOME\.azure-double\pr-watch\copilot"
 New-Item -ItemType Directory -Force $state | Out-Null
 $arguments = "/c `"`"$watch`" watch --once --state `"$state`" -- copilot >> `"$state\watch.log`" 2>&1`""
 $action = New-ScheduledTaskAction -Execute cmd.exe -Argument $arguments
@@ -127,6 +127,8 @@ When the watcher can't look for a newer review, or can't read or change the labe
 | `failed/HEAD` | How many times the run that reviews a head, or its claim, failed here. Delete it to try the head again. |
 
 Give each watcher a state directory of its own. Two watchers that share one never write into each other's runs, because each creates its run folder before writing to it and takes the next name, `RUN-2` and up to `RUN-100`, when the folder exists. One of them can still fail a review when both fetch into `repository` at once.
+
+Deleting the state directory loses the runs' files and records and the failure counts, so the watcher tries each failed head again. It fetches the repository again on its next look. The claims and reviews it posted stay on GitHub.
 
 ## Tests
 

@@ -9,6 +9,8 @@ mod acceptance_suite;
 mod ai_scan;
 mod artifact_check;
 mod bench;
+#[path = "../../factory/human-review/src/cache.rs"]
+mod cache;
 mod ci;
 mod cli_guide;
 mod client_endpoints;

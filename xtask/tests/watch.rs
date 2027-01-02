@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 
-/// A home folder and a folder of stand-ins, removed when dropped.
+/// A home folder, a cache folder, and a folder of stand-ins, removed when dropped.
 struct Scratch {
     dir: PathBuf,
 }
@@ -21,7 +21,7 @@ impl Scratch {
         if dir.exists() {
             fs::remove_dir_all(&dir).expect("a stale scratch directory is removed");
         }
-        for folder in ["programs", "built", "home"] {
+        for folder in ["programs", "built", "home", "cache"] {
             fs::create_dir_all(dir.join(folder)).expect("the folder is created");
         }
         let scratch = Self { dir };
@@ -66,6 +66,7 @@ impl Scratch {
             .args(args)
             .env("HOME", self.dir.join("home"))
             .env("USERPROFILE", self.dir.join("home"))
+            .env("XDG_CACHE_HOME", self.dir.join("cache"))
             .env("CARGO", programs.join(format!("cargo{EXE_SUFFIX}")))
             .env("PATH", &programs)
             .env("STAND_IN_DIR", &self.dir)
@@ -81,6 +82,15 @@ impl Scratch {
 
     fn read(&self, name: &str) -> String {
         fs::read_to_string(self.dir.join(name)).expect("the record is read")
+    }
+
+    /// The state folder of `program` with `agent`.
+    fn state(&self, program: &str, agent: &str) -> PathBuf {
+        self.dir
+            .join("cache")
+            .join("azure-double")
+            .join(program)
+            .join(agent)
     }
 
     /// What a started program records after its arguments.
@@ -119,7 +129,7 @@ fn the_pull_request_watcher_starts_with_an_agent_program() {
     let scratch = Scratch::new("pr-watch");
     for agent in ["copilot", "claude"] {
         scratch.start(&["pr-watch", agent]);
-        let state = scratch.dir.join("home").join(format!("pr-watch-{agent}"));
+        let state = scratch.state("pr-watch", agent);
         assert_eq!(
             scratch.read("record"),
             format!(
@@ -141,7 +151,7 @@ fn the_pull_request_watcher_starts_with_an_agent_program() {
 fn the_pull_request_fixer_starts_with_its_own_state_and_options() {
     let scratch = Scratch::new("pr-fix");
     scratch.start(&["pr-fix", "copilot", "--skip", "1129"]);
-    let state = scratch.dir.join("home").join("pr-fix-copilot");
+    let state = scratch.state("pr-fix", "copilot");
     assert_eq!(
         scratch.read("record"),
         format!(
@@ -177,6 +187,26 @@ fn a_checkout_off_main_starts_nothing() {
         assert!(!scratch.dir.join("build").exists());
         assert!(!scratch.dir.join("record").exists());
     }
+}
+
+#[test]
+fn without_a_cache_folder_nothing_starts() {
+    let scratch = Scratch::new("no-cache");
+    let output = scratch
+        .command(&["pr-fix", "claude"])
+        .env("XDG_CACHE_HOME", "cache")
+        .env_remove("HOME")
+        .env_remove("USERPROFILE")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("has no cache folder"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!scratch.dir.join("build").exists());
+    assert!(!scratch.dir.join("record").exists());
 }
 
 #[test]

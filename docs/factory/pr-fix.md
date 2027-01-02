@@ -47,7 +47,7 @@ The fixer's loop never calls a model, so what it holds doesn't grow while it run
 
 ## The state folder
 
-`--state DIR` names the folder where the fixer keeps `attempts/NUMBER.json` for each open pull request that had an agent run: a list of the runs since a person's latest activity, each with its head, work, start, and end. Until a run ends, its end is when its time limit ends. Remove a file to let the fixer try that pull request again.
+`--state DIR` names the folder where the fixer keeps `attempts/NUMBER.json` for each open pull request that had an agent run: a list of the runs since a person's latest activity, each with its head, work, start, and end. Until a run ends, its end is when its time limit ends. Remove a file to let the fixer try that pull request again. Deleting the folder forgets the runs of every pull request, so the fixer may start agent runs on each again, up to its cap.
 
 ## Start it from a checkout
 
@@ -57,7 +57,7 @@ From the root of a checkout of `main` that you keep for it, start the fixer with
 cargo xtask watch pr-fix copilot
 ```
 
-The task builds the fixer and starts `pr-fix watch` with its state in `pr-fix-copilot` or `pr-fix-claude` in your home folder, and runs the agent from that checkout. While the fixer runs, the task also removes the checkout's worktrees whose pull request merged, including the ones the agent made, with [cargo xtask worktrees](../xtask.md#cargo-xtask-worktrees), as it does for the pull request watcher. [cargo xtask watch](../xtask.md#cargo-xtask-watch) describes the task. Options after the agent program go to the fixer, so `cargo xtask watch pr-fix copilot --skip 1129` leaves pull request #1129 alone.
+The task builds the fixer and starts `pr-fix watch` with its state in `pr-fix/copilot` or `pr-fix/claude` in Azure Double's [cache folder](../architecture.md#local-folders), and runs the agent from that checkout. While the fixer runs, the task also removes the checkout's worktrees whose pull request merged, including the ones the agent made, with [cargo xtask worktrees](../xtask.md#cargo-xtask-worktrees), as it does for the pull request watcher. [cargo xtask watch](../xtask.md#cargo-xtask-watch) describes the task. Options after the agent program go to the fixer, so `cargo xtask watch pr-fix copilot --skip 1129` leaves pull request #1129 alone.
 
 Start it this way, or directly in a terminal, not by asking an agent session to run it. On macOS and Linux, run the same command in a terminal.
 
