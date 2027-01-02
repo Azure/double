@@ -157,7 +157,7 @@ fn the_seed_imports_with_the_ids_the_caller_chose() {
         .iter()
         .map(|collection| tenant.resources(*collection).count())
         .collect();
-    assert_eq!(counts, [1, 4, 4, 2, 3, 2, 1, 0]);
+    assert_eq!(counts, [1, 4, 4, 2, 3, 2, 1, 0, 0]);
 
     let riley = tenant
         .user_by_principal_name("Riley.Reader@contoso.example")
@@ -457,13 +457,18 @@ fn debug_forms_leave_out_passwords_and_secrets() {
     assert_eq!(
         format!("{tenant:?}"),
         format!(
-            "Tenant {{ id: \"{TENANT}\", organization: 1, users: 4, groups: 4, applications: 2, servicePrincipals: 3, appRoleAssignments: 2, oauth2PermissionGrants: 1, subscriptions: 0, .. }}"
+            "Tenant {{ id: \"{TENANT}\", organization: 1, users: 4, groups: 4, applications: 2, servicePrincipals: 3, appRoleAssignments: 2, oauth2PermissionGrants: 1, subscriptions: 0, roleAssignments: 0, .. }}"
         )
     );
     let shown = format!("{directory:?}");
     for secret in ["Harness-Pass-1!", "s3cret-value"] {
         assert!(!shown.contains(secret), "{shown}");
     }
+}
+
+/// The corpus's roles: Reader alone.
+fn is_role(name: &str) -> bool {
+    name == "acdd72a7-3385-48ef-bd42-f606fba81ae7"
 }
 
 /// The shared corpus, `tests/corpus.json`: documents the directory accepts and refuses, each one
@@ -505,7 +510,7 @@ fn changed(case: &Value) -> Value {
 fn every_accepted_document_in_the_corpus_imports() {
     for case in corpus()["accepted"].as_array().expect("accepted cases") {
         let document = changed(case);
-        let directory = Directory::new();
+        let directory = Directory::new().with_roles(is_role);
         let tenant = directory
             .import(document.as_object().expect("an object"), None)
             .unwrap_or_else(|error| panic!("{}: {error}", case["case"]));
@@ -526,7 +531,7 @@ fn a_bad_document_is_refused_with_the_fix() {
         let pointer = &case["pointer"];
         let expected = case["starts"].as_str().expect("a message");
         let document = changed(case);
-        let directory = Directory::new();
+        let directory = Directory::new().with_roles(is_role);
         let error = directory
             .import(document.as_object().expect("an object"), None)
             .expect_err(&pointer.to_string());

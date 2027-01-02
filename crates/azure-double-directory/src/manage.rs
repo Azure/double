@@ -38,21 +38,21 @@ const DOCUMENT_IN: Field = Field {
     name: "document",
     kind: Kind::Document,
     required: true,
-    summary: "The tenant as Microsoft Graph resources and its Azure Resource Manager (ARM) subscriptions: {\"organization\": {...}, \"users\": [...], \"groups\": [...], \"applications\": [...], \"servicePrincipals\": [...], \"appRoleAssignments\": [...], \"oauth2PermissionGrants\": [...], \"subscriptions\": [...]}.",
+    summary: "The tenant as Microsoft Graph resources and its Azure Resource Manager (ARM) subscriptions and role assignments: {\"organization\": {...}, \"users\": [...], \"groups\": [...], \"applications\": [...], \"servicePrincipals\": [...], \"appRoleAssignments\": [...], \"oauth2PermissionGrants\": [...], \"subscriptions\": [...], \"roleAssignments\": [...]}.",
 };
 
 const COLLECTION: Field = Field {
     name: "collection",
     kind: Kind::Text,
     required: true,
-    summary: "The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, or subscriptions.",
+    summary: "The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, subscriptions, or roleAssignments.",
 };
 
 const ID: Field = Field {
     name: "id",
     kind: Kind::Text,
     required: true,
-    summary: "The resource's id; for a subscription, its subscriptionId.",
+    summary: "The resource's id; for a subscription, its subscriptionId, and for a role assignment, its name.",
 };
 
 const RESOURCE_IN: Field = Field {
@@ -78,7 +78,7 @@ const fn count(name: &'static str, summary: &'static str) -> Field {
     }
 }
 
-const SUMMARY_FIELDS: [Field; 9] = [
+const SUMMARY_FIELDS: [Field; 10] = [
     TENANT,
     DISPLAY_NAME,
     count("users", "How many users the tenant has."),
@@ -97,6 +97,10 @@ const SUMMARY_FIELDS: [Field; 9] = [
         "How many delegated permission grants the tenant has.",
     ),
     count("subscriptions", "How many subscriptions the tenant has."),
+    count(
+        "roleAssignments",
+        "How many Azure role assignments the tenant has.",
+    ),
 ];
 
 const SUMMARY: &[Field] = &SUMMARY_FIELDS;
@@ -137,7 +141,7 @@ const RESOURCE_OUT: &[Field] = &[
         name: "resource",
         kind: Kind::Document,
         required: true,
-        summary: "The resource as Microsoft Graph returns it, or, for a subscription, in the shape of the ARM Subscription model.",
+        summary: "The resource as Microsoft Graph returns it, or, for a subscription or a role assignment, as ARM returns it.",
     },
     Field {
         name: "document",
@@ -261,7 +265,7 @@ fn operations() -> Vec<Operation> {
     vec![
         Operation {
             id: IMPORT,
-            summary: "Create a tenant from a JSON file of Microsoft Graph resources and Azure Resource Manager (ARM) subscriptions, or replace one at the version you read.",
+            summary: "Create a tenant from a JSON file of Microsoft Graph resources and Azure Resource Manager (ARM) subscriptions and role assignments, or replace one at the version you read.",
             noun: "tenant",
             verb: "import",
             method: Method::POST,
@@ -402,7 +406,7 @@ fn run_resource(
     let name = call.text(COLLECTION.name).unwrap_or_default();
     let collection = Collection::from_name(name).ok_or_else(|| {
         ManagementError::invalid_input(format!(
-            "'{name}' isn't a collection. Use one of organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, and subscriptions."
+            "'{name}' isn't a collection. Use one of organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, subscriptions, and roleAssignments."
         ))
     })?;
     let id = call.text(ID.name).unwrap_or_default();

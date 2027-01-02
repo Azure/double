@@ -127,6 +127,7 @@ fn check_accepts_every_document_that_imports_and_counts_what_it_holds() {
         let name = &case["case"];
         let document = changed(case);
         let tenant = Directory::new()
+            .with_roles(azure_double_arm::is_role)
             .import(object(&document), None)
             .unwrap_or_else(|error| panic!("{name}: the import refuses it: {error}"));
         let output = check(&serde_json::to_vec(&document).expect("JSON"));
@@ -154,6 +155,7 @@ fn check_refuses_every_document_that_import_refuses_with_the_same_message() {
         let name = &case["pointer"];
         let document = changed(case);
         let refusal = Directory::new()
+            .with_roles(azure_double_arm::is_role)
             .import(object(&document), None)
             .expect_err("the import refuses it");
         let output = check(&serde_json::to_vec(&document).expect("JSON"));
@@ -187,6 +189,7 @@ fn check_refuses_every_document_that_import_refuses_with_the_same_message() {
 fn check_reads_what_tenant_show_writes() {
     let seed = read_json(&directory_tests().join("seed/contoso.json"));
     let tenant = Directory::new()
+        .with_roles(azure_double_arm::is_role)
         .import(object(&seed), None)
         .expect("the seed imports");
     let shown = Value::Object(tenant.document());

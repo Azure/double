@@ -30,7 +30,7 @@ Import a fictional tenant with a client application, its secret, and a service p
 
 ```console
 $ curl -s -X POST "$PORTAL/api/management/tenants" -H 'Content-Type: application/json' -d '{"document":{"organization":{"id":"8a1f2c3d-4e5f-4a6b-9c7d-0e1f2a3b4c5d","displayName":"Contoso Test Tenant"},"applications":[{"id":"1b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b","appId":"2c3d4e5f-6071-4829-9b0c-1d2e3f4a5b6c","passwordCredentials":[{"keyId":"3d4e5f60-7182-4930-8c1d-2e3f4a5b6c7d","secretText":"fictional-test-secret","startDateTime":"2020-01-01T00:00:00Z","endDateTime":"2099-01-01T00:00:00Z"}]}],"servicePrincipals":[{"id":"4e5f6071-8293-4a41-9d2e-3f4a5b6c7d8e","appId":"2c3d4e5f-6071-4829-9b0c-1d2e3f4a5b6c"},{"id":"5f607182-93a4-4b52-8e3f-4a5b6c7d8e9f","appId":"60718293-a4b5-4c63-9f4a-5b6c7d8e9fa0","servicePrincipalNames":["https://appconfig.azure.com"]}]}}' -w '\n'
-{"appRoleAssignments":0,"applications":1,"changes":{"applications[0].passwordCredentials[0].hint":"added"},"displayName":"Contoso Test Tenant","etag":"\"1\"","groups":0,"oauth2PermissionGrants":0,"servicePrincipals":2,"subscriptions":0,"tenant":"8a1f2c3d-4e5f-4a6b-9c7d-0e1f2a3b4c5d","users":0}
+{"appRoleAssignments":0,"applications":1,"changes":{"applications[0].passwordCredentials[0].hint":"added"},"displayName":"Contoso Test Tenant","etag":"\"1\"","groups":0,"oauth2PermissionGrants":0,"roleAssignments":0,"servicePrincipals":2,"subscriptions":0,"tenant":"8a1f2c3d-4e5f-4a6b-9c7d-0e1f2a3b4c5d","users":0}
 ```
 
 Create a store that accepts that tenant's tokens and grants its client application's service principal the App Configuration Data Owner role. The response holds the store's connection string, so this command prints only the status:

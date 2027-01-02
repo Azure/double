@@ -80,7 +80,7 @@ fn check_file(path: &OsStr) -> io::Result<ExitCode> {
     if let Some(problem) = too_large(&document) {
         return report(&problem);
     }
-    match azure_double_directory::check(&document) {
+    match azure_double_directory::check(&document, azure_double_arm::is_role) {
         Ok(tenant) => {
             let mut counts = Map::new();
             counts.insert("valid".to_owned(), Value::Bool(true));

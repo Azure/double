@@ -15,6 +15,8 @@ mod locations;
 mod resource_groups;
 mod role_definitions;
 
+pub use role_definitions::is_role;
+
 use std::sync::Arc;
 
 use azure_double_ambient::ServiceClock;

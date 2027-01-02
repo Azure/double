@@ -330,5 +330,46 @@ function subscriptions() {
   };
 }
 
+// An Azure role assignment, as Resource Manager returns it. Its name, a GUID, names it, and Azure
+// Double fills its resource id, its principal's type, and the subscription of its role's id.
+const ROLE_DEFINITIONS = "/providers/Microsoft.Authorization/roleDefinitions/";
+function roleAssignments() {
+  const roleOf = (document) => document.properties?.roleDefinitionId?.split("/").pop() ?? "";
+  return {
+    name: "roleAssignments", label: "Role assignments", thing: "role assignment", file: "role-assignment.json",
+    key: "name", keyLabel: "Name",
+    columns: ["Principal", "Role definition", "Scope", "Name"],
+    row: (item, lookup) => [nameOf(lookup, item.document.properties.principalId), roleOf(item.document), item.document.properties.scope, item.id],
+    title: (item, lookup) => `${nameOf(lookup, item.document.properties.principalId)} · ${item.document.properties.scope}`,
+    create: () => ({ name: uuid(), properties: {} }),
+    form(document, isNew, lookup) {
+      const given = document.properties ?? {};
+      const principal = choose([["", "Choose a user, group, or service principal"],
+        ...directoryObjects(lookup).map((entry) => [entry.id, entry.label])], given.principalId);
+      const role = text(roleOf(document));
+      const scope = text(given.scope);
+      const description = text(given.description);
+      return {
+        fields: [["Principal", principal, "The user, group, or service principal that gets the role."],
+          ["Role definition", role, "The GUID of an Azure built-in role, such as acdd72a7-3385-48ef-bd42-f606fba81ae7 for Reader."],
+          ["Scope", scope, "What the role applies to: /, or the ID of a subscription, a resource group, or a resource."],
+          ["Description", description]],
+        read() {
+          if (!principal.value) throw new Error("Choose a principal, then save again.");
+          // The id and the principal's type follow from the other fields, so Azure Double fills them again.
+          delete document.id;
+          const { principalType, ...properties } = given;
+          // A full id goes as typed, so Azure Double checks the subscription that it names.
+          const typed = role.value.trim();
+          document.properties = { ...properties, principalId: principal.value,
+            roleDefinitionId: typed.includes("/") ? typed : `${ROLE_DEFINITIONS}${typed}`, scope: scope.value.trim() };
+          put(document.properties, "description", description.value.trim());
+          return document;
+        },
+      };
+    },
+  };
+}
+
 export const COLLECTIONS = [users(), groups(), applications(), servicePrincipals(), appRoleAssignments(), oauth2PermissionGrants(),
-  subscriptions(), organization()];
+  subscriptions(), roleAssignments(), organization()];

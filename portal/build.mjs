@@ -27,7 +27,7 @@ const pages = [
       <p id="operations-summary" role="status" aria-live="polite" data-state="loading">Loading the management operations…</p>
       <div id="operations"></div>`, "management"],
   ["directory.html", "Directory",
-    `<p>The tenants, users, groups, applications, and service principals the directory service holds, in their Microsoft Graph form, and the Azure subscriptions in each tenant.</p>
+    `<p>The tenants, users, groups, applications, and service principals the directory service holds, in their Microsoft Graph form, and the Azure subscriptions and role assignments in each tenant.</p>
       ${status}`, "directory"],
   ["faults.html", "Faults",
     `<p>Rules that answer matching requests with an error, such as Microsoft Graph's 429 Too Many Requests, or hold them for a delay, so you can test how your app retries and copes with a slow service.</p>

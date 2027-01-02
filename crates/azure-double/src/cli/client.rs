@@ -134,9 +134,11 @@ fn execute(options: &Options, environment: &Environment) -> Result<ExitCode, Str
         .map_err(|_error| "The scenario directory can't be read; initialize it with 'azure-double init --directory <directory>'.".to_owned())?;
     let document = super::directory::read(directory.join("tenant.json").as_os_str())
         .map_err(|problem| format!("tenant.json: {}", problem.message))?;
-    let tenant = azure_double_directory::check(&document).map_err(|_problem| {
-        "Invalid tenant.json; run 'azure-double directory check' for details.".to_owned()
-    })?;
+    let tenant = azure_double_directory::check(&document, azure_double_arm::is_role).map_err(
+        |_problem| {
+            "Invalid tenant.json; run 'azure-double directory check' for details.".to_owned()
+        },
+    )?;
     let apps = document
         .get("applications")
         .and_then(Value::as_array)

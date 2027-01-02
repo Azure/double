@@ -114,7 +114,7 @@ The [Microsoft Entra](https://learn.microsoft.com/entra/fundamentals/whatis) dir
 
 `azure-double start --seed <document>`, or the `AZURE_DOUBLE_SEED` environment variable, gives the tenant documents that `start` imports before any listener starts. [Load tenants at start](start-azure-double.md#load-tenants-at-start) describes them.
 
-A tenant document is a JSON object with up to eight keys. Each holds resources in the shape that [Microsoft Graph](https://learn.microsoft.com/graph/overview) v1.0 or Azure Resource Manager publishes for that resource type, with the IDs you choose:
+A tenant document is a JSON object with up to nine keys. Each holds resources in the shape that [Microsoft Graph](https://learn.microsoft.com/graph/overview) v1.0 or Azure Resource Manager publishes for that resource type, with the IDs you choose:
 
 | Key | Holds |
 |---|---|
@@ -126,6 +126,7 @@ A tenant document is a JSON object with up to eight keys. Each holds resources i
 | `appRoleAssignments` | [App role assignments](https://learn.microsoft.com/en-us/graph/api/resources/approleassignment), which give a user, group, or service principal an app role. |
 | `oauth2PermissionGrants` | [Delegated permission grants](https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant), the consent for a client to call an API for users. |
 | `subscriptions` | Azure Resource Manager [subscriptions](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01) whose home is this tenant. [Subscriptions](#subscriptions) describes them. |
+| `roleAssignments` | [Azure role assignments](https://learn.microsoft.com/en-us/azure/role-based-access-control/role-assignments), which give a user, group, or service principal an Azure role at a scope. [Role assignments](#role-assignments) describes them. |
 
 The Learn pages above aren't version-pinned. The full v1.0 shape for every resource type in the table is pinned at commit [`17df136`](https://github.com/microsoftgraph/msgraph-metadata/blob/17df1363424c607c4cfa6a8bc4936541838aaf26/schemas/v1.0-Prod.csdl) of the `msgraph-metadata` CSDL schema.
 
@@ -150,6 +151,7 @@ The import never drops a field, but it stores some fields in another form than t
 | `members@odata.bind[]` | `changed`: an address becomes `directoryObjects/<id>`. |
 | A subscription's `subscriptionId`, `id`, `tenantId`, and `managedByTenants[].tenantId` | `changed`: lowercased. |
 | A subscription's `id`, `tenantId`, and `state` | `added`: `/subscriptions/<subscriptionId>`, the tenant's ID, and `Enabled`, when the document leaves them out, as [Subscriptions](#subscriptions) describes. |
+| The names, scopes, and role IDs of role assignments, and the properties the document leaves out | `changed` and `added`, as [Role assignments](#role-assignments) describes. |
 
 Importing the harness seed, [contoso.json](../crates/azure-double-directory/tests/seed/contoso.json), changes its certificate and its member addresses:
 
@@ -164,6 +166,7 @@ servicePrincipals       3
 appRoleAssignments      2
 oauth2PermissionGrants  1
 subscriptions           0
+roleAssignments         0
 etag                    "1"
 
 changes:
@@ -258,6 +261,44 @@ A subscription takes the properties the specification publishes: `id`, `subscrip
 Azure Double fills no other property.
 
 Each subscription reads back with the same `resource` and `document`, except that `resource` leaves out `registeredProviders`, which the specification's `Subscription` doesn't have. A `subscriptionId` belongs to one tenant, as in Azure, where [Subscriptions - Get](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01) names a subscription by its ID alone. An import or a management API write that adds a subscription another tenant has is refused with `400 InvalidInput`, which names the subscription and the tenant that has it, even when the two changes run at the same moment.
+
+### Role assignments
+
+The `roleAssignments` key holds the tenant's Azure role assignments, in the `RoleAssignment` shape of the [Microsoft.Authorization 2022-04-01 specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/authorization/resource-manager/Microsoft.Authorization/Authorization/stable/2022-04-01/authorization-RoleAssignmentsCalls.json). Azure Double keeps and checks them, but no service reads them: they allow and deny nothing.
+
+This one gives the Testers group of the [Graph seed](services/graph/seed.md) the Reader role on a resource group:
+
+```json
+"roleAssignments": [
+  {
+    "name": "0a1b2c3d-0000-4000-8000-000000000001",
+    "properties": {
+      "roleDefinitionId": "/providers/Microsoft.Authorization/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7",
+      "principalId": "902b6599-9375-4980-b410-a52ae1d34de9",
+      "scope": "/subscriptions/f0c2d8a4-6c1e-4a52-9a43-2a4b0d1c7e01/resourceGroups/contoso-rg"
+    }
+  }
+]
+```
+
+The rules:
+
+- `name` is required and is a GUID that no other assignment of the tenant has. It is the assignment's ID in the management API and the commands, such as `--id` in `tenant resource show`.
+- `scope` is required. It is `/`, or the ID of a subscription, a resource group, or a resource. The tenant holds the subscription. Azure Double doesn't check that the resource group or the resource exists, and it refuses a management group or a resource that extends another one, whose ID has a second `providers`.
+- `roleDefinitionId` is required and ends in the GUID of an Azure built-in role. [Read role definitions](services/arm/operations.md#read-role-definitions) shows how to find one. It can name a subscription: any of the tenant's at `/`, and only the scope's below `/`.
+- `principalId` is required and is the `id` of a user, group, or service principal of the tenant.
+- `principalType`, when given, matches the principal: `User`, `Group`, or `ServicePrincipal`.
+- No two assignments give the same principal the same role at the same scope, in any letter case.
+- A subscription has at most 5,000 assignments, at it and below it. This is [Azure's limit](https://learn.microsoft.com/en-us/azure/role-based-access-control/troubleshoot-limits).
+- `conditionVersion` is `2.0`, and needs a `condition`. Azure Double stores a condition without checking or evaluating it.
+- `createdOn` and `updatedOn` are times such as `2026-01-31T09:30:00Z`.
+- `delegatedManagedIdentityResourceId` is `null`.
+
+An assignment also takes `id`, `type`, `description`, `createdBy`, and `updatedBy`. Azure Double refuses any other property.
+
+When the document leaves them out, Azure Double adds the `id`, the `type`, the `principalType`, and the `conditionVersion` of a condition. It adds `null` for each other property, so a time that the document doesn't give stays `null`. It stores the GUIDs in lowercase, and `roleDefinitionId` with the scope's subscription in front, as Azure Resource Manager returns it.
+
+A user, group, service principal, or subscription can't be deleted while an assignment names it. Delete the assignment first.
 
 ## Listener names
 

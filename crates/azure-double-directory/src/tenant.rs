@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::Collection;
 use crate::certificate::KeyCredential;
+use crate::role_assignment;
 
 /// One resource in a tenant, such as one user.
 #[derive(Clone, PartialEq)]
@@ -85,7 +86,7 @@ pub(crate) struct ClientSecret {
 pub struct Tenant {
     pub(crate) id: String,
     pub(crate) domains: Vec<String>,
-    pub(crate) resources: [BTreeMap<String, Resource>; 8],
+    pub(crate) resources: [BTreeMap<String, Resource>; Collection::ALL.len()],
     pub(crate) passwords: BTreeMap<String, String>,
     pub(crate) home_tenants: BTreeMap<String, String>,
     pub(crate) members: BTreeMap<String, Vec<String>>,
@@ -378,8 +379,24 @@ impl Tenant {
         }
     }
 
-    /// Says how each other resource refers to the directory object `id`.
-    pub(crate) fn references(&self, id: &str) -> Vec<String> {
+    /// Says how each other resource refers to the subscription or the directory object `id`.
+    /// Nothing refers to a resource of another collection, even one whose ID is also an object's.
+    pub(crate) fn references(&self, collection: Collection, id: &str) -> Vec<String> {
+        let assignments = self.resources(Collection::RoleAssignments);
+        if collection == Collection::Subscriptions {
+            return assignments
+                .filter(|assignment| {
+                    assignment.graph["properties"]["scope"]
+                        .as_str()
+                        .and_then(role_assignment::subscription)
+                        == Some(id)
+                })
+                .map(|assignment| format!("role assignment {} is at a scope in it", assignment.id))
+                .collect();
+        }
+        if !collection.is_directory_object() {
+            return Vec::new();
+        }
         let mut found: Vec<String> = self
             .member_of
             .get(id)
@@ -426,6 +443,13 @@ impl Tenant {
                 }
             }
         }
+        found.extend(
+            assignments
+                .filter(|assignment| assignment.graph["properties"]["principalId"] == id)
+                .map(|assignment| {
+                    format!("role assignment {} gives it an Azure role", assignment.id)
+                }),
+        );
         found
     }
 }

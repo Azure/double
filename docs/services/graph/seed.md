@@ -54,6 +54,7 @@ A test seeds the directory through the [management API](../../management.md#tena
    appRoleAssignments      0
    oauth2PermissionGrants  0
    subscriptions           0
+   roleAssignments         0
    etag                    "1"
 
    changes:

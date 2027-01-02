@@ -429,6 +429,12 @@ fn recorded() -> impl Iterator<Item = Value> {
     lines().filter_map(|line| serde_json::from_str(line).ok())
 }
 
+/// Whether an Azure built-in role has the GUID `name`, in the lowercase hyphenated form.
+#[must_use]
+pub fn is_role(name: &str) -> bool {
+    find(name).is_some()
+}
+
 /// The recorded role whose GUID is `name`, in the lowercase hyphenated form. Each line starts with
 /// the role's name, so this parses only the line it finds.
 fn find(name: &str) -> Option<Value> {
