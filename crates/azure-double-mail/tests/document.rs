@@ -5,7 +5,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use azure_double_ambient::ServiceClock;
-use azure_double_mail::{AddressSummary, Draft, Imported, MailError, Mailbox, Problem};
+use azure_double_mail::{AddressSummary, Attachment, Draft, Imported, MailError, Mailbox, Problem};
 use serde_json::{Map, Value, json};
 
 const ALEX: &str = "alex.lee@contoso.example";
@@ -617,9 +617,9 @@ fn refusals_in_the_document_and_the_inboxes() -> Vec<Refusal> {
             "array",
         ),
         (
-            format!("{second}/bcc"),
-            Some(json!([])),
-            "inboxes[0].messages[1].bcc",
+            format!("{second}/importance"),
+            Some(json!("high")),
+            "inboxes[0].messages[1].importance",
             "isn't a field of a message",
         ),
     ]
@@ -846,6 +846,7 @@ fn every_unknown_field_and_bad_value_is_refused_with_the_path_to_fix_and_changes
         refusals_in_the_document_and_the_inboxes(),
         refusals_in_the_messages(),
         refusals_in_the_message_details(),
+        refusals_in_the_message_extras(),
     ]
     .concat();
     for (pointer, value, path, fragment) in cases {
@@ -862,15 +863,323 @@ fn every_unknown_field_and_bad_value_is_refused_with_the_path_to_fix_and_changes
 }
 
 #[test]
-fn the_message_for_an_unknown_field_says_which_fields_there_are() {
+fn a_long_value_of_the_wrong_kind_is_named_and_not_repeated() {
     let (mailbox, _) = mailbox_at(1_000);
-    let document = changed("/inboxes/0/messages/1/bcc", Some(json!([])));
+    let content = "A".repeat(4_000);
+    let file = json!({ "name": "invoice.txt", "contentType": "text/plain", "content": content });
+    let attachments = "/inboxes/0/messages/0/attachments";
+    let bytes = vec![73; 4_000];
+    let cases = [
+        (
+            changed(attachments, Some(file)),
+            "inboxes[0].messages[0].attachments is a long object, which isn't an array. Write a list with one object for each of the message's attachments.",
+        ),
+        (
+            changed(
+                attachments,
+                Some(
+                    json!([{ "name": "invoice.txt", "contentType": "text/plain", "content": bytes }]),
+                ),
+            ),
+            "inboxes[0].messages[0].attachments[0].content is a long array, which isn't text. Write it as a JSON string.",
+        ),
+        (
+            changed(attachments, Some(json!([content]))),
+            "inboxes[0].messages[0].attachments[0] is a long text, which isn't an object. Write an attachment as an object.",
+        ),
+    ];
 
-    let problem = imported(&mailbox, &document).expect_err("bcc is refused");
+    for (document, message) in cases {
+        let problem = imported(&mailbox, &document).expect_err("the value is refused");
+
+        assert_eq!(problem.message, message);
+    }
+}
+
+#[test]
+fn base64_with_line_breaks_is_refused_with_the_form_to_write() {
+    let (mailbox, _) = mailbox_at(1_000);
+    let document = changed(
+        "/inboxes/0/messages/0/attachments",
+        Some(json!([{
+            "name": "invoice.txt", "contentType": "text/plain", "content": "SW52b2lj\nZSAxMDAx"
+        }])),
+    );
+
+    let problem = imported(&mailbox, &document).expect_err("the line break is refused");
 
     assert_eq!(
         problem.message,
-        "inboxes[0].messages[1].bcc isn't a field of a message. A message has id, from, to, cc, subject, text, html, receivedAt, read, source, and related."
+        "inboxes[0].messages[0].attachments[0].content isn't Base64. Write the file's bytes in Base64 with padding and no line breaks, such as SW52b2ljZSAxMDAx."
+    );
+}
+
+#[test]
+fn the_message_for_an_unknown_field_says_which_fields_there_are() {
+    let (mailbox, _) = mailbox_at(1_000);
+    let document = changed("/inboxes/0/messages/1/importance", Some(json!("high")));
+
+    let problem = imported(&mailbox, &document).expect_err("importance is refused");
+
+    assert_eq!(
+        problem.message,
+        "inboxes[0].messages[1].importance isn't a field of a message. A message has id, from, to, cc, bcc, replyTo, subject, text, html, headers, attachments, receivedAt, read, source, and related."
+    );
+}
+
+#[test]
+fn the_message_for_an_unknown_field_of_a_header_or_an_attachment_says_which_fields_there_are() {
+    let (mailbox, _) = mailbox_at(1_000);
+    let header = changed(
+        "/inboxes/0/messages/0/headers",
+        Some(json!([{ "name": "x-order-id", "value": "1001", "folded": true }])),
+    );
+    let attachment = changed(
+        "/inboxes/0/messages/0/attachments",
+        Some(json!([{ "name": "a.txt", "contentType": "text/plain", "content": "", "size": 0 }])),
+    );
+
+    assert_eq!(
+        imported(&mailbox, &header)
+            .expect_err("folded is refused")
+            .message,
+        "inboxes[0].messages[0].headers[0].folded isn't a field of a header. A header has name and value."
+    );
+    assert_eq!(
+        imported(&mailbox, &attachment)
+            .expect_err("size is refused")
+            .message,
+        "inboxes[0].messages[0].attachments[0].size isn't a field of an attachment. An attachment has name, contentType, and content."
+    );
+}
+
+/// The refusals for the hidden recipients, the reply-to addresses, the headers, and the
+/// attachments of a message.
+fn refusals_in_the_message_extras() -> Vec<Refusal> {
+    let message = "/inboxes/0/messages/0";
+    let file = |fields: Value| Some(json!([fields]));
+    vec![
+        (
+            format!("{message}/bcc"),
+            Some(json!(["drew"])),
+            "inboxes[0].messages[0].bcc[0]",
+            "no '@'",
+        ),
+        (
+            format!("{message}/bcc"),
+            Some(json!("drew@contoso.example")),
+            "inboxes[0].messages[0].bcc",
+            "isn't an array",
+        ),
+        (
+            format!("{message}/replyTo"),
+            Some(json!(["Support <support@contoso.example>"])),
+            "inboxes[0].messages[0].replyTo[0]",
+            "can't have",
+        ),
+        (
+            format!("{message}/headers"),
+            Some(json!({ "x-order-id": "1001" })),
+            "inboxes[0].messages[0].headers",
+            "isn't an array",
+        ),
+        (
+            format!("{message}/headers"),
+            Some(json!(["x-order-id: 1001"])),
+            "inboxes[0].messages[0].headers[0]",
+            "Write a header as an object",
+        ),
+        (
+            format!("{message}/headers"),
+            Some(json!([{ "name": " ", "value": "1001" }])),
+            "inboxes[0].messages[0].headers[0].name",
+            "is empty",
+        ),
+        (
+            format!("{message}/headers"),
+            Some(json!([{ "name": "x-order-id" }])),
+            "inboxes[0].messages[0].headers[0].value",
+            "is missing",
+        ),
+        (
+            format!("{message}/headers"),
+            Some(json!([{ "name": "x-order-id", "value": 1001 }])),
+            "inboxes[0].messages[0].headers[0].value",
+            "isn't text",
+        ),
+        (
+            format!("{message}/attachments"),
+            Some(json!("invoice.txt")),
+            "inboxes[0].messages[0].attachments",
+            "isn't an array",
+        ),
+        (
+            format!("{message}/attachments"),
+            file(json!({ "name": "", "contentType": "text/plain", "content": "" })),
+            "inboxes[0].messages[0].attachments[0].name",
+            "is empty",
+        ),
+        (
+            format!("{message}/attachments"),
+            file(json!({ "name": "invoice.txt", "content": "" })),
+            "inboxes[0].messages[0].attachments[0].contentType",
+            "is missing",
+        ),
+        (
+            format!("{message}/attachments"),
+            file(json!({ "name": "invoice.txt", "contentType": "text/plain" })),
+            "inboxes[0].messages[0].attachments[0].content",
+            "is missing",
+        ),
+        (
+            format!("{message}/attachments"),
+            file(
+                json!({ "name": "invoice.txt", "contentType": "text/plain", "content": "Invoice 1001" }),
+            ),
+            "inboxes[0].messages[0].attachments[0].content",
+            "isn't Base64. Write the file's bytes in Base64 with padding and no line breaks, such as SW52b2ljZSAxMDAx.",
+        ),
+    ]
+}
+
+#[test]
+fn a_document_gives_a_message_its_bcc_reply_to_headers_and_attachments() {
+    let (mailbox, _) = mailbox_at(1_000);
+    let document = json!({ "inboxes": [{
+        "address": ALEX,
+        "messages": [{
+            "from": SENDER,
+            "to": [],
+            "bcc": [" Alex.Lee@Contoso.Example "],
+            "replyTo": ["support@contoso.example"],
+            "subject": "Invoice",
+            "text": "t",
+            "headers": [{ "name": "x-order-id", "value": "1001" }],
+            "attachments": [{
+                "name": "invoice.txt",
+                "contentType": "text/plain",
+                "content": "SW52b2ljZSAxMDAx"
+            }]
+        }]
+    }] });
+
+    imported(&mailbox, &document).expect("the document imports");
+
+    let message = mailbox.get(ALEX, 1).expect("the message is in the inbox");
+    assert_eq!(message.to, Vec::<String>::new());
+    assert_eq!(message.bcc, ["Alex.Lee@Contoso.Example"]);
+    assert_eq!(message.reply_to, ["support@contoso.example"]);
+    assert_eq!(
+        message.headers,
+        [("x-order-id".to_owned(), "1001".to_owned())]
+    );
+    assert_eq!(
+        message.attachments,
+        [Attachment::new("invoice.txt", "text/plain", "Invoice 1001")]
+    );
+}
+
+#[test]
+fn an_export_writes_the_optional_fields_only_for_a_message_that_has_them() {
+    let (mailbox, _) = mailbox_at(1_000);
+    mailbox
+        .deliver(
+            Draft::new("orders", SENDER, "Invoice", "See the file.")
+                .to(ALEX)
+                .bcc(BLAIR)
+                .reply_to("support@contoso.example")
+                .header("x-order-id", "1001")
+                .attach(Attachment::new("invoice.txt", "text/plain", "Invoice 1001")),
+        )
+        .expect("delivered");
+
+    let exported = Value::Object(mailbox.document());
+
+    let shared = json!({
+        "id": 1,
+        "from": SENDER,
+        "to": [ALEX],
+        "cc": [],
+        "replyTo": ["support@contoso.example"],
+        "subject": "Invoice",
+        "text": "See the file.",
+        "headers": [{ "name": "x-order-id", "value": "1001" }],
+        "attachments": [{
+            "name": "invoice.txt",
+            "contentType": "text/plain",
+            "content": "SW52b2ljZSAxMDAx"
+        }],
+        "receivedAt": "1970-01-01T00:16:40Z",
+        "read": false,
+        "source": "orders"
+    });
+    let mut hidden = shared.clone();
+    hidden["bcc"] = json!([BLAIR]);
+    assert_eq!(
+        exported,
+        json!({ "inboxes": [
+            { "address": ALEX, "messages": [shared] },
+            { "address": BLAIR, "messages": [hidden] }
+        ] })
+    );
+    let visible = serde_json::to_string(&exported["inboxes"][0]).expect("JSON");
+    assert_eq!(visible.matches(BLAIR).count(), 0, "{visible}");
+}
+
+#[test]
+fn an_export_with_every_optional_field_imports_back_unchanged() {
+    let (mailbox, _) = mailbox_at(MARCH_1);
+    mailbox
+        .deliver(
+            Draft::new("orders", SENDER, "Invoice", "See the file.")
+                .to(ALEX)
+                .bcc(BLAIR)
+                .bcc("drew.kim@contoso.example")
+                .reply_to("support@contoso.example")
+                .header("x-order-id", "1001")
+                .header("x-order-id", "1002")
+                .attach(Attachment::new("invoice.txt", "text/plain", "Invoice 1001"))
+                .attach(Attachment::new("empty.bin", "", Vec::new()))
+                .attach(Attachment::new(
+                    "bytes.bin",
+                    "application/octet-stream",
+                    vec![0, 159, 255, 10],
+                )),
+        )
+        .expect("delivered");
+    mailbox
+        .deliver(Draft::new("orders", SENDER, "Hidden", "t").bcc(BLAIR))
+        .expect("a draft with only a bcc recipient is delivered");
+    let exported = Value::Object(mailbox.document());
+
+    let (copy, _) = mailbox_at(5_000);
+    imported(&copy, &exported).expect("the export imports");
+
+    assert_eq!(Value::Object(copy.document()), exported);
+    for (address, id) in [(ALEX, 1), (BLAIR, 1), (BLAIR, 2)] {
+        assert_eq!(
+            copy.get(address, id).expect("the copy"),
+            mailbox.get(address, id).expect("the original")
+        );
+    }
+}
+
+#[test]
+fn a_message_with_no_to_no_cc_and_no_bcc_address_is_refused() {
+    let (mailbox, _) = mailbox_at(1_000);
+    let document = changed("/inboxes/0/messages/0/to", Some(json!([])));
+    let document = {
+        let mut document = document;
+        document["inboxes"][0]["messages"][0]["bcc"] = json!([]);
+        document
+    };
+
+    let problem = imported(&mailbox, &document).expect_err("the message has no recipients");
+
+    assert_eq!(problem.path, "inboxes[0].messages[0].to");
+    assert!(
+        problem.message.contains("'cc' and 'bcc' add no one"),
+        "{problem}"
     );
 }
 

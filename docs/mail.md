@@ -27,7 +27,7 @@ graph LR
 
 A mail server in Azure Double would have to do one of two things with a message: relay it to a real mail system, or hold it for a client that speaks SMTP. Relaying breaks [Stay on the machine](design/principles.md#p1-stay-on-the-machine), because Azure Double makes no outbound network calls. Holding it for an SMTP client adds a listener, a protocol, and a client library to every test that only needs to see what an emulator would have sent.
 
-The mailbox keeps what a test checks: the sender, the recipients, the subject, the text, and the time. It leaves out how a message travels. This follows [Fake only what tests need](design/principles.md#p8-fake-only-what-tests-need) and [Tests control every input](design/principles.md#p7-tests-control-every-input): the sender is a provider in the same process that calls a Rust function, the received time comes from the service clock, and the reader asks the mailbox for the inbox.
+The mailbox keeps what a test checks: the sender, the recipients, the reply-to addresses, the subject, the text, the sender's own headers, the attachments, and the time. It leaves out how a message travels. This follows [Fake only what tests need](design/principles.md#p8-fake-only-what-tests-need) and [Tests control every input](design/principles.md#p7-tests-control-every-input): the sender is a provider in the same process that calls a Rust function, the received time comes from the service clock, and the reader asks the mailbox for the inbox.
 
 A side effect that can't happen on the machine, such as an email that a real service sends when an alert fires, gets a review surface instead of a delivery. The provider that emulates the service puts the message it would have sent into the inbox of each recipient, and the test reviews it there.
 
@@ -135,21 +135,46 @@ A mail document is a JSON object whose only field is `inboxes`, an array. The im
 | `html` | Message | No | The HTML body, when the message has one besides the text. |
 | `to` | Message | No | The recipients' email addresses. It defaults to the inbox's address. |
 | `cc` | Message | No | The copied recipients' email addresses. It defaults to none. |
+| `bcc` | Message | No | The inbox's own address when the sender copied it without telling the other recipients. It defaults to none. An export writes it only for a message that has one. |
+| `replyTo` | Message | No | The email addresses a reply goes to. It defaults to none. An export writes it only for a message that has one. |
+| `headers` | Message | No | The sender's own headers, in the sender's order, each an object with `name` and `value`. It defaults to none. An export writes it only for a message that has one. |
+| `attachments` | Message | No | The files the message carries, each an object with `name`, `contentType`, and `content`. It defaults to none. An export writes it only for a message that has one. |
 | `id` | Message | No | The message's number in its inbox, from 1 to 9007199254740991. It defaults to one more than the previous message's, starting at 1, and must be larger than the previous message's. A message that follows the message with the highest ID has no ID to default to and is refused. |
 | `receivedAt` | Message | No | The time the message arrived, as an RFC 3339 time such as `2030-01-02T03:04:05Z`, from 1970-01-01T00:00:00Z through the end of 9999 in UTC. An offset such as `+02:00` is accepted and the time exports in UTC with `Z`. A fraction of a second is kept to the resolution of the machine's clock. It defaults to the service clock's instant at the import. |
 | `read` | Message | No | Whether the message is read. It defaults to `false`. |
 | `source` | Message | No | The name of the emulator that sent the message. It defaults to `seed`. |
 | `related` | Message | No | The ID of the resource the message is about, such as an alert rule's resource ID. |
+| `name` | Header | Yes | The header's name, such as `x-order-id`. An empty name is refused. |
+| `value` | Header | Yes | The header's value. |
+| `name` | Attachment | Yes | The file's name, such as `invoice.txt`. An empty name is refused. |
+| `contentType` | Attachment | Yes | The file's media type, such as `text/plain`. |
+| `content` | Attachment | Yes | The file's bytes in Base64 with padding and no line breaks. Text that isn't Base64 is refused. |
+
+A message needs a recipient: an import refuses a message whose `to` is an empty array when `cc` and `bcc` add no address.
 
 ## Messages and inboxes
 
-An email address identifies one inbox, whatever its letter case or the space around it, and the inbox appears under the address in lowercase. The mailbox checks the address as it reads in lowercase with the surrounding space removed, because lowercasing can make an address longer: some characters, such as `İ`, become two. An address is at most 254 characters in lowercase and has one `@` with a name before it and a domain after it, with no empty label in the domain. The limit counts Unicode characters. It is the mailbox's own limit, not the octet length that SMTP allows a path. An address has no space, control character, or any of `( ) < > [ ] : ; , \ "`. The address that a delivery returns and that `addresses` lists is the inbox's key, and the key finds its inbox again, exports, and imports back. A message keeps its `from`, `to`, and `cc` addresses in the letter case the sender wrote them, with the space around each address removed, so the inbox's key is lowercase and the message's own addresses are not.
+An email address identifies one inbox, whatever its letter case or the space around it, and the inbox appears under the address in lowercase. The mailbox checks the address as it reads in lowercase with the surrounding space removed, because lowercasing can make an address longer: some characters, such as `İ`, become two. An address is at most 254 characters in lowercase and has one `@` with a name before it and a domain after it, with no empty label in the domain. The limit counts Unicode characters. It is the mailbox's own limit, not the octet length that SMTP allows a path. An address has no space, control character, or any of `( ) < > [ ] : ; , \ "`. The address that a delivery returns and that `addresses` lists is the inbox's key, and the key finds its inbox again, exports, and imports back. A message keeps its `from`, `to`, `cc`, `bcc`, and `reply_to` addresses in the letter case the sender wrote them, with the space around each address removed, so the inbox's key is lowercase and the message's own addresses are not.
 
-A message to several recipients puts one copy in each recipient's inbox, with an `id` of that inbox's own. A recipient in both `to` and `cc`, or listed twice in any letter case, gets one copy. A message ID is a whole number that starts at 1 in each inbox and grows with each message, up to 9007199254740991, the highest whole number that every JSON reader reads exactly. The same range holds for an ID that a delivery gives, an ID that a document gives or leaves out, and an ID that an export writes. A delivery to an inbox that has used every ID returns `MailError::NoIdLeft` and leaves no copy of that delivery in any recipient's inbox. Within one mailbox, a later delivery to an inbox never gets an ID that an earlier delivery or import gave it, even after that message is deleted, so a reader that holds an ID from a delivery never finds a different message under it. The guarantee covers deliveries only: an import gives each message the ID its document names, so it can give an ID to a different message than the one that had it, and an export holds the messages that exist now and no ID that was deleted, so a new mailbox that imports an export can give a deleted ID again.
+A message to several recipients puts one copy in each recipient's inbox, with an `id` of that inbox's own. A recipient in more than one of `to`, `cc`, and `bcc`, or listed twice in any letter case, gets one copy. A message ID is a whole number that starts at 1 in each inbox and grows with each message, up to 9007199254740991, the highest whole number that every JSON reader reads exactly. The same range holds for an ID that a delivery gives, an ID that a document gives or leaves out, and an ID that an export writes. A delivery to an inbox that has used every ID returns `MailError::NoIdLeft` and leaves no copy of that delivery in any recipient's inbox. Within one mailbox, a later delivery to an inbox never gets an ID that an earlier delivery or import gave it, even after that message is deleted, so a reader that holds an ID from a delivery never finds a different message under it. The guarantee covers deliveries only: an import gives each message the ID its document names, so it can give an ID to a different message than the one that had it, and an export holds the messages that exist now and no ID that was deleted, so a new mailbox that imports an export can give a deleted ID again.
 
 Reading a message marks that copy read and no other: the same message in another recipient's inbox stays unread.
 
 The mailbox keeps every message in memory until a test deletes it or the process stops, so a new mailbox starts with no mail, as [State store design](design/state-store.md) describes for every environment's state.
+
+### Hidden recipients
+
+A `bcc` address gets a copy that the other recipients can't see. Every copy lists all the `to` and `cc` addresses. A copy's `bcc` holds only the address of its own inbox, as the sender wrote it in `bcc`, and it is empty in the copy of a recipient that the sender didn't write in `bcc`. A copy's `bcc` never lists another recipient. An address that the sender also writes in `to`, `cc`, `reply_to`, or a header shows there in every copy. A draft whose only recipients are `bcc` addresses is delivered, and each copy has an empty `to` and `cc`.
+
+An import stores the `bcc` that its document gives a message and doesn't compare it with the inbox's address.
+
+### Reply-to addresses, headers, and attachments
+
+A message keeps the addresses a reply goes to in `reply_to`. A reply-to address is checked as an email address and gets no copy of the message.
+
+A message keeps the sender's own headers in `headers`, each a name and a value, in the order the sender added them. The mailbox adds no header of its own and treats a name as text: it keeps the letter case as written and keeps two headers with the same name.
+
+A message keeps its files in `attachments`. Each `Attachment` has a `name`, a `content_type`, and the file's bytes in `content`, and every recipient's copy holds them. A mail document and the `mail show` reply write the bytes in Base64.
 
 ### Writes to several inboxes
 
@@ -171,6 +196,7 @@ The mailbox sets no cap on the number of messages, the number of inboxes, or the
 - Every write also copies the shared state store's map of inboxes, so the time of one write grows with the number of inboxes, and an import of many inboxes grows faster than the number of inboxes.
 - A page scans the inbox from its newest message down to the cursor, so a page deep in a large inbox takes more time than the first page.
 - An export holds every message in one JSON document in memory, and an import reads one.
+- Each recipient's copy of a message holds its own copy of the attachments, so the memory one message takes grows with its attachments times its recipients. An export writes an attachment's bytes in Base64, which takes four characters for every three bytes.
 
 An import request through the management API takes at most 16 MiB (16,777,216 bytes), the default [body limit](providers.md#body-limit). The `{"document":}` around the mail document takes 13 of them. `mail export` therefore refuses a document over 16,777,203 bytes with `413 TooLarge` and changes no inbox. `Mailbox::document` and `Mailbox::import` have no such limit.
 
@@ -214,9 +240,21 @@ impl Monitor {
 }
 ```
 
-`Draft::new` takes the sender's emulator name, which becomes the message's `source`, the `from` address, the subject, and the text. `to`, `cc`, `html`, and `related` add the rest. `deliver` returns the inbox address and message ID of each copy in recipient order.
+`Draft::new` takes the sender's emulator name, which becomes the message's `source`, the `from` address, the subject, and the text. `to`, `cc`, `bcc`, `reply_to`, `header`, `attach`, `html`, and `related` add the rest. `deliver` returns the inbox address and message ID of each copy in recipient order: `to`, then `cc`, then `bcc`.
 
-`deliver` checks the draft before it changes an inbox. It returns a `MailError` and delivers nothing when the draft has no `source`, has no `to` or `cc` address, or has an address that isn't an email address, even when other recipients are fine. Each error message says what failed and what to do. What the provider does with the error is its own decision, such as answering its caller with a `400`.
+```rust
+use azure_double_mail::{Attachment, Draft};
+
+let draft = Draft::new("orders", "donotreply@contoso.example", "Invoice 1001", "See the file.")
+    .to("alex.lee@contoso.example")
+    .cc("casey.diaz@contoso.example")
+    .bcc("drew.kim@contoso.example")
+    .reply_to("support@contoso.example")
+    .header("x-order-id", "1001")
+    .attach(Attachment::new("invoice.txt", "text/plain", "Invoice 1001"));
+```
+
+`deliver` checks the draft before it changes an inbox. It returns a `MailError` and delivers nothing when the draft has no `source`, has no `to`, `cc`, or `bcc` address, has an address that isn't an email address, even when other recipients are fine, or has a header or an attachment with an empty name. Each error message says what failed and what to do. What the provider does with the error is its own decision, such as answering its caller with a `400`.
 
 See [writes to several inboxes](#writes-to-several-inboxes) for what happens when delivery fails after writing some copies.
 
@@ -226,8 +264,8 @@ See [writes to several inboxes](#writes-to-several-inboxes) for what happens whe
 
 | Operation | Request | What it does |
 | --- | --- | --- |
-| mail list | `GET /api/management/mail/{address}/messages` | Lists an inbox newest first. `limit` (1 to 200, 50 when absent) and `before` (a message ID) page through it. |
-| mail show | `GET /api/management/mail/{address}/messages/{id}` | Returns one message with its text and HTML bodies. |
+| mail list | `GET /api/management/mail/{address}/messages` | Lists an inbox newest first, without each message's bodies, `cc`, `bcc`, `replyTo`, `headers`, and `attachments`. `limit` (1 to 200, 50 when absent) and `before` (a message ID) page through it. |
+| mail show | `GET /api/management/mail/{address}/messages/{id}` | Returns one message with every field a [mail document](#the-mail-document) gives a message. |
 | mail read | `POST /api/management/mail/{address}/messages/{id}/read` | Marks a message read and returns it. Marking it again changes nothing. |
 | mail delete | `DELETE /api/management/mail/{address}/messages/{id}` | Deletes a message. Deleting it again answers not found. |
 | mail address list | `GET /api/management/mail/addresses` | Lists the addresses that have inboxes, with how many messages each holds and how many are unread. |
@@ -256,9 +294,9 @@ The Azure operations that send or read mail aren't covered. Microsoft Graph [`se
 
 ### Observable side effects
 
-This is the surface the mail system exists for, and it is emulated for each message: one copy in each recipient's inbox with the sender, `to`, `cc`, subject, text body, optional HTML body, the received time from the service clock, the `source` emulator, and the `related` resource. The sending provider decides the wording, the sender address, and the recipients, and `deliver` refuses a draft with a bad address before it changes anything.
+This is the surface the mail system exists for, and it is emulated for each message: one copy in each recipient's inbox with the sender, `to`, `cc`, the recipient's own `bcc` address, the reply-to addresses, subject, text body, optional HTML body, the sender's own headers, the attachments, the received time from the service clock, the `source` emulator, and the `related` resource. The sending provider decides the wording, the sender address, and the recipients, and `deliver` refuses a draft with a bad address before it changes anything.
 
-What a real service does after it accepts a message isn't covered. The [Azure Communication Services email overview](https://learn.microsoft.com/en-us/azure/communication-services/concepts/email/email-overview) describes delivery status, bounce, block, open, and click tracking, spam and malware filtering, SPF and DKIM sender authentication, and opt-out lists. The Graph reference says that `202 Accepted` doesn't mean delivery finished, because Exchange Online limits and throttles it ([`sendMail`](https://learn.microsoft.com/en-us/graph/api/user-sendmail?view=graph-rest-1.0)). The mailbox delivers every valid message at once and never bounces, filters, throttles, or tracks one. It keeps no attachments and no message headers.
+What a real service does after it accepts a message isn't covered. The [Azure Communication Services email overview](https://learn.microsoft.com/en-us/azure/communication-services/concepts/email/email-overview) describes delivery status, bounce, block, open, and click tracking, spam and malware filtering, SPF and DKIM sender authentication, and opt-out lists. The Graph reference says that `202 Accepted` doesn't mean delivery finished, because Exchange Online limits and throttles it ([`sendMail`](https://learn.microsoft.com/en-us/graph/api/user-sendmail?view=graph-rest-1.0)). The mailbox delivers every valid message at once and never bounces, filters, throttles, or tracks one. It keeps the headers the sender gives and adds none, such as `Message-ID` or `Date`, and it keeps an attachment's name, media type, and bytes and no content ID for an inline image.
 
 An action group's email receiver has to be verified with a one-time passcode within 30 minutes of saving the action group ([Create and manage action groups](https://learn.microsoft.com/en-us/azure/azure-monitor/alerts/action-groups)). The mailbox doesn't check that: it delivers to any valid address, and the provider that sends the message decides whether a receiver counts as verified.
 

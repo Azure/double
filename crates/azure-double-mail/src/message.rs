@@ -20,6 +20,43 @@ pub(crate) fn can_hold(instant: SystemTime) -> bool {
         .is_ok_and(|elapsed| elapsed <= LAST_RECEIVED)
 }
 
+/// A file that a message carries.
+///
+/// # Examples
+///
+/// ```
+/// use azure_double_mail::Attachment;
+///
+/// let invoice = Attachment::new("invoice.txt", "text/plain", "Invoice 1001");
+///
+/// assert_eq!(invoice.content, b"Invoice 1001");
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attachment {
+    /// The file's name, such as `invoice.txt`.
+    pub name: String,
+    /// The file's media type, such as `text/plain`.
+    pub content_type: String,
+    /// The file's bytes.
+    pub content: Vec<u8>,
+}
+
+impl Attachment {
+    /// An attachment named `name` whose bytes are `content`, of the media type `content_type`.
+    #[must_use]
+    pub fn new(
+        name: impl Into<String>,
+        content_type: impl Into<String>,
+        content: impl Into<Vec<u8>>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            content_type: content_type.into(),
+            content: content.into(),
+        }
+    }
+}
+
 /// A message to deliver: what an emulator hands to [`Mailbox::deliver`](crate::Mailbox::deliver).
 ///
 /// The mailbox adds the message's id, its received time, and its unread state when it delivers
@@ -51,12 +88,21 @@ pub struct Draft {
     pub to: Vec<String>,
     /// The addresses the message is copied to. Each one's inbox receives a copy.
     pub cc: Vec<String>,
+    /// The addresses the message is copied to without telling the other recipients. Each one's
+    /// inbox receives a copy, and the `bcc` of another recipient's copy leaves the address out.
+    pub bcc: Vec<String>,
+    /// The addresses a reply goes to. They receive no copy.
+    pub reply_to: Vec<String>,
     /// The subject line.
     pub subject: String,
     /// The plain-text body.
     pub text: String,
     /// The HTML body, if the message has one besides the plain text.
     pub html: Option<String>,
+    /// The sender's own headers, each a name and a value, in the order the sender added them.
+    pub headers: Vec<(String, String)>,
+    /// The files the message carries.
+    pub attachments: Vec<Attachment>,
     /// The resource the message is about, such as an alert rule's resource ID, for a reader who
     /// wants to find the resource.
     pub related: Option<String>,
@@ -64,7 +110,7 @@ pub struct Draft {
 
 impl Draft {
     /// Starts a draft from `from` with a subject and a plain-text body. Add its recipients with
-    /// [`Draft::to`] and [`Draft::cc`].
+    /// [`Draft::to`], [`Draft::cc`], and [`Draft::bcc`].
     #[must_use]
     pub fn new(
         source: impl Into<String>,
@@ -77,9 +123,13 @@ impl Draft {
             from: from.into(),
             to: Vec::new(),
             cc: Vec::new(),
+            bcc: Vec::new(),
+            reply_to: Vec::new(),
             subject: subject.into(),
             text: text.into(),
             html: None,
+            headers: Vec::new(),
+            attachments: Vec::new(),
             related: None,
         }
     }
@@ -95,6 +145,34 @@ impl Draft {
     #[must_use]
     pub fn cc(mut self, address: impl Into<String>) -> Self {
         self.cc.push(address.into());
+        self
+    }
+
+    /// Adds a `bcc` recipient: one that gets a copy and that the `bcc` of no other copy lists.
+    #[must_use]
+    pub fn bcc(mut self, address: impl Into<String>) -> Self {
+        self.bcc.push(address.into());
+        self
+    }
+
+    /// Adds an address that a reply goes to.
+    #[must_use]
+    pub fn reply_to(mut self, address: impl Into<String>) -> Self {
+        self.reply_to.push(address.into());
+        self
+    }
+
+    /// Adds a header of the sender's own, such as `x-order-id` with the value `1001`.
+    #[must_use]
+    pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.headers.push((name.into(), value.into()));
+        self
+    }
+
+    /// Adds a file the message carries.
+    #[must_use]
+    pub fn attach(mut self, attachment: Attachment) -> Self {
+        self.attachments.push(attachment);
         self
     }
 
@@ -133,12 +211,22 @@ pub struct Message {
     pub to: Vec<String>,
     /// The addresses the message is copied to, as sent.
     pub cc: Vec<String>,
+    /// This inbox's own address as the sender wrote it in `bcc`, and no other `bcc` address. It
+    /// is empty in the copy of a recipient the sender didn't write in `bcc`.
+    /// An imported message has the addresses its document gives instead.
+    pub bcc: Vec<String>,
+    /// The addresses a reply goes to, as sent.
+    pub reply_to: Vec<String>,
     /// The subject line.
     pub subject: String,
     /// The plain-text body.
     pub text: String,
     /// The HTML body, if the message has one.
     pub html: Option<String>,
+    /// The sender's own headers, each a name and a value, in the order the sender added them.
+    pub headers: Vec<(String, String)>,
+    /// The files the message carries.
+    pub attachments: Vec<Attachment>,
     /// When the inbox received the message, by the service clock: from 1970-01-01T00:00:00Z
     /// through the end of 9999. A delivery and an import refuse any other time.
     pub received_at: SystemTime,

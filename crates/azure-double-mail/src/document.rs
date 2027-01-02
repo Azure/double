@@ -9,21 +9,24 @@
 //! }] }
 //! ```
 //!
-//! Each message has `from`, `subject`, and `text`, and may have `id`, `to`, `cc`, `html`,
-//! `receivedAt`, `read`, `source`, and `related`. A field the document doesn't list is refused,
-//! at every level, with the path of the field to fix.
+//! Each message has `from`, `subject`, and `text`, and may have `id`, `to`, `cc`, `bcc`,
+//! `replyTo`, `html`, `headers`, `attachments`, `receivedAt`, `read`, `source`, and `related`. A
+//! header is an object with `name` and `value`, and an attachment is an object with `name`,
+//! `contentType`, and `content`, the file's bytes in Base64. A field the document doesn't list
+//! is refused, at every level, with the path of the field to fix.
 
 use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::mailbox::Inbox;
 use crate::message::{HIGHEST_ID, LAST_RECEIVED, can_hold};
-use crate::{MailError, Mailbox, Message, address};
+use crate::{Attachment, MailError, Mailbox, Message, address};
 
 /// What is wrong with a mail document: the field to fix and how to fix it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,18 +116,14 @@ impl Mailbox {
     }
 }
 
-/// One message as a mail document holds it, with `html` and `related` only when it has them.
-pub(crate) fn message_document(message: &Message) -> Map<String, Value> {
+/// What a list shows of one message: who sent it to whom, its subject, and its state, with
+/// `related` only when it has one.
+pub(crate) fn message_summary(message: &Message) -> Map<String, Value> {
     let mut fields = Map::new();
     fields.insert("id".to_owned(), json!(message.id));
     fields.insert("from".to_owned(), json!(message.from));
     fields.insert("to".to_owned(), json!(message.to));
-    fields.insert("cc".to_owned(), json!(message.cc));
     fields.insert("subject".to_owned(), json!(message.subject));
-    fields.insert("text".to_owned(), json!(message.text));
-    if let Some(html) = &message.html {
-        fields.insert("html".to_owned(), json!(html));
-    }
     fields.insert(
         "receivedAt".to_owned(),
         json!(timestamp(message.received_at)),
@@ -133,6 +132,46 @@ pub(crate) fn message_document(message: &Message) -> Map<String, Value> {
     fields.insert("source".to_owned(), json!(message.source));
     if let Some(related) = &message.related {
         fields.insert("related".to_owned(), json!(related));
+    }
+    fields
+}
+
+/// One message as a mail document holds it, with `bcc`, `replyTo`, `html`, `headers`,
+/// `attachments`, and `related` only when it has them.
+pub(crate) fn message_document(message: &Message) -> Map<String, Value> {
+    let mut fields = message_summary(message);
+    fields.insert("cc".to_owned(), json!(message.cc));
+    if !message.bcc.is_empty() {
+        fields.insert("bcc".to_owned(), json!(message.bcc));
+    }
+    if !message.reply_to.is_empty() {
+        fields.insert("replyTo".to_owned(), json!(message.reply_to));
+    }
+    fields.insert("text".to_owned(), json!(message.text));
+    if let Some(html) = &message.html {
+        fields.insert("html".to_owned(), json!(html));
+    }
+    if !message.headers.is_empty() {
+        let headers: Vec<Value> = message
+            .headers
+            .iter()
+            .map(|(name, value)| json!({ "name": name, "value": value }))
+            .collect();
+        fields.insert("headers".to_owned(), Value::Array(headers));
+    }
+    if !message.attachments.is_empty() {
+        let attachments: Vec<Value> = message
+            .attachments
+            .iter()
+            .map(|attachment| {
+                json!({
+                    "name": attachment.name,
+                    "contentType": attachment.content_type,
+                    "content": STANDARD.encode(&attachment.content),
+                })
+            })
+            .collect();
+        fields.insert("attachments".to_owned(), Value::Array(attachments));
     }
     fields
 }
@@ -172,7 +211,8 @@ fn parse(document: &Map<String, Value>, now: SystemTime) -> Result<Vec<(String, 
             return Err(Problem::at(
                 "inboxes",
                 format!(
-                    "is {other}, which isn't an array. Write the inboxes as an array with one object for each address."
+                    "is {}, which isn't an array. Write the inboxes as an array with one object for each address.",
+                    shown(other)
                 ),
             ));
         }
@@ -212,7 +252,8 @@ fn inbox(fields: &Fields<'_>, owner: &str, now: SystemTime) -> Result<Inbox, Pro
             return Err(Problem::at(
                 path,
                 format!(
-                    "is {other}, which isn't an array. Write the messages as an array with one object for each message."
+                    "is {}, which isn't an array. Write the messages as an array with one object for each message.",
+                    shown(other)
                 ),
             ));
         }
@@ -241,16 +282,20 @@ fn message(
     checked(&from_path, "from", from)?;
     let to = fields.addresses("to")?;
     let cc = fields.addresses("cc")?.unwrap_or_default();
+    let bcc = fields.addresses("bcc")?.unwrap_or_default();
     let to = to.unwrap_or_else(|| vec![owner.to_owned()]);
-    if to.is_empty() && cc.is_empty() {
+    if to.is_empty() && cc.is_empty() && bcc.is_empty() {
         return Err(Problem::at(
             fields.at("to"),
-            "is empty and 'cc' adds no one, so the message has no recipients. Add an address, or leave 'to' out to address the message to the inbox.",
+            "is empty and 'cc' and 'bcc' add no one, so the message has no recipients. Add an address, or leave 'to' out to address the message to the inbox.",
         ));
     }
+    let reply_to = fields.addresses("replyTo")?.unwrap_or_default();
     let subject = fields.required_text("subject", "Give the subject line, even an empty one.")?;
     let text = fields.required_text("text", "Give the plain-text body, even an empty one.")?;
     let html = fields.text("html")?;
+    let headers = fields.headers()?;
+    let attachments = fields.attachments()?;
     let received_at = fields.received_at(now)?;
     let read = fields.flag("read")?.unwrap_or(false);
     let source = fields.source()?;
@@ -260,9 +305,13 @@ fn message(
         from: from.trim().to_owned(),
         to,
         cc,
+        bcc,
+        reply_to,
         subject: subject.to_owned(),
         text: text.to_owned(),
         html: html.map(str::to_owned),
+        headers,
+        attachments,
         received_at,
         read,
         source,
@@ -309,14 +358,30 @@ const MESSAGE: Shape = Shape {
         "from",
         "to",
         "cc",
+        "bcc",
+        "replyTo",
         "subject",
         "text",
         "html",
+        "headers",
+        "attachments",
         "receivedAt",
         "read",
         "source",
         "related",
     ],
+};
+
+const HEADER: Shape = Shape {
+    indefinite: "a header",
+    capitalized: "A header",
+    fields: &["name", "value"],
+};
+
+const ATTACHMENT: Shape = Shape {
+    indefinite: "an attachment",
+    capitalized: "An attachment",
+    fields: &["name", "contentType", "content"],
 };
 
 impl Shape {
@@ -329,6 +394,26 @@ impl Shape {
             [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
         }
     }
+}
+
+/// The most characters of a refused value that a message repeats.
+const SHOWN: usize = 100;
+
+/// A refused `value` as a message shows it: the JSON itself, or only its kind when the JSON is
+/// long, as it is when a file's bytes are in the wrong place.
+fn shown(value: &Value) -> String {
+    let json = value.to_string();
+    if json.chars().nth(SHOWN).is_none() {
+        return json;
+    }
+    match value {
+        Value::Array(_) => "a long array",
+        Value::Object(_) => "a long object",
+        Value::String(_) => "a long text",
+        Value::Number(_) => "a long number",
+        Value::Bool(_) | Value::Null => return json,
+    }
+    .to_owned()
 }
 
 /// A JSON object of a known shape, read field by field. Each read says where the field is when it
@@ -345,7 +430,8 @@ impl<'a> Fields<'a> {
             return Err(Problem::at(
                 path,
                 format!(
-                    "is {value}, which isn't an object. Write {} as an object.",
+                    "is {}, which isn't an object. Write {} as an object.",
+                    shown(value),
                     shape.indefinite
                 ),
             ));
@@ -377,7 +463,10 @@ impl<'a> Fields<'a> {
             Some(Value::String(text)) => Ok(Some(text)),
             Some(other) => Err(Problem::at(
                 self.at(key),
-                format!("is {other}, which isn't text. Write it as a JSON string."),
+                format!(
+                    "is {}, which isn't text. Write it as a JSON string.",
+                    shown(other)
+                ),
             )),
         }
     }
@@ -395,7 +484,7 @@ impl<'a> Fields<'a> {
             Some(Value::Bool(flag)) => Ok(Some(*flag)),
             Some(other) => Err(Problem::at(
                 self.at(key),
-                format!("is {other}, which isn't true or false."),
+                format!("is {}, which isn't true or false.", shown(other)),
             )),
         }
     }
@@ -408,7 +497,10 @@ impl<'a> Fields<'a> {
         let Value::Array(items) = value else {
             return Err(Problem::at(
                 self.at(key),
-                format!("is {value}, which isn't an array. Write a list of email addresses."),
+                format!(
+                    "is {}, which isn't an array. Write a list of email addresses.",
+                    shown(value)
+                ),
             ));
         };
         let mut addresses = Vec::new();
@@ -418,7 +510,8 @@ impl<'a> Fields<'a> {
                 return Err(Problem::at(
                     path,
                     format!(
-                        "is {item}, which isn't text. Write an email address as a JSON string."
+                        "is {}, which isn't text. Write an email address as a JSON string.",
+                        shown(item)
                     ),
                 ));
             };
@@ -426,6 +519,74 @@ impl<'a> Fields<'a> {
             addresses.push(text.trim().to_owned());
         }
         Ok(Some(addresses))
+    }
+
+    /// The objects of `shape` in the array `key`, or none if the object has no such field.
+    fn objects(&self, key: &str, shape: &Shape) -> Result<Vec<Self>, Problem> {
+        let Some(value) = self.map.get(key) else {
+            return Ok(Vec::new());
+        };
+        let Value::Array(items) = value else {
+            return Err(Problem::at(
+                self.at(key),
+                format!(
+                    "is {}, which isn't an array. Write a list with one object for each of the message's {key}.",
+                    shown(value)
+                ),
+            ));
+        };
+        items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| Self::of(item, format!("{}[{index}]", self.at(key)), shape))
+            .collect()
+    }
+
+    /// The text in `key`, which the object must have and which must name something.
+    fn name(&self, key: &str, hint: &str) -> Result<&'a str, Problem> {
+        let name = self.required_text(key, hint)?;
+        if name.trim().is_empty() {
+            return Err(Problem::at(self.at(key), format!("is empty. {hint}")));
+        }
+        Ok(name)
+    }
+
+    /// The sender's own headers in `headers`, each a name and a value, or none.
+    fn headers(&self) -> Result<Vec<(String, String)>, Problem> {
+        self.objects("headers", &HEADER)?
+            .iter()
+            .map(|header| {
+                let name = header.name("name", "Give the header's name, such as x-order-id.")?;
+                let value =
+                    header.required_text("value", "Give the header's value, even an empty one.")?;
+                Ok((name.to_owned(), value.to_owned()))
+            })
+            .collect()
+    }
+
+    /// The files in `attachments`, or none.
+    fn attachments(&self) -> Result<Vec<Attachment>, Problem> {
+        self.objects("attachments", &ATTACHMENT)?
+            .iter()
+            .map(|file| {
+                let name = file.name("name", "Give the file's name, such as invoice.txt.")?;
+                let content_type = file.required_text(
+                    "contentType",
+                    "Give the file's media type, such as text/plain.",
+                )?;
+                let encoded = file.required_text(
+                    "content",
+                    "Give the file's bytes in Base64, even an empty string.",
+                )?;
+                let content = STANDARD.decode(encoded).map_err(|_malformed| {
+                    Problem::at(
+                        file.at("content"),
+                        "isn't Base64. Write the file's bytes in Base64 with padding and no line breaks, such as SW52b2ljZSAxMDAx.",
+                    )
+                })?;
+                Ok(Attachment::new(name, content_type, content))
+            })
+            .collect()
     }
 
     /// The message's id: the one the object gives, which must be at least `next`, or `next`.
@@ -448,7 +609,8 @@ impl<'a> Fields<'a> {
                 Problem::at(
                     self.at("id"),
                     format!(
-                        "is {value}, which isn't a positive whole number up to {HIGHEST_ID}. Give the message an id such as 1, or leave it out."
+                        "is {}, which isn't a positive whole number up to {HIGHEST_ID}. Give the message an id such as 1, or leave it out.",
+                        shown(value)
                     ),
                 )
             })?;

@@ -596,7 +596,7 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 
 ## `azure-double mail show`
 
-Show one message in an inbox, with its text and HTML bodies.
+Show one message in an inbox, with its bodies, headers, and attachments.
 
 - Request: `GET /api/management/mail/{address}/messages/{id}`
 - Changes state: no
@@ -614,9 +614,13 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | `from` | string | The sender's email address. |
 | `to` | array | A JSON array of the email addresses in 'to'. |
 | `cc` | array | A JSON array of the email addresses in 'cc', empty when there are none. |
+| `bcc` | array | A JSON array with the inbox's own address, when the sender wrote it in 'bcc'. A delivery never lists another recipient here. An import keeps the addresses its document gives. |
+| `replyTo` | array | A JSON array of the email addresses a reply goes to, when the sender gave any. |
 | `subject` | string | The subject line. |
 | `text` | string | The plain-text body. |
 | `html` | string | The HTML body, when the sender gave one. It is untrusted markup: show it in a sandboxed frame or as text, never as part of the page. |
+| `headers` | array | A JSON array of the sender's own headers, each an object with 'name' and 'value', when the sender gave any. |
+| `attachments` | array | A JSON array of the files the message carries, each an object with 'name', 'contentType', and 'content', the file's bytes in Base64, when the sender gave any. |
 | `receivedAt` | string | When the inbox received the message, as an RFC 3339 timestamp in UTC, read from the service clock. |
 | `read` | boolean | Whether the message is marked read. |
 | `source` | string | The emulator that sent the message, such as monitor, or seed for a message a document gave without one. |
@@ -643,9 +647,13 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | `from` | string | The sender's email address. |
 | `to` | array | A JSON array of the email addresses in 'to'. |
 | `cc` | array | A JSON array of the email addresses in 'cc', empty when there are none. |
+| `bcc` | array | A JSON array with the inbox's own address, when the sender wrote it in 'bcc'. A delivery never lists another recipient here. An import keeps the addresses its document gives. |
+| `replyTo` | array | A JSON array of the email addresses a reply goes to, when the sender gave any. |
 | `subject` | string | The subject line. |
 | `text` | string | The plain-text body. |
 | `html` | string | The HTML body, when the sender gave one. It is untrusted markup: show it in a sandboxed frame or as text, never as part of the page. |
+| `headers` | array | A JSON array of the sender's own headers, each an object with 'name' and 'value', when the sender gave any. |
+| `attachments` | array | A JSON array of the files the message carries, each an object with 'name', 'contentType', and 'content', the file's bytes in Base64, when the sender gave any. |
 | `receivedAt` | string | When the inbox received the message, as an RFC 3339 timestamp in UTC, read from the service clock. |
 | `read` | boolean | Whether the message is marked read. |
 | `source` | string | The emulator that sent the message, such as monitor, or seed for a message a document gave without one. |
