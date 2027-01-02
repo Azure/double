@@ -236,13 +236,13 @@
         "id": "machine-power-cycle",
         "kind": "state-transition",
         "source": {
-          "location": "https://github.com/Azure/azure-sdk-assets/tree/22efee8eb7d2e52641450ffd2f347b4e9d59d954/net/sdk/compute/Azure.ResourceManager.Compute/tests/SessionRecords/VirtualMachineOperationsTests/PowerOff()%5B2024-11-01%5D.json",
-          "version": "22efee8eb7d2e52641450ffd2f347b4e9d59d954",
+          "location": "https://github.com/Azure/azure-cli/blob/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/vm/tests/latest/recordings/test_vm_create_state_modifications.yaml",
+          "version": "5af7f6b7cc7c74fb9432db9b5f1718882d0b359f",
           "license": "MIT"
         },
         "initial_state": "Offline workers group holding web, created running as in machine-create-read-zones.",
         "action": "Call begin_power_off('workers','web', skip_shutdown=True) (VirtualMachines_PowerOff), begin_deallocate (VirtualMachines_Deallocate) and begin_start (VirtualMachines_Start), each with result(), and read instance_view after each.",
-        "expected_result": "Each POST returns 202 with Azure-AsyncOperation and Location, and result() returns None after the operation succeeds. The instance view reports PowerState/stopped, then PowerState/deallocated, then PowerState/running. The power off request carries skipShutdown=true.",
+        "expected_result": "Each POST returns 202 with Azure-AsyncOperation and Location, as the Azure CLI recording of vm stop, vm start and vm deallocate shows, and result() returns None after the operation succeeds. The instance view reports PowerState/stopped, then PowerState/deallocated, then PowerState/running. The power off request carries skipShutdown=true.",
         "comparison_rules": "Match statuses, return values and the PowerState code. Ignore displayStatus, operation IDs, poll counts, dates, delays and request IDs.",
         "conditions": "Verified offline HTTPS, default synchronous polling, no competing writes.",
         "api_version": "2026-03-01",
@@ -283,8 +283,8 @@
           "license": "MIT"
         },
         "initial_state": "Offline workers group with no virtual machine named absent.",
-        "action": "Call get, instance_view and begin_power_off(...).result() for 'absent'.",
-        "expected_result": "Each raises ResourceNotFoundError with status 404 and code ResourceNotFound. The GET answer is recorded; the instance view and power off answers are inferred.",
+        "action": "Call get for 'absent'.",
+        "expected_result": "It raises ResourceNotFoundError with status 404 and code ResourceNotFound, as the recording shows.",
         "comparison_rules": "Match status and error code. Ignore the message and request IDs.",
         "conditions": "Verified offline HTTPS, default synchronous polling, no competing writes.",
         "api_version": "2026-03-01",
@@ -328,6 +328,48 @@
         "action": "Call begin_create_or_update('workers','web') with properties.diagnosticsProfile.bootDiagnostics.enabled true, then list('workers').",
         "expected_result": "The PUT fails with 501 NotImplemented whose message names diagnosticsProfile, and the list stays empty.",
         "comparison_rules": "Match status, code, the named field and the empty list. Ignore the rest of the message and request IDs.",
+        "conditions": "Verified offline HTTPS, default synchronous polling, no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "machine-absent-local-boundary",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers group with no virtual machine named absent.",
+        "action": "Call instance_view, then begin_power_off, begin_start and begin_deallocate with result(), for 'absent', then list('workers').",
+        "expected_result": "Each call fails with 501 NotImplemented and the list stays empty. This checks the local boundary, not Azure: no recording shows Azure's answer for the instance view or a power action of a missing machine.",
+        "comparison_rules": "Match status, code and the empty list. Ignore the message and request IDs.",
+        "conditions": "Verified offline HTTPS, default synchronous polling, no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "machine-replace-stopped",
+        "kind": "state-transition",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers group holding web, created running in eastus zone 1 as in machine-create-read-zones.",
+        "action": "Call begin_power_off('workers','web').result(). Call begin_create_or_update('workers','web') (VirtualMachines_CreateOrUpdate) with the same location and zones, tags {'tier':'api'} and vmSize Standard_D4s_v3, and wait with result(). Read it with get and instance_view.",
+        "expected_result": "The replacing PUT returns 200. The result and the get both report tags {'tier':'api'}, vmSize Standard_D4s_v3, eastus, zone 1 and provisioningState Succeeded. The instance view still reports PowerState/stopped.",
+        "comparison_rules": "Match statuses, the sent fields and the PowerState code. Ignore operation IDs, poll counts, dates, delays and request IDs.",
         "conditions": "Verified offline HTTPS, default synchronous polling, no competing writes.",
         "api_version": "2026-03-01",
         "client": {

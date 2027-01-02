@@ -10,6 +10,11 @@
       { "pattern": ".", "surface": "control-plane" }
     ]
   },
+  "compute": {
+    "rules": [
+      { "pattern": "^machine-", "surface": "control-plane" }
+    ]
+  },
   "graph": {
     "rules": [
       { "pattern": "throttl", "surface": "external-trigger" },

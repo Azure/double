@@ -172,7 +172,7 @@ fn virtual_machines_change_power_state_through_local_operations() {
     assert_eq!(absent.json()["error"]["code"], "ResourceNotFound");
     assert_eq!(
         request("POST", &vm("/powerOff", "2026-04-01"), "").status,
-        404
+        501
     );
 
     let model = machine(&group);
@@ -209,7 +209,7 @@ fn virtual_machines_change_power_state_through_local_operations() {
     assert_eq!(request("GET", &item, "").status, 404);
     assert_eq!(
         request("GET", &vm("/instanceView", "2026-04-01"), "").status,
-        404
+        501
     );
     assert_eq!(request("GET", &list, "").json()["value"], json!([]));
     assert_eq!(request("DELETE", &item, "").status, 204);
@@ -314,7 +314,8 @@ fn power(view: &Answer) -> String {
 
 /// The PUTs, actions and group delete that no source answers get `501` and change nothing: an
 /// unmodeled field, a new location or zone for the running machine `web`, a power off after
-/// deallocation, and a delete of the group that holds `web`.
+/// deallocation, and a delete of the group that holds `web`. Then a PUT replaces the stopped
+/// machine's tags and size, which keeps it stopped, and another restores `model`.
 fn refuses_unproven(
     request: &dyn Fn(&str, &str, &str) -> Answer,
     collection: &str,
@@ -362,6 +363,22 @@ fn refuses_unproven(
         (&read["location"], &read["zones"]),
         (&model["location"], &model["zones"])
     );
+    assert_eq!(action("powerOff"), 202);
+    let mut replaced = model.clone();
+    replaced["tags"] = json!({"tier":"api"});
+    replaced["properties"]["hardwareProfile"]["vmSize"] = json!("Standard_D4s_v3");
+    let put = request("PUT", &item, &replaced.to_string());
+    assert_eq!(put.status, 200, "{}", put.text());
+    let read = request("GET", &item, "").json();
+    assert_eq!(read["tags"], replaced["tags"]);
+    assert_eq!(
+        read["properties"]["hardwareProfile"]["vmSize"],
+        "Standard_D4s_v3"
+    );
+    assert_eq!(power(&request("GET", &view, "")), "PowerState/stopped");
+    assert_eq!(action("start"), 202);
+    let put = request("PUT", &item, &model.to_string());
+    assert_eq!(put.status, 200, "{}", put.text());
 }
 
 /// A PUT with `extensionProfile` is refused before it saves anything, and the group that still

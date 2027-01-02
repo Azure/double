@@ -75,7 +75,6 @@ pub fn declaration() -> Declaration {
             resources,
             sets,
             operations: Store::new(),
-            power: Store::new(),
             seed: Randomness::new().seed(),
             identifiers: AtomicU64::new(0),
         })))
@@ -89,10 +88,11 @@ struct Compute {
     resources: Resources,
     /// The scale sets and the virtual machines, by lowercase resource ID.
     sets: Arc<Sets>,
-    /// Each finished operation, by its `operationResults` path.
+    /// Each finished operation, by the lowercase path of the link that reports it: a scale set
+    /// delete's `operationResults` path, or a virtual machine operation's
+    /// `locations/{location}/operations` path. A link resolves only on the route and at the
+    /// location that issued it.
     operations: Store<()>,
-    /// The power state of each virtual machine, by lowercase resource ID.
-    power: Store<Power>,
     /// The seed of the operation IDs, which [`Randomness::guid_at`] generates.
     seed: u64,
     /// The position of the next operation ID in the seed's sequence.
@@ -195,7 +195,11 @@ impl Provider for Compute {
                 subscriptionId: sub,
                 operationId: number,
             } => {
-                if self.operations.get(&operation_path(sub, number)).is_some() {
+                if self
+                    .operations
+                    .get(&operation_path(sub, number).to_ascii_lowercase())
+                    .is_some()
+                {
                     empty(StatusCode::NO_CONTENT)
                 } else {
                     unsupported("Unknown compute operation.")
@@ -203,9 +207,13 @@ impl Provider for Compute {
             }
             Operation::Status {
                 subscriptionId: sub,
+                location,
                 operationId: number,
-                ..
-            } => self.operation_status(sub, number, query.contains_key("monitor")),
+            } => self.operation_status(
+                &machines::status_path(sub, location, number),
+                number,
+                query.contains_key("monitor"),
+            ),
             machine => self.handle_machine(call, &machine, query.get("$expand")),
         }
     }
@@ -296,7 +304,7 @@ impl Compute {
         model["name"] = json!(name);
         model["type"] = json!(TYPE);
         model["properties"]["provisioningState"] = json!("Succeeded");
-        match self.sets.write(&self.resources, &id, &model) {
+        match self.sets.write(&self.resources, &id, &model, &|_| Ok(None)) {
             Err(refused) => refused,
             Ok(false) => response::json(StatusCode::OK, &model),
             Ok(true) => {
@@ -344,7 +352,9 @@ impl Compute {
             {
                 continue;
             }
-            let _ = self.operations.put(&path, (), Precondition::None);
+            let _ = self
+                .operations
+                .put(&path.to_ascii_lowercase(), (), Precondition::None);
             return polling(empty(StatusCode::ACCEPTED), location);
         }
         empty(StatusCode::NO_CONTENT)

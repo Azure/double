@@ -21,6 +21,8 @@ required = [
     "machine-never-created",
     "machine-newer-version",
     "machine-unsupported-field",
+    "machine-absent-local-boundary",
+    "machine-replace-stopped",
 ]
 
 [excluded]

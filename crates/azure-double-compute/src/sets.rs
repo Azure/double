@@ -7,6 +7,8 @@ use azure_double_provider::resources::{Admission, Holdings, Resources, is_under}
 use azure_double_provider::serde_json::Value;
 use azure_double_state::{Precondition, Store, Versioned};
 
+use super::{Power, unsupported};
+
 #[derive(Default)]
 pub(super) struct Sets(pub(super) Store<Saved>);
 
@@ -14,7 +16,14 @@ pub(super) struct Sets(pub(super) Store<Saved>);
 pub(super) struct Saved {
     pub(super) document: Arc<Value>,
     pub(super) admission: Admission,
+    /// The power state of a virtual machine, or `None` for a scale set. It lives in the record
+    /// with the model, so a write, an action and a delete each change or remove both at once.
+    pub(super) power: Option<Power>,
 }
+
+/// What a write keeps from the resource it replaces: the power state it stores, or why it refuses
+/// the replacement. It gets `None` when the write creates the resource.
+pub(super) type Replace<'a> = &'a dyn Fn(Option<&Saved>) -> Result<Option<Power>, String>;
 
 impl Holdings for Sets {
     fn under(&self, scope: &str) -> Vec<Admission> {
@@ -34,12 +43,14 @@ impl Sets {
             .filter(|entry| resources.reachable(id, &entry.value.admission))
     }
 
-    /// Returns whether this PUT created the resource in the current group incarnation.
+    /// Returns whether this PUT created the resource in the current group incarnation. `replace`
+    /// decides, on the very record the write replaces, what the write keeps from it.
     pub(super) fn write(
         &self,
         resources: &Resources,
         id: &str,
         model: &Value,
+        replace: Replace<'_>,
     ) -> Result<bool, Response> {
         let key = id.to_ascii_lowercase();
         let document = Arc::new(model.clone());
@@ -50,19 +61,28 @@ impl Sets {
                 let previous = current.as_ref().map(|entry| &entry.value.admission);
                 if previous.is_some_and(|old| admission.predates(old)) {
                     // The gateway refuses this incarnation during confirmation.
-                    return ((false, None), admission);
+                    return ((Ok(false), None), admission);
                 }
                 let created = previous.is_none_or(|old| old.incarnation != admission.incarnation);
+                let replaced = current
+                    .as_ref()
+                    .filter(|_| !created)
+                    .map(|entry| entry.value.as_ref());
+                let power = match replace(replaced) {
+                    Ok(power) => power,
+                    Err(reason) => return ((Err(reason), None), admission),
+                };
                 let stored = admission.replacing(previous);
                 let value = Saved {
                     document: Arc::clone(&document),
                     admission: stored,
+                    power,
                 };
                 let condition = current.map_or(Precondition::Absent, |entry| {
                     Precondition::Matches(entry.version)
                 });
                 if let Ok(version) = self.0.put(&key, value, condition) {
-                    return ((created, Some(version)), stored);
+                    return ((Ok(created), Some(version)), stored);
                 }
             },
             |(created, version)| {
@@ -72,7 +92,7 @@ impl Sets {
                     value.admission.confirmed = true;
                     self.0.put(&key, value, Precondition::Matches(version)).ok()
                 });
-                (*created, sealed)
+                (created.clone(), sealed)
             },
             |(_, version)| {
                 if let Some(version) = version {
@@ -80,6 +100,6 @@ impl Sets {
                 }
             },
         )?;
-        Ok(created)
+        created.map_err(|reason| unsupported(&reason))
     }
 }

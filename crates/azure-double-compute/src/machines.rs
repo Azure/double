@@ -2,15 +2,19 @@
 //! A virtual machine is its saved model and a power state. No machine runs, and the power actions
 //! change only the state that the instance view reports. The answers follow the
 //! [recordings](https://github.com/Azure/azure-sdk-assets/tree/22efee8eb7d2e52641450ffd2f347b4e9d59d954/net/sdk/compute/Azure.ResourceManager.Compute/tests/SessionRecords)
-//! of the `Azure.ResourceManager.Compute` tests against Azure at `api-version=2024-11-01`.
+//! of the `Azure.ResourceManager.Compute` tests against Azure at `api-version=2024-11-01`. The
+//! `start` and `deallocate` answers follow the Azure CLI's
+//! [recording](https://github.com/Azure/azure-cli/blob/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/vm/tests/latest/recordings/test_vm_create_state_modifications.yaml)
+//! of `az vm start` and `az vm deallocate`.
 
 use azure_double_provider::http::{HeaderValue, StatusCode};
 use azure_double_provider::resources::decode;
 use azure_double_provider::serde_json::{self, Value, json};
 use azure_double_provider::{Call, Response, response};
-use azure_double_state::Precondition;
+use azure_double_state::{Precondition, Versioned};
 
-use super::{Compute, Operation, empty, link, operation_path, unsupported, valid_name};
+use super::sets::Saved;
+use super::{Compute, Operation, empty, link, unsupported, valid_name};
 
 pub(super) const TYPE: &str = "Microsoft.Compute/virtualMachines";
 
@@ -70,9 +74,27 @@ pub(super) fn collection(subscription: &str, group: &str) -> String {
     )
 }
 
-/// Resource Manager's `404 ResourceNotFound` for a virtual machine that doesn't exist, with the
-/// message of the `Exists` recording. The answers for actions and the instance view are inferred
-/// from the `GET` recording.
+/// The path of the link that reports the virtual machine operation `number`, which Azure issues
+/// under the machine's location.
+pub(super) fn status_path(subscription: &str, location: &str, number: &str) -> String {
+    format!(
+        "/subscriptions/{subscription}/providers/Microsoft.Compute/locations/{location}/operations/{number}"
+    )
+}
+
+/// No recording shows Azure's answer to the instance view or a power action of a virtual machine
+/// that doesn't exist, so Azure Double doesn't claim one.
+const MISSING: &str = "Azure Double doesn't answer the instance view or a power action of a \
+                       virtual machine that doesn't exist, because no recording shows Azure's \
+                       answer.";
+
+/// The power state in the record of a virtual machine.
+fn power_of(saved: &Versioned<Saved>) -> Power {
+    saved.value.power.unwrap_or(Power::Running)
+}
+
+/// Resource Manager's `404 ResourceNotFound` for a `GET` of a virtual machine that doesn't exist,
+/// with the message of the `Exists` recording.
 fn not_found(group: &str, name: &str) -> Response {
     response::error(
         StatusCode::NOT_FOUND,
@@ -256,21 +278,9 @@ impl Compute {
         }
     }
 
-    /// The saved model of the virtual machine `id`, when it exists and its group still holds it.
-    fn machine(&self, id: &str) -> Option<Value> {
-        self.sets
-            .get(&self.resources, id)
-            .map(|entry| Value::clone(&entry.value.document))
-    }
-
-    fn power(&self, id: &str) -> Power {
-        self.power
-            .get(&id.to_ascii_lowercase())
-            .map_or(Power::Running, |entry| *entry.value)
-    }
-
     /// Records a finished operation and returns its `Azure-AsyncOperation` link, and the
-    /// `Location` link with `monitor=true`, as the `PowerOff` and `Delete` recordings show them.
+    /// `Location` link with `monitor=true`, as the `PowerOff`, `Delete`, `start` and `deallocate`
+    /// recordings show them.
     fn operation(
         &self,
         call: &Call<'_>,
@@ -278,17 +288,11 @@ impl Compute {
         location: &str,
     ) -> Result<(HeaderValue, HeaderValue), Response> {
         let number = self.next_operation();
-        let _ = self.operations.put(
-            &operation_path(subscription, &number),
-            (),
-            Precondition::None,
-        );
-        let status = link(
-            call,
-            &format!(
-                "/subscriptions/{subscription}/providers/Microsoft.Compute/locations/{location}/operations/{number}"
-            ),
-        );
+        let path = status_path(subscription, location, &number);
+        let _ = self
+            .operations
+            .put(&path.to_ascii_lowercase(), (), Precondition::None);
+        let status = link(call, &path);
         let header = |url: String| {
             HeaderValue::from_str(&url).map_err(|error| {
                 unsupported(&format!("The operation URL can't be a header: {error}."))
@@ -315,25 +319,31 @@ impl Compute {
             return unsupported(&reason);
         }
         let id = format!("{}/{name}", collection(subscription, group));
-        if let Some(saved) = self.machine(&id)
-            && (saved["location"] != model["location"] || saved.get("zones") != model.get("zones"))
-        {
-            return unsupported(
-                "Azure Double doesn't change the location or zones of an existing virtual machine.",
-            );
-        }
         model["id"] = json!(id);
         model["name"] = json!(name);
         model["type"] = json!(TYPE);
         model["properties"]["provisioningState"] = json!("Succeeded");
         let location = location_of(&model).to_owned();
-        match self.sets.write(&self.resources, &id, &model) {
+        // The check runs on the record the write replaces, so the replacement keeps that record's
+        // power state and no delete or recreate can come between the check and the write.
+        let replace = |saved: Option<&Saved>| match saved {
+            None => Ok(Some(Power::Running)),
+            Some(saved)
+                if saved.document["location"] != model["location"]
+                    || saved.document.get("zones") != model.get("zones") =>
+            {
+                Err(
+                    "Azure Double doesn't change the location or zones of an existing virtual \
+                     machine."
+                        .to_owned(),
+                )
+            }
+            Some(saved) => Ok(saved.power),
+        };
+        match self.sets.write(&self.resources, &id, &model, &replace) {
             Err(refused) => refused,
             Ok(false) => response::json(StatusCode::OK, &model),
             Ok(true) => {
-                let _ =
-                    self.power
-                        .put(&id.to_ascii_lowercase(), Power::Running, Precondition::None);
                 let (status, _) = match self.operation(call, subscription, &location) {
                     Ok(links) => links,
                     Err(refused) => return refused,
@@ -361,11 +371,12 @@ impl Compute {
             Some(_) => return unsupported("Virtual machines support only $expand=instanceView."),
         };
         let id = format!("{}/{}", collection(subscription, group), decode(name));
-        let Some(mut document) = self.machine(&id) else {
+        let Some(saved) = self.sets.get(&self.resources, &id) else {
             return not_found(group, &decode(name));
         };
+        let mut document = Value::clone(&saved.value.document);
         if expanded {
-            document["properties"]["instanceView"] = instance_view(self.power(&id));
+            document["properties"]["instanceView"] = instance_view(power_of(&saved));
         }
         response::json(StatusCode::OK, &document)
     }
@@ -387,10 +398,10 @@ impl Compute {
 
     pub(super) fn instance_view(&self, subscription: &str, group: &str, name: &str) -> Response {
         let id = format!("{}/{}", collection(subscription, group), decode(name));
-        if self.machine(&id).is_none() {
-            return not_found(group, &decode(name));
-        }
-        response::json(StatusCode::OK, &instance_view(self.power(&id)))
+        self.sets.get(&self.resources, &id).map_or_else(
+            || unsupported(MISSING),
+            |saved| response::json(StatusCode::OK, &instance_view(power_of(&saved))),
+        )
     }
 
     pub(super) fn act(
@@ -400,21 +411,51 @@ impl Compute {
         action: Action,
     ) -> Response {
         let id = format!("{}/{}", collection(subscription, group), decode(name));
-        let Some(document) = self.machine(&id) else {
-            return not_found(group, &decode(name));
-        };
-        if matches!(action, Action::PowerOff) && self.power(&id) == Power::Deallocated {
-            return unsupported("Azure Double doesn't power off a deallocated virtual machine.");
+        loop {
+            let Some(current) = self.sets.get(&self.resources, &id) else {
+                return unsupported(MISSING);
+            };
+            match self.transition(&id, &current, action) {
+                Err(refused) => return refused,
+                Ok(false) => {}
+                Ok(true) => {
+                    let location = location_of(&current.value.document);
+                    return match self.operation(call, subscription, location) {
+                        Ok((status, result)) => {
+                            accepted(empty(StatusCode::ACCEPTED), status, result)
+                        }
+                        Err(refused) => refused,
+                    };
+                }
+            }
         }
-        let _ = self.power.put(
-            &id.to_ascii_lowercase(),
-            action.target(),
-            Precondition::None,
-        );
-        match self.operation(call, subscription, location_of(&document)) {
-            Ok((status, result)) => accepted(empty(StatusCode::ACCEPTED), status, result),
-            Err(refused) => refused,
+    }
+
+    /// Moves `current`, the record of the virtual machine `id`, to the power state `action`
+    /// leaves. It returns `false` and changes nothing when a write has replaced or deleted that
+    /// record since it was read, so an action never changes a machine created after it read one.
+    pub(super) fn transition(
+        &self,
+        id: &str,
+        current: &Versioned<Saved>,
+        action: Action,
+    ) -> Result<bool, Response> {
+        if matches!(action, Action::PowerOff) && power_of(current) == Power::Deallocated {
+            return Err(unsupported(
+                "Azure Double doesn't power off a deallocated virtual machine.",
+            ));
         }
+        let mut next = Saved::clone(&current.value);
+        next.power = Some(action.target());
+        Ok(self
+            .sets
+            .0
+            .put(
+                &id.to_ascii_lowercase(),
+                next,
+                Precondition::Matches(current.version),
+            )
+            .is_ok())
     }
 
     pub(super) fn delete_machine(
@@ -435,7 +476,6 @@ impl Compute {
             {
                 continue;
             }
-            let _ = self.power.delete(&key, Precondition::None);
             return match self.operation(call, subscription, location_of(&current.value.document)) {
                 Ok((status, result)) => accepted(empty(StatusCode::ACCEPTED), status, result),
                 Err(refused) => refused,
@@ -447,18 +487,10 @@ impl Compute {
     /// `GET .../locations/{location}/operations/{operationId}`. Every recorded operation has
     /// finished, so the `Azure-AsyncOperation` link answers its name and `Succeeded`, and the
     /// `Location` link, which has `monitor=true`, answers `200` with no body, as the `PowerOff`
-    /// recording shows.
-    pub(super) fn operation_status(
-        &self,
-        subscription: &str,
-        number: &str,
-        monitor: bool,
-    ) -> Response {
-        if self
-            .operations
-            .get(&operation_path(subscription, number))
-            .is_none()
-        {
+    /// recording shows. `path` is the poll's path: only a link that a virtual machine operation
+    /// issued, at the machine's location, resolves.
+    pub(super) fn operation_status(&self, path: &str, number: &str, monitor: bool) -> Response {
+        if self.operations.get(&path.to_ascii_lowercase()).is_none() {
             return unsupported("Unknown compute operation.");
         }
         if monitor {
@@ -473,7 +505,8 @@ impl Compute {
 }
 
 /// `answer` with the operation links. Use the same one-second polling interval as scale sets.
-/// Azure's recorded delete uses ten seconds, and its recorded power off sends no `Retry-After`.
+/// Azure's recorded delete uses ten seconds, and its recorded power off, start and deallocate send
+/// no `Retry-After`.
 fn accepted(mut answer: Response, status: HeaderValue, result: HeaderValue) -> Response {
     let headers = answer.headers_mut();
     headers.insert("azure-asyncoperation", status);

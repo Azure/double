@@ -46,5 +46,11 @@
   ],
   "machine-unsupported-field": [
     "tests/acceptance/compute/run.py::test_machine_unsupported_field"
+  ],
+  "machine-absent-local-boundary": [
+    "tests/acceptance/compute/run.py::test_machine_absent_local_boundary"
+  ],
+  "machine-replace-stopped": [
+    "tests/acceptance/compute/run.py::test_machine_replace_stopped"
   ]
 }

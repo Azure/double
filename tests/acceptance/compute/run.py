@@ -410,13 +410,40 @@ class ScaleSets(unittest.TestCase):
 
     def test_machine_never_created(self):
         self.create_groups()
-        for call in (lambda: self.machines.get("workers", "absent"),
-                     lambda: self.machines.instance_view("workers", "absent"),
-                     lambda: self.machines.begin_power_off("workers", "absent").result()):
-            with self.assertRaises(ResourceNotFoundError) as raised:
+        with self.assertRaises(ResourceNotFoundError) as raised:
+            self.machines.get("workers", "absent")
+        self.assertEqual((raised.exception.status_code, raised.exception.error.code),
+                         (404, "ResourceNotFound"))
+
+    def test_machine_absent_local_boundary(self):
+        self.create_groups()
+        for call in (lambda: self.machines.instance_view("workers", "absent"),
+                     lambda: self.machines.begin_power_off("workers", "absent").result(),
+                     lambda: self.machines.begin_start("workers", "absent").result(),
+                     lambda: self.machines.begin_deallocate("workers", "absent").result()):
+            with self.assertRaises(HttpResponseError) as raised:
                 call()
             self.assertEqual((raised.exception.status_code, raised.exception.error.code),
-                             (404, "ResourceNotFound"))
+                             (501, "NotImplemented"))
+        self.assertEqual(list(self.machines.list("workers")), [])
+
+    def test_machine_replace_stopped(self):
+        self.create_groups()
+        model = machine(self.subscription)
+        self.create_machine(model=model)
+        self.assertIsNone(self.machines.begin_power_off("workers", "web").result())
+        model["tags"] = {"tier": "api"}
+        model["properties"]["hardwareProfile"]["vmSize"] = "Standard_D4s_v3"
+        self.calls.clear()
+        replaced = self.machines.begin_create_or_update("workers", "web", model).result()
+        self.assertEqual(self.calls[0][:2], ("PUT", 200))
+        for result in (replaced, self.machines.get("workers", "web")):
+            self.assertEqual(result.tags, {"tier": "api"})
+            self.assertEqual(result.hardware_profile.vm_size, "Standard_D4s_v3")
+            self.assertEqual((result.location, result.zones), ("eastus", ["1"]))
+            self.assertEqual(result.provisioning_state.lower(), "succeeded")
+        view = self.machines.instance_view("workers", "web")
+        self.assertEqual(power_state(view.statuses), "PowerState/stopped")
 
     def test_machine_newer_version(self):
         self.create_groups("2026-04-01")

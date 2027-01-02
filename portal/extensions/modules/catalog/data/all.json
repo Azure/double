@@ -5645,8 +5645,8 @@
         "tests/acceptance/compute/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 16,
-        "passedRecorded": 14,
+        "requiredScenarios": 18,
+        "passedRecorded": 16,
         "clients": [
           "azure-mgmt-resource 26.0.0",
           "azure-mgmt-compute 38.2.0",
@@ -5771,7 +5771,7 @@
           "id": "machine-create-read-zones",
           "name": "Machine create read zones",
           "apiVersion": "2026-03-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5784,7 +5784,7 @@
           "id": "machine-power-cycle",
           "name": "Machine power cycle",
           "apiVersion": "2026-03-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5797,7 +5797,7 @@
           "id": "machine-delete-and-confirm",
           "name": "Machine delete and confirm",
           "apiVersion": "2026-03-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5810,7 +5810,7 @@
           "id": "machine-never-created",
           "name": "Machine never created",
           "apiVersion": "2026-03-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5823,7 +5823,7 @@
           "id": "machine-newer-version",
           "name": "Machine newer version",
           "apiVersion": "2026-04-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
@@ -5836,7 +5836,33 @@
           "id": "machine-unsupported-field",
           "name": "Machine unsupported field",
           "apiVersion": "2026-03-01",
-          "surface": "data-plane",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute",
+          "id": "machine-absent-local-boundary",
+          "name": "Machine absent local boundary",
+          "apiVersion": "2026-03-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "compute",
+          "id": "machine-replace-stopped",
+          "name": "Machine replace stopped",
+          "apiVersion": "2026-03-01",
+          "surface": "control-plane",
           "state": "emulated",
           "source": null,
           "acceptance": {
