@@ -6,11 +6,14 @@
 //! Shared Key authentication for those accounts.
 
 use azure_double_provider::Access;
+use azure_double_provider::portal_extension::{File, Page, PortalExtension};
 use azure_double_provider::registry::{
     Built, CLOCK, Declaration, Endpoint, Protocol, SHOW_SECRETS,
 };
 use azure_double_provider::resources::RESOURCES;
-use azure_double_provider::{Call, Host, Provider, Response, Route};
+use azure_double_provider::{
+    Call, Host, Manage, ManagementError, Operation, Provider, Reply, Response, Route,
+};
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -83,6 +86,7 @@ pub fn declaration() -> Declaration {
     .needs(&CLOCK)
     .needs(&RESOURCES)
     .needs(&SHOW_SECRETS)
+    .management(&["storage"])
 }
 
 struct Storage {
@@ -95,6 +99,71 @@ struct Storage {
 }
 
 impl Provider for Storage {
+    fn portal(&self) -> Option<(&'static str, PortalExtension)> {
+        const FILES: &[File] = &[
+            File::new(
+                "accounts.js",
+                include_bytes!("../../../portal/extensions/modules/storage/accounts.js"),
+            ),
+            File::new(
+                "accounts.css",
+                include_bytes!("../../../portal/extensions/modules/storage/accounts.css"),
+            ),
+            File::new(
+                "detail.css",
+                include_bytes!("../../../portal/extensions/modules/storage/detail.css"),
+            ),
+        ];
+        Some((
+            "storage",
+            PortalExtension {
+                title: "Storage",
+                summary: "Local storage resources.",
+                resource_views: &[],
+                header: None,
+                pages: &[Page {
+                    id: "accounts",
+                    title: "Storage accounts",
+                    summary: "Filter local accounts by tag and select accounts to manage together.",
+                    module: "accounts.js",
+                }],
+                search: &[],
+                files: FILES,
+            },
+        ))
+    }
+
+    fn management(&self) -> Vec<Operation> {
+        let mut operations = accounts::management();
+        operations.extend(blob::manage::operations());
+        operations.extend(queue::manage::operations());
+        operations.extend(table::manage::operations());
+        operations
+    }
+
+    fn unversioned_operations(&self) -> &'static [&'static str] {
+        &[
+            blob::manage::CREATE,
+            blob::manage::UPLOAD,
+            queue::manage::CREATE,
+            table::manage::CREATE,
+            table::manage::INSERT,
+        ]
+    }
+
+    fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
+        if blob::manage::handles(call.operation) {
+            return self.blobs.manage(call);
+        }
+        if queue::manage::handles(call.operation) {
+            return self.queues.manage(call);
+        }
+        if table::manage::handles(call.operation) {
+            return self.tables.manage(call);
+        }
+        self.accounts.manage(call)
+    }
+
     fn routes(&self) -> Vec<Route> {
         [
             QueueRoute::routes(),

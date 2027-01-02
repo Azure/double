@@ -108,6 +108,104 @@ pub(super) fn assert_error(answer: &Answer, status: u16, code: &str) {
     );
 }
 
+#[test]
+fn management_and_blob_storage_share_container_lifetimes() {
+    let (server, key) = start();
+    let accounts = server.call("GET", "/api/management/storage/accounts", None, None);
+    let accounts: serde_json::Value = serde_json::from_slice(&accounts.body).expect("accounts");
+    let version = accounts[0]["etag"]
+        .as_str()
+        .expect("account version")
+        .trim_matches('"');
+    let containers = "/api/management/storage/accounts/blobfixture/containers";
+    let target = format!("{containers}/reports");
+    let body = format!(r#"{{"accountVersion":"{version}"}}"#);
+    let create = || server.call("PUT", &target, None, Some(&body));
+    let list = || {
+        let path = format!("{containers}?accountVersion={version}");
+        let answer = server.call("GET", &path, None, None);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        serde_json::from_slice::<serde_json::Value>(&answer.body).expect("containers")
+    };
+    assert_eq!(list(), serde_json::json!([]));
+    assert_eq!(create().status, 200);
+    assert_eq!(create().status, 409);
+    let first = list();
+    assert_eq!(first[0]["container"], "reports");
+    let path = "/blobfixture/reports?restype=container";
+    let call = |method| request(&server, &key, (method, path), &[], b"").status;
+    assert_eq!(call("DELETE"), 202);
+    assert_eq!(call("PUT"), 201);
+    let delete = |etag| server.call("DELETE", &target, etag, Some(&body)).status;
+    assert_eq!(delete(first[0]["etag"].as_str()), 412);
+    assert_eq!(delete(None), 428);
+    assert_eq!(delete(list()[0]["etag"].as_str()), 204);
+    assert_eq!(call("DELETE"), 404);
+    let stale = r#"{"accountVersion":"0"}"#;
+    assert_eq!(server.call("PUT", &target, None, Some(stale)).status, 412);
+    assert_eq!(list(), serde_json::json!([]));
+}
+
+#[test]
+fn management_round_trips_binary_blobs_and_protects_replacements() {
+    use serde_json::{Value, json};
+
+    let (server, key) = start();
+    let root = "/api/management/storage/accounts";
+    let get = |path: &str| {
+        let answer = server.call("GET", path, None, None);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        serde_json::from_slice::<Value>(&answer.body).expect("management JSON")
+    };
+    let account = get(root)[0]["etag"]
+        .as_str()
+        .expect("etag")
+        .replace('"', "");
+    let path = "/blobfixture/files?restype=container";
+    let call = |method| request(&server, &key, (method, path), &[], b"").status;
+    assert_eq!(call("PUT"), 201);
+    let containers = format!("{root}/blobfixture/containers");
+    let listed = get(&format!("{containers}?accountVersion={account}"));
+    let version = listed[0]["etag"].as_str().expect("etag").replace('"', "");
+    let scope = format!("accountVersion={account}&containerVersion={version}");
+    let path = format!("{containers}/files/blob");
+    let mut input = json!({
+        "accountVersion": account, "containerVersion": version, "blob": "reports/data.bin"
+    });
+    let bytes = b"\x00\xffbinary";
+    input["content"] = Value::from(STANDARD.encode(bytes));
+    let body = input.to_string();
+    let upload = || server.call("PUT", &path, None, Some(&body));
+    assert_eq!(upload().status, 200);
+    assert_eq!(upload().status, 409);
+    let listed = get(&format!("{path}s?{scope}"));
+    assert_eq!(listed[0]["blob"], "reports/data.bin");
+    assert_eq!(listed[0]["size"], bytes.len());
+    assert!(listed[0].get("content").is_none());
+    let file = "/blobfixture/files/reports/data.bin";
+    let read = request(&server, &key, ("GET", file), &[], b"");
+    assert_eq!(read.body, bytes);
+    let changed = request(
+        &server,
+        &key,
+        ("PUT", file),
+        &[("x-ms-blob-type", "BlockBlob")],
+        b"replacement",
+    );
+    assert_eq!(changed.status, 201);
+    let current = get(&format!("{path}?{scope}&blob=reports%2Fdata.bin"));
+    assert_eq!(current["content"], STANDARD.encode(b"replacement"));
+    input.as_object_mut().expect("input").remove("content");
+    let body = input.to_string();
+    let delete = |etag| server.call("DELETE", &path, etag, Some(&body)).status;
+    assert_eq!(delete(listed[0]["etag"].as_str()), 412);
+    assert_eq!(delete(current["etag"].as_str()), 204);
+    assert_eq!(request(&server, &key, ("GET", file), &[], b"").status, 404);
+    assert_eq!(call("DELETE"), 202);
+    assert_eq!(call("PUT"), 201);
+    assert_eq!(upload().status, 412);
+}
+
 // covers: storage Container_Create
 // covers: storage Service_ListContainersSegment
 // covers: storage Container_Delete

@@ -101,9 +101,26 @@ Expand a service with **+** to see resources from successful writes in the Activ
 
 ## Manage the emulated services
 
-Four pages change a running instance: **Management**, **Directory**, and **Faults** work with what the emulated services hold, and **Feature flags** turns functionality in preview on or off. Every action on them sends the same management request as an `azure-double` command, and the page shows that command, so a script or an agent can repeat any change made in the portal. [Portal actions and their commands](#portal-actions-and-their-commands) pairs each action with its request and command, and the [management reference](management-reference.md) lists each command's options and output.
+**Management**, **Directory**, **Storage accounts**, and **Faults** work with what the emulated services hold, and **Feature flags** turns functionality in preview on or off. Every change sends the same management request as an `azure-double` command. [Portal actions and their commands](#portal-actions-and-their-commands) pairs each action with its request and command, and the [management reference](management-reference.md) lists each command's options and output.
 
 On **Directory**, **Faults**, and **Feature flags**, an edit of a versioned resource sends the `etag` the page read as `If-Match`; on **Faults**, **Edit** fills it in under **Version (if-match)**. On **Management**, enter the version yourself under **Version (if-match)**: the `etag` that a list or show returned. If the resource changed since that read, Azure Double refuses the edit with 412 Precondition Failed, and the page shows the message. If the resource still exists, the message names its current version: read the resource again and repeat the edit. If someone deleted it, the message says so and names no version: leave **Version (if-match)** empty only if you mean to create it again.
+
+### Storage accounts
+
+When [Storage](services/storage/README.md) runs, open **Storage accounts** to see accounts across local subscriptions. Choose a tag name and, optionally, a value. **Edit columns** changes which details appear. The name always stays visible.
+
+Select individual rows or use the checkbox above them to select all visible accounts. Changing the filter or refreshing clears the selection. **Delete** shows the names for review. Confirming removes the accounts and their data, one account at a time. If an account changes before deletion, Azure Double keeps it and reports the error. Review the refreshed list before trying again. **Move** is unavailable because Resource Manager doesn't move resources between groups or subscriptions here.
+
+Select the account name for **Overview**. The menu keeps the account in view as you move between its pages. A **Not available** label and tooltip mark features Azure Double doesn't serve. Use **All storage accounts** to return to the list.
+
+- **Activity log** shows this account's Resource Manager writes from [Monitor](management-reference.md), oldest first. **Load more** reads another page of events for its resource group and shows only this account's events.
+- **Tags** lets you add, rename, change and remove tags. **Save tags** replaces the tag set. Saving an empty set clears the tags. If another change intervenes, the editor keeps your draft and displays the error. **Reload tags** discards the draft and reads the current values.
+- **Containers** lists the account's blob containers and when each one last changed. Select **New container**, enter a name, and choose **Create**. To delete a container and all its blobs, select the trash icon in its row and confirm **Delete**. Reopen the account if it changes before a request finishes.
+- Select a container name to see its **blobs**, sizes in bytes and modification times. Select **Upload**, choose a file, and enter a name such as `reports/sales.csv`. Upload never overwrites a blob. Use **Download** to save a copy or the trash icon to delete the listed version. Return to **All containers** if the container changes.
+- **Queues** shows each queue and the number of messages that have not expired, including invisible messages. Use **New queue** to create one. The trash icon deletes the queue and its messages after confirmation. If a message arrives before deletion, select **Cancel**, then **Refresh** and review the updated count.
+- Open a queue to peek at up to 32 visible messages. **Add message** sends text with a seven-day lifetime. **Dequeue message** permanently removes the first visible message after confirmation. **Clear queue** removes every message, including invisible ones. Neither action deletes the queue.
+- **Tables** lists the account's tables. Select **New table** to create one, or open a table and enter a partition key and row key. **Find entity** reads that exact pair. **Add entity** inserts a new pair with string and Boolean properties. **Delete entity** removes the displayed version after confirmation. The trash icon in the table list deletes the entire table and all its entities. Azure Double does not list or edit existing entities.
+- **Redundancy** changes the reported replication setting between locally redundant storage (LRS) and geo-redundant storage (GRS). Other settings are read-only. No data moves between regions. **Endpoints** shows the primary addresses that this account publishes for local clients.
 
 ### Management
 
@@ -259,6 +276,31 @@ Each portal action sends the request in the **Request** column, which is the req
 | Directory | **Undo** after **Delete** | `PUT /api/management/tenants/{tenant}/{collection}/{id}` with the deleted resource | `azure-double tenant resource set --tenant <tenant> --collection users --id <id> --resource user.json` |
 | Directory | **Delete tenant** | `GET /api/management/tenants/{tenant}`, then `DELETE /api/management/tenants/{tenant}` with `If-Match` | `azure-double tenant show --tenant <tenant>`, then `azure-double tenant delete --tenant <tenant> --if-match <version>` |
 | Directory | **Undo** after **Delete tenant** | `POST /api/management/tenants` with the deleted tenant's document | `azure-double tenant import --document tenant.json` |
+| Storage accounts | Open the page, or **Refresh** | `GET /api/management/storage/accounts` | `azure-double storage account list` |
+| Storage accounts | Confirm **Delete** | `DELETE /api/management/storage/accounts/{name}` with `If-Match` for each selection | `azure-double storage account delete --name <name> --if-match <version>` |
+| Storage accounts | **Save tags** | `PUT /api/management/storage/accounts/{name}/tags` with `If-Match` | `azure-double storage account set-tags --name <name> --tags <file> --if-match <version>` |
+| Storage accounts | **Save replication** | `PUT /api/management/storage/accounts/{name}/replication` with `If-Match` | `azure-double storage account set-replication --name <name> --sku <sku> --if-match <version>` |
+| Storage accounts | **Activity log** | `GET /api/management/monitor/activity-log` | `azure-double monitor activity-log list --subscription-id <id> --resource-group-name <name> --limit 100` |
+| Storage accounts | **Containers** | `GET /api/management/storage/accounts/{name}/containers` | `azure-double storage container list --name <name> --account-version <version>` |
+| Storage accounts | **New container** | `PUT /api/management/storage/accounts/{name}/containers/{container}` | `azure-double storage container create --name <name> --container <container> --account-version <version>` |
+| Storage accounts | Delete a container | `DELETE /api/management/storage/accounts/{name}/containers/{container}` with `If-Match` | `azure-double storage container delete --name <name> --container <container> --account-version <version> --if-match <container-version>` |
+| Storage accounts | Open a container | `GET /api/management/storage/accounts/{name}/containers/{container}/blobs` | `azure-double storage blob list` |
+| Storage accounts | **Upload** | `PUT /api/management/storage/accounts/{name}/containers/{container}/blob` | `azure-double storage blob upload` |
+| Storage accounts | **Download** | `GET /api/management/storage/accounts/{name}/containers/{container}/blob` | `azure-double storage blob download` |
+| Storage accounts | Delete a blob | `DELETE /api/management/storage/accounts/{name}/containers/{container}/blob` with `If-Match` | `azure-double storage blob delete` |
+| Storage accounts | **Queues** | `GET /api/management/storage/accounts/{name}/queues` | `azure-double storage queue list` |
+| Storage accounts | **New queue** | `PUT /api/management/storage/accounts/{name}/queues/{queue}` | `azure-double storage queue create` |
+| Storage accounts | Delete a queue | `DELETE /api/management/storage/accounts/{name}/queues/{queue}` with `If-Match` | `azure-double storage queue delete` |
+| Storage accounts | Open a queue | `GET /api/management/storage/accounts/{name}/queues/{queue}/messages` | `azure-double storage message peek` |
+| Storage accounts | **Add message** | `PUT /api/management/storage/accounts/{name}/queues/{queue}/messages` with `If-Match` | `azure-double storage message send` |
+| Storage accounts | **Dequeue message** | `DELETE /api/management/storage/accounts/{name}/queues/{queue}/messages/front` with `If-Match` | `azure-double storage message dequeue` |
+| Storage accounts | **Clear queue** | `DELETE /api/management/storage/accounts/{name}/queues/{queue}/messages` with `If-Match` | `azure-double storage message clear` |
+| Storage accounts | **Tables** | `GET /api/management/storage/accounts/{name}/tables` | `azure-double storage table list` |
+| Storage accounts | **New table** | `PUT /api/management/storage/accounts/{name}/tables/{table}` | `azure-double storage table create` |
+| Storage accounts | Delete a table | `DELETE /api/management/storage/accounts/{name}/tables/{table}` with `If-Match` | `azure-double storage table delete` |
+| Storage accounts | **Find entity** | `GET /api/management/storage/accounts/{name}/tables/{table}/entity` | `azure-double storage entity show` |
+| Storage accounts | **Add entity** | `PUT /api/management/storage/accounts/{name}/tables/{table}/entity` | `azure-double storage entity insert` |
+| Storage accounts | **Delete entity** | `DELETE /api/management/storage/accounts/{name}/tables/{table}/entity` with `If-Match` | `azure-double storage entity delete` |
 | Faults | Open the page, or **Refresh** | `GET /api/management/faults` | `azure-double fault list` |
 | Faults | **Save rule** | `PUT /api/management/faults/{name}`, with `If-Match` when **Version (if-match)** is filled in | `azure-double fault set --name <name> --path '/v1.0/users/*' --count 3 --retry-after 2`, with `--header <header>=<value>` for each answer header and `--if-match <version>` to replace a rule |
 | Faults | **Edit** | `GET /api/management/faults/{name}` | `azure-double fault show --name <name>` |

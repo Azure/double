@@ -7,11 +7,11 @@ use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
 use azure_double_provider::Access;
-use azure_double_provider::http::{HeaderMap, StatusCode};
+use azure_double_provider::http::{HeaderMap, Method, StatusCode};
 use azure_double_provider::resources::{self, Admission, Holdings, Resources};
 use azure_double_provider::{
-    Ask, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Stage, Verdict,
-    response, routes, secret,
+    Ask, Call, Decision, Field, Host, Kind, Manage, ManagementError, Operation, Origins, Output,
+    Plane, Principal, Record, Refusal, Reply, Response, Stage, Verdict, response, routes, secret,
 };
 use azure_double_state::{Precondition, Store, Version, Versioned};
 use base64::Engine as _;
@@ -531,6 +531,107 @@ impl Accounts {
         }
     }
 
+    /// Data store versions start over when a name is reused. Check the account version before
+    /// handing a management operation the stores for that account lifetime.
+    pub(super) fn data(&self, call: &Manage<'_>) -> Result<Arc<Incarnation>, ManagementError> {
+        let name = call.text(NAME.name).unwrap_or_default();
+        let version = call.text(ACCOUNT_VERSION.name).unwrap_or_default();
+        let account = self.held(name).ok_or_else(|| {
+            ManagementError::not_found("Storage account not found. Refresh the account list.")
+        })?;
+        if version != account.version.get().to_string() {
+            return Err(ManagementError::new(
+                StatusCode::PRECONDITION_FAILED,
+                "AccountChanged",
+                "The storage account changed. Reopen it to read the current version.",
+            ));
+        }
+        Ok(Arc::clone(&account.value.incarnation))
+    }
+
+    pub(super) fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
+        if call.operation == LIST {
+            let snapshot = self.store.snapshot();
+            let records = snapshot
+                .iter()
+                .map(|(_, entry)| entry)
+                .filter(|entry| {
+                    self.resources
+                        .reachable(&entry.value.id, &entry.value.admission)
+                })
+                .map(|entry| record(&entry.value.document, entry.version))
+                .collect();
+            return Ok(Reply::List(records));
+        }
+        if !matches!(call.operation, DELETE | SET_TAGS | SET_REPLICATION) {
+            return Err(ManagementError::invalid_input(
+                "Use storage account list, delete, set-tags or set-replication.",
+            ));
+        }
+        let name = call.text("name").unwrap_or_default();
+        if !valid_name(name) {
+            return Err(ManagementError::invalid_input(invalid_name(name)));
+        }
+        let target = format!("Storage account '{name}'");
+        let current = self.held(name).ok_or_else(|| {
+            ManagementError::not_found(format!(
+                "{target} doesn't exist. Run 'azure-double storage account list' to see the accounts."
+            ))
+        })?;
+        let Some(version) = call.if_match else {
+            return Err(ManagementError::stale(
+                &target,
+                None,
+                Some(current.version.get()),
+            ));
+        };
+        if matches!(call.operation, SET_TAGS | SET_REPLICATION) {
+            if version != current.version.get() || !current.value.admission.confirmed {
+                return Err(ManagementError::stale(
+                    &target,
+                    call.if_match,
+                    Some(current.version.get()),
+                ));
+            }
+            // Only change a confirmed entry, retaining the admission that owns its data.
+            let mut updated = Created::clone(&current.value);
+            if call.operation == SET_TAGS {
+                let Some(tags) = call.input.get("tags").cloned().and_then(update_tags) else {
+                    return Err(ManagementError::invalid_input(
+                        "Send up to 15 tags with names up to 128 characters and text values up to 256 characters.",
+                    ));
+                };
+                Arc::make_mut(&mut updated.document)["tags"] = Value::Object(tags);
+            } else {
+                let patch = AccountPatch {
+                    sku: call.text("sku").map(str::to_owned),
+                    tags: None,
+                    properties: None,
+                };
+                let Ok(document) = patch.apply(&current.value.document) else {
+                    return Err(ManagementError::invalid_input(
+                        "Only transitions between Standard_LRS and Standard_GRS are available.",
+                    ));
+                };
+                updated.document = Arc::new(document);
+            }
+            let document = Arc::clone(&updated.document);
+            let saved = self
+                .store
+                .put(name, updated, Precondition::Matches(current.version))
+                .map_err(|failed| {
+                    ManagementError::stale(&target, call.if_match, failed.current.map(Version::get))
+                })?;
+            return Ok(Reply::Item(record(&document, saved)));
+        }
+        self.store
+            .delete(name, Precondition::Matches(Version::new(version)))
+            .map_err(|failed| {
+                ManagementError::stale(&target, call.if_match, failed.current.map(Version::get))
+            })?;
+        Ok(Reply::Nothing)
+    }
+
     fn list(&self, scope: &str) -> Response {
         let snapshot = self.store.snapshot();
         let accounts: Vec<&Value> = snapshot
@@ -683,15 +784,7 @@ impl AccountPatch {
         let tags = match body.remove("tags") {
             None => None,
             Some(value) => {
-                let Some(tags) = string_tags(value).filter(|tags| {
-                    tags.len() <= 15
-                        && tags.iter().all(|(name, value)| {
-                            name.chars().count() <= 128
-                                && value
-                                    .as_str()
-                                    .is_some_and(|text| text.chars().count() <= 256)
-                        })
-                }) else {
+                let Some(tags) = update_tags(value) else {
                     return Err(unsupported_update("tags outside the supported map limits"));
                 };
                 Some(Value::Object(tags))
@@ -809,6 +902,18 @@ fn tags(value: Option<Value>) -> Result<Option<Value>, Response> {
     }
 }
 
+fn update_tags(value: Value) -> Option<Map<String, Value>> {
+    string_tags(value).filter(|tags| {
+        tags.len() <= 15
+            && tags.iter().all(|(name, value)| {
+                name.chars().count() <= 128
+                    && value
+                        .as_str()
+                        .is_some_and(|text| text.chars().count() <= 256)
+            })
+    })
+}
+
 fn string_tags(value: Value) -> Option<Map<String, Value>> {
     match value {
         Value::Object(tags) if tags.values().all(Value::is_string) => Some(tags),
@@ -842,6 +947,97 @@ fn document(id: &str, name: &str, input: &Input, origins: &Origins) -> Value {
         resource["tags"] = tags.clone();
     }
     resource
+}
+
+const LIST: &str = "storage-account-list";
+const DELETE: &str = "storage-account-delete";
+const SET_TAGS: &str = "storage-account-set-tags";
+const SET_REPLICATION: &str = "storage-account-set-replication";
+pub(super) const ACCOUNT_VERSION: Field = Field {
+    name: "accountVersion",
+    kind: Kind::Text,
+    required: true,
+    summary: "The number inside the account's etag from storage account list.",
+};
+pub(super) const NAME: Field = Field {
+    name: "name",
+    kind: Kind::Text,
+    required: true,
+    summary: "The storage account name, from 3 to 24 lowercase letters and digits.",
+};
+const ACCOUNT: &[Field] = &[Field {
+    name: "account",
+    kind: Kind::Document,
+    required: true,
+    summary: "The Resource Manager account, including its tags but not its keys.",
+}];
+
+fn record(document: &Value, version: Version) -> Record {
+    Record {
+        fields: Map::from_iter([("account".to_owned(), document.clone())]),
+        version: Some(version.get()),
+    }
+}
+
+pub(super) fn management() -> Vec<Operation> {
+    vec![
+        Operation {
+            id: LIST,
+            summary: "List storage accounts across local subscriptions.",
+            noun: "storage account",
+            verb: "list",
+            method: Method::GET,
+            path: "/storage/accounts",
+            input: &[],
+            output: Output::List(ACCOUNT),
+        },
+        Operation {
+            id: DELETE,
+            summary: "Delete a storage account and its data at the version you read.",
+            noun: "storage account",
+            verb: "delete",
+            method: Method::DELETE,
+            path: "/storage/accounts/{name}",
+            input: &[NAME],
+            output: Output::Nothing,
+        },
+        Operation {
+            id: SET_TAGS,
+            summary: "Replace the tags on a storage account at the version you read.",
+            noun: "storage account",
+            verb: "set-tags",
+            method: Method::PUT,
+            path: "/storage/accounts/{name}/tags",
+            input: &[
+                NAME,
+                Field {
+                    name: "tags",
+                    kind: Kind::Document,
+                    required: true,
+                    summary: "Up to 15 names and text values, or an empty object to clear the tags.",
+                },
+            ],
+            output: Output::Item(ACCOUNT),
+        },
+        Operation {
+            id: SET_REPLICATION,
+            summary: "Change the replication setting reported by a storage account.",
+            noun: "storage account",
+            verb: "set-replication",
+            method: Method::PUT,
+            path: "/storage/accounts/{name}/replication",
+            input: &[
+                NAME,
+                Field {
+                    name: "sku",
+                    kind: Kind::Text,
+                    required: true,
+                    summary: "Change Standard_LRS to Standard_GRS or the reverse. No data is replicated.",
+                },
+            ],
+            output: Output::Item(ACCOUNT),
+        },
+    ]
 }
 
 fn valid_name(name: &str) -> bool {

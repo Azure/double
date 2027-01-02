@@ -16,6 +16,32 @@ mod table;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 
+#[test]
+fn storage_registers_its_accounts_page_and_serves_its_assets() {
+    let server = Instance::start(BIN, &["--service", "storage"]);
+    let answer = server.call("GET", "/api/portal/extensions", None, None);
+    let descriptor: serde_json::Value = serde_json::from_slice(&answer.body).expect("descriptor");
+    let storage = descriptor["extensions"]
+        .as_array()
+        .expect("extensions")
+        .iter()
+        .find(|extension| extension["provider"] == "storage")
+        .expect("Storage contributes a portal page");
+    let page = &storage["pages"][0];
+    assert_eq!(page["title"], "Storage accounts");
+    assert_eq!(page["id"], "accounts");
+    assert_eq!(page["module"], "./extensions/storage/accounts.js");
+    for path in [
+        "/extensions/storage/accounts.js",
+        "/extensions/storage/accounts.css",
+        "/extensions/storage/detail.css",
+    ] {
+        let asset = server.call("GET", path, None, None);
+        assert_eq!(asset.status, 200, "{path}");
+        assert!(!asset.body.is_empty(), "{path}");
+    }
+}
+
 /// One Azure Storage listener: its host name, which also names its options, and the account
 /// listing request without its account path: List Containers
 /// (<https://learn.microsoft.com/en-us/rest/api/storageservices/list-containers2>) and List Queues

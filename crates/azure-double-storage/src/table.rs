@@ -14,6 +14,8 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use super::accounts::Accounts;
 use super::wire::{self, empty, header, set_header};
 
+pub(super) mod manage;
+
 pub(super) const HOST: Host = Host::Named("table");
 pub(super) const API_VERSION: &str = "2019-02-02";
 
@@ -140,10 +142,7 @@ impl Contents {
                 "TableName must start with a letter, contain 3 to 63 ASCII letters and digits, and not be Tables.",
             );
         };
-        let table = Table {
-            name: name.to_owned(),
-            entities: Arc::new(Store::new()),
-        };
+        let table = Table::new(name);
         if self
             .tables
             .put(&table_key(account, name), table, Precondition::Absent)
@@ -208,37 +207,9 @@ impl Contents {
             );
         }
         let key = entity_key(partition, row);
-        let now = OffsetDateTime::from(clock.now());
-        let Ok(timestamp) = now.format(&Rfc3339) else {
-            return error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "InternalError",
-                "The service time cannot be formatted.",
-            );
-        };
-        fields.remove("odata.etag");
-        fields.remove("Timestamp");
-        if !fields.iter().all(|(name, value)| {
-            if let Some(property) = name.strip_suffix("@odata.type") {
-                match (value.as_str(), fields.get(property)) {
-                    (Some("Edm.String"), Some(value)) => value.is_string(),
-                    (Some("Edm.Boolean"), Some(value)) => value.is_boolean(),
-                    _ => false,
-                }
-            } else {
-                value.is_string() || value.is_boolean()
-            }
-        }) {
-            return error(
-                StatusCode::NOT_IMPLEMENTED,
-                "NotImplemented",
-                "Azure Double emulates only string and Boolean entity properties.",
-            );
+        if let Err((status, code, message)) = prepare(&mut fields, clock) {
+            return error(status, code, message);
         }
-        if let Some(refused) = over_limit(&fields) {
-            return refused;
-        }
-        fields.insert("Timestamp".to_owned(), Value::String(timestamp));
         match table.value.entities.put(&key, fields, Precondition::Absent) {
             Ok(version) => {
                 let mut response = empty(StatusCode::NO_CONTENT);
@@ -300,6 +271,53 @@ impl Contents {
     }
 }
 
+impl Table {
+    fn new(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            entities: Arc::new(Store::new()),
+        }
+    }
+}
+
+fn prepare(
+    fields: &mut Map<String, Value>,
+    clock: &ServiceClock,
+) -> Result<(), (StatusCode, &'static str, &'static str)> {
+    let now = OffsetDateTime::from(clock.now());
+    let Ok(timestamp) = now.format(&Rfc3339) else {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "InternalError",
+            "The service time cannot be formatted.",
+        ));
+    };
+    fields.remove("odata.etag");
+    fields.remove("Timestamp");
+    if !fields.iter().all(|(name, value)| {
+        if let Some(property) = name.strip_suffix("@odata.type") {
+            match (value.as_str(), fields.get(property)) {
+                (Some("Edm.String"), Some(value)) => value.is_string(),
+                (Some("Edm.Boolean"), Some(value)) => value.is_boolean(),
+                _ => false,
+            }
+        } else {
+            value.is_string() || value.is_boolean()
+        }
+    }) {
+        return Err((
+            StatusCode::NOT_IMPLEMENTED,
+            "NotImplemented",
+            "Azure Double emulates only string and Boolean entity properties.",
+        ));
+    }
+    if let Some(refused) = over_limit(fields) {
+        return Err(refused);
+    }
+    fields.insert("Timestamp".to_owned(), Value::String(timestamp));
+    Ok(())
+}
+
 fn table_key(account: &str, name: &str) -> String {
     format!("{account}/{}", name.to_ascii_lowercase())
 }
@@ -320,14 +338,14 @@ fn valid_key(key: &str) -> bool {
 }
 
 // https://learn.microsoft.com/en-us/rest/api/storageservices/understanding-the-table-service-data-model#property-limitations
-fn over_limit(fields: &Map<String, Value>) -> Option<Response> {
+fn over_limit(fields: &Map<String, Value>) -> Option<(StatusCode, &'static str, &'static str)> {
     // A string holds up to 64 KiB of UTF-16.
     if fields
         .values()
         .filter_map(Value::as_str)
         .any(|value| value.encode_utf16().count() > 32 * 1024)
     {
-        return Some(error(
+        return Some((
             StatusCode::BAD_REQUEST,
             "PropertyValueTooLarge",
             "The property value is larger than the maximum size permitted.",
@@ -339,13 +357,11 @@ fn over_limit(fields: &Map<String, Value>) -> Option<Response> {
         .filter(|name| !matches!(name.as_str(), "PartitionKey" | "RowKey"))
         .filter(|name| !name.ends_with("@odata.type"))
         .count();
-    (custom > 252).then(|| {
-        error(
-            StatusCode::BAD_REQUEST,
-            "TooManyProperties",
-            "The entity contains more properties than allowed.",
-        )
-    })
+    (custom > 252).then_some((
+        StatusCode::BAD_REQUEST,
+        "TooManyProperties",
+        "The entity contains more properties than allowed.",
+    ))
 }
 
 fn point(segment: &str) -> Option<(String, String)> {

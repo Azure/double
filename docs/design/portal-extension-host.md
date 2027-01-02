@@ -149,6 +149,7 @@ A page's module receives `context.page`, which is frozen:
 | `id` and `title` | The page's id and title from its declaration |
 | `params` | The address's parameters other than `provider` and `id`, as a `URLSearchParams` that follows the address |
 | `set(values, { replace })` | Changes parameters in the address. An empty value removes a parameter. With `replace`, the address changes without a history entry, which suits a filter that a person types into. After the person leaves the page, `set` does nothing, so a delayed call can't rewrite the address of whatever is open |
+| `setHeader({ name, type, art })` | Shows breadcrumbs and a decorative icon in the page heading. Supply a resource name and type on a detail view; omit the name to restore the collection title and summary. The host keeps one top-level heading and the shell's test notice. |
 | `listen(handler)` | Calls `handler` when the back button or a link changes the page's parameters. It isn't called for a `set` with `replace`, and the page isn't mounted again |
 
 A link that stays on the same page, such as **Skip to content**, changes the address to `#content`. No listener hears that address, so it doesn't count as a route: the open page stays, with what a person typed into it. An address that waits like this reaches a listener that a module adds later.

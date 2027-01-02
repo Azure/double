@@ -19,6 +19,8 @@ use super::wire::{
     text_element, valid_name,
 };
 
+pub(super) mod manage;
+
 pub(super) const API_VERSION: &str = "2026-10-06";
 /// The most items a list page holds, which Azure also uses when `maxresults` is absent or larger.
 const PAGE_LIMIT: usize = 5000;
@@ -617,14 +619,14 @@ impl Contents {
         let Some(generation) = self.generation(key) else {
             return false;
         };
-        let deleted = self
-            .containers
-            .delete(key, Precondition::Matches(generation))
-            .is_ok();
-        if deleted {
-            self.remove_blobs(&scope(key, generation));
-        }
-        deleted
+        self.delete_generation(key, generation).is_ok()
+    }
+
+    fn delete_generation(&self, key: &str, generation: Version) -> Result<(), PreconditionFailed> {
+        self.containers
+            .delete(key, Precondition::Matches(generation))?;
+        self.remove_blobs(&scope(key, generation));
+        Ok(())
     }
 
     /// Stores the blob `name` in the lifetime `generation` of the container at `key`, keeping the

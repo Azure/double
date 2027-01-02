@@ -29,6 +29,16 @@ export function h(tag, props, ...children) {
 
 // Each icon is a list of [tag, attributes] drawn on a 20 by 20 grid.
 const SHAPES = {
+  storageStack: [
+    ["path", { fill: "#1654a7", stroke: "none", d: "M1 5 10 1l9 4v10l-9 4-9-4z" }],
+    ["path", { fill: "#2999df", stroke: "none", d: "M1 5l9 4v10l-9-4z" }],
+    ["path", { fill: "#75e3ef", stroke: "none", d: "M1 5l9-4 9 4-9 4z" }],
+    ["path", { stroke: "#fff", "stroke-width": ".8", d: "M1 10l9 4 9-4M4 9l2 .9M4 14l2 .9" }],
+  ],
+  refresh: [["path", { d: "M16 8a6.3 6.3 0 1 0-.3 5M16 3.5V8h-4.5" }]],
+  columns: [["rect", { x: 2.5, y: 3.5, width: 15, height: 13, rx: 1.5 }], ["path", { d: "M7.5 4v12m5-12v12" }]],
+  move: [["path", { d: "M10 4H3v12h7M7 10h10m-4-4 4 4-4 4" }]],
+  storage: [["ellipse", { cx: 10, cy: 5, rx: 6.5, ry: 2.75 }], ["path", { d: "M3.5 5v10a6.5 2.75 0 0 0 13 0V5M3.5 10a6.5 2.75 0 0 0 13 0" }]],
   mail: [["rect", { x: 2.5, y: 4.5, width: 15, height: 11, rx: 2 }], ["path", { d: "M3.2 6.2 10 11l6.8-4.8" }]],
   search: [["circle", { cx: 8.5, cy: 8.5, r: 5 }], ["path", { d: "M12.3 12.3 17 17" }]],
   dismiss: [["path", { d: "M5 5l10 10M15 5 5 15" }]],
@@ -84,7 +94,12 @@ export function button(label, onclick, props = {}) {
  */
 export function tooltip(anchor, text) {
   if (!anchor.id) anchor.id = uniqueId("ext-anchor");
-  return h("fluent-tooltip", { anchor: anchor.id }, text);
+  const tip = h("fluent-tooltip", { anchor: anchor.id }, text);
+  // Fluent queues the hover callback even if navigation removes the blade before it fires.
+  // Only connected elements can enter the browser's popover layer.
+  const show = tip.showPopover.bind(tip);
+  tip.showPopover = (...args) => { if (tip.isConnected) show(...args); };
+  return tip;
 }
 
 // Gives the editable element inside a text input or text area a description. The element is made

@@ -16,6 +16,8 @@ use super::wire::{
     set_header, valid_name,
 };
 
+pub(super) mod manage;
+
 const WEEK: u64 = 7 * 24 * 60 * 60;
 const LAST_HTTP_DATE: Duration = Duration::from_secs(253_402_300_799);
 /// The service versions that released clients send: `Azure.Storage.Queues` 12.28.2 sends
@@ -381,14 +383,17 @@ impl Contents {
 }
 
 impl Queue {
+    fn count(&self, clock: &Progress) -> usize {
+        self.messages
+            .iter()
+            .filter(|message| !message.expired(clock))
+            .count()
+    }
+
     fn properties(&self, clock: &Progress) -> Response {
         let mut response = empty(StatusCode::OK);
         wire::set_metadata(&mut response, &self.metadata);
-        let count = self
-            .messages
-            .iter()
-            .filter(|message| !message.expired(clock))
-            .count();
+        let count = self.count(clock);
         set_header(
             &mut response,
             "x-ms-approximate-messages-count",
@@ -428,7 +433,22 @@ impl Queue {
                 ],
             ));
         }
-        let message = Message {
+        let message = self.new_message(text, ttl, delay, clock)?;
+        let mut sent = String::new();
+        message.write(&mut sent, MessageShape::Sent);
+        self.messages.retain(|message| !message.expired(clock));
+        self.messages.push(message);
+        Ok(messages(StatusCode::CREATED, &sent))
+    }
+
+    fn new_message(
+        &mut self,
+        text: String,
+        ttl: Option<u64>,
+        delay: u64,
+        clock: &Progress,
+    ) -> Result<Message, Response> {
+        Ok(Message {
             id: self.randomness.next_guid().to_string(),
             text,
             receipt: receipt()?,
@@ -439,12 +459,7 @@ impl Queue {
             },
             visible: Deadline::new(clock, delay).ok_or_else(invalid_input)?,
             dequeues: 0,
-        };
-        let mut sent = String::new();
-        message.write(&mut sent, MessageShape::Sent);
-        self.messages.retain(|message| !message.expired(clock));
-        self.messages.push(message);
-        Ok(messages(StatusCode::CREATED, &sent))
+        })
     }
 
     fn receive(&mut self, query: &Query, clock: &Progress) -> Result<Response, Response> {
@@ -547,6 +562,10 @@ enum MessageShape {
 }
 
 impl Message {
+    fn available(&self, clock: &Progress) -> bool {
+        !self.expired(clock) && self.visible.passed(clock)
+    }
+
     fn expired(&self, clock: &Progress) -> bool {
         self.expires.is_some_and(|expires| expires.passed(clock))
     }
@@ -597,7 +616,7 @@ fn peek(queue: &Queue, query: &Query, clock: &Progress) -> Response {
     for message in queue
         .messages
         .iter()
-        .filter(|message| !message.expired(clock) && message.visible.passed(clock))
+        .filter(|message| message.available(clock))
         .take(count)
     {
         message.write(&mut body, MessageShape::Peeked);

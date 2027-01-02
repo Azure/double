@@ -77,6 +77,17 @@ fluent-drawer[data-surface] { --drawer-width: 720px; }
 .ext-page { display: grid; gap: var(--spacingVerticalM); align-content: start; }
 .ext-page h1 { margin-block-end: 0; }
 .ext-page h1:focus-visible { outline-offset: 4px; }
+.resource-crumbs, .resource-heading {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  overflow-wrap: anywhere;
+}
+.resource-crumbs { margin-block-start: 1rem; flex-wrap: wrap; color: var(--colorNeutralForeground2); }
+.resource-crumbs a:not(:hover) { text-decoration: none; }
+.resource-heading { margin: 0; }
+.resource-heading .ext-icon { flex: none; }
+.resource-heading + .ext-page-summary { margin: -.85rem 0 .6rem calc(44px + .65rem); }
 .ext-page-summary { max-inline-size: 60ch; margin: 0; color: var(--colorNeutralForeground2); }
 .ext-page-body { display: grid; gap: var(--spacingVerticalL); align-content: start; }
 .ext-page-error { margin: var(--spacingVerticalXS) 0 0; }
