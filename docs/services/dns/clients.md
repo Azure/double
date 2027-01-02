@@ -45,14 +45,20 @@ The matrix lists each scenario the acceptance suite runs with the released clien
 | `dns-record-set-if-none-match-create` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-record-set-if-none-match-conflict` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-record-set-delete` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
+| `dns-record-set-alias` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
+| `dns-record-set-alias-clear` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
+| `dns-record-set-alias-target-delete` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
+| `dns-record-set-alias-references` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
+| `dns-record-set-cname-empty` | Supported | Required. Acceptance: passed with Azure.ResourceManager.Dns 1.1.1 on runner dotnet-dns. [Details](#coverage-details) |
 | `dns-cname-conflict` | Not implemented | No source gives the status and error code of a CNAME beside another record set of its name, so no scenario asserts it. Azure Double answers 501 and creates nothing. Sources: https://github.com/Azure/double/issues/1350 |
 | `dns-apex-ns-delete-refused` | Not implemented | No source gives the status and error code of a delete of the zone's own NS record set, so no scenario asserts it. Azure Double answers 501 and keeps the record set. Sources: https://github.com/Azure/double/issues/1350 |
 | `dns-zone-records-refused` | Not implemented | Microsoft Learn says that the zone's name servers can't be removed and that the SOA host can't change, and no source gives the status and error code, so no scenario asserts them. Azure Double answers 501 and keeps the record set. Sources: https://learn.microsoft.com/en-us/azure/dns/dns-zones-records; https://github.com/Azure/double/issues/1350 |
 | `dns-apex-soa-delete-refused` | Not implemented | The released client has no method that deletes the SOA record set, so the integration tests cover the refusal: 400 BadRequest. Sources: https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests/TestRecordSetSOA.json |
+| `dns-record-set-alias-refused` | Not implemented | Azure Double has no public IP address, Traffic Manager profile, CDN endpoint, or Front Door to reference, and no source gives Azure's answer to an alias it refuses, so no scenario asserts one. Azure Double answers 501 and changes nothing. Sources: https://learn.microsoft.com/en-us/azure/dns/dns-alias; https://github.com/Azure/double/issues/1350 |
 | `dns-zone-missing-resource-group` | Not implemented | No source gives Azure's answer to a zone in a resource group that doesn't exist, so no scenario asserts it. Azure Double answers Resource Manager's 404 ResourceGroupNotFound. Sources: https://github.com/Azure/double/issues/1350 |
 | arm-bearer-token-after-cae-challenge | Unsupported | Azure Double never sends a claims challenge, so the client never resends a token after one. Sources: https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge; docs/design/principles.md |
 | A DNS resolver queries the zone's name servers over port 53 and gets the records back. | Unsupported | Azure Double serves only the Resource Manager operations, and runs no name server. Sources: https://learn.microsoft.com/en-us/azure/dns/dns-overview; docs/design/principles.md |
-| Private DNS zones and virtual network links, alias record sets, DNSSEC, zone delegation checks, zone import and export, and Azure Traffic Manager. | Unsupported | Azure Double answers 501 to these operations or has no route for them. Sources: https://learn.microsoft.com/en-us/azure/dns/dns-zones-records; docs/design/principles.md |
+| Private DNS zones and virtual network links, DNSSEC, zone delegation checks, zone import and export, and Azure Traffic Manager. | Unsupported | Azure Double answers 501 to these operations or has no route for them. Sources: https://learn.microsoft.com/en-us/azure/dns/dns-zones-records; docs/design/principles.md |
 | `ResourceGroups_CreateOrUpdate` | Provided by [Azure Resource Manager](../arm/README.md) | Azure Resource Manager serves this operation; this service's build doesn't implement it. |
 | `token` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |
 | `openid-configuration` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. |
@@ -81,3 +87,8 @@ The matrix lists each scenario the acceptance suite runs with the released clien
 | `dns-record-set-if-match-stale` | RecordSets_CreateOrUpdate<br>RecordSets_Delete<br>RecordSets_Get | Microsoft Entra token |
 | `dns-record-set-if-none-match-conflict` | RecordSets_CreateOrUpdate<br>RecordSets_Get | Microsoft Entra token |
 | `dns-record-set-delete` | RecordSets_Delete<br>RecordSets_Get | Microsoft Entra token |
+| `dns-record-set-alias` | RecordSets_CreateOrUpdate<br>RecordSets_Get | Microsoft Entra token |
+| `dns-record-set-alias-clear` | RecordSets_CreateOrUpdate<br>RecordSets_Get<br>DnsResourceReference_GetByTargetResources | Microsoft Entra token |
+| `dns-record-set-alias-target-delete` | RecordSets_Delete<br>RecordSets_Get | Microsoft Entra token |
+| `dns-record-set-alias-references` | DnsResourceReference_GetByTargetResources | Microsoft Entra token |
+| `dns-record-set-cname-empty` | RecordSets_CreateOrUpdate<br>RecordSets_Get | Microsoft Entra token |

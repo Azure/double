@@ -20,6 +20,7 @@ fn call(
 
 fn request(body: &Value) -> Request {
     http::Request::builder()
+        .method(Method::PUT)
         .uri("/?api-version=2018-05-01")
         .body(Bytes::from(body.to_string()))
         .expect("a request")
@@ -81,6 +82,11 @@ fn a_record_set_action_names_its_type() {
             "Microsoft.Network/dnszones/all/read",
         ),
         ("dns-zone-update", "", "Microsoft.Network/dnszones/write"),
+        (
+            "dns-resource-reference-get-by-target-resources",
+            "",
+            "Microsoft.Network/getDnsResourceReference/action",
+        ),
     ] {
         let params = params(segment, "www");
         let call = Call::new(route, &params, &request, &origins, &gate);
@@ -110,6 +116,7 @@ fn a_full_zone_takes_no_new_record_set() {
             ttl: 60,
             metadata: None,
             records: json!([]),
+            alias: None,
         };
         full.records.insert(records::key(Kind::Txt, &name), set);
     }

@@ -6225,8 +6225,8 @@
         "tests/acceptance/dns/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 19,
-        "passedRecorded": 19,
+        "requiredScenarios": 24,
+        "passedRecorded": 24,
         "clients": [
           "Azure.ResourceManager 1.14.0",
           "Azure.ResourceManager.Dns 1.1.1",
@@ -6483,6 +6483,71 @@
         },
         {
           "service": "dns",
+          "id": "dns-record-set-alias",
+          "name": "Dns record set alias",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-record-set-alias-clear",
+          "name": "Dns record set alias clear",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-record-set-alias-target-delete",
+          "name": "Dns record set alias target delete",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-record-set-alias-references",
+          "name": "Dns record set alias references",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
+          "id": "dns-record-set-cname-empty",
+          "name": "Dns record set cname empty",
+          "apiVersion": "2018-05-01",
+          "surface": "control-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
           "id": "dns-cname-conflict",
           "name": "Dns cname conflict",
           "apiVersion": null,
@@ -6539,6 +6604,20 @@
         },
         {
           "service": "dns",
+          "id": "dns-record-set-alias-refused",
+          "name": "Dns record set alias refused",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "Azure Double has no public IP address, Traffic Manager profile, CDN endpoint, or Front Door to reference, and no source gives Azure's answer to an alias it refuses, so no scenario asserts one. Azure Double answers 501 and changes nothing.",
+          "source": "https://learn.microsoft.com/en-us/azure/dns/dns-alias",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "dns",
           "id": "dns-zone-missing-resource-group",
           "name": "Dns zone missing resource group",
           "apiVersion": null,
@@ -6581,8 +6660,8 @@
         },
         {
           "service": "dns",
-          "id": "private-dns-zones-and-virtual-network-links-alias-record-set",
-          "name": "Private DNS zones and virtual network links, alias record sets, DNSSEC, zone delegation checks, zone import and export, and Azure Traffic Manager.",
+          "id": "private-dns-zones-and-virtual-network-links-dnssec-zone-dele",
+          "name": "Private DNS zones and virtual network links, DNSSEC, zone delegation checks, zone import and export, and Azure Traffic Manager.",
           "apiVersion": null,
           "surface": "control-plane",
           "state": "discovered",

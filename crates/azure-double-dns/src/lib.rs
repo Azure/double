@@ -18,9 +18,11 @@
 //! Where no source shows Azure DNS's answer, such as a malformed body, an `If-Match` for a resource
 //! that doesn't exist, a `PATCH` with a stale `If-Match`, a CNAME record set beside another record
 //! set of its name, a name, number or count outside the published limits, a `$top` of 0, a delete of
-//! the apex NS record set, or a change to the apex SOA record's host or to the name servers assigned
-//! to the zone, the provider answers Azure Double's own `501` and changes nothing.
+//! the apex NS record set, an alias of anything but a record set of its type in its own zone, or a
+//! change to the apex SOA record's host or to the name servers assigned to the zone, the provider
+//! answers Azure Double's own `501` and changes nothing.
 
+mod alias;
 mod list;
 mod records;
 
@@ -41,7 +43,7 @@ use azure_double_state::{Precondition, PutRefused, Snapshot, Store, Version, Ver
 use serde_json::{Map, Value, json};
 
 use list::{Page, refuse_query};
-use records::{Actions, Kind, RecordSet, Refused};
+use records::{Actions, Input, Kind, RecordSet, Refused};
 
 /// The service's short name in `docs/services/services.yaml`.
 const NAME: &str = "dns";
@@ -99,6 +101,8 @@ routes! {
         GetRecord { subscriptionId, resourceGroupName, zoneName, recordType, relativeRecordSetName } = "dns-record-set-get",
         #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsZones/{zoneName}/{recordType}/{relativeRecordSetName}", operation = "RecordSets_Delete")]
         DeleteRecord { subscriptionId, resourceGroupName, zoneName, recordType, relativeRecordSetName } = "dns-record-set-delete",
+        #[route(POST, "/subscriptions/{subscriptionId}/providers/Microsoft.Network/getDnsResourceReference", operation = "DnsResourceReference_GetByTargetResources")]
+        ListReferences { subscriptionId } = "dns-resource-reference-get-by-target-resources",
         // The `Azure-AsyncOperation` link of a zone delete, which the recorded `DnsZoneTest/Delete`
         // session shows and the client polls. No published operation defines it.
         #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Network/dnsoperationstatuses/{operationId}")]
@@ -242,6 +246,7 @@ impl Provider for Dns {
                 actions(recordType).write
             }
             Operation::DeleteRecord { recordType, .. } => actions(recordType).delete,
+            Operation::ListReferences { .. } => "Microsoft.Network/getDnsResourceReference/action",
             Operation::GetStatus { .. } => "Microsoft.Network/dnsoperationstatuses/read",
             Operation::GetResult { .. } => "Microsoft.Network/dnsoperationresults/read",
         };
@@ -605,11 +610,8 @@ impl Dns {
                 zoneName: zone,
                 recordType,
                 relativeRecordSetName: name,
-            } => {
-                let at = Target::new(sub, group, zone);
-                self.write_record(call, &at, served(recordType)?, &decode(name), true)
             }
-            Operation::PatchRecord {
+            | Operation::PatchRecord {
                 subscriptionId: sub,
                 resourceGroupName: group,
                 zoneName: zone,
@@ -617,7 +619,7 @@ impl Dns {
                 relativeRecordSetName: name,
             } => {
                 let at = Target::new(sub, group, zone);
-                self.write_record(call, &at, served(recordType)?, &decode(name), false)
+                self.write_record(call, &at, served(recordType)?, &decode(name))
             }
             Operation::GetRecord {
                 subscriptionId: sub,
@@ -639,6 +641,9 @@ impl Dns {
                 let at = Target::new(sub, group, zone);
                 self.delete_record(call, &at, served(recordType)?, &decode(name))
             }
+            Operation::ListReferences {
+                subscriptionId: sub,
+            } => self.list_references(call, sub)?,
             Operation::GetStatus {
                 subscriptionId: sub,
                 resourceGroupName: group,
@@ -1022,14 +1027,8 @@ impl Dns {
     /// answers 200, and `RecordSets_Update`, which changes the properties its body sends of an
     /// existing record set and answers 200. Each gives the record set a new `ETag` in one
     /// conditional write of its zone.
-    fn write_record(
-        &self,
-        call: &Call<'_>,
-        at: &Target,
-        kind: Kind,
-        name: &str,
-        replace: bool,
-    ) -> Answer {
+    fn write_record(&self, call: &Call<'_>, at: &Target, kind: Kind, name: &str) -> Answer {
+        let replace = call.request.method() == Method::PUT;
         let input = match records::input(kind, call.request.body()) {
             Ok(input) => input,
             Err(Refused::Malformed(message)) => return Answer::malformed(&message),
@@ -1055,55 +1054,12 @@ impl Dns {
             }
             let set = match (existing, replace) {
                 (None, false) => return at.record_missing(name),
-                (_, true) => {
-                    if !records::valid_name(name, &entry.value.name) {
-                        return Answer::unsupported(&format!(
-                            "Azure Double doesn't implement the record set name '{name}'. It takes @, or labels of 1 to 63 letters, digits, underscores and hyphens, with * only as the first label, and at most 253 characters with the zone's name."
-                        ));
-                    }
-                    if existing.is_none() && entry.value.records.len() >= MAX_RECORD_SETS {
-                        return Answer::unsupported(&format!(
-                            "Azure's default quota is {MAX_RECORD_SETS} record sets per public zone. No published source gives Azure DNS's answer to another, so Azure Double answers 501 and changes nothing."
-                        ));
-                    }
-                    if beside_cname(&entry.value, kind, name) {
-                        return Answer::unsupported(
-                            "A CNAME record set can't share its name with another record set. Azure DNS refuses such a record set, but no published source gives its status and error code, so Azure Double answers 501 and changes nothing.",
-                        );
-                    }
-                    let Some(ttl) = input.ttl else {
-                        return Answer::malformed("A record set needs properties.TTL.");
-                    };
-                    let records = match (&input.records, kind) {
-                        (Some(records), _) => records.clone(),
-                        (None, Kind::Cname | Kind::Soa) => {
-                            return Answer::malformed(&format!(
-                                "A record set of type {} needs properties.{}.",
-                                kind.name(),
-                                kind.property()
-                            ));
-                        }
-                        (None, _) => json!([]),
-                    };
-                    RecordSet {
-                        kind,
-                        name: existing.map_or_else(|| name.to_owned(), |set| set.name.clone()),
-                        etag: self.identifier(),
-                        ttl,
-                        metadata: input.metadata.clone(),
-                        records,
-                    }
-                }
-                (Some(existing), false) => RecordSet {
-                    etag: self.identifier(),
-                    ttl: input.ttl.unwrap_or(existing.ttl),
-                    metadata: input.metadata.clone().or_else(|| existing.metadata.clone()),
-                    records: input
-                        .records
-                        .clone()
-                        .unwrap_or_else(|| existing.records.clone()),
-                    ..existing.clone()
-                },
+                (Some(existing), false) => self.changed(existing, &input),
+                (_, true) => self.replacement(&entry.value, existing, kind, name, &input),
+            };
+            let set = match set {
+                Ok(set) => set,
+                Err(refused) => return refused,
             };
             if let Some(what) = records::refuse(&set, existing, &entry.value.name_servers) {
                 return Answer::unsupported(&format!(
@@ -1117,7 +1073,7 @@ impl Dns {
             };
             let document = set.document(&entry.value.id, &entry.value.name);
             let mut zone = (*entry.value).clone();
-            zone.records.insert(record.clone(), set);
+            alias::store(&mut zone, &record, set);
             if self
                 .zones
                 .put(&key, zone, Precondition::Matches(entry.version))
@@ -1126,6 +1082,106 @@ impl Dns {
                 return Answer::resource(status, document);
             }
         }
+    }
+
+    /// The record set that a `PUT` of `input` stores at `name` in `zone`, over `existing` if it's
+    /// there.
+    ///
+    /// An alias takes its target's TTL, whether the request sends one or not, as the
+    /// [`TestAliasRecordSet`](https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests/TestAliasRecordSet.json)
+    /// recording and Azure CLI's
+    /// [alias recording](https://github.com/Azure/azure-cli/blob/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/network/tests/latest/recordings/test_dns_alias.yaml)
+    /// show. A `PUT` without a target makes an alias an ordinary record set again.
+    fn replacement(
+        &self,
+        zone: &Zone,
+        existing: Option<&RecordSet>,
+        kind: Kind,
+        name: &str,
+        input: &Input,
+    ) -> Result<RecordSet, Answer> {
+        if !records::valid_name(name, &zone.name) {
+            return Err(Answer::unsupported(&format!(
+                "Azure Double doesn't implement the record set name '{name}'. It takes @, or labels of 1 to 63 letters, digits, underscores and hyphens, with * only as the first label, and at most 253 characters with the zone's name."
+            )));
+        }
+        if existing.is_none() && zone.records.len() >= MAX_RECORD_SETS {
+            return Err(Answer::unsupported(&format!(
+                "Azure's default quota is {MAX_RECORD_SETS} record sets per public zone. No published source gives Azure DNS's answer to another, so Azure Double answers 501 and changes nothing."
+            )));
+        }
+        if beside_cname(zone, kind, name) {
+            return Err(Answer::unsupported(
+                "A CNAME record set can't share its name with another record set. Azure DNS refuses such a record set, but no published source gives its status and error code, so Azure Double answers 501 and changes nothing.",
+            ));
+        }
+        let (ttl, records, alias) = match input.target.as_deref() {
+            Some(id) if !id.is_empty() => {
+                if input.has_records() {
+                    return Err(refused_alias("an alias record set that has records"));
+                }
+                let (alias, ttl) = alias::resolve(zone, &records::key(kind, name), kind, id)
+                    .map_err(refused_alias)?;
+                (ttl, kind.no_records(), Some(alias))
+            }
+            _ => {
+                let Some(ttl) = input.ttl else {
+                    return Err(Answer::malformed("A record set needs properties.TTL."));
+                };
+                let records = match (&input.records, kind) {
+                    (Some(records), _) => records.clone(),
+                    (None, Kind::Cname | Kind::Soa) => {
+                        return Err(Answer::malformed(&format!(
+                            "A record set of type {} needs properties.{}.",
+                            kind.name(),
+                            kind.property()
+                        )));
+                    }
+                    (None, _) => kind.no_records(),
+                };
+                (ttl, records, None)
+            }
+        };
+        Ok(RecordSet {
+            kind,
+            name: existing.map_or_else(|| name.to_owned(), |set| set.name.clone()),
+            etag: self.identifier(),
+            ttl,
+            metadata: input.metadata.clone(),
+            records,
+            alias,
+        })
+    }
+
+    /// The record set that a `PATCH` of `input` makes of `existing`. No source shows a `PATCH` that
+    /// changes a `targetResource`, or the TTL or records of an alias, so each gets Azure Double's
+    /// `501`. One that repeats the current values changes nothing there.
+    fn changed(&self, existing: &RecordSet, input: &Input) -> Result<RecordSet, Answer> {
+        let current = existing.alias.as_ref().map_or("", |alias| &alias.id);
+        if input
+            .target
+            .as_ref()
+            .is_some_and(|sent| !sent.eq_ignore_ascii_case(current))
+        {
+            return Err(refused_alias("a PATCH that changes a targetResource"));
+        }
+        if existing.alias.is_some()
+            && (input.has_records() || input.ttl.is_some_and(|ttl| ttl != existing.ttl))
+        {
+            return Err(refused_alias(
+                "a PATCH that changes the TTL or the records of an alias record set",
+            ));
+        }
+        Ok(RecordSet {
+            etag: self.identifier(),
+            ttl: input.ttl.unwrap_or(existing.ttl),
+            metadata: input.metadata.clone().or_else(|| existing.metadata.clone()),
+            records: input
+                .records
+                .clone()
+                .unwrap_or_else(|| existing.records.clone()),
+            ..existing.clone()
+        })
     }
 
     /// `RecordSets_Delete`: 200 when the record set existed and 204 when it didn't, as the
@@ -1168,7 +1224,7 @@ impl Dns {
                 return Answer::empty(StatusCode::NO_CONTENT);
             }
             let mut zone = (*entry.value).clone();
-            zone.records.remove(&record);
+            alias::remove(&mut zone, &record);
             if self
                 .zones
                 .put(&key, zone, Precondition::Matches(entry.version))
@@ -1178,6 +1234,13 @@ impl Dns {
             }
         }
     }
+}
+
+/// Azure Double's `501` for an alias record set it doesn't serve, which `what` names.
+fn refused_alias(what: &str) -> Answer {
+    Answer::unsupported(&format!(
+        "Azure Double doesn't implement {what}, so it answers 501 and changes nothing."
+    ))
 }
 
 /// Whether a record set of `kind` named `name` would share its name with a CNAME record set, or be
@@ -1349,6 +1412,7 @@ mod tests {
                 Some("RecordSets_Update"),
                 Some("RecordSets_Get"),
                 Some("RecordSets_Delete"),
+                Some("DnsResourceReference_GetByTargetResources"),
                 None,
                 None,
             ]

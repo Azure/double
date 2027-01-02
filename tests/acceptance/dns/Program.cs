@@ -12,6 +12,7 @@ using Azure.ResourceManager;
 using Azure.ResourceManager.Dns;
 using Azure.ResourceManager.Dns.Models;
 using Azure.ResourceManager.Resources;
+using Azure.ResourceManager.Resources.Models;
 using Microsoft.Azure.Management.Dns;
 using Microsoft.Rest;
 using Microsoft.Rest.TransientFaultHandling;
@@ -43,6 +44,11 @@ var tests = new Dictionary<string, Action>
     ["dns-record-set-if-match-stale"] = test_dns_record_set_if_match_stale,
     ["dns-record-set-if-none-match-conflict"] = test_dns_record_set_if_none_match_conflict,
     ["dns-record-set-delete"] = test_dns_record_set_delete,
+    ["dns-record-set-alias"] = test_dns_record_set_alias,
+    ["dns-record-set-alias-clear"] = test_dns_record_set_alias_clear,
+    ["dns-record-set-alias-target-delete"] = test_dns_record_set_alias_target_delete,
+    ["dns-record-set-alias-references"] = test_dns_record_set_alias_references,
+    ["dns-record-set-cname-empty"] = test_dns_record_set_cname_empty,
 };
 if (args is ["--results", var results])
 {
@@ -790,6 +796,89 @@ static void test_dns_record_set_delete()
     Check(deleted != null && deleted.Status == 200, "The DELETE answers 200.");
     var zone = Setup.Arm.GetDnsZoneResource(www.Id.Parent!);
     Reject(() => zone.GetDnsARecords().Get("www"), 404, "NotFound");
+}
+
+// Creates the A record set www with TTL 3600 in a new zone, and the A record set alias, which
+// references it and asks for no TTL. `created` is the answer to the alias's PUT.
+static (DnsZoneResource Zone, string Name, DnsARecordResource Target, DnsARecordResource Alias, Response Created)
+    CreateAlias(string test)
+{
+    var name = ZoneName(test);
+    var (zone, _) = CreateZone(name);
+    var a = new DnsARecordData { TtlInSeconds = 3600 };
+    a.DnsARecords.Add(new DnsARecordInfo { IPv4Address = IPAddress.Parse("192.0.2.1") });
+    var target = zone.GetDnsARecords().CreateOrUpdate(WaitUntil.Completed, "www", a).Value;
+    var alias = zone.GetDnsARecords().CreateOrUpdate(WaitUntil.Completed, "alias",
+        new DnsARecordData { TargetResourceId = target.Id });
+    return (zone, name, target, alias.Value, alias.GetRawResponse());
+}
+
+static Func<(Response, RecordSet)> GetA(DnsARecordResource set) => () =>
+{
+    var read = set.Get();
+    return (read.GetRawResponse(), ReadA(read.Value.Data));
+};
+
+static void test_dns_record_set_alias()
+{
+    var (_, name, target, alias, created) = CreateAlias("alias");
+    Check(target.Data.TargetResourceId is null, "An ordinary record set references nothing.");
+    CheckWritten(201, "A", 3600, [], name, created, ReadA(alias.Data), GetA(alias));
+    Check(alias.Data.TargetResourceId == target.Id, "The PUT answers with the alias's target.");
+    Check(alias.Get().Value.Data.TargetResourceId == target.Id, "The GET answers with the alias's target.");
+}
+
+static void test_dns_record_set_alias_clear()
+{
+    var (zone, name, target, alias, _) = CreateAlias("alias-clear");
+    var cleared = zone.GetDnsARecords().CreateOrUpdate(WaitUntil.Completed, "alias",
+        new DnsARecordData { TtlInSeconds = 60 });
+    CheckWritten(200, "A", 60, [], name, cleared.GetRawResponse(), ReadA(cleared.Value.Data), GetA(alias));
+    Check(cleared.Value.Data.TargetResourceId is null, "The record set references nothing.");
+    Check(References(target.Id).All(reference => reference.DnsResources.Count == 0), "No alias references the target.");
+}
+
+static void test_dns_record_set_alias_target_delete()
+{
+    var (_, _, target, alias, _) = CreateAlias("alias-target");
+    var before = alias.Data.ETag;
+    Check(target.Delete(WaitUntil.Completed).GetRawResponse().Status == 200, "The DELETE answers 200.");
+    var kept = alias.Get().Value.Data;
+    Check(kept.TargetResourceId is null, "The alias no longer references the deleted record set.");
+    Check(kept.DnsARecords.Count == 0, "The alias has no records.");
+    Check(kept.ETag == before, "The alias keeps its ETag.");
+    Check(kept.TtlInSeconds == 3600, $"The alias keeps the TTL 3600, not {kept.TtlInSeconds}.");
+}
+
+static IReadOnlyList<DnsResourceReference> References(ResourceIdentifier target)
+{
+    var content = new DnsResourceReferenceContent();
+    content.TargetResources.Add(new WritableSubResource { Id = target });
+    var found = Setup.Arm.GetSubscriptionResource(SubscriptionResource.CreateResourceIdentifier(Setup.Subscription))
+        .GetDnsResourceReferencesByTargetResources(content);
+    Check(found.GetRawResponse().Status == 200, "The POST answers 200.");
+    return found.Value.DnsResourceReferences;
+}
+
+static void test_dns_record_set_alias_references()
+{
+    var (_, _, target, alias, _) = CreateAlias("alias-references");
+    var reference = References(target.Id).Single();
+    Check(reference.TargetResourceId == target.Id, "The answer names the target the request sent.");
+    Check(reference.DnsResources.Single().Id == alias.Id, "The answer holds the alias's ID alone.");
+}
+
+static void test_dns_record_set_cname_empty()
+{
+    var name = ZoneName("cname-empty");
+    var (zone, _) = CreateZone(name);
+    var set = zone.GetDnsCnameRecords().CreateOrUpdate(WaitUntil.Completed, "www",
+        new DnsCnameRecordData { TtlInSeconds = 100, Cname = "" });
+    CheckWritten(201, "CNAME", 100, [], name, set.GetRawResponse(), ReadCname(set.Value.Data), () =>
+    {
+        var read = zone.GetDnsCnameRecord("www");
+        return (read.GetRawResponse(), ReadCname(read.Value.Data));
+    });
 }
 
 sealed class ScenarioFailure(string message) : Exception(message);

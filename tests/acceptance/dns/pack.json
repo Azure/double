@@ -399,6 +399,111 @@
           "version": "1.1.1"
         }
       }
+    },
+    {
+      "case": {
+        "id": "dns-record-set-alias",
+        "kind": "positive",
+        "initial_state": "The zone {zoneName} holds the A record set www with a TTL of 3600 and one address.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test creates the A record set alias with DnsARecordCollection.CreateOrUpdate(WaitUntil.Completed, \"alias\", data), where data has the TargetResourceId of www and no TTL, which sends PUT .../dnsZones/{zoneName}/A/alias?api-version=2018-05-01. It then reads the record set.",
+        "expected_result": "The PUT answers 201 with an ETag, the targetResource sent, and the TTL 3600 of www, and without ARecords. The GET answers 200 with the same. Reading www returns an empty targetResource.",
+        "source": {
+          "location": "https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests/TestAliasRecordSet.json",
+          "license": "Apache-2.0",
+          "version": "a9aa14d8d366528dabfb833c28ecfd6de6678d13"
+        },
+        "comparison_rules": "Compare status codes, ids, TTL and records exactly after substituting the subscription, resource group, and zone name. ETags are generated and must be non-empty. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-record-set-alias-clear",
+        "kind": "state-transition",
+        "initial_state": "The zone {zoneName} holds the A record set www with a TTL of 3600 and one address, and the A record set alias, whose targetResource is the ID of www.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test writes alias with a TTL of 60 and no TargetResourceId, which sends PUT .../dnsZones/{zoneName}/A/alias?api-version=2018-05-01, reads it, and asks for the aliases of www.",
+        "expected_result": "The PUT answers 200 with the TTL 60, no records, and an empty targetResource. The GET answers 200 with the same. No alias references www. The source recording is of api-version 2023-07-01-preview and its target is a Traffic Manager profile.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/network/tests/latest/recordings/test_dns_alias.yaml",
+          "license": "MIT",
+          "version": "5af7f6b7cc7c74fb9432db9b5f1718882d0b359f"
+        },
+        "comparison_rules": "Compare status codes, ids, TTL and records exactly after substituting the subscription, resource group, and zone name. ETags are generated and must be non-empty. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-record-set-alias-target-delete",
+        "kind": "state-transition",
+        "initial_state": "The zone {zoneName} holds the A record set www with a TTL of 3600 and one address, and the A record set alias, whose targetResource is the ID of www.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test deletes www with DnsARecordResource.Delete(WaitUntil.Completed), then reads alias.",
+        "expected_result": "The DELETE answers 200. The GET answers 200 with no records, an empty targetResource, and the ETag and TTL that alias had before.",
+        "source": {
+          "location": "https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests/TestAliasRecordSet.json",
+          "license": "Apache-2.0",
+          "version": "a9aa14d8d366528dabfb833c28ecfd6de6678d13"
+        },
+        "comparison_rules": "Compare status codes, ids, TTL and records exactly after substituting the subscription, resource group, and zone name. ETags are generated and must be non-empty. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-record-set-alias-references",
+        "kind": "positive",
+        "initial_state": "The zone {zoneName} holds the A record set www with a TTL of 3600 and one address, and the A record set alias, whose targetResource is the ID of www.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test calls GetDnsResourceReferencesByTargetResources on the subscription with the ID of www, which sends POST .../providers/Microsoft.Network/getDnsResourceReference?api-version=2018-05-01.",
+        "expected_result": "The POST answers 200 with one reference, whose targetResource is the ID sent and whose dnsResources holds the ID of alias alone. The source recording is of api-version 2023-07-01-preview and its target is a Traffic Manager profile.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/network/tests/latest/recordings/test_dns_alias.yaml",
+          "license": "MIT",
+          "version": "5af7f6b7cc7c74fb9432db9b5f1718882d0b359f"
+        },
+        "comparison_rules": "Compare status codes, ids, TTL and records exactly after substituting the subscription, resource group, and zone name. ETags are generated and must be non-empty. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "dns-record-set-cname-empty",
+        "kind": "positive",
+        "initial_state": "A zone {zoneName} exists in the test's resource group with only its apex NS and SOA record sets.",
+        "action": "Through Azure.ResourceManager.Dns 1.1.1 over the ArmClient of Azure.ResourceManager 1.14.0, the test creates the CNAME record set www with a TTL of 100 and an empty Cname, which sends PUT .../dnsZones/{zoneName}/CNAME/www?api-version=2018-05-01. It then reads the record set.",
+        "expected_result": "The PUT answers 201 with an ETag, the TTL 100, and no CNAMERecord. The GET answers 200 with the same.",
+        "source": {
+          "location": "https://github.com/Azure/azure-powershell/blob/a9aa14d8d366528dabfb833c28ecfd6de6678d13/src/Dns/Dns.Test/SessionRecords/Microsoft.Azure.Commands.ScenarioTest.DnsTests.RecordsTests/TestRecordSetCNAME.json",
+          "license": "Apache-2.0",
+          "version": "a9aa14d8d366528dabfb833c28ecfd6de6678d13"
+        },
+        "comparison_rules": "Compare status codes, ids, TTL and records exactly after substituting the subscription, resource group, and zone name. ETags are generated and must be non-empty. x-ms-request-id and the token are ignored.",
+        "api_version": "2018-05-01",
+        "conditions": "Default ambient conditions; the test's clock; no injected faults; ArmClientOptions.Retry.MaxRetries 0; no outbound network.",
+        "client": {
+          "name": "Azure.ResourceManager.Dns",
+          "version": "1.1.1"
+        }
+      }
     }
   ]
 }

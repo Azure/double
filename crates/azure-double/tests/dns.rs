@@ -998,7 +998,7 @@ fn the_soa_record_changes_and_keeps_its_host() {
     let first = read_set(&arm, &apex);
     let etag = format!("\"{}\"", first["etag"].as_str().expect("an etag"));
     let record = json!({"host": first["properties"]["SOARecord"]["host"],
-        "email": "admin.contoso.example", "serialNumber": 7, "refreshTime": 13, "retryTime": 666,
+        "email": "admin@contoso.example", "serialNumber": 7, "refreshTime": 13, "retryTime": 666,
         "expireTime": 42, "minimumTTL": 321});
     let put = arm.send(
         "PUT",
@@ -1042,6 +1042,12 @@ fn the_soa_record_changes_and_keeps_its_host() {
     );
     assert_eq!(patched.status, 200, "{}", patched.body);
     assert_eq!(patched.json()["properties"]["SOARecord"], record);
+    let mut without_at = record.clone();
+    without_at["email"] = json!("admin.contoso.example");
+    let patch = json!({"properties": {"SOARecord": without_at}});
+    let patched = arm.send("PATCH", &apex, &patch, &[]);
+    assert_eq!(patched.status, 200, "{}", patched.body);
+    assert_eq!(patched.json()["properties"]["SOARecord"], without_at);
     assert_eq!(patched.json()["properties"]["metadata"]["env"], "test");
 
     let named = record_path("contoso.example", "SOA", "www");
@@ -1049,6 +1055,284 @@ fn the_soa_record_changes_and_keeps_its_host() {
     let refused = arm.send("PUT", &named, &body, &[]);
     assert_eq!(refused.status, 501, "{}", refused.body);
     assert_eq!(arm.send("GET", &named, &Value::Null, &[]).status, 404);
+}
+
+/// The properties of an alias of the record set `name` of type `kind` in `contoso.example`.
+fn alias_of(kind: &str, name: &str) -> Value {
+    let zone = zone_path(GROUP, "contoso.example");
+    json!({"targetResource": {"id": format!("{zone}/{kind}/{name}")}})
+}
+
+/// An alias of each type that can be one takes its target's TTL, now and when that changes, and has
+/// no records. Once its target is gone, it keeps its `ETag` and TTL and references nothing.
+// covers: dns RecordSets_CreateOrUpdate
+// covers: dns RecordSets_Delete
+#[test]
+fn an_alias_follows_its_target_until_the_target_is_deleted() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    for (kind, field, records) in [
+        ("A", "ARecords", json!([{"ipv4Address": "192.0.2.1"}])),
+        (
+            "AAAA",
+            "AAAARecords",
+            json!([{"ipv6Address": "2001:db8::1"}]),
+        ),
+        ("CNAME", "CNAMERecord", json!({"cname": "www.example"})),
+    ] {
+        let (name, other) = (format!("{kind}-target"), format!("{kind}-alias"));
+        let properties = json!({"TTL": 100, field: records});
+        create_record_set(&arm, kind, &name, &properties);
+        let target = record_path("contoso.example", kind, &name);
+        let ordinary = read_set(&arm, &target);
+        assert_eq!(ordinary["properties"]["targetResource"], json!({}));
+
+        let alias = record_path("contoso.example", kind, &other);
+        let mut sent = alias_of(kind, &name);
+        sent["TTL"] = json!(3600);
+        create_record_set(&arm, kind, &other, &sent);
+        let created = read_set(&arm, &alias);
+        assert_eq!(created["properties"]["TTL"], 100);
+        assert_eq!(
+            created["properties"]["targetResource"],
+            sent["targetResource"]
+        );
+        assert_eq!(created["properties"].get(field), None);
+
+        let patched = arm.send("PATCH", &target, &json!({"properties": {"TTL": 200}}), &[]);
+        assert_eq!(patched.status, 200, "{}", patched.body);
+        let mut followed = created.clone();
+        followed["properties"]["TTL"] = json!(200);
+        assert_eq!(read_set(&arm, &alias), followed);
+
+        let deleted = arm.send("DELETE", &target, &Value::Null, &[]);
+        assert_eq!(deleted.status, 200, "{}", deleted.body);
+        followed["properties"]["targetResource"] = json!({});
+        if kind != "CNAME" {
+            followed["properties"][field] = json!([]);
+        }
+        assert_eq!(read_set(&arm, &alias), followed);
+        create_record_set(&arm, kind, &name, &properties);
+        assert_eq!(read_set(&arm, &alias), followed);
+    }
+}
+
+/// A `PUT` makes a record set an alias and an alias a record set again. A `PATCH` changes an alias's
+/// metadata, also when it repeats the alias's TTL and target.
+// covers: dns RecordSets_CreateOrUpdate
+// covers: dns RecordSets_Update
+#[test]
+fn a_record_set_becomes_an_alias_and_back() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    let address = json!({"TTL": 100, "ARecords": [{"ipv4Address": "192.0.2.1"}]});
+    create_record_set(&arm, "A", "www", &address);
+    create_record_set(&arm, "A", "@", &address);
+    let apex = record_path("contoso.example", "A", "@");
+    let alias = alias_of("A", "www");
+    let put = arm.send("PUT", &apex, &json!({"properties": alias}), &[]);
+    assert_eq!(put.status, 200, "{}", put.body);
+    assert_eq!(put.json()["properties"].get("ARecords"), None);
+
+    let mut same = alias.clone();
+    same["TTL"] = json!(100);
+    same["metadata"] = json!({"env": "test"});
+    let patched = arm.send("PATCH", &apex, &json!({"properties": same}), &[]);
+    assert_eq!(patched.status, 200, "{}", patched.body);
+    let changed = patched.json();
+    assert_eq!(changed["properties"]["metadata"], json!({"env": "test"}));
+    assert_eq!(
+        changed["properties"]["targetResource"],
+        alias["targetResource"]
+    );
+    assert_ne!(changed["etag"], put.json()["etag"]);
+
+    let cleared = arm.send("PUT", &apex, &json!({"properties": {"TTL": 60}}), &[]);
+    assert_eq!(cleared.status, 200, "{}", cleared.body);
+    assert_eq!(cleared.json()["properties"]["TTL"], 60);
+    assert_eq!(cleared.json()["properties"]["ARecords"], json!([]));
+    assert_eq!(cleared.json()["properties"]["targetResource"], json!({}));
+    let target = record_path("contoso.example", "A", "www");
+    let moved = arm.send("PATCH", &target, &json!({"properties": {"TTL": 5}}), &[]);
+    assert_eq!(moved.status, 200, "{}", moved.body);
+    assert_eq!(read_set(&arm, &apex), cleared.json());
+}
+
+/// A `PUT` that makes a CNAME alias an ordinary record set needs a `CNAMERecord`, whose `cname` can
+/// be empty. One without it gets Azure Double's `501` and changes nothing.
+#[test]
+fn a_cname_alias_is_cleared_with_an_empty_cname() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    let record = json!({"TTL": 100, "CNAMERecord": {"cname": "a.example"}});
+    create_record_set(&arm, "CNAME", "www", &record);
+    create_record_set(&arm, "CNAME", "alias", &alias_of("CNAME", "www"));
+    let alias = record_path("contoso.example", "CNAME", "alias");
+    let before = read_set(&arm, &alias);
+
+    let refused = arm.send("PUT", &alias, &json!({"properties": {"TTL": 60}}), &[]);
+    assert_eq!(refused.status, 501, "{}", refused.body);
+    assert_eq!(read_set(&arm, &alias), before);
+
+    let empty = json!({"properties": {"TTL": 60, "CNAMERecord": {"cname": ""}}});
+    let cleared = arm.send("PUT", &alias, &empty, &[]);
+    assert_eq!(cleared.status, 200, "{}", cleared.body);
+    let set = cleared.json();
+    assert_eq!(set["properties"]["TTL"], 60);
+    assert_eq!(set["properties"]["targetResource"], json!({}));
+    assert_eq!(set["properties"].get("CNAMERecord"), None);
+}
+
+/// The aliases the provider doesn't serve get Azure Double's `501` and change nothing.
+#[test]
+fn other_aliases_answer_501_and_change_nothing() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    create_zone(&arm, GROUP, "other.example");
+    let address = json!([{"ipv4Address": "192.0.2.1"}]);
+    let ordinary = json!({"TTL": 100, "ARecords": address});
+    create_record_set(&arm, "A", "www", &ordinary);
+    create_record_set(&arm, "A", "other", &ordinary);
+    create_record_set(&arm, "A", "alias", &alias_of("A", "www"));
+    create_record_set(&arm, "MX", "mail", &json!({"TTL": 100}));
+    let outside = zone_path(GROUP, "other.example");
+    let mut full = alias_of("A", "www");
+    full["ARecords"] = address.clone();
+    for (method, kind, name, properties) in [
+        ("PUT", "A", "new", alias_of("A", "absent")),
+        ("PUT", "A", "new", alias_of("A", "alias")),
+        ("PUT", "A", "www", alias_of("A", "www")),
+        ("PUT", "A", "www", alias_of("A", "alias")),
+        ("PUT", "A", "www", alias_of("A", "other")),
+        ("PUT", "AAAA", "new", alias_of("A", "www")),
+        ("PUT", "MX", "new", alias_of("MX", "mail")),
+        (
+            "PUT",
+            "A",
+            "new",
+            json!({"targetResource": {"id": format!("{outside}/A/www")}}),
+        ),
+        (
+            "PUT",
+            "A",
+            "new",
+            json!({"targetResource": {"id": "/subscriptions/x/resourceGroups/y/providers/Microsoft.Network/publicIPAddresses/z"}}),
+        ),
+        ("PUT", "A", "new", full),
+        ("PATCH", "A", "www", alias_of("A", "alias")),
+        ("PATCH", "A", "alias", alias_of("A", "absent")),
+        ("PATCH", "A", "alias", json!({"targetResource": {}})),
+        ("PATCH", "A", "alias", json!({"TTL": 60})),
+        ("PATCH", "A", "alias", json!({"ARecords": address})),
+    ] {
+        let path = record_path("contoso.example", kind, name);
+        let before = arm.send("GET", &path, &Value::Null, &[]);
+        let refused = arm.send(method, &path, &json!({"properties": properties}), &[]);
+        assert_eq!(refused.status, 501, "{method} {properties}");
+        assert_eq!(refused.json()["error"]["code"], "NotImplemented");
+        let after = arm.send("GET", &path, &Value::Null, &[]);
+        assert_eq!((after.status, after.body), (before.status, before.body));
+    }
+}
+
+/// One record set takes 50 aliases, and replacing one of them adds none.
+#[test]
+fn a_record_set_takes_50_aliases() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    let address = json!({"TTL": 100, "ARecords": [{"ipv4Address": "192.0.2.1"}]});
+    create_record_set(&arm, "A", "www", &address);
+    let alias = alias_of("A", "www");
+    for number in 0..50 {
+        create_record_set(&arm, "A", &format!("alias{number}"), &alias);
+    }
+    let body = json!({"properties": alias});
+    let put = |name| {
+        arm.send(
+            "PUT",
+            &record_path("contoso.example", "A", name),
+            &body,
+            &[],
+        )
+    };
+    assert_eq!(put("one-more").status, 501);
+    assert_eq!(put("alias0").status, 200);
+}
+
+/// A CNAME record set whose `cname` is empty has no record, by `PUT` and by `PATCH`.
+// covers: dns RecordSets_CreateOrUpdate
+// covers: dns RecordSets_Update
+#[test]
+fn a_cname_record_set_can_be_empty() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    let empty = json!({"TTL": 60, "CNAMERecord": {"cname": ""}});
+    create_record_set(&arm, "CNAME", "www", &empty);
+    let path = record_path("contoso.example", "CNAME", "www");
+    assert_eq!(read_set(&arm, &path)["properties"].get("CNAMERecord"), None);
+    for (name, record) in [
+        ("a.example", Some(json!({"cname": "a.example"}))),
+        ("", None),
+    ] {
+        let body = json!({"properties": {"CNAMERecord": {"cname": name}}});
+        let patched = arm.send("PATCH", &path, &body, &[]);
+        assert_eq!(patched.status, 200, "{}", patched.body);
+        let set = patched.json();
+        assert_eq!(set["properties"].get("CNAMERecord"), record.as_ref());
+    }
+}
+
+/// The aliases of each resource a request names come back in the request's order, from every zone of
+/// the subscription, with an ID compared in any letter case. A resource without one has none.
+// covers: dns DnsResourceReference_GetByTargetResources
+#[test]
+fn the_aliases_of_a_resource_are_listed() {
+    let arm = Arm::start();
+    create_zone(&arm, GROUP, "contoso.example");
+    let address = json!({"TTL": 100, "ARecords": [{"ipv4Address": "192.0.2.1"}]});
+    create_record_set(&arm, "A", "www", &address);
+    create_record_set(&arm, "A", "two", &alias_of("A", "www"));
+    create_record_set(&arm, "A", "one", &alias_of("A", "www"));
+    let path = format!(
+        "/subscriptions/{SUBSCRIPTION}/providers/Microsoft.Network/getDnsResourceReference?{VERSION}"
+    );
+    let target = alias_of("A", "www")["targetResource"].clone();
+    let upper = json!({"id": target["id"].as_str().expect("an ID").to_uppercase()});
+    let absent = json!({"id": "/subscriptions/x"});
+    let ask = |targets: &Value| {
+        let body = json!({"properties": {"targetResources": targets}});
+        let listed = arm.send("POST", &path, &body, &[]);
+        assert_eq!(listed.status, 200, "{}", listed.body);
+        listed.json()
+    };
+    let id = |name| read_set(&arm, &record_path("contoso.example", "A", name))["id"].clone();
+    let sets = json!([{"id": id("one")}, {"id": id("two")}]);
+    assert_eq!(
+        ask(&json!([absent, target, upper])),
+        json!({"properties": {"dnsResourceReferences": [
+            {"dnsResources": [], "targetResource": absent},
+            {"dnsResources": sets, "targetResource": target},
+            {"dnsResources": sets, "targetResource": upper},
+        ]}})
+    );
+    let www = record_path("contoso.example", "A", "www");
+    assert_eq!(arm.send("DELETE", &www, &Value::Null, &[]).status, 200);
+    assert_eq!(
+        ask(&json!([target]))["properties"]["dnsResourceReferences"][0]["dnsResources"],
+        json!([])
+    );
+    for body in [
+        json!({}),
+        json!({"properties": {"targetResources": "x"}}),
+        json!({"properties": {"targetResources": [{}]}}),
+        json!({"properties": {"targetResources": [{"id": ""}]}}),
+        json!({"properties": {"targetResources": [target, {"id": "/x", "name": "y"}]}}),
+        json!({"properties": {"targetResources": [target], "filter": "x"}}),
+        json!({"properties": {"targetResources": [target]}, "filter": "x"}),
+    ] {
+        let refused = arm.send("POST", &path, &body, &[]);
+        assert_eq!(refused.status, 501, "{}", refused.body);
+    }
 }
 
 /// A body with a field of the wrong type, or without a required one, gets Azure Double's `501` and
