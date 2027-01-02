@@ -1,0 +1,258 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "cli-list-built-in-roles",
+        "kind": "positive",
+        "initial_state": "One tenant holds an application with a password credential, a Resource Manager service principal and one Enabled subscription. The Azure CLI has a fresh configuration folder, a registered cloud that points at the local Resource Manager and sign-in authority, and a completed service principal sign-in.",
+        "action": "Run `az role definition list --output json`.",
+        "expected_result": "The CLI sends one GET for roleDefinitions at the subscription and prints only roles of type BuiltInRole. Owner, Contributor, Reader, Key Vault Administrator, Storage Blob Data Reader and AcrPull have their published IDs.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L183-L188",
+          "license": "MIT",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a"
+        },
+        "comparison_rules": "Substitute the stored subscription ID. Ignore the token, request identifiers, dates and the order of JSON members. Ignore the order and the number of the roles, which Azure changes.",
+        "api_version": "2022-05-01-preview",
+        "conditions": "HTTPS listener whose root the CLI trusts through REQUESTS_CA_BUNDLE, instance discovery turned off as the Azure Resource Manager page documents, no CLI extension, no injected fault, and no public network access.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-find-role-by-name",
+        "kind": "positive",
+        "initial_state": "One tenant holds an application with a password credential, a Resource Manager service principal and one Enabled subscription. The Azure CLI has a fresh configuration folder, a registered cloud that points at the local Resource Manager and sign-in authority, and a completed service principal sign-in.",
+        "action": "Run `az role definition list --name Reader --output json`.",
+        "expected_result": "The CLI filters on the name and prints one role, the published Reader definition: ID acdd72a7-3385-48ef-bd42-f606fba81ae7, type BuiltInRole, assignable scope /, the one action */read, and empty notActions, dataActions and notDataActions.",
+        "source": {
+          "location": "https://github.com/MicrosoftDocs/azure-docs/blob/6ffac72a65b815681a85aa53e575738e62a7b621/articles/role-based-access-control/built-in-roles/general.md#L38-L60",
+          "license": "CC-BY-4.0",
+          "version": "6ffac72a65b815681a85aa53e575738e62a7b621"
+        },
+        "comparison_rules": "Substitute the stored subscription ID. Ignore the token, request identifiers, dates and the order of JSON members.",
+        "api_version": "2022-05-01-preview",
+        "conditions": "HTTPS listener whose root the CLI trusts through REQUESTS_CA_BUNDLE, instance discovery turned off as the Azure Resource Manager page documents, no CLI extension, no injected fault, and no public network access.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-find-role-by-id",
+        "kind": "positive",
+        "initial_state": "One tenant holds an application with a password credential, a Resource Manager service principal and one Enabled subscription. The Azure CLI has a fresh configuration folder, a registered cloud that points at the local Resource Manager and sign-in authority, and a completed service principal sign-in.",
+        "action": "Run `az role definition list --name acdd72a7-3385-48ef-bd42-f606fba81ae7 --output json`. The CLI lists every role and selects the ID itself.",
+        "expected_result": "The CLI prints one role, the published Reader definition: ID acdd72a7-3385-48ef-bd42-f606fba81ae7, type BuiltInRole, assignable scope /, the one action */read, and empty notActions, dataActions and notDataActions.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L273-L286",
+          "license": "MIT",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a"
+        },
+        "comparison_rules": "Substitute the stored subscription ID. Ignore the token, request identifiers, dates and the order of JSON members.",
+        "api_version": "2022-05-01-preview",
+        "conditions": "HTTPS listener whose root the CLI trusts through REQUESTS_CA_BUNDLE, instance discovery turned off as the Azure Resource Manager page documents, no CLI extension, no injected fault, and no public network access.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-show-role",
+        "kind": "positive",
+        "initial_state": "One tenant holds an application with a password credential, a Resource Manager service principal and one Enabled subscription. The Azure CLI has a fresh configuration folder, a registered cloud that points at the local Resource Manager and sign-in authority, and a completed service principal sign-in.",
+        "action": "Run `az role definition show` with --scope and --name for Reader at the subscription, and then with --id.",
+        "expected_result": "Each command sends one GET for the role, which answers 200, and prints the published Reader definition: ID acdd72a7-3385-48ef-bd42-f606fba81ae7, type BuiltInRole, assignable scope /, the one action */read, and empty notActions, dataActions and notDataActions.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L191-L202",
+          "license": "MIT",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a"
+        },
+        "comparison_rules": "Substitute the stored subscription ID. Ignore the token, request identifiers, dates and the order of JSON members.",
+        "api_version": "2022-05-01-preview",
+        "conditions": "HTTPS listener whose root the CLI trusts through REQUESTS_CA_BUNDLE, instance discovery turned off as the Azure Resource Manager page documents, no CLI extension, no injected fault, and no public network access.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-find-role-at-resource-group",
+        "kind": "positive",
+        "initial_state": "One tenant holds an application with a password credential, a Resource Manager service principal and one Enabled subscription. The Azure CLI has a fresh configuration folder, a registered cloud that points at the local Resource Manager and sign-in authority, and a completed service principal sign-in.",
+        "action": "Create a resource group with `az group create`. Run `az role definition list --name Reader --scope <resource group ID> --output json`.",
+        "expected_result": "The CLI sends one GET for roleDefinitions at the resource group and prints one role, the published Reader definition: ID acdd72a7-3385-48ef-bd42-f606fba81ae7, type BuiltInRole, assignable scope /, the one action */read, and empty notActions, dataActions and notDataActions.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/tests/latest/recordings/test_role_assignment_create_update.yaml#L75-L79",
+          "license": "MIT",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a"
+        },
+        "comparison_rules": "Substitute the stored subscription ID. Ignore the token, request identifiers, dates and the order of JSON members.",
+        "api_version": "2022-05-01-preview",
+        "conditions": "HTTPS listener whose root the CLI trusts through REQUESTS_CA_BUNDLE, instance discovery turned off as the Azure Resource Manager page documents, no CLI extension, no injected fault, and no public network access.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "cli-unknown-role-name",
+        "kind": "negative",
+        "initial_state": "One tenant holds an application with a password credential, a Resource Manager service principal and one Enabled subscription. The Azure CLI has a fresh configuration folder, a registered cloud that points at the local Resource Manager and sign-in authority, and a completed service principal sign-in.",
+        "action": "Run `az role definition list --name 'No Such Role' --output json`.",
+        "expected_result": "The CLI exits with code 0 and prints an empty array.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/custom.py#L273-L286",
+          "license": "MIT",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a"
+        },
+        "comparison_rules": "Substitute the stored subscription ID. Ignore the token, request identifiers, dates and the order of JSON members.",
+        "api_version": "2022-05-01-preview",
+        "conditions": "HTTPS listener whose root the CLI trusts through REQUESTS_CA_BUNDLE, instance discovery turned off as the Azure Resource Manager page documents, no CLI extension, no injected fault, and no public network access.",
+        "client": {
+          "name": "azure-cli",
+          "version": "2.94.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-get-role",
+        "kind": "positive",
+        "initial_state": "One tenant holds an application with a password credential, a Resource Manager service principal and one Enabled subscription. The client is AuthorizationManagementClient with a valid Resource Manager token for that tenant.",
+        "action": "Call role_definitions.get for the subscription and Reader.",
+        "expected_result": "The client returns the published Reader definition: ID acdd72a7-3385-48ef-bd42-f606fba81ae7, type BuiltInRole, assignable scope /, the one action */read, and empty notActions, dataActions and notDataActions. Its resource ID starts with the subscription.",
+        "source": {
+          "location": "https://github.com/MicrosoftDocs/azure-docs/blob/6ffac72a65b815681a85aa53e575738e62a7b621/articles/role-based-access-control/built-in-roles/general.md#L38-L60",
+          "license": "CC-BY-4.0",
+          "version": "6ffac72a65b815681a85aa53e575738e62a7b621"
+        },
+        "comparison_rules": "Substitute the stored subscription ID. Ignore the token, request identifiers, dates and the order of JSON members.",
+        "api_version": "2022-04-01",
+        "conditions": "HTTPS listener whose root the client trusts through connection_verify, default policies, no injected fault, and no public network access.",
+        "client": {
+          "name": "azure-mgmt-authorization",
+          "version": "4.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-get-role-by-resource-id",
+        "kind": "positive",
+        "initial_state": "One tenant holds an application with a password credential, a Resource Manager service principal and one Enabled subscription. The client is AuthorizationManagementClient with a valid Resource Manager token for that tenant.",
+        "action": "Call role_definitions.get_by_id with Reader's ID at the subscription, and then with its ID at the tenant.",
+        "expected_result": "Each call returns the published Reader definition: ID acdd72a7-3385-48ef-bd42-f606fba81ae7, type BuiltInRole, assignable scope /, the one action */read, and empty notActions, dataActions and notDataActions, with the resource ID that the call gave.",
+        "source": {
+          "location": "https://github.com/MicrosoftDocs/azure-docs/blob/6ffac72a65b815681a85aa53e575738e62a7b621/articles/role-based-access-control/built-in-roles/general.md#L38-L60",
+          "license": "CC-BY-4.0",
+          "version": "6ffac72a65b815681a85aa53e575738e62a7b621"
+        },
+        "comparison_rules": "Substitute the stored subscription ID. Ignore the token, request identifiers, dates and the order of JSON members.",
+        "api_version": "2022-04-01",
+        "conditions": "HTTPS listener whose root the client trusts through connection_verify, default policies, no injected fault, and no public network access.",
+        "client": {
+          "name": "azure-mgmt-authorization",
+          "version": "4.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-list-role-by-name",
+        "kind": "positive",
+        "initial_state": "One tenant holds an application with a password credential, a Resource Manager service principal and one Enabled subscription. The client is AuthorizationManagementClient with a valid Resource Manager token for that tenant.",
+        "action": "Call role_definitions.list for the subscription with the filter roleName eq 'Reader', and then with roleName eq 'reader'.",
+        "expected_result": "Each list holds one role, the published Reader definition: ID acdd72a7-3385-48ef-bd42-f606fba81ae7, type BuiltInRole, assignable scope /, the one action */read, and empty notActions, dataActions and notDataActions.",
+        "source": {
+          "location": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/tests/latest/recordings/test_role_assignment_create_update.yaml#L75-L79",
+          "license": "MIT",
+          "version": "4e50574c20036bc712cf918e63d211c2a35eb32a"
+        },
+        "comparison_rules": "Substitute the stored subscription ID. Ignore the token, request identifiers, dates and the order of JSON members.",
+        "api_version": "2022-04-01",
+        "conditions": "HTTPS listener whose root the client trusts through connection_verify, default policies, no injected fault, and no public network access.",
+        "client": {
+          "name": "azure-mgmt-authorization",
+          "version": "4.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-role-condition-by-version",
+        "kind": "positive",
+        "initial_state": "One tenant holds an application with a password credential, a Resource Manager service principal and one Enabled subscription. The client is AuthorizationManagementClient with a valid Resource Manager token for that tenant.",
+        "action": "Call role_definitions.get for Key Vault Data Access Administrator, 8b54135c-b56d-4d72-a534-26097cfdc8d8, at the client's default version 2022-04-01 and then at 2022-05-01-preview.",
+        "expected_result": "The permissions in the 2022-04-01 answer have no condition. At 2022-05-01-preview, one permission grants Microsoft.Authorization/roleAssignments/write with a condition of version 2.0, which names Key Vault Administrator's ID.",
+        "source": {
+          "location": "https://github.com/MicrosoftDocs/azure-docs/blob/6ffac72a65b815681a85aa53e575738e62a7b621/articles/role-based-access-control/built-in-roles/security.md#L717-L750",
+          "license": "CC-BY-4.0",
+          "version": "6ffac72a65b815681a85aa53e575738e62a7b621"
+        },
+        "comparison_rules": "Substitute the stored subscription ID. Ignore the token, request identifiers, dates and the order of JSON members. Ignore the case of the role IDs in the condition.",
+        "api_version": "2022-05-01-preview",
+        "conditions": "HTTPS listener whose root the client trusts through connection_verify, default policies, no injected fault, and no public network access.",
+        "client": {
+          "name": "azure-mgmt-authorization",
+          "version": "4.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-unknown-role",
+        "kind": "negative",
+        "initial_state": "One tenant holds an application with a password credential, a Resource Manager service principal and one Enabled subscription. The client is AuthorizationManagementClient with a valid Resource Manager token for that tenant.",
+        "action": "Call role_definitions.get for the subscription and a GUID that no role uses.",
+        "expected_result": "The client raises ResourceNotFoundError for a 404 response with error code RoleDefinitionDoesNotExist.",
+        "source": {
+          "location": "docs/services/arm/operations.md",
+          "license": "MIT",
+          "retrieved_on": "2027-01-02",
+          "content": "A GUID that no role has: `404 RoleDefinitionDoesNotExist`."
+        },
+        "comparison_rules": "Substitute the stored subscription ID. Ignore the token, request identifiers, dates and the order of JSON members.",
+        "api_version": "2022-04-01",
+        "conditions": "HTTPS listener whose root the client trusts through connection_verify, default policies, no injected fault, and no public network access.",
+        "client": {
+          "name": "azure-mgmt-authorization",
+          "version": "4.0.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "sdk-role-missing-token",
+        "kind": "negative",
+        "initial_state": "One tenant holds one Enabled subscription. The client's authentication policy adds no Authorization header.",
+        "action": "Call role_definitions.get for Reader and then role_definitions.list at the subscription.",
+        "expected_result": "Each call raises ClientAuthenticationError for a 401 response with error code AuthenticationFailed.",
+        "source": {
+          "location": "docs/services/arm/operations.md",
+          "license": "MIT",
+          "retrieved_on": "2027-01-02",
+          "content": "No `Authorization` header: `401 AuthenticationFailed`."
+        },
+        "comparison_rules": "Substitute the stored subscription ID. Ignore the token, request identifiers, dates and the order of JSON members.",
+        "api_version": "2022-04-01",
+        "conditions": "HTTPS listener whose root the client trusts through connection_verify, default policies, no injected fault, and no public network access.",
+        "client": {
+          "name": "azure-mgmt-authorization",
+          "version": "4.0.0"
+        }
+      }
+    }
+  ]
+}

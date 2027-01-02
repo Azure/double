@@ -1227,6 +1227,17 @@ fn admit(
         .map(drop)
 }
 
+/// The principal that the verified token names, in the token's tenant.
+pub(crate) fn caller(verified: &bearer::Verified) -> Principal {
+    Principal::verified(
+        verified.claims["oid"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        Some(verified.tenant.id().to_owned()),
+    )
+}
+
 /// What the token check of step 2 of [`admit`] concludes about the request's caller in the
 /// subscription the route names, as the verdict the authorization point receives, or Azure
 /// Double's `501` for a token outcome that no published Azure answer covers.
@@ -1252,13 +1263,7 @@ pub(crate) fn verdict(
             {
                 refused(wrong_tenant(call, &verified, owner), Some(owner))
             }
-            _ => Verdict::Accepted(Principal::verified(
-                verified.claims["oid"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
-                Some(verified.tenant.id().to_owned()),
-            )),
+            _ => Verdict::Accepted(caller(&verified)),
         },
     })
 }

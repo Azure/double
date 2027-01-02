@@ -20,6 +20,7 @@ jobs:
       matrix:
         entry:
           - { suite: arm }
+          - { suite: arm/role-definitions }
           - { suite: event-hubs }
           - { suite: event-hubs/python }
           - { suite: graph }

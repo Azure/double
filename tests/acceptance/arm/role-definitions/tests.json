@@ -1,0 +1,38 @@
+{
+  "cli-list-built-in-roles": [
+    "tests/acceptance/arm/role-definitions/role_definitions_cli.py::cli_lists_the_built_in_roles"
+  ],
+  "cli-find-role-by-name": [
+    "tests/acceptance/arm/role-definitions/role_definitions_cli.py::cli_finds_a_role_by_name"
+  ],
+  "cli-find-role-by-id": [
+    "tests/acceptance/arm/role-definitions/role_definitions_cli.py::cli_finds_a_role_by_id"
+  ],
+  "cli-show-role": [
+    "tests/acceptance/arm/role-definitions/role_definitions_cli.py::cli_shows_a_role"
+  ],
+  "cli-find-role-at-resource-group": [
+    "tests/acceptance/arm/role-definitions/role_definitions_cli.py::cli_finds_a_role_at_a_resource_group"
+  ],
+  "cli-unknown-role-name": [
+    "tests/acceptance/arm/role-definitions/role_definitions_cli.py::cli_finds_no_role_with_an_unknown_name"
+  ],
+  "sdk-get-role": [
+    "tests/acceptance/arm/role-definitions/role_definitions_sdk.py::sdk_gets_a_role"
+  ],
+  "sdk-get-role-by-resource-id": [
+    "tests/acceptance/arm/role-definitions/role_definitions_sdk.py::sdk_gets_a_role_by_its_resource_id"
+  ],
+  "sdk-list-role-by-name": [
+    "tests/acceptance/arm/role-definitions/role_definitions_sdk.py::sdk_lists_a_role_by_name"
+  ],
+  "sdk-role-condition-by-version": [
+    "tests/acceptance/arm/role-definitions/role_definitions_sdk.py::sdk_reads_a_condition_at_the_preview_version_only"
+  ],
+  "sdk-unknown-role": [
+    "tests/acceptance/arm/role-definitions/role_definitions_sdk.py::sdk_unknown_role_is_not_found"
+  ],
+  "sdk-role-missing-token": [
+    "tests/acceptance/arm/role-definitions/role_definitions_sdk.py::sdk_request_without_a_token_is_refused"
+  ]
+}

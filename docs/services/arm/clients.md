@@ -9,9 +9,11 @@ The released client tests of Azure Resource Manager, and how to run them again.
 | Language | Clients | Data | Run |
 |---|---|---|---|
 | Python | `azure-mgmt-resource-subscriptions` 1.0.0 | [suite.toml](../../../tests/acceptance/arm/suite.toml)<br>[pack.json](../../../tests/acceptance/arm/pack.json)<br>[tests.json](../../../tests/acceptance/arm/tests.json) | `cargo xtask acceptance-suite arm` |
+| Python, for role definitions | `azure-mgmt-authorization` 4.0.0 | [suite.toml](../../../tests/acceptance/arm/role-definitions/suite.toml)<br>[pack.json](../../../tests/acceptance/arm/role-definitions/pack.json)<br>[tests.json](../../../tests/acceptance/arm/role-definitions/tests.json) | `cargo xtask acceptance-suite arm/role-definitions` |
 | Azure CLI | Azure CLI 2.94.1 | [suite.toml](../../../tests/acceptance/arm/suite.toml)<br>[pack.json](../../../tests/acceptance/arm/pack.json)<br>[tests.json](../../../tests/acceptance/arm/tests.json) | `cargo xtask acceptance-suite arm` |
+| Azure CLI, for role definitions | Azure CLI 2.94.1 | [suite.toml](../../../tests/acceptance/arm/role-definitions/suite.toml)<br>[pack.json](../../../tests/acceptance/arm/role-definitions/pack.json)<br>[tests.json](../../../tests/acceptance/arm/role-definitions/tests.json) | `cargo xtask acceptance-suite arm/role-definitions` |
 
-`suite.toml` pins the client versions and lists the required cases of the location list, and excludes the cases no source settles. `pack.json` gives each case's starting state, action, expected result, and comparison rules. [cargo xtask acceptance-suite](../../xtask.md#cargo-xtask-acceptance-suite) runs both clients on Linux with Podman, offline.
+The location list's `suite.toml` pins the client versions, lists its required cases, and excludes the cases no source settles. `pack.json` gives each case's starting state, action, expected result, and comparison rules. [cargo xtask acceptance-suite](../../xtask.md#cargo-xtask-acceptance-suite) runs both clients on Linux with Podman, offline.
 
 The Azure CLI signs in with authority validation turned off, in the test's own code, as [Connect a client](connect.md#azure-cli) says. Other scripts run released clients outside the suite, and Rust request tests in [crates/azure-double/tests](../../../crates/azure-double/tests) cover the operations without a client.
 
@@ -20,6 +22,17 @@ The Azure CLI signs in with authority validation turned off, in the test's own c
 | [cloud_registration.py](../../../tests/acceptance/arm/cloud_registration.py) | Azure CLI 2.94.1 | Registers the cloud through discovery and lists the two clouds |
 | [resource_group_versions.py](../../../tests/acceptance/arm/resource_group_versions.py) | `azure-mgmt-resource` 23.1.1, 24.0.0, or 26.0.0 | Manages groups at each release's default API version |
 | [resource_group_delete.py](../../../tests/acceptance/arm/resource_group_delete.py) | Azure CLI 2.94.1 | Deletes a group and follows the delete's poll |
+
+### Role definition cases
+
+The suite has 12 required cases, and each passes with its client.
+
+| Client | Cases |
+|---|---|
+| Azure CLI 2.94.1 | `cli-list-built-in-roles`<br>`cli-find-role-by-name`<br>`cli-find-role-by-id`<br>`cli-show-role`<br>`cli-find-role-at-resource-group`<br>`cli-unknown-role-name` |
+| `azure-mgmt-authorization` 4.0.0 | `sdk-get-role`<br>`sdk-get-role-by-resource-id`<br>`sdk-list-role-by-name`<br>`sdk-role-condition-by-version`<br>`sdk-unknown-role`<br>`sdk-role-missing-token` |
+
+`az role definition list --name` finds a role only when the name has the role's letter case, because the CLI compares the names again. Azure and Azure Double ignore the case.
 
 ## Runs against Azure
 

@@ -180,6 +180,54 @@ cases:
       - request: A `PUT` of a resource in the group, for any provider, such as a [Key Vault vault](operations.md#key-vault-vaults)
         summary: '`409 ResourceGroupBeingDeleted` before the provider writes anything.'
         answer: '`409 ResourceGroupBeingDeleted` with `x-ms-failure-cause: gateway`, before the provider writes anything, as for the Redis cache `PUT` in the [same recording](https://github.com/Azure/azure-powershell/blob/878287f54c1316fd3640e69915c7bc7ccfd5b728/src/RedisCache/RedisCache.Test/SessionRecords/Microsoft.Azure.Commands.RedisCache.Test.ScenarioTests.RedisCacheTests/TestCreateMicrosoftEntraAuthCache.json#L253-L316), recorded at `api-version=2023-08-01` for `Microsoft.Cache/redis`'
+  read-role-definitions:
+    heading: Request
+    items:
+      - request: A list at the tenant, a subscription or a resource group
+        summary: '`200` with the built-in roles of that scope.'
+        answer: '`200` with the built-in roles of that scope, as [recorded from Azure](../../../crates/azure-double-arm/src/role_definitions/recorded.json). Below the tenant, each `id` starts with the path of the subscription'
+      - request: A list with `roleName eq 'reader'`
+        summary: '`200` with the Reader role; the name matches in any letter case.'
+        answer: '`200` with the Reader role; the name matches in any letter case, as [recorded from Azure](../../../crates/azure-double-arm/src/role_definitions/recorded.json)'
+      - request: A list with a name that no role has
+        summary: '`200` with an empty list.'
+        answer: '`200` with an empty `value`, as [recorded from Azure](../../../crates/azure-double-arm/src/role_definitions/recorded.json)'
+      - request: A list with another filter, such as `atScopeAndBelow()`
+        summary: '`400 UnsupportedFilter`.'
+        answer: '`400 UnsupportedFilter`, as [recorded from Azure](../../../crates/azure-double-arm/src/role_definitions/recorded.json). The [specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/authorization/resource-manager/Microsoft.Authorization/Authorization/stable/2022-04-01/authorization-RoleDefinitionsCalls.json#L321) describes `atScopeAndBelow()`, and Azure refuses it'
+      - request: A read of a built-in role
+        summary: '`200` with the role.'
+        answer: '`200` with the role, as [recorded from Azure](../../../crates/azure-double-arm/src/role_definitions/recorded.json)'
+      - request: A read of a role that no built-in role matches
+        summary: '`404 RoleDefinitionDoesNotExist`.'
+        answer: '`404 RoleDefinitionDoesNotExist`, as [recorded from Azure](../../../crates/azure-double-arm/src/role_definitions/recorded.json)'
+      - request: A read below the tenant of a role that Azure serves at the tenant only
+        summary: '`404 RoleDefinitionDoesNotExist`.'
+        answer: '`404 RoleDefinitionDoesNotExist`, as [recorded from Azure](../../../crates/azure-double-arm/src/role_definitions/recorded.json)'
+      - request: A read with an ID that isn't a GUID, such as `Reader`
+        summary: '`400 InvalidRoleDefinitionId`.'
+        answer: '`400 InvalidRoleDefinitionId`, as [recorded from Azure](../../../crates/azure-double-arm/src/role_definitions/recorded.json)'
+      - request: A list or a read at a resource group that doesn't exist
+        summary: '`200`, as for a group that exists.'
+        answer: '`200`, as for a group that exists and as [recorded from Azure](../../../crates/azure-double-arm/src/role_definitions/recorded.json)'
+      - request: No `api-version`, or an empty one
+        summary: '`400 MissingApiVersionParameter`, even without a token.'
+        answer: '`400 MissingApiVersionParameter`, even without a token, as [recorded from Azure](../../../crates/azure-double-arm/src/role_definitions/recorded.json)'
+      - request: An `api-version` that Azure doesn't serve, or 2 of them
+        summary: '`404 InvalidResourceType`, listing the versions Azure serves.'
+        answer: '`404 InvalidResourceType`, listing the versions Azure serves, as [recorded from Azure](../../../crates/azure-double-arm/src/role_definitions/recorded.json)'
+      - request: An `api-version` that Azure serves and Azure Double doesn't
+        summary: Azure Double's own `501`, naming the versions it serves.
+        answer: Azure Double's own `501 NotImplemented`, naming the versions it serves
+      - request: A missing or expired token, or a subscription outside the token's tenant
+        summary: The subscription read's answers.
+        answer: The answers of the [subscription read](operations.md#read-a-subscription), except for a missing or expired token at a subscription that no tenant holds. Without a token, the tenant's answer is `401 AuthenticationFailed`, as [recorded from Azure](../../../crates/azure-double-arm/src/role_definitions/recorded.json)
+      - request: A missing or expired token, for a subscription that no tenant holds
+        summary: Azure Double's own `501`.
+        answer: Azure Double's own `501 NotImplemented`, as for [resource groups](operations.md#resource-groups)
+      - request: A token refused for another reason than its expiry, such as a malformed one
+        summary: '`401 InvalidAuthenticationToken` at the tenant, and `501` below it.'
+        answer: At the tenant, `401 InvalidAuthenticationToken`, the answer of the [subscription read](operations.md#read-a-subscription). At a subscription or a resource group, Azure Double's own `501 NotImplemented`, as for [resource groups](operations.md#resource-groups)
 behaviors:
   coverage:
     heading: Behavior

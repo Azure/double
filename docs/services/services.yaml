@@ -185,6 +185,7 @@ services:
       - crates/azure-double/src/arm/**
       - crates/azure-double/tests/arm_deployments.rs
       - crates/azure-double/tests/arm_resource_groups.rs
+      - crates/azure-double/tests/arm_role_definitions.rs
       - crates/azure-double/tests/arm_subscription_audience.rs
       - crates/azure-double/tests/arm_subscriptions.rs
       - crates/azure-double/tests/arm_tenants.rs

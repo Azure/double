@@ -302,18 +302,23 @@ fn invalid(path: &str, problem: &Problem) -> Finding {
     }
 }
 
-/// Puts a new file with `text` in the place of the page at `page`, with the same permissions. A
-/// write that fails leaves the page as it was, and another name for the old file keeps its text.
-fn replace(page: &Path, text: &str) -> io::Result<()> {
-    let permissions = fs::metadata(page)?.permissions();
-    let mut next = page.as_os_str().to_owned();
+/// Puts a new file with `text` in the place of the file at `path`, with the same permissions, or
+/// creates it when there is none. A write that fails leaves the file as it was, and another name for
+/// the old file keeps its text. A symbolic link at `path` is replaced, and its target isn't written.
+pub(crate) fn replace(path: &Path, text: &str) -> io::Result<()> {
+    let permissions = match fs::metadata(path) {
+        Ok(metadata) => Some(metadata.permissions()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let mut next = path.as_os_str().to_owned();
     next.push(format!(".{}.tmp", std::process::id()));
     // Fails on a file that is already there, which the task leaves alone.
     let mut file = fs::File::create_new(&next)?;
     let written = file
         .write_all(text.as_bytes())
-        .and_then(|()| fs::set_permissions(&next, permissions))
-        .and_then(|()| fs::rename(&next, page));
+        .and_then(|()| permissions.map_or(Ok(()), |same| fs::set_permissions(&next, same)))
+        .and_then(|()| fs::rename(&next, path));
     if written.is_err() {
         // The write's own error says more than a failure to remove the new file.
         let _ = fs::remove_file(&next);
@@ -537,6 +542,29 @@ fn read(root: &Path, file: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
+
+    #[test]
+    fn a_replaced_file_is_created_when_missing_and_leaves_nothing_else_behind() {
+        let scratch = Scratch::new("xtask", "replace");
+        let folder = scratch.path("folder");
+        fs::create_dir_all(&folder).expect("the folder is made");
+        let file = folder.join("page.md");
+        for text in ["first", "second"] {
+            replace(&file, text).expect("the file is written");
+            assert_eq!(fs::read_to_string(&file).expect("the file is there"), text);
+        }
+        // A folder can't be replaced with a file, so the rename fails.
+        let taken = folder.join("taken");
+        fs::create_dir_all(taken.join("inside")).expect("the folder is made");
+        replace(&taken, "text").expect_err("a folder isn't replaced");
+        let mut names: Vec<_> = fs::read_dir(&folder)
+            .expect("the folder is read")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["page.md", "taken"]);
+    }
 
     #[test]
     fn only_a_yaml_file_directly_in_a_service_folder_describes_a_page() {

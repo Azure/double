@@ -11,6 +11,7 @@ mod app_configuration;
 mod app_configuration_access;
 mod arm_deployments;
 mod arm_resource_groups;
+mod arm_role_definitions;
 mod arm_subscription_audience;
 mod arm_subscriptions;
 mod arm_tenants;

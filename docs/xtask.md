@@ -206,6 +206,32 @@ This comparison shows whether a change makes a row slower than the base revision
 
 The comparison doesn't check a timing against a budget.
 
+## cargo xtask built-in-roles
+
+This task writes the [record of Azure's built-in roles](../crates/azure-double-arm/src/built-in-roles.jsonl) that [Resource Manager serves](services/arm/operations.md#read-role-definitions). It doesn't call Azure. It reads an export that someone with an Azure subscription makes first.
+
+To refresh the record:
+
+1. Make an export with [export-built-in-roles.ps1](../xtask/scripts/export-built-in-roles.ps1), which needs PowerShell 7 and the Azure CLI. It signs in with a temporary configuration folder, sends only `GET` requests, and writes no account details:
+
+   ```sh
+   pwsh xtask/scripts/export-built-in-roles.ps1 -OutputFile built-in-roles.json
+   ```
+
+2. Check out [MicrosoftDocs/azure-docs](https://github.com/MicrosoftDocs/azure-docs), whose role pages the task compares the export with.
+3. Write the record:
+
+   ```sh
+   cargo xtask built-in-roles built-in-roles.json --learn ../azure-docs/articles/role-based-access-control/built-in-roles
+   ```
+
+| Option | Default | What it sets |
+|---|---|---|
+| `--learn <folder>` | Required | The `built-in-roles` folder of the azure-docs checkout |
+| `--output <file>` | `crates/azure-double-arm/src/built-in-roles.jsonl` | The record to compare with and replace |
+
+The task prints each role it adds, removes, or changes, each role that Learn lists and the export lacks, and each role whose permissions differ on Learn. Put that report in the pull request. The task refuses an export that holds a custom role or the path of a subscription, resource group, or management group, and then writes nothing.
+
 ## cargo xtask ci
 
 To run only the CLI and directory suites, see [Test the CLI](test-cli.md).

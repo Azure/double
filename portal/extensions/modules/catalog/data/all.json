@@ -1035,14 +1035,16 @@
       "generatedFrom": [
         "docs/services/arm/clients.md",
         "docs/services/arm/operations.md",
-        "tests/acceptance/arm/suite.toml"
+        "tests/acceptance/arm/suite.toml",
+        "tests/acceptance/arm/role-definitions/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 18,
+        "requiredScenarios": 30,
         "passedRecorded": 18,
         "clients": [
           "azure-mgmt-resource-subscriptions 1.0.0",
-          "azure-cli 2.94.1"
+          "azure-cli 2.94.1",
+          "azure-mgmt-authorization 4.0.0"
         ]
       },
       "entries": [
