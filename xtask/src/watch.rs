@@ -2,7 +2,8 @@
 //!
 //! The task builds the watcher's programs from this checkout and puts their folder first on
 //! `PATH`. The watcher then runs unattended in this terminal. It starts the agent program itself
-//! for each review, and sets what that agent may use.
+//! for each review, and sets what that agent may use. While it runs, the task removes the
+//! checkout's worktrees whose pull request merged, as `cargo xtask worktrees clean` does.
 
 use std::env;
 use std::error::Error;
@@ -10,7 +11,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{cargo, package, succeeded, workspace_root};
+use crate::{cargo, package, succeeded, workspace_root, worktrees};
 
 const USAGE: &str = "Usage: cargo xtask watch pr-watch <copilot | claude>";
 
@@ -72,6 +73,7 @@ fn start(agent: Agent) -> Result<(), Box<dyn Error>> {
     }
     let program = package::run_build(build, PROGRAM)?;
     let folder = program.parent().ok_or("the built program has no folder")?;
+    let _cleaner = worktrees::keep_clean(workspace_root());
     let status = Command::new(&program)
         .args(["watch", "--state"])
         .arg(home()?.join(format!("{PROGRAM}-{}", agent.program())))
