@@ -81,6 +81,17 @@ An issuer mismatch, an audience outside the list, `nbf > now` or `exp == now` gi
 
 ### Subscription API versions
 
-For Azure Resource Manager subscription reads and lists, [`check_version`](../../crates/azure-double-arm/src/lib.rs#L456-L501) runs after authentication. Only fields with the literal name `api-version` count, in request order. If the field is absent, the result is `MissingApiVersionParameter`. Exactly one field with a [supported version](../services/arm/README.md#read-a-subscription) selects that version. A bare field counts as an empty value. An empty value, an unsupported version or more than one field gives `InvalidApiVersionParameter`, even when two supported values are identical.
+For Azure Resource Manager subscription reads and lists, [`check_version`](../../crates/azure-double-arm/src/lib.rs#L457-L481) runs after authentication. Only fields with the literal name `api-version` count, in request order. If the field is absent, the result is `MissingApiVersionParameter`. Exactly one field with a [supported version](../services/arm/README.md#read-a-subscription) selects that version. A bare field counts as an empty value. An empty value, an unsupported version or more than one field gives `InvalidApiVersionParameter`, even when two supported values are identical.
 
-The [registered cloud test](../../crates/azure-double/tests/cloud_register.rs#L312-L376) signs in and reads a subscription. The [refusal tests](../../crates/azure-double/tests/arm_subscriptions.rs#L567-L638) check the responses, including the literal field-name and bare-field parsing rules, authentication order, and Azure Double's choice to reject every repeated value and list those values in request order. The proof takes the parsed values and supported versions as inputs; it covers the production selection decision, not field parsing, authentication, subscription lookup, error mapping or response formatting. Rejecting repeated values, including identical supported values, and the wording and ordering of their error message are Azure Double's choices, not claims about Azure's behavior.
+The [registered cloud test](../../crates/azure-double/tests/cloud_register.rs#L312-L376) signs in and reads a subscription. The [refusal tests](../../crates/azure-double/tests/arm_subscriptions.rs#L567-L638) check the responses, including the literal field-name and bare-field parsing rules, authentication order, and Azure Double's choice to reject every repeated value and list those values in request order. 
+
+The proof checks [`select`](../../crates/azure-double-arm/src/api_version.rs), which `check_version` calls, and takes the parsed values and supported versions as inputs. It proves which of the three outcomes applies, and that a selected position is in range and holds the value sent. The proof leaves out:
+
+- query parsing
+- authentication and the order of the checks
+- subscription lookup
+- the mapping to HTTP errors
+- message and response formatting
+- whether this contract matches Azure
+
+Rejecting repeated values, including identical supported values, and the wording and ordering of their error message are Azure Double's choices, not claims about Azure's behavior. Repeat the proof and its control when the selection decision or its production call changes. Repeat the HTTP tests when parsing, authentication order, response rendering or error details change.

@@ -54,7 +54,7 @@ The same job fetches the [Graph proof's lockfile](../crates/azure-double/verus/C
 
 ### ARM API version selection proof
 
-The same job fetches the [ARM proof's lockfile](../crates/azure-double-arm/verus/Cargo.lock) and verifies `azure_double_arm::api_version::select` under the `azure-double-arm-api-version-proof` root. Its fault case makes a supported first value pass when more than one `api-version` field was sent; the checker must reject that false postcondition. The proof assumes values have already been parsed and does not cover authentication, response formatting, or subscription lookup. The [local check](local-checks.md#arm-api-version-selection-proof) describes the proof boundary and the HTTP tests that cover parsing, error details and authentication order.
+The same job fetches the [ARM proof's lockfile](../crates/azure-double-arm/verus/Cargo.lock) and verifies `azure_double_arm::api_version::select` under the `azure-double-arm-api-version-proof` root. The fault case changes the function so that it selects a supported first value when the request repeats `api-version`. The checker must report that the function no longer meets its postcondition. The [subscription API version design](design/verus-verification.md#subscription-api-versions) lists what the proof leaves out, and the [local check](local-checks.md#arm-api-version-selection-proof) describes how to run it.
 
 ## Samples
 

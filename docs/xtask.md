@@ -979,15 +979,15 @@ The task checks each proof's own locked dependencies with [cargo xtask deny](#ca
 
 Keep the checkout unchanged during verification. The task reads the manifests, the listed sources and the module files that reach them, the proof lockfiles, the tool pins and the dependency policy before and after the check. It fails if those reads differ. It cannot detect an edit that another process undoes between the two reads.
 
-On success the task exits with status 0. After the dependency reports, the last line is JSON. This earlier report from the two-root state-store and Graph run illustrates its shape:
+On success the task exits with status 0. After the dependency reports, the last line is JSON. The report for the listed proofs is:
 
 ```json
 {
-  "duration_ms": 79104,
+  "duration_ms": 114089,
   "errors": 0,
   "roots": [
     {
-      "duration_ms": 77250,
+      "duration_ms": 109916,
       "manifest": "crates/azure-double-state/verus/Cargo.toml",
       "package": "azure-double-state-proof",
       "source": "crates/azure-double-state/src/lib.rs",
@@ -997,7 +997,7 @@ On success the task exits with status 0. After the dependency reports, the last 
       "verified": 15
     },
     {
-      "duration_ms": 1851,
+      "duration_ms": 2082,
       "manifest": "crates/azure-double/verus/Cargo.toml",
       "package": "azure-double-graph-proof",
       "source": "crates/azure-double/src/graph/range.rs",
@@ -1005,9 +1005,19 @@ On success the task exits with status 0. After the dependency reports, the last 
         {"function": "azure_double::graph::range::page", "mode": "exec", "success": true}
       ],
       "verified": 8
+    },
+    {
+      "duration_ms": 2085,
+      "manifest": "crates/azure-double-arm/verus/Cargo.toml",
+      "package": "azure-double-arm-api-version-proof",
+      "source": "crates/azure-double-arm/src/api_version.rs",
+      "targets": [
+        {"function": "azure_double_arm::api_version::select", "mode": "exec", "success": true}
+      ],
+      "verified": 6
     }
   ],
-  "verified": 23,
+  "verified": 29,
   "verus": "0.2026.12.13.c2ee748"
 }
 ```
