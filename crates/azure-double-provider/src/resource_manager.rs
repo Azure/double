@@ -33,6 +33,20 @@ pub struct Access {
     pub unsupported_version: fn(&[&str]) -> Response,
 }
 
+/// The values of the `api-version` fields in `query`, in the order sent.
+///
+/// A field counts with or without a value: `api-version` alone sends an empty one. Only the
+/// literal name counts, so a field whose name is percent-encoded isn't one of them. [`Admission`]
+/// and the route's handler read the version this way, so both read the same one.
+#[must_use]
+pub fn api_versions(query: &str) -> Vec<&str> {
+    query
+        .split('&')
+        .map(|field| field.split_once('=').unwrap_or((field, "")))
+        .filter_map(|(name, value)| (name == "api-version").then_some(value))
+        .collect()
+}
+
 /// Runs Resource Manager's checks for a route that declares [`Access`].
 ///
 /// The checks are the api-version, the caller's token, the authorization point, and the scope, in

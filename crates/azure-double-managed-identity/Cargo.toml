@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-managed-identity"
 version = "0.1.0"
-description = "The managed identity provider, which serves no route."
+description = "The managed identity provider: user-assigned identities in Resource Manager."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -13,7 +13,9 @@ publish.workspace = true
 provider = true
 
 [dependencies]
+azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
+azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
 
 [lints]
 workspace = true

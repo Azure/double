@@ -1,0 +1,9 @@
+azure-mgmt-msi==7.1.0
+azure-mgmt-resource==26.0.0
+azure-identity==1.27.1
+msal==1.40.0
+PyJWT==2.15.1
+azure-core==1.41.0
+azure-mgmt-core==1.6.0
+requests==2.33.0
+urllib3==2.8.0
