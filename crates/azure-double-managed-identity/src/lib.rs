@@ -20,7 +20,7 @@ use azure_double_provider::{
     Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record, Reply,
     Response, Route,
     http::{Method, StatusCode},
-    response,
+    response, routes,
 };
 use azure_double_state::{Precondition, Store, Version};
 use percent_encoding::percent_decode_str;
@@ -422,31 +422,25 @@ impl ManagedIdentity {
     }
 }
 
+routes! {
+    /// A request for a managed identity token.
+    enum TokenRoute on ManagedIdentity {
+        #[route(GET, "/metadata/identity/oauth2/token", operation = "Identity_GetToken")]
+        Imds = "imds-token",
+        #[route(GET, "/MSI/token")]
+        AppService = "app-service-token",
+    }
+}
+
 impl Provider for ManagedIdentity {
     fn routes(&self) -> Vec<Route> {
-        vec![
-            Route {
-                id: "imds-token",
-                host: Host::ManagedIdentity,
-                method: Method::GET,
-                path: "/metadata/identity/oauth2/token",
-                operation: Some("Identity_GetToken"),
-            },
-            Route {
-                id: "app-service-token",
-                host: Host::ManagedIdentity,
-                method: Method::GET,
-                path: "/MSI/token",
-                operation: None,
-            },
-        ]
+        TokenRoute::routes()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        let endpoint = if call.route == "app-service-token" {
-            &APP_SERVICE
-        } else {
-            &IMDS
+        let endpoint = match TokenRoute::of(call) {
+            Some(TokenRoute::AppService) => &APP_SERVICE,
+            Some(TokenRoute::Imds) | None => &IMDS,
         };
         self.token(call, endpoint)
     }
