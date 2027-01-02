@@ -76,7 +76,8 @@ Tasks:
   artifact-check Install the release in a clean Azure Linux 4 container with
                  Podman and check the CLI and each listener, and check
                  every file against SHA256SUMS. It runs the Linux build
-                 for the engine's architecture.
+                 for the engine's architecture. When the macOS or Windows
+                 archive is the only file, it runs on this machine instead.
                  --dir <directory>, --version <version>
   bench          Time the startup and requests of an optimized azure-double
                  and the state store's operations, and print a summary.
@@ -165,10 +166,11 @@ Tasks:
                  from the portal's notices and the dependency graph.
                  --check fails when either committed file is stale
   package        Build the release installer, archive, and SHA256SUMS in
-                 target/package, or in --out-dir <directory>.
-                 --merge <directory> --merge <directory> combines the
-                 checked files of each static build into one release
-                 with one SHA256SUMS, without rebuilding
+                 target/package, or in --out-dir <directory>. A macOS
+                 or Windows build has no installer.
+                 --merge <directory>, once for each release target,
+                 combines the checked files of the four builds into one
+                 release with one SHA256SUMS, without rebuilding
   pages [--check] [<root>]
                  Write each documentation page that is generated from its
                  sources, such as docs/client-endpoints.md from

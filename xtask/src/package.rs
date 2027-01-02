@@ -9,15 +9,20 @@
 //! Without `--target`, the task builds for [`release::LOCAL_TARGET`], linked against the build
 //! machine's C library. `--target` with one of [`release::STATIC_TARGETS`] builds a static Linux
 //! executable on a machine of that architecture, and needs musl's C compiler. `--merge` builds
-//! nothing: it combines the checked files of each static build, which machines of their own
-//! architectures built, into one release with one `SHA256SUMS`, after checking them.
+//! nothing: it combines the checked files of each release target, which machines of their own
+//! systems and architectures built, into one release with one `SHA256SUMS`, after checking them.
+//!
+//! `--target` with one of [`release::NATIVE_TARGETS`] builds the macOS or Windows executable on a
+//! machine of that system, and writes only the archive. The installer is a script for Linux.
 
 mod archive;
 mod image;
+mod native;
 
 #[cfg(test)]
 pub(crate) use image::test_image;
 pub use image::{USER as IMAGE_USER, check_image, image_arch, image_name, image_tag, rename_image};
+pub use native::is_native;
 
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
@@ -42,7 +47,7 @@ pub const SUMS: &str = "SHA256SUMS";
 
 const USAGE: &str = "Usage: cargo xtask package [--out-dir <directory>] [--target <target>]\n       \
                      cargo xtask package [--out-dir <directory>] --merge <directory> \
-                     --merge <directory>";
+                     --merge <directory> --merge <directory> --merge <directory>";
 const LICENSE: &str = "share/doc/azure-double/LICENSE";
 const NOTICES: &str = "share/doc/azure-double/THIRD-PARTY-NOTICES.txt";
 const BLOCK: usize = 512;
@@ -229,9 +234,12 @@ fn loads_shared_libraries(bytes: &[u8]) -> Option<bool> {
     Some(needs)
 }
 
-/// Whether `bytes` is an executable for `target`: an ELF file for the target's CPU, arm64 or
-/// x86-64. For a static target, the file must also load no shared library.
+/// Whether `bytes` is an executable for `target`. For a Linux target, that's an ELF file for the
+/// target's CPU, arm64 or x86-64, which loads no shared library when the target is static.
 fn is_executable_for(target: &str, bytes: &[u8]) -> bool {
+    if is_native(target) {
+        return native::is_executable_for(target, bytes);
+    }
     is_elf_for(target, bytes)
         && (!is_static(target) || loads_shared_libraries(bytes) == Some(false))
 }
@@ -239,7 +247,20 @@ fn is_executable_for(target: &str, bytes: &[u8]) -> bool {
 /// Why `bytes`, the executable in the file `name`, isn't one for `target`, or `None` when it is.
 fn executable_problem(name: &str, target: &str, bytes: &[u8]) -> Option<String> {
     if is_executable_for(target, bytes) {
-        None
+        if !is_native(target) {
+            return None;
+        }
+        match native::foreign_libraries(target, bytes) {
+            Ok(libraries) if libraries.is_empty() => None,
+            Ok(libraries) => Some(format!(
+                "{name} holds an executable for {target} that loads {}, which the operating \
+                 system doesn't provide.",
+                libraries.join(", ")
+            )),
+            Err(error) => Some(format!(
+                "{name} holds an executable whose libraries can't be read: {error}."
+            )),
+        }
     } else if is_static(target)
         && is_elf_for(target, bytes)
         && loads_shared_libraries(bytes) == Some(true)
@@ -275,11 +296,20 @@ struct File {
     bytes: Vec<u8>,
 }
 
+/// The path of the executable for `target` under the prefix.
+pub fn executable_path(target: &str) -> &'static str {
+    if target == release::WINDOWS_TARGET {
+        "bin/azure-double.exe"
+    } else {
+        "bin/azure-double"
+    }
+}
+
 /// The files an archive for `target` holds, in order.
-fn files(executable: Vec<u8>, license: Vec<u8>, notices: Vec<u8>) -> [File; 3] {
+fn files(target: &str, executable: Vec<u8>, license: Vec<u8>, notices: Vec<u8>) -> [File; 3] {
     [
         File {
-            path: "bin/azure-double",
+            path: executable_path(target),
             mode: 0o755,
             bytes: executable,
         },
@@ -327,10 +357,10 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
                 "--merge combines builds, so it takes no --target. {USAGE}"
             ));
         }
-        if merge.len() != release::STATIC_TARGETS.len() {
+        if merge.len() != release::RELEASE_TARGETS.len() {
             return Err(format!(
-                "--merge takes one directory for each static build, {}. {USAGE}",
-                release::STATIC_TARGETS.join(" and ")
+                "--merge takes one directory for each release target, {}. {USAGE}",
+                release::RELEASE_TARGETS.join(", ")
             ));
         }
     }
@@ -348,7 +378,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
     })
 }
 
-/// Builds the release and writes the installer, the archives, and `SHA256SUMS`.
+/// Builds the release and writes the installer of a Linux target, the archive, and `SHA256SUMS`.
 ///
 /// # Errors
 ///
@@ -396,11 +426,10 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
         .replace("\r\n", "\n")
         .into_bytes();
     let out_dir = out_dir.unwrap_or_else(|| default_out_dir(&metadata));
-    let names = vec![
-        archive_name(version, &target),
-        SUMS.to_owned(),
-        installer_name(version, &target),
-    ];
+    let mut names = vec![archive_name(version, &target), SUMS.to_owned()];
+    if !is_native(&target) {
+        names.push(installer_name(version, &target));
+    }
     // Stop before the build, so a stale file never sits beside a SHA256SUMS that omits it.
     others_in(&out_dir, &names)?;
     // The build script reads the version from the variable, so the executable reports the
@@ -413,21 +442,22 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     if let Some(problem) = executable_problem(&binary.display().to_string(), &target, &executable) {
         return Err(problem.into());
     }
-    let files = files(executable, license, notices);
+    let files = files(&target, executable, license, notices);
     // Again, in case the build wrote into the output directory.
     others_in(&out_dir, &names)?;
 
     fs::create_dir_all(&out_dir)?;
-    let artifacts = vec![
-        (
+    let mut artifacts = Vec::new();
+    if !is_native(&target) {
+        artifacts.push((
             installer_name(version, &target),
             installer(version, &target, &files)?,
-        ),
-        (
-            archive_name(version, &target),
-            archive(&stem(version, &target), &files)?,
-        ),
-    ];
+        ));
+    }
+    artifacts.push((
+        archive_name(version, &target),
+        archive(&stem(version, &target), &files)?,
+    ));
     let mut sums = String::new();
     for (name, bytes) in &artifacts {
         writeln!(sums, "{}  {name}", sha256_hex(bytes))?;
@@ -452,7 +482,7 @@ fn write_release(
     Ok(())
 }
 
-/// Combines the checked files of each static build in `dirs` into `out_dir`, with one
+/// Combines the checked files of each release target in `dirs` into `out_dir`, with one
 /// `SHA256SUMS`, as [`artifact_check::merge`] checks them, and prints that `SHA256SUMS` and the
 /// directory. The output directory must be new or empty, and outside `dirs`, so the merge never
 /// changes the files it reads, even through a hard link.
@@ -655,7 +685,12 @@ pub fn check_installer(
         license,
         notices,
     } = contents;
-    if installer(version, target, &files(executable, license, notices))? == bytes {
+    if installer(
+        version,
+        target,
+        &files(target, executable, license, notices),
+    )? == bytes
+    {
         Ok(())
     } else {
         Err(format!(
@@ -684,7 +719,7 @@ pub fn check_archive(
     let entries = archive::entries(bytes)
         .map_err(|error| format!("{name} is not a tar.gz archive: {error}"))?;
     let stem = stem(version, target);
-    let expected = files(Vec::new(), Vec::new(), Vec::new());
+    let expected = files(target, Vec::new(), Vec::new(), Vec::new());
     let expected: Vec<(String, u32, u8)> = directories(&stem, &expected)
         .into_iter()
         .map(|directory| (directory, 0o755, b'5'))
@@ -750,13 +785,20 @@ fn build_command(cargo: &OsStr, extra: &[&str]) -> Command {
 
 /// The Cargo command that builds the package for `target`. When `compiler` names the C compiler
 /// that the task checked, the command sets both spellings of `CC_<target>` to it. The `cc` crate
-/// reads those before `TARGET_CC` and `CC`, so the build compiles C code with that compiler.
+/// reads those before `TARGET_CC` and `CC`, so the build compiles C code with that compiler. The
+/// Windows build links the C runtime statically, in Rust and C code.
 fn target_build(cargo: &OsStr, target: &str, compiler: Option<&str>) -> Command {
     let mut command = build_command(cargo, &["--target", target]);
     if let Some(compiler) = compiler {
         for variable in compiler_variables(target) {
             command.env(variable, compiler);
         }
+    }
+    if target == release::WINDOWS_TARGET {
+        command.env(
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS",
+            "-C target-feature=+crt-static",
+        );
     }
     command
 }
@@ -997,7 +1039,12 @@ pub(crate) fn test_archive(
     license: &[u8],
     notices: &[u8],
 ) -> Vec<u8> {
-    let files = files(executable.to_vec(), license.to_vec(), notices.to_vec());
+    let files = files(
+        target,
+        executable.to_vec(),
+        license.to_vec(),
+        notices.to_vec(),
+    );
     archive(&stem(version, target), &files).expect("the archive is written")
 }
 
@@ -1010,13 +1057,21 @@ pub(crate) fn test_installer(
     license: &[u8],
     notices: &[u8],
 ) -> Vec<u8> {
-    let files = files(executable.to_vec(), license.to_vec(), notices.to_vec());
+    let files = files(
+        target,
+        executable.to_vec(),
+        license.to_vec(),
+        notices.to_vec(),
+    );
     installer(version, target, &files).expect("the installer is written")
 }
 
 /// The headers of an executable for `target`, as [`is_executable_for`] reads them.
 #[cfg(test)]
 pub(crate) fn test_executable(target: &str) -> Vec<u8> {
+    if is_native(target) {
+        return native::test_executable(target, &[]);
+    }
     // An executable's ELF header and one program header, for a loadable segment of the whole
     // file that holds code, so the file names no interpreter and needs no library.
     let mut bytes = vec![0; 0x40 + 56];
@@ -1484,13 +1539,19 @@ mod tests {
                 "x86-64",
                 "--merge",
                 "arm64",
+                "--merge",
+                "macos",
+                "--merge",
+                "windows",
                 "--out-dir",
                 "out"
             ])),
             Ok(Options {
                 out_dir: Some(PathBuf::from("out")),
                 target: DEFAULT_TARGET.to_owned(),
-                merge: vec![PathBuf::from("x86-64"), PathBuf::from("arm64")]
+                merge: ["x86-64", "arm64", "macos", "windows"]
+                    .map(PathBuf::from)
+                    .to_vec()
             })
         );
     }
@@ -1501,15 +1562,8 @@ mod tests {
             parse(args(&["--target", "riscv64gc-unknown-linux-gnu"])),
             Err(
                 "--target must be one of x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl, \
-                 aarch64-unknown-linux-musl, not riscv64gc-unknown-linux-gnu."
-                    .to_owned()
-            )
-        );
-        assert_eq!(
-            parse(args(&["--target", "aarch64-apple-darwin"])),
-            Err(
-                "--target must be one of x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl, \
-                 aarch64-unknown-linux-musl, not aarch64-apple-darwin."
+                 aarch64-unknown-linux-musl, aarch64-apple-darwin, x86_64-pc-windows-msvc, \
+                 not riscv64gc-unknown-linux-gnu."
                     .to_owned()
             )
         );
@@ -1529,12 +1583,16 @@ mod tests {
         for dirs in [
             &["--merge", "x86-64"][..],
             &["--merge", "a", "--merge", "b", "--merge", "c"],
+            &[
+                "--merge", "a", "--merge", "b", "--merge", "c", "--merge", "d", "--merge", "e",
+            ],
         ] {
             assert_eq!(
                 parse(args(dirs)),
                 Err(format!(
-                    "--merge takes one directory for each static build, \
-                     x86_64-unknown-linux-musl and aarch64-unknown-linux-musl. {USAGE}"
+                    "--merge takes one directory for each release target, \
+                     x86_64-unknown-linux-musl, aarch64-unknown-linux-musl, \
+                     aarch64-apple-darwin, x86_64-pc-windows-msvc. {USAGE}"
                 ))
             );
         }

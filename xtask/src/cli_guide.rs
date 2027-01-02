@@ -64,7 +64,7 @@ Use `azure-double` from a terminal or a script to start Azure Double, check test
 /// The task table: each task, and where the guide or another page covers it.
 const TASKS: &[[&str; 2]] = &[
     [
-        r"Install the Linux package or build a debug executable",
+        r"Install a release or build a debug executable",
         r"[Install or build the CLI](install-cli.md)",
     ],
     [

@@ -1,5 +1,5 @@
 //! Writes the part of a release's software bill of materials that the release tool can't find: the
-//! Rust standard library and the musl C library, which the static executables link. It's a
+//! Rust standard library and the musl C library, which the static Linux executables link. It's a
 //! `CycloneDX` file that `rcr.toml` includes in the bill of materials that the tool generates.
 
 use std::error::Error;

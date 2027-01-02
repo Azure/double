@@ -14,8 +14,8 @@ validation = [["cargo", "xtask", "ci"]]
 # the GitHub Release, lists it in the inventory, and signs it.
 sbom = { generate = "cyclonedx", include = ["target/sbom/portal.cdx.json", "target/sbom/linked.cdx.json"] }
 # The release workflow's build jobs build the release files from the tested commit. Each job runs
-# cargo xtask artifact-check on its architecture's files. The release-files job merges the
-# checked files, and uploads them as the release-files artifact of the run.
+# cargo xtask artifact-check on its files. The release-files job merges the checked files, and
+# uploads them as the release-files artifact of the run.
 # The release tool downloads them with the release job's token, which needs actions: read, into an
 # empty directory. Nothing is built again, so the release attaches the files that passed the checks.
 # This command stops unless HEAD, which the release tags, is the commit that the files were built from.
@@ -36,8 +36,8 @@ package-command = [
   fi
   ''',
 ]
-# The release job's container can't start Podman, so the build jobs run
-# cargo xtask artifact-check before this job starts. This command checks that the files the
+# The release job's container can't start Podman or run macOS and Windows executables, so the
+# build jobs check their files before this job starts. This command checks that the files the
 # release tool selected and retained are those files, for the release version, and no others.
 # The inventory lists every file that the assets glob selected, and the SBOM.
 artifact-check-command = [
@@ -55,10 +55,12 @@ artifact-check-command = [
     fi
   }
   sha256sum --check --strict SHA256SUMS
-  expected=$(printf '%s\n' "azure-double-$version-aarch64-unknown-linux-musl-install.sh" \
+  expected=$(printf '%s\n' "azure-double-$version-aarch64-apple-darwin.tar.gz" \
+    "azure-double-$version-aarch64-unknown-linux-musl-install.sh" \
     "azure-double-$version-aarch64-unknown-linux-musl.tar.gz" \
     "azure-double-$version-linux-amd64.tar.gz" \
     "azure-double-$version-linux-arm64.tar.gz" \
+    "azure-double-$version-x86_64-pc-windows-msvc.tar.gz" \
     "azure-double-$version-x86_64-unknown-linux-musl-install.sh" \
     "azure-double-$version-x86_64-unknown-linux-musl.tar.gz" | sort)
   listed=$(sed 's/^[0-9a-f]\{64\}  //' SHA256SUMS | sort)

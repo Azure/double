@@ -182,7 +182,7 @@ fn checked_imports(program: &str, executable: &[u8]) -> Result<Vec<String>, Stri
     let foreign: Vec<&str> = dlls
         .iter()
         .map(String::as_str)
-        .filter(|dll| !WINDOWS_DLLS.contains(dll) && !dll.starts_with(API_SET_PREFIX))
+        .filter(|dll| !is_provided(dll))
         .collect();
     if foreign.is_empty() {
         Ok(dlls)
@@ -194,6 +194,18 @@ fn checked_imports(program: &str, executable: &[u8]) -> Result<Vec<String>, Stri
             foreign.join(", ")
         ))
     }
+}
+
+/// Whether every supported Windows version provides `dll`, a name in lowercase.
+fn is_provided(dll: &str) -> bool {
+    WINDOWS_DLLS.contains(&dll) || dll.starts_with(API_SET_PREFIX)
+}
+
+/// Returns the DLLs, in lowercase, that a PE executable imports and Windows doesn't provide.
+pub(crate) fn foreign_imports(executable: &[u8]) -> Result<Vec<String>, String> {
+    let mut dlls = imports(executable)?;
+    dlls.retain(|dll| !is_provided(dll));
+    Ok(dlls)
 }
 
 /// Reads the names of the DLLs that a PE executable imports, from its import and delay-load
@@ -302,41 +314,43 @@ fn notices(crates: &str) -> Result<String, std::fmt::Error> {
     Ok(text)
 }
 
+/// A minimal PE32+ executable whose import table names `dlls`.
+#[cfg(test)]
+pub(crate) fn executable_importing(dlls: &[&str]) -> Vec<u8> {
+    let mut file = vec![0_u8; 0x400];
+    let mut put = |offset: usize, bytes: &[u8]| {
+        file[offset..offset + bytes.len()].copy_from_slice(bytes);
+    };
+    put(0, b"MZ");
+    put(0x3c, &0x40_u32.to_le_bytes());
+    put(0x40, b"PE\0\0");
+    put(0x44, &0x8664_u16.to_le_bytes());
+    put(0x46, &1_u16.to_le_bytes());
+    put(0x54, &0xf0_u16.to_le_bytes());
+    put(0x56, &2_u16.to_le_bytes());
+    let optional = 0x58;
+    put(optional, &0x20b_u16.to_le_bytes());
+    put(optional + 108, &16_u32.to_le_bytes());
+    put(optional + 112 + 8, &0x1000_u32.to_le_bytes());
+    let section = optional + 0xf0;
+    put(section + 8, &0x200_u32.to_le_bytes());
+    put(section + 12, &0x1000_u32.to_le_bytes());
+    put(section + 16, &0x200_u32.to_le_bytes());
+    put(section + 20, &0x200_u32.to_le_bytes());
+    let mut name = 0x200 + 20 * (dlls.len() + 1);
+    for (index, dll) in dlls.iter().enumerate() {
+        let rva = u32::try_from(0x1000 + name - 0x200).expect("a short list");
+        put(0x200 + index * 20 + 12, &rva.to_le_bytes());
+        put(name, dll.as_bytes());
+        name += dll.len() + 1;
+    }
+    file
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::scratch::Scratch;
-
-    /// A minimal PE32+ executable whose import table names `dlls`.
-    fn executable_importing(dlls: &[&str]) -> Vec<u8> {
-        let mut file = vec![0_u8; 0x400];
-        let mut put = |offset: usize, bytes: &[u8]| {
-            file[offset..offset + bytes.len()].copy_from_slice(bytes);
-        };
-        put(0, b"MZ");
-        put(0x3c, &0x40_u32.to_le_bytes());
-        put(0x40, b"PE\0\0");
-        put(0x44, &0x8664_u16.to_le_bytes());
-        put(0x46, &1_u16.to_le_bytes());
-        put(0x54, &0xf0_u16.to_le_bytes());
-        let optional = 0x58;
-        put(optional, &0x20b_u16.to_le_bytes());
-        put(optional + 108, &16_u32.to_le_bytes());
-        put(optional + 112 + 8, &0x1000_u32.to_le_bytes());
-        let section = optional + 0xf0;
-        put(section + 8, &0x200_u32.to_le_bytes());
-        put(section + 12, &0x1000_u32.to_le_bytes());
-        put(section + 16, &0x200_u32.to_le_bytes());
-        put(section + 20, &0x200_u32.to_le_bytes());
-        let mut name = 0x200 + 20 * (dlls.len() + 1);
-        for (index, dll) in dlls.iter().enumerate() {
-            let rva = u32::try_from(0x1000 + name - 0x200).unwrap();
-            put(0x200 + index * 20 + 12, &rva.to_le_bytes());
-            put(name, dll.as_bytes());
-            name += dll.len() + 1;
-        }
-        file
-    }
 
     #[test]
     fn accepts_windows_dlls_and_api_sets() {

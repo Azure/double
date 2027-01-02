@@ -4,8 +4,8 @@
 //! The tests need an x86-64 or arm64 Linux host with `tar` and `sha256sum`. The tests that build
 //! a static executable build the one for the host's architecture, and also need musl's C compiler
 //! and Rust's musl target for it, which `bash xtask/ci/prepare.sh musl` installs. The tests that
-//! build the local `x86_64-unknown-linux-gnu` target, or merge the x86-64 release with arm64
-//! files through `--merge`, run only on x86-64. The tests that run `artifact-check` or a container
+//! build the local `x86_64-unknown-linux-gnu` target, or merge the x86-64 release with the other
+//! targets' files through `--merge`, run only on x86-64. The tests that run `artifact-check` or a container
 //! also need Podman on `PATH`, and fail without it.
 
 #[path = "support/executable.rs"]
@@ -32,6 +32,11 @@ const LOCAL: &str = "x86_64-unknown-linux-gnu";
 /// if an arm64 machine built them.
 #[cfg(target_arch = "x86_64")]
 const ARM64: &str = "aarch64-unknown-linux-musl";
+/// The release's macOS and Windows targets, whose files a test builds the same way.
+#[cfg(target_arch = "x86_64")]
+const MACOS: &str = "aarch64-apple-darwin";
+#[cfg(target_arch = "x86_64")]
+const WINDOWS: &str = "x86_64-pc-windows-msvc";
 const LABEL: &str = "org.azure.double.run";
 /// The checks in the pinned Azure Linux 4 image, which run for every Linux build.
 const CHECKS: [&str; 12] = [
@@ -452,16 +457,28 @@ fn assert_checks_passed(result: &Output, scratch: &Scratch, passed: &[String]) -
     stdout
 }
 
-/// Runs `cargo xtask package --target aarch64-unknown-linux-musl --out-dir <out>` on this x86-64
-/// machine, as an arm64 machine would. A stand-in for Cargo reports a stand-in arm64 static
-/// executable for the build, the headers that the task checks, and runs the Cargo that runs the
-/// test for everything else. A stand-in compiler passes the task's check for musl's compiler.
+/// The headers of an executable for `target` that loads no library, as the package task reads
+/// them.
 #[cfg(target_arch = "x86_64")]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test harness owns its environment, arguments, and scratch directories"
-)]
-fn arm64_files(scratch: &Scratch, out: &Path) -> Release {
+fn stand_in_executable(target: &str) -> Vec<u8> {
+    if target == MACOS {
+        // The magic number of a 64-bit Mach-O file, CPU_TYPE_ARM64, and the type MH_EXECUTE.
+        return [0xfeed_facf_u32, 0x0100_000c, 0, 2, 0, 0, 0, 0]
+            .iter()
+            .flat_map(|field| field.to_le_bytes())
+            .collect();
+    }
+    if target == WINDOWS {
+        // A PE32+ executable for x86-64, with no section and no data directory.
+        let mut executable = vec![0_u8; 0xc8];
+        executable[..2].copy_from_slice(b"MZ");
+        executable[0x3c] = 0x40;
+        executable[0x40..0x44].copy_from_slice(b"PE\0\0");
+        executable[0x44..0x46].copy_from_slice(&0x8664_u16.to_le_bytes());
+        executable[0x56] = 2;
+        executable[0x58..0x5a].copy_from_slice(&0x20b_u16.to_le_bytes());
+        return executable;
+    }
     // An ELF header and one program header for a loadable segment of the whole file that holds
     // code, for EM_AARCH64, so the file names no interpreter and needs no library.
     let mut executable = vec![0_u8; 0x40 + 56];
@@ -475,14 +492,28 @@ fn arm64_files(scratch: &Scratch, out: &Path) -> Release {
     executable[0x44..0x48].copy_from_slice(&5_u32.to_le_bytes());
     executable[0x60..0x68].copy_from_slice(&(0x40_u64 + 56).to_le_bytes());
     executable[0x68..0x70].copy_from_slice(&(0x40_u64 + 56).to_le_bytes());
-    let path = scratch.path("arm64-azure-double");
-    fs::write(&path, executable).expect("the stand-in executable is written");
+    executable
+}
+
+/// Runs `cargo xtask package --target <target>` on this x86-64 Linux machine, as a machine of the
+/// target's system would, and writes the files to the scratch directory `<target>`. A stand-in
+/// for Cargo reports a stand-in executable for the build and runs the Cargo that runs the test for
+/// everything else. A stand-in compiler passes the task's check for musl's compiler.
+#[cfg(target_arch = "x86_64")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn stand_in_files(scratch: &Scratch, target: &'static str) -> Release {
+    let out = scratch.path(target);
+    let path = scratch.path(&format!("{target}-azure-double"));
+    fs::write(&path, stand_in_executable(target)).expect("the stand-in executable is written");
     let message = format!(
         "{{\"reason\":\"compiler-artifact\",\"target\":{{\"name\":\"azure-double\"}},\"executable\":\"{}\"}}",
         utf8(&path)
     );
     let real = env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
-    let cargo = scratch.path("arm64-cargo");
+    let cargo = scratch.path(&format!("{target}-cargo"));
     executable::write_executable(
         &cargo,
         &format!(
@@ -494,30 +525,30 @@ fn arm64_files(scratch: &Scratch, out: &Path) -> Release {
              fi\n"
         ),
     );
-    let compiler = scratch.path("arm64-gcc");
+    let compiler = scratch.path(&format!("{target}-gcc"));
     executable::write_executable(&compiler, "#!/bin/sh\nexit 0\n");
     let output = Command::new(XTASK)
-        .args(["package", "--target", ARM64, "--out-dir", utf8(out)])
+        .args(["package", "--target", target, "--out-dir", utf8(&out)])
         .env("CARGO_TARGET_DIR", build_dir())
         .env("CARGO", &cargo)
         .env("CC_aarch64_unknown_linux_musl", &compiler)
         .current_dir(workspace())
         .output()
         .expect("xtask starts");
-    succeeded(&output, "package --target aarch64-unknown-linux-musl");
-    let version = fs::read_dir(out)
+    succeeded(&output, "package --target");
+    let version = fs::read_dir(&out)
         .expect("the output directory exists")
         .filter_map(|entry| entry.expect("an entry").file_name().into_string().ok())
         .find_map(|name| {
             name.strip_prefix("azure-double-")?
-                .strip_suffix(&format!("-{ARM64}.tar.gz"))
+                .strip_suffix(&format!("-{target}.tar.gz"))
                 .map(str::to_owned)
         })
         .expect("package wrote an archive");
     Release {
-        dir: out.to_path_buf(),
+        dir: out,
         version,
-        target: ARM64,
+        target,
     }
 }
 
@@ -661,21 +692,31 @@ fn refuses_another_version(scratch: &Scratch, release: &Release, out: &Path) -> 
     cargo
 }
 
-/// The x86-64 Linux release and the arm64 files that another machine built merge into one release
-/// through `--merge`, and `artifact-check --version` checks it while the manifest has another
-/// version. The check runs the x86-64 build and reads the arm64 files without running them.
+/// The x86-64 Linux release and the arm64, macOS and Windows files that other machines built merge
+/// into one release through `--merge`, and `artifact-check --version` checks it while the manifest
+/// has another version. The check runs the x86-64 build and reads the others without running them.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn merged_files_and_another_version_with_podman() {
     assert_podman();
     let scratch = Scratch::new("merged");
     let release = package_for(&scratch.path("linux"), RELEASE);
-    let arm64 = arm64_files(&scratch, &scratch.path("arm64"));
+    let [arm64, macos, windows] =
+        [ARM64, MACOS, WINDOWS].map(|target| stand_in_files(&scratch, target));
 
     let out = scratch.path("out");
-    let merged = merge_without_building(&scratch, &out, &[&release.dir, &arm64.dir]);
+    let merged = merge_without_building(
+        &scratch,
+        &out,
+        &[&release.dir, &arm64.dir, &macos.dir, &windows.dir],
+    );
     succeeded(&merged, "package --merge");
-    let included = [arm64.installer(), arm64.archive()];
+    let included = [
+        arm64.installer(),
+        arm64.archive(),
+        macos.archive(),
+        windows.archive(),
+    ];
     assert_eq!(
         names(&out),
         BTreeSet::from_iter(
@@ -693,6 +734,8 @@ fn merged_files_and_another_version_with_podman() {
         (&release.dir, release.archive()),
         (&arm64.dir, arm64.installer()),
         (&arm64.dir, arm64.archive()),
+        (&macos.dir, macos.archive()),
+        (&windows.dir, windows.archive()),
     ] {
         assert!(
             fs::read(out.join(&file)).expect("the merged file")
@@ -706,11 +749,13 @@ fn merged_files_and_another_version_with_podman() {
             "sha256sum --check"
         ),
         format!(
-            "{}: OK\n{}: OK\n{}: OK\n{}: OK\n",
+            "{}: OK\n{}: OK\n{}: OK\n{}: OK\n{}: OK\n{}: OK\n",
             release.installer(),
             release.archive(),
             arm64.installer(),
-            arm64.archive()
+            arm64.archive(),
+            macos.archive(),
+            windows.archive()
         )
     );
     let cargo = refuses_another_version(&scratch, &release, &out);

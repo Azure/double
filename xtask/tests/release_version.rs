@@ -118,7 +118,12 @@ fn a_channel_build_takes_the_channels_next_version() {
 fn every_job_uses_the_selected_commit_and_version() {
     let jobs = jobs();
     let version = Some("${{ needs.source.outputs.version }}");
-    for job in ["linux-arm64-files", "linux-x86-64-files", "release-files"] {
+    for job in [
+        "linux-arm64-files",
+        "linux-x86-64-files",
+        "native-files",
+        "release-files",
+    ] {
         assert_eq!(jobs[job]["env"]["AZURE_DOUBLE_VERSION"].as_str(), version);
         assert_eq!(
             jobs[job]["steps"][0]["with"]["ref"].as_str(),
