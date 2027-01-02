@@ -1,10 +1,16 @@
-//! Starts the pull request watcher or the pull request fixer with an agent program, as
-//! `cargo xtask watch pr-watch` or `cargo xtask watch pr-fix`.
+//! Starts the pull request watcher, the pull request fixer, or a human review session with an
+//! agent program, as `cargo xtask watch pr-watch`, `cargo xtask watch pr-fix`, or
+//! `cargo xtask watch human-review`.
 //!
 //! The task builds the program's packages from this checkout and puts their folder first on
-//! `PATH`. The program then runs unattended in this terminal. It starts the agent program itself
-//! for each review or fix, and sets what that agent may use. While it runs, the task removes the
-//! checkout's worktrees whose pull request merged, as `cargo xtask worktrees clean` does.
+//! `PATH`. The watcher and the fixer then run unattended in this terminal. They start the agent
+//! program themselves for each review or fix, and set what that agent may use. While they run, the
+//! task removes the checkout's worktrees whose pull request merged, as `cargo xtask worktrees
+//! clean` does.
+//!
+//! A human review session is the agent program itself, which asks the person at this terminal for
+//! each decision and runs `human-review` as its skill says. The task sets nothing that the agent
+//! may use, and removes no worktrees, because what that prints would break up the agent's screen.
 
 use std::env;
 use std::error::Error;
@@ -14,11 +20,20 @@ use std::process::Command;
 
 use crate::{cache, cargo, package, succeeded, workspace_root, worktrees};
 
-const USAGE: &str = "Usage: cargo xtask watch <pr-watch | pr-fix> <copilot | claude> [OPTION]...";
+const USAGE: &str =
+    "Usage: cargo xtask watch <pr-watch | pr-fix | human-review> <copilot | claude> [OPTION]...";
 
-/// Each program the task starts, which is also the word that selects it, and the packages it
-/// builds for it, the program's own first.
-const PROGRAMS: [(&str, &[&str]); 2] = [
+/// The program that an interactive session runs, instead of a program that runs the agent.
+const HUMAN_REVIEW: &str = "human-review";
+
+/// What the agent reads first in a human review session.
+const PROMPT: &str = "Walk me through the pull requests that need a human review. Follow the \
+                      human-review skill in factory/skills/human-review/SKILL.md of this \
+                      checkout. The human-review program is built and on PATH.";
+
+/// Each program the task builds, which is also the word that selects it, and its packages, the
+/// program's own first.
+const PROGRAMS: [(&str, &[&str]); 3] = [
     (
         "pr-watch",
         &[
@@ -30,6 +45,7 @@ const PROGRAMS: [(&str, &[&str]); 2] = [
         ],
     ),
     ("pr-fix", &["factory-pr-fix"]),
+    (HUMAN_REVIEW, &["factory-human-review"]),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,7 +63,8 @@ impl Agent {
     }
 }
 
-/// Starts the program in this terminal and waits until it ends.
+/// Starts the program, or the agent program for a human review session, in this terminal and waits
+/// until it ends.
 ///
 /// # Errors
 ///
@@ -58,7 +75,8 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     start(program, agent, &options)
 }
 
-/// The program, the agent, and the options that follow them, which the program gets before `--`.
+/// The program, the agent, and the options that follow them, which the watcher and the fixer get
+/// before `--`, and the agent program gets in a human review session.
 fn parse(mut args: impl Iterator<Item = OsString>) -> Option<(usize, Agent, Vec<OsString>)> {
     let word = args.next()?;
     let program = PROGRAMS.iter().position(|(name, _)| word == *name)?;
@@ -73,7 +91,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Option<(usize, Agent, Vec<
 fn start(index: usize, agent: Agent, options: &[OsString]) -> Result<(), Box<dyn Error>> {
     let (name, packages) = PROGRAMS[index];
     on_main()?;
-    let state = cache_folder(name)?.join(agent.program());
+    let state = cache_folder(name)?;
     let mut build = Command::new(cargo());
     build.args(["build", "--locked"]);
     for package in packages {
@@ -81,12 +99,32 @@ fn start(index: usize, agent: Agent, options: &[OsString]) -> Result<(), Box<dyn
     }
     let program = package::run_build(build, name)?;
     let folder = program.parent().ok_or("the built program has no folder")?;
+    if name == HUMAN_REVIEW {
+        return wait(agent.program(), session(agent, options), folder);
+    }
     let _cleaner = worktrees::keep_clean(workspace_root());
-    let status = Command::new(&program)
+    let mut command = Command::new(&program);
+    command
         .args(["watch", "--state"])
-        .arg(state)
+        .arg(state.join(agent.program()))
         .args(options)
-        .args(["--", agent.program()])
+        .args(["--", agent.program()]);
+    wait(name, command, folder)
+}
+
+/// The agent program with its first prompt, as a session that a person answers.
+fn session(agent: Agent, options: &[OsString]) -> Command {
+    let mut command = Command::new(agent.program());
+    if agent == Agent::Copilot {
+        command.arg("--interactive");
+    }
+    command.arg(PROMPT).args(options);
+    command
+}
+
+/// Runs `command`, which `name` names in errors, in this checkout with `folder` first on `PATH`.
+fn wait(name: &str, mut command: Command, folder: &Path) -> Result<(), Box<dyn Error>> {
+    let status = command
         .current_dir(workspace_root())
         .env("PATH", path_with(folder)?)
         .status()
@@ -113,8 +151,8 @@ fn on_main() -> Result<(), Box<dyn Error>> {
         branch => format!("the branch {branch}"),
     };
     Err(format!(
-        "{} is on {on}. Start the watcher or the fixer from a checkout of main, because it runs \
-         the programs of the checkout.",
+        "{} is on {on}. Run this task from a checkout of main, because it runs the programs of the \
+         checkout.",
         workspace_root().display()
     )
     .into())
@@ -153,12 +191,16 @@ mod tests {
     fn a_program_and_an_agent_are_required() {
         assert_eq!(parsed(&["pr-watch", "claude"]), Some((0, Agent::Claude)));
         assert_eq!(parsed(&["pr-fix", "copilot"]), Some((1, Agent::Copilot)));
+        assert_eq!(
+            parsed(&["human-review", "claude"]),
+            Some((2, Agent::Claude))
+        );
         for wrong in [
             &[][..],
             &["pr-watch"],
             &["copilot", "pr-watch"],
             &["pr-watch", "other"],
-            &["human-review", "claude"],
+            &["human-review"],
         ] {
             assert_eq!(parsed(wrong), None, "{wrong:?}");
         }

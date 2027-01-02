@@ -222,6 +222,10 @@ Tasks:
                  requests passing CI and answering their reviews, from a
                  checkout of main, and clean up merged worktrees while it runs;
                  options after the agent go to the program, as --skip 1129
+  watch human-review <copilot | claude> [OPTION]...
+                 Start an interactive agent session, from a checkout of main,
+                 that asks you to decide each pull request that needs a human
+                 review; options go to the agent, as --model NAME
   worktrees clean [--dry-run]
                  Remove each linked worktree of this clone, and its branch,
                  whose pull request merged, unless something in it would be

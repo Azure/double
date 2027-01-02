@@ -9,9 +9,13 @@ The [pull request watcher](pr-watch.md) reviews pull requests and sets the label
 You need [GitHub CLI](https://cli.github.com/) signed in to `github.com` as yourself, with write access to the repository, because the decision is posted as your review. Dismissing another maintainer's review also needs permission to dismiss reviews.
 
 1. Use a checkout of `main` that you trust, and keep it on `main`. The agent takes its instructions and the program from there, so a pull request that you inspect can't change either. The agent reads pull requests through GitHub, and never checks them out.
-2. From the checkout root, run `cargo build --locked -p factory-human-review`, and put `target/debug` on `PATH`.
-3. Start an interactive session of your agent in the checkout. GitHub Copilot CLI finds the skill in the [factory plugin](../../factory/README.md). Another agent finds it in the task table of [AGENTS.md](../../AGENTS.md).
-4. Ask it to walk you through the pull requests that need a human review.
+2. From the checkout root, start a session with GitHub Copilot CLI (`copilot`) or Claude Code (`claude`), or start it [from the desktop](#start-it-from-the-desktop):
+
+   ```console
+   cargo xtask watch human-review copilot
+   ```
+
+[The task](../xtask.md#cargo-xtask-watch) builds `human-review`, puts it on `PATH`, and asks the agent to walk you through the pull requests that need a human review. With another agent, run `cargo build --locked -p factory-human-review`, put `target/debug` on `PATH`, start an interactive session in the checkout, and ask for that yourself. On Windows, the task finds an agent program only as an `.exe` on `PATH`, not as the `.cmd` file that npm installs. The agent finds the skill in the task table of [AGENTS.md](../../AGENTS.md).
 
 The agent says how many decisions wait, and asks whether you want to cap how many you take. You can also say so when you start, for example "walk me through five". Then it presents them one at a time, while sub-agents research the next ones. Ask about anything that isn't clear, or tell it to change the draft. It posts only after you decide. When none is left, it keeps looking in the background until you tell it to stop, or you reach the cap.
 
@@ -20,6 +24,21 @@ When the project's values, principles, or recorded decisions already answer a qu
 Issues that need a decision aren't part of this; [#1252](https://github.com/Azure/double/issues/1252) tracks them.
 
 Every `human-review` command exits with 2, and prints the usage, when its arguments are wrong.
+
+### Start it from the desktop
+
+On Windows, make a shortcut as [the pull request fixer's guide](pr-fix.md#a-desktop-shortcut-on-windows) describes, with this location:
+
+```text
+pwsh -NoLogo -NoProfile -NoExit -Command "& cargo xtask watch human-review copilot"
+```
+
+On macOS, save these lines as `human-review.command` on the desktop, with the path of your checkout of `main`, and run `chmod +x ~/Desktop/human-review.command` once. A double-click then opens the session in Terminal.
+
+```shell
+#!/bin/zsh -l
+cd ~/source/double && cargo xtask watch human-review copilot
+```
 
 ## Wait for pull requests
 

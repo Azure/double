@@ -1,8 +1,10 @@
-//! Tests for `cargo xtask watch`, which starts the pull request watcher or the pull request fixer.
+//! Tests for `cargo xtask watch`, which starts the pull request watcher, the pull request fixer, or
+//! a human review session.
 //!
-//! [A stand-in](support/watch_stand_in.rs) for Cargo, Git, the watcher, and the fixer records how
-//! each was started, so no test builds a factory program, calls GitHub, or starts an agent. Its Git
-//! lists no linked worktree, so the cleanup of merged worktrees calls GitHub for none.
+//! [A stand-in](support/watch_stand_in.rs) for Cargo, Git, the watcher, the fixer, and the agent
+//! programs records how each was started, so no test builds a factory program, calls GitHub, or
+//! starts an agent. Its Git lists no linked worktree, so the cleanup of merged worktrees calls
+//! GitHub for none.
 
 use std::env::consts::EXE_SUFFIX;
 use std::fs;
@@ -45,6 +47,9 @@ impl Scratch {
         link(program("git"));
         link(self.built("pr-watch"));
         link(self.built("pr-fix"));
+        link(self.built("human-review"));
+        link(program("copilot"));
+        link(program("claude"));
     }
 
     fn built(&self, name: &str) -> PathBuf {
@@ -171,14 +176,56 @@ fn the_pull_request_fixer_starts_with_its_own_state_and_options() {
 }
 
 #[test]
+fn a_human_review_session_starts_the_agent_program_with_a_prompt_and_its_options() {
+    let scratch = Scratch::new("human-review");
+    let prompt = "Walk me through the pull requests that need a human review. Follow the \
+                  human-review skill in factory/skills/human-review/SKILL.md of this checkout. \
+                  The human-review program is built and on PATH.";
+    for (agent, first) in [("copilot", "--interactive\n"), ("claude", "")] {
+        scratch.start(&["human-review", agent, "--model", "a-model"]);
+        assert_eq!(
+            scratch.read("record"),
+            format!("{first}{prompt}\n--model\na-model\n{}", scratch.place())
+        );
+    }
+    assert_eq!(
+        scratch.read("build"),
+        "build --locked -p factory-human-review --message-format json-render-diagnostics"
+    );
+    assert_eq!(scratch.read("calls"), "watcher\nwatcher\n");
+}
+
+#[test]
+fn an_agent_program_that_isnt_installed_is_named() {
+    let scratch = Scratch::new("no-agent");
+    let claude = format!("claude{EXE_SUFFIX}");
+    fs::remove_file(scratch.dir.join("programs").join(claude)).unwrap();
+    let output = scratch
+        .command(&["human-review", "claude"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("Could not start claude: "),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
 fn a_checkout_off_main_starts_nothing() {
     let scratch = Scratch::new("branch");
-    for (branch, on) in [
-        ("someone/change", "the branch someone/change"),
-        ("", "no branch"),
+    for (program, branch, on) in [
+        ("pr-watch", "someone/change", "the branch someone/change"),
+        ("pr-watch", "", "no branch"),
+        (
+            "human-review",
+            "someone/change",
+            "the branch someone/change",
+        ),
     ] {
         let output = scratch
-            .command(&["pr-watch", "copilot"])
+            .command(&[program, "copilot"])
             .env("STAND_IN_BRANCH", branch)
             .output()
             .unwrap();
