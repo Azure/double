@@ -7,7 +7,10 @@ fn only_the_scale_set_list_accepts_a_continuation() {
     let compute = Compute {
         resources: Resources::default(),
         sets: Arc::new(Sets::default()),
-        deletions: Store::new(),
+        operations: Store::new(),
+        power: Store::new(),
+        seed: 0,
+        identifiers: AtomicU64::new(0),
     };
     let (origins, gate) = (Origins::default(), Gate::standard());
     let params = [

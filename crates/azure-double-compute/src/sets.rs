@@ -1,4 +1,4 @@
-//! Scale set writes participate in Resource Manager's resource group deletion checks.
+//! Scale set and virtual machine writes participate in Resource Manager's resource group deletion checks.
 
 use std::sync::Arc;
 
@@ -8,10 +8,10 @@ use azure_double_provider::serde_json::Value;
 use azure_double_state::{Precondition, Store, Versioned};
 
 #[derive(Default)]
-pub(super) struct Sets(pub(super) Store<ScaleSet>);
+pub(super) struct Sets(pub(super) Store<Saved>);
 
 #[derive(Clone)]
-pub(super) struct ScaleSet {
+pub(super) struct Saved {
     pub(super) document: Arc<Value>,
     pub(super) admission: Admission,
 }
@@ -28,13 +28,13 @@ impl Holdings for Sets {
 }
 
 impl Sets {
-    pub(super) fn get(&self, resources: &Resources, id: &str) -> Option<Versioned<ScaleSet>> {
+    pub(super) fn get(&self, resources: &Resources, id: &str) -> Option<Versioned<Saved>> {
         self.0
             .get(&id.to_ascii_lowercase())
             .filter(|entry| resources.reachable(id, &entry.value.admission))
     }
 
-    /// Returns whether this PUT created the set in the current group incarnation.
+    /// Returns whether this PUT created the resource in the current group incarnation.
     pub(super) fn write(
         &self,
         resources: &Resources,
@@ -54,7 +54,7 @@ impl Sets {
                 }
                 let created = previous.is_none_or(|old| old.incarnation != admission.incarnation);
                 let stored = admission.replacing(previous);
-                let value = ScaleSet {
+                let value = Saved {
                     document: Arc::clone(&document),
                     admission: stored,
                 };
@@ -68,7 +68,7 @@ impl Sets {
             |(created, version)| {
                 let sealed = version.and_then(|version| {
                     let current = self.0.get(&key).filter(|entry| entry.version == version)?;
-                    let mut value = ScaleSet::clone(&current.value);
+                    let mut value = Saved::clone(&current.value);
                     value.admission.confirmed = true;
                     self.0.put(&key, value, Precondition::Matches(version)).ok()
                 });

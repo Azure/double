@@ -8,7 +8,7 @@ import unittest
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from azure.core.exceptions import HttpResponseError
+from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
 from azure.core.pipeline.transport import RequestsTransport
 from azure.identity import ClientSecretCredential
 from azure.mgmt.compute import ComputeManagementClient
@@ -58,6 +58,35 @@ def matches_profile(actual, sent):
     return actual == sent
 
 
+def machine(subscription, location="eastus", zones=("1",)):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048).public_key()
+    public = key.public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH)
+    nic = (f"/subscriptions/{subscription}/resourceGroups/workers/providers/"
+           "Microsoft.Network/networkInterfaces/web")
+    return {"location": location, "zones": list(zones), "tags": {"tier": "web"},
+            "properties": {
+                "hardwareProfile": {"vmSize": "Standard_D2s_v3"},
+                "storageProfile": {
+                    "imageReference": {"publisher": "Canonical", "offer": "ubuntu-24_04-lts",
+                                       "sku": "server", "version": "latest"},
+                    "osDisk": {"createOption": "FromImage",
+                               "managedDisk": {"storageAccountType": "Standard_LRS"}}},
+                "osProfile": {
+                    "computerName": "web", "adminUsername": "dev",
+                    "linuxConfiguration": {
+                        "disablePasswordAuthentication": True, "ssh": {"publicKeys": [{
+                            "path": "/home/dev/.ssh/authorized_keys",
+                            "keyData": public.decode("ascii")}]}}},
+                "networkProfile": {"networkInterfaces": [
+                    {"id": nic, "properties": {"primary": True}}]}}}
+
+
+def power_state(statuses):
+    codes = [status.code for status in statuses]
+    assert codes[0] == "ProvisioningState/succeeded", codes
+    return next(code for code in codes if code.startswith("PowerState/"))
+
+
 class ScaleSets(unittest.TestCase):
     def setUp(self):
         for pin in Path(__file__).with_name("requirements.txt").read_text().splitlines():
@@ -83,6 +112,7 @@ class ScaleSets(unittest.TestCase):
             disable_instance_discovery=True,
             transport=self.transport(self.observe_authority)))
         self.calls = []
+        self.compute_version = "2026-03-01"
 
     def transport(self, observer):
         session = self.enterContext(requests.Session())
@@ -127,7 +157,7 @@ class ScaleSets(unittest.TestCase):
     def test_verify_local_arm_token(self):
         self.validate_arm_token(self.credential.get_token(SCOPE).token)
 
-    def create_groups(self):
+    def create_groups(self, compute_version=None):
         self.sign_in()
 
         def client(cls, **options):
@@ -137,7 +167,11 @@ class ScaleSets(unittest.TestCase):
 
         groups = client(ResourceManagementClient, api_version="2024-11-01").resource_groups
         self.groups = groups
-        self.sets = client(ComputeManagementClient).virtual_machine_scale_sets
+        # azure-mgmt-compute 38.2.0 takes api_version per call, not per client.
+        compute = client(ComputeManagementClient)
+        self.compute_version = compute_version or self.compute_version
+        self.sets = compute.virtual_machine_scale_sets
+        self.machines = compute.virtual_machines
         for name in ("workers", "archive"):
             group = groups.create_or_update(name, {"location": "westus"})
             self.assertEqual(self.calls[-1][0], "PUT")
@@ -157,7 +191,7 @@ class ScaleSets(unittest.TestCase):
         self.assertTrue(request.headers.get("Authorization", "").startswith("Bearer "))
         if request.method == "PUT" and "/providers/" not in url.path.lower():
             self.validate_arm_token(request.headers["Authorization"].removeprefix("Bearer "))
-        expected = "2026-03-01" if "/providers/" in url.path.lower() else "2024-11-01"
+        expected = self.compute_version if "/providers/" in url.path.lower() else "2024-11-01"
         self.assertEqual(parse_qs(url.query)["api-version"], [expected])
         continuation = response.headers.get("Location")
         if request.method == "GET" and url.path.lower().endswith("/virtualmachinescalesets"):
@@ -301,6 +335,110 @@ class ScaleSets(unittest.TestCase):
         self.assertIsNone(self.sets.begin_delete("workers", "pool").result())
         self.assertIsNone(self.groups.begin_delete("workers", polling_interval=1).result())
         self.assertFalse(self.groups.check_existence("workers"))
+
+    def create_machine(self, name="web", model=None, **options):
+        self.calls.clear()
+        model = model or machine(self.subscription)
+        result = self.machines.begin_create_or_update("workers", name, model, **options).result()
+        self.assertEqual(self.calls[0][:2], ("PUT", 201))
+        polls = [url for method, status, url, _ in self.calls[1:]
+                 if method == "GET" and "/operations/" in url and status == 200]
+        self.assertTrue(polls, self.calls)
+        return result
+
+    def check_machine(self, result, sent, name="web"):
+        expected = (f"/subscriptions/{self.subscription}/resourceGroups/workers"
+                    f"/providers/Microsoft.Compute/virtualMachines/{name}")
+        self.assertEqual(result.id.lower(), expected.lower())
+        self.assertEqual(result.name, name)
+        self.assertEqual(result.type, "Microsoft.Compute/virtualMachines")
+        self.assertEqual(result.location, sent["location"])
+        self.assertEqual(result.zones, sent["zones"])
+        self.assertEqual(result.tags, sent["tags"])
+        self.assertEqual(result.hardware_profile.vm_size, "Standard_D2s_v3")
+        self.assertEqual(result.provisioning_state.lower(), "succeeded")
+
+    def test_machine_create_read_zones(self):
+        self.create_groups()
+        model = machine(self.subscription)
+        self.check_machine(self.create_machine(model=model), model)
+        read = self.machines.get("workers", "web")
+        self.check_machine(read, model)
+        self.assertIsNone(read.instance_view)
+        expanded = self.machines.get("workers", "web", expand="instanceView")
+        self.assertEqual(power_state(expanded.instance_view.statuses), "PowerState/running")
+        view = self.machines.instance_view("workers", "web")
+        self.assertEqual(power_state(view.statuses), "PowerState/running")
+        self.assertEqual([item.id.lower() for item in self.machines.list("workers")],
+                         [read.id.lower()])
+
+    def test_machine_power_cycle(self):
+        self.create_groups()
+        self.create_machine()
+        sent = []
+        for begin, expected in (
+                (lambda: self.machines.begin_power_off("workers", "web", skip_shutdown=True),
+                 "PowerState/stopped"),
+                (lambda: self.machines.begin_deallocate("workers", "web"),
+                 "PowerState/deallocated"),
+                (lambda: self.machines.begin_start("workers", "web"), "PowerState/running")):
+            self.calls.clear()
+            self.assertIsNone(begin().result())
+            self.assertEqual(self.calls[0][:2], ("POST", 202))
+            self.assertTrue(self.calls[0][3])
+            sent.append(urlsplit(self.calls[0][2]))
+            view = self.machines.instance_view("workers", "web")
+            self.assertEqual(power_state(view.statuses), expected)
+        self.assertEqual(parse_qs(sent[0].query)["skipShutdown"], ["true"])
+        self.assertEqual([url.path.rsplit("/", 1)[1] for url in sent],
+                         ["powerOff", "deallocate", "start"])
+
+    def test_machine_delete_and_confirm(self):
+        self.create_groups()
+        self.create_machine()
+        self.calls.clear()
+        self.assertIsNone(self.machines.begin_delete("workers", "web").result())
+        self.assertEqual(self.calls[0][:2], ("DELETE", 202))
+        with self.assertRaises(ResourceNotFoundError) as raised:
+            self.machines.get("workers", "web")
+        self.assertEqual((raised.exception.status_code, raised.exception.error.code),
+                         (404, "ResourceNotFound"))
+        self.assertEqual(list(self.machines.list("workers")), [])
+        self.calls.clear()
+        self.assertIsNone(self.machines.begin_delete("workers", "web").result())
+        self.assertEqual(self.calls[0][:2], ("DELETE", 204))
+
+    def test_machine_never_created(self):
+        self.create_groups()
+        for call in (lambda: self.machines.get("workers", "absent"),
+                     lambda: self.machines.instance_view("workers", "absent"),
+                     lambda: self.machines.begin_power_off("workers", "absent").result()):
+            with self.assertRaises(ResourceNotFoundError) as raised:
+                call()
+            self.assertEqual((raised.exception.status_code, raised.exception.error.code),
+                             (404, "ResourceNotFound"))
+
+    def test_machine_newer_version(self):
+        self.create_groups("2026-04-01")
+        model = machine(self.subscription, location="westindia", zones=("2",))
+        newer = {"api_version": "2026-04-01"}
+        self.check_machine(self.create_machine(model=model, **newer), model)
+        self.assertIsNone(self.machines.begin_power_off("workers", "web", **newer).result())
+        view = self.machines.instance_view("workers", "web", **newer)
+        self.assertEqual(power_state(view.statuses), "PowerState/stopped")
+        self.assertTrue(all(parse_qs(urlsplit(url).query)["api-version"] == ["2026-04-01"]
+                            for _, _, url, _ in self.calls if "/providers/" in url.lower()))
+
+    def test_machine_unsupported_field(self):
+        self.create_groups()
+        model = machine(self.subscription)
+        model["properties"]["diagnosticsProfile"] = {"bootDiagnostics": {"enabled": True}}
+        with self.assertRaises(HttpResponseError) as raised:
+            self.machines.begin_create_or_update("workers", "web", model).result()
+        self.assertEqual((raised.exception.status_code, raised.exception.error.code),
+                         (501, "NotImplemented"))
+        self.assertIn("diagnosticsProfile", raised.exception.error.message)
+        self.assertEqual(list(self.machines.list("workers")), [])
 
 
 if __name__ == "__main__":

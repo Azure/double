@@ -212,6 +212,132 @@
     },
     {
       "case": {
+        "id": "machine-create-read-zones",
+        "kind": "state-transition",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers group in westus with no virtual machines.",
+        "action": "Call virtual_machines.begin_create_or_update('workers','web') (VirtualMachines_CreateOrUpdate) with location eastus, zones ['1'], tags, vmSize Standard_D2s_v3, an image reference, an SSH public key and a network interface reference, and wait with result(). Read it with get, get with expand='instanceView' (VirtualMachines_Get), instance_view (VirtualMachines_InstanceView) and list('workers') (VirtualMachines_List).",
+        "expected_result": "PUT returns 201 with Azure-AsyncOperation and the client polls it to Succeeded, then reads the machine. The machine keeps the sent location, zones, tags and vmSize, has type Microsoft.Compute/virtualMachines and provisioningState Succeeded. A plain get has no instanceView. The expanded get and instance_view report ProvisioningState/succeeded and PowerState/running. The list returns only web.",
+        "comparison_rules": "Match statuses, identity ignoring ARM path case, the sent fields and the status codes. Ignore operation IDs, poll counts, dates, delays and request IDs.",
+        "conditions": "Verified offline HTTPS, default synchronous polling, no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "machine-power-cycle",
+        "kind": "state-transition",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/tree/22efee8eb7d2e52641450ffd2f347b4e9d59d954/net/sdk/compute/Azure.ResourceManager.Compute/tests/SessionRecords/VirtualMachineOperationsTests/PowerOff()%5B2024-11-01%5D.json",
+          "version": "22efee8eb7d2e52641450ffd2f347b4e9d59d954",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers group holding web, created running as in machine-create-read-zones.",
+        "action": "Call begin_power_off('workers','web', skip_shutdown=True) (VirtualMachines_PowerOff), begin_deallocate (VirtualMachines_Deallocate) and begin_start (VirtualMachines_Start), each with result(), and read instance_view after each.",
+        "expected_result": "Each POST returns 202 with Azure-AsyncOperation and Location, and result() returns None after the operation succeeds. The instance view reports PowerState/stopped, then PowerState/deallocated, then PowerState/running. The power off request carries skipShutdown=true.",
+        "comparison_rules": "Match statuses, return values and the PowerState code. Ignore displayStatus, operation IDs, poll counts, dates, delays and request IDs.",
+        "conditions": "Verified offline HTTPS, default synchronous polling, no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "machine-delete-and-confirm",
+        "kind": "state-transition",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/tree/22efee8eb7d2e52641450ffd2f347b4e9d59d954/net/sdk/compute/Azure.ResourceManager.Compute/tests/SessionRecords/VirtualMachineOperationsTests/Delete()%5B2024-11-01%5D.json",
+          "version": "22efee8eb7d2e52641450ffd2f347b4e9d59d954",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers group holding web.",
+        "action": "Call virtual_machines.begin_delete('workers','web') (VirtualMachines_Delete) with result(), then get, list('workers') and begin_delete again.",
+        "expected_result": "DELETE returns 202 with Azure-AsyncOperation and Location and result() returns None. Get raises ResourceNotFoundError with 404 ResourceNotFound, the list is empty, and the second DELETE returns 204 with result() None.",
+        "comparison_rules": "Match statuses, error code and return values. Ignore messages, operation IDs, poll counts, dates, delays and request IDs.",
+        "conditions": "Verified offline HTTPS, default synchronous polling, no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "machine-never-created",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/Azure/azure-sdk-assets/tree/22efee8eb7d2e52641450ffd2f347b4e9d59d954/net/sdk/compute/Azure.ResourceManager.Compute/tests/SessionRecords/VirtualMachineCollectionTests/Exists()%5B2024-11-01%5D.json",
+          "version": "22efee8eb7d2e52641450ffd2f347b4e9d59d954",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers group with no virtual machine named absent.",
+        "action": "Call get, instance_view and begin_power_off(...).result() for 'absent'.",
+        "expected_result": "Each raises ResourceNotFoundError with status 404 and code ResourceNotFound. A recording shows this answer for the GET of a virtual machine that does not exist, and the Resource Manager contract gives 404 for an action on a missing resource; the code for the instance view and power off is inferred from the GET recording.",
+        "comparison_rules": "Match status and error code. Ignore the message and request IDs.",
+        "conditions": "Verified offline HTTPS, default synchronous polling, no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "machine-newer-version",
+        "kind": "positive",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/db74c4fba0b1a7e27369d63c70e1389328d12b40/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-04-01/ComputeRP.json",
+          "version": "db74c4fba0b1a7e27369d63c70e1389328d12b40",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers group in westus with no virtual machines.",
+        "action": "Pass api_version='2026-04-01' to each ComputeManagementClient call, the version Azure.ResourceManager.Compute 1.17.0 and later send. Create web in westindia zone 2, power it off and read instance_view.",
+        "expected_result": "Every Compute request, poll included, carries api-version=2026-04-01 and succeeds. The machine keeps westindia and zone 2 and the instance view reports PowerState/stopped.",
+        "comparison_rules": "Match statuses, the api-version of each Compute request and the PowerState code. Ignore operation IDs, poll counts, dates, delays and request IDs.",
+        "conditions": "Verified offline HTTPS, default synchronous polling, no competing writes.",
+        "api_version": "2026-04-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "machine-unsupported-field",
+        "kind": "negative",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json",
+          "version": "3afe65f7239e0e1f26202c75d960266adddb1eeb",
+          "license": "MIT"
+        },
+        "initial_state": "Offline workers group with no virtual machines.",
+        "action": "Call begin_create_or_update('workers','web') with properties.diagnosticsProfile.bootDiagnostics.enabled true, then list('workers').",
+        "expected_result": "The PUT fails with 501 NotImplemented whose message names diagnosticsProfile, and the list stays empty.",
+        "comparison_rules": "Match status, code, the named field and the empty list. Ignore the rest of the message and request IDs.",
+        "conditions": "Verified offline HTTPS, default synchronous polling, no competing writes.",
+        "api_version": "2026-03-01",
+        "client": {
+          "name": "azure-mgmt-compute",
+          "version": "38.2.0"
+        }
+      }
+    },
+    {
+      "case": {
         "id": "deleted-set-get",
         "kind": "negative",
         "source": {

@@ -28,5 +28,23 @@
   ],
   "group-delete-after-sets": [
     "tests/acceptance/compute/run.py::test_group_delete_after_sets"
+  ],
+  "machine-create-read-zones": [
+    "tests/acceptance/compute/run.py::test_machine_create_read_zones"
+  ],
+  "machine-power-cycle": [
+    "tests/acceptance/compute/run.py::test_machine_power_cycle"
+  ],
+  "machine-delete-and-confirm": [
+    "tests/acceptance/compute/run.py::test_machine_delete_and_confirm"
+  ],
+  "machine-never-created": [
+    "tests/acceptance/compute/run.py::test_machine_never_created"
+  ],
+  "machine-newer-version": [
+    "tests/acceptance/compute/run.py::test_machine_newer_version"
+  ],
+  "machine-unsupported-field": [
+    "tests/acceptance/compute/run.py::test_machine_unsupported_field"
   ]
 }

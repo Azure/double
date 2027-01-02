@@ -15,6 +15,12 @@ required = [
     "flexible-local-boundary",
     "extension-local-boundary",
     "group-delete-after-sets",
+    "machine-create-read-zones",
+    "machine-power-cycle",
+    "machine-delete-and-confirm",
+    "machine-never-created",
+    "machine-newer-version",
+    "machine-unsupported-field",
 ]
 
 [excluded]

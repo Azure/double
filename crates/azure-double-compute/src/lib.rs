@@ -1,7 +1,11 @@
-//! Uniform scale sets from [ComputeRP](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json).
-//! Capacity and the VM profile are configuration. They never start a VM.
+//! Uniform scale sets from [ComputeRP](https://github.com/Azure/azure-rest-api-specs/blob/3afe65f7239e0e1f26202c75d960266adddb1eeb/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-03-01/ComputeRP.json),
+//! and virtual machines with their power state. Capacity and the VM profile are configuration.
+//! They never start a VM.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use azure_double_ambient::Randomness;
 
 use azure_double_provider::http::{HeaderValue, StatusCode};
 use azure_double_provider::registry::{Built, Declaration};
@@ -12,13 +16,19 @@ use azure_double_provider::{
 };
 use azure_double_state::{Precondition, Store};
 
+mod machines;
 #[cfg(test)]
 mod route_tests;
 mod sets;
+use machines::Power;
 use sets::Sets;
 
 const NAME: &str = "compute";
-const VERSION: &str = "2026-03-01";
+/// The api-versions of every route: `2026-03-01`, and `2026-04-01`, which
+/// `Azure.ResourceManager.Compute` 1.17.0 and later send. The
+/// [2026-04-01 specification](https://github.com/Azure/azure-rest-api-specs/blob/db74c4fba0b1a7e27369d63c70e1389328d12b40/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2026-04-01/ComputeRP.json)
+/// defines the same scale set and virtual machine operations.
+const VERSIONS: &[&str] = &["2026-03-01", "2026-04-01"];
 const TYPE: &str = "Microsoft.Compute/virtualMachineScaleSets";
 
 routes! {
@@ -33,10 +43,28 @@ routes! {
         Delete { subscriptionId, resourceGroupName, vmScaleSetName } = "scale-set-delete",
         #[route(GET, "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/operationResults/{operationId}")]
         Result { subscriptionId, operationId } = "scale-set-result",
+        #[route(PUT, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}", operation = "VirtualMachines_CreateOrUpdate")]
+        MachinePut { subscriptionId, resourceGroupName, vmName } = "machine-put",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}", operation = "VirtualMachines_Get")]
+        MachineGet { subscriptionId, resourceGroupName, vmName } = "machine-get",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines", operation = "VirtualMachines_List")]
+        MachineList { subscriptionId, resourceGroupName } = "machine-list",
+        #[route(DELETE, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}", operation = "VirtualMachines_Delete")]
+        MachineDelete { subscriptionId, resourceGroupName, vmName } = "machine-delete",
+        #[route(GET, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/instanceView", operation = "VirtualMachines_InstanceView")]
+        MachineView { subscriptionId, resourceGroupName, vmName } = "machine-instance-view",
+        #[route(POST, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/powerOff", operation = "VirtualMachines_PowerOff")]
+        MachinePowerOff { subscriptionId, resourceGroupName, vmName } = "machine-power-off",
+        #[route(POST, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/start", operation = "VirtualMachines_Start")]
+        MachineStart { subscriptionId, resourceGroupName, vmName } = "machine-start",
+        #[route(POST, "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachines/{vmName}/deallocate", operation = "VirtualMachines_Deallocate")]
+        MachineDeallocate { subscriptionId, resourceGroupName, vmName } = "machine-deallocate",
+        #[route(GET, "/subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/operations/{operationId}")]
+        Status { subscriptionId, location, operationId } = "compute-operation-status",
     }
 }
 
-/// Registers scale sets on the Resource Manager listener.
+/// Registers scale sets and virtual machines on the Resource Manager listener.
 #[must_use]
 pub fn declaration() -> Declaration {
     Declaration::new(NAME, "Azure Compute.", |handles| {
@@ -46,7 +74,10 @@ pub fn declaration() -> Declaration {
         Ok(Built::new().provider(Box::new(Compute {
             resources,
             sets,
-            deletions: Store::new(),
+            operations: Store::new(),
+            power: Store::new(),
+            seed: Randomness::new().seed(),
+            identifiers: AtomicU64::new(0),
         })))
     })
     .hosts(&[Host::ResourceManager])
@@ -56,8 +87,16 @@ pub fn declaration() -> Declaration {
 
 struct Compute {
     resources: Resources,
+    /// The scale sets and the virtual machines, by lowercase resource ID.
     sets: Arc<Sets>,
-    deletions: Store<()>,
+    /// Each finished operation, by its `operationResults` path.
+    operations: Store<()>,
+    /// The power state of each virtual machine, by lowercase resource ID.
+    power: Store<Power>,
+    /// The seed of the operation IDs, which [`Randomness::guid_at`] generates.
+    seed: u64,
+    /// The position of the next operation ID in the seed's sequence.
+    identifiers: AtomicU64,
 }
 
 impl Provider for Compute {
@@ -73,11 +112,27 @@ impl Provider for Compute {
             }
             Operation::Delete { .. } => "Microsoft.Compute/virtualMachineScaleSets/delete",
             Operation::Result { .. } => "Microsoft.Compute/operationResults/read",
+            Operation::MachinePut { .. } => "Microsoft.Compute/virtualMachines/write",
+            Operation::MachineGet { .. } | Operation::MachineList { .. } => {
+                "Microsoft.Compute/virtualMachines/read"
+            }
+            Operation::MachineDelete { .. } => "Microsoft.Compute/virtualMachines/delete",
+            Operation::MachineView { .. } => "Microsoft.Compute/virtualMachines/instanceView/read",
+            Operation::MachinePowerOff { .. } => {
+                "Microsoft.Compute/virtualMachines/powerOff/action"
+            }
+            Operation::MachineStart { .. } => "Microsoft.Compute/virtualMachines/start/action",
+            Operation::MachineDeallocate { .. } => {
+                "Microsoft.Compute/virtualMachines/deallocate/action"
+            }
+            Operation::Status { .. } => "Microsoft.Compute/locations/operations/read",
         };
         Some(Access {
             action,
-            api_versions: &[VERSION],
-            unsupported_version: |_| unsupported("Scale sets require api-version=2026-03-01."),
+            api_versions: VERSIONS,
+            unsupported_version: |_| {
+                unsupported("Compute requires api-version=2026-03-01 or api-version=2026-04-01.")
+            },
         })
     }
 
@@ -88,11 +143,24 @@ impl Provider for Compute {
         let query = form::fields(call.request.uri().query().unwrap_or_default());
         if let Some(field) = query.keys().find(|field| {
             !(field.eq_ignore_ascii_case("api-version")
-                || (matches!(operation, Operation::List { .. }) && *field == "continuation"))
+                || (matches!(operation, Operation::List { .. }) && *field == "continuation")
+                || (matches!(operation, Operation::MachineGet { .. }) && *field == "$expand")
+                || (matches!(operation, Operation::MachinePowerOff { .. })
+                    && *field == "skipShutdown")
+                || (matches!(operation, Operation::Status { .. }) && *field == "monitor"))
         }) {
             return unsupported(&format!(
-                "Scale sets don't support the query parameter '{field}'."
+                "Compute doesn't support the query parameter '{field}' on this operation."
             ));
+        }
+        if query
+            .get("skipShutdown")
+            .is_some_and(|value| !matches!(value.as_str(), "true" | "false"))
+        {
+            return unsupported("skipShutdown must be true or false.");
+        }
+        if query.get("monitor").is_some_and(|value| value != "true") {
+            return unsupported("monitor must be true.");
         }
         match operation {
             Operation::Put {
@@ -127,13 +195,27 @@ impl Provider for Compute {
                 subscriptionId: sub,
                 operationId: number,
             } => {
-                if self.deletions.get(&operation_path(sub, number)).is_some() {
+                if self.operations.get(&operation_path(sub, number)).is_some() {
                     empty(StatusCode::NO_CONTENT)
                 } else {
-                    unsupported("Unknown scale set delete operation.")
+                    unsupported("Unknown compute operation.")
                 }
             }
+            Operation::Status {
+                subscriptionId: sub,
+                operationId: number,
+                ..
+            } => self.operation_status(sub, number, query.contains_key("monitor")),
+            machine => self.handle_machine(call, &machine, query.get("$expand")),
         }
+    }
+}
+
+impl Compute {
+    /// The ID of the next operation: a GUID that no other operation of this instance has.
+    fn next_operation(&self) -> String {
+        let position = self.identifiers.fetch_add(1, Ordering::Relaxed);
+        Randomness::guid_at(self.seed, position).to_string()
     }
 }
 
@@ -149,10 +231,16 @@ fn operation_path(subscription: &str, number: &str) -> String {
     format!("/subscriptions/{subscription}/providers/Microsoft.Compute/operationResults/{number}")
 }
 
+/// The local URL of `path` at the api-version of the request.
 fn link(call: &Call<'_>, path: &str) -> String {
     let origin = call.origins.get(Host::ResourceManager).unwrap_or_default();
+    let fields = form::fields(call.request.uri().query().unwrap_or_default());
+    let version = fields
+        .iter()
+        .find(|(field, _)| field.eq_ignore_ascii_case("api-version"))
+        .map_or(VERSIONS[0], |(_, version)| version.as_str());
     format!(
-        "{}{path}?api-version={VERSION}",
+        "{}{path}?api-version={version}",
         origin.trim_end_matches('/')
     )
 }
@@ -256,20 +344,26 @@ impl Compute {
             {
                 continue;
             }
-            let _ = self.deletions.put(&path, (), Precondition::None);
+            let _ = self.operations.put(&path, (), Precondition::None);
             return polling(empty(StatusCode::ACCEPTED), location);
         }
         empty(StatusCode::NO_CONTENT)
     }
 }
 
-fn supported(model: &Value, name: &str) -> bool {
-    let properties = &model["properties"];
+/// Whether `name` has 1 to 64 letters, digits, hyphens and underscores and doesn't end with a
+/// hyphen.
+fn valid_name(name: &str) -> bool {
     (1..=64).contains(&name.len())
         && !name.ends_with('-')
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn supported(model: &Value, name: &str) -> bool {
+    let properties = &model["properties"];
+    valid_name(name)
         && model.as_object().is_some_and(|fields| {
             fields
                 .keys()
