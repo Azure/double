@@ -1028,9 +1028,23 @@ On failure the task exits with status 1 and prints the cause to standard error. 
 ## cargo xtask watch
 
 ```console
-cargo xtask watch pr-watch <copilot | claude>
+cargo xtask watch pr-watch <copilot | claude> [--shortcut [<directory>]]
 ```
 
 This task starts the [pull request watcher](factory/pr-watch.md) with GitHub Copilot CLI or Claude Code. It builds the watcher's programs from this checkout, puts their folder first on `PATH`, and runs the watcher unattended in this terminal until it ends. The watcher starts the agent program itself for each review, and never asks a question. It keeps its state in `pr-watch-copilot` or `pr-watch-claude` in your home folder, so you can run one with each agent program.
 
 Run it from a checkout of `main` that you keep for the watcher. On another branch the task starts nothing and exits with status 1, because the programs come from the checkout. It checks only the branch's name, so keep your own changes out of that checkout. The task doesn't pull, so run `git pull` there to get a newer watcher. On Windows, a running watcher keeps its programs from being built again.
+
+### Put a shortcut on the desktop
+
+On macOS and Windows, `--shortcut` writes a file that opens the watcher in a terminal window of its own, and starts nothing:
+
+```console
+cargo xtask watch pr-watch copilot --shortcut
+```
+
+The task prints the file's path. The file goes on your desktop, or in `<directory>`, and its name gives the agent program, such as `azure-double-pr-watch-copilot`. Double-click it to start the watcher. On macOS it is a `.command` file, which Terminal runs. On Windows it is a `.cmd` file, and its window waits for a key after the watcher ends. For a checkout on a network share, Windows gives the share a drive letter while the watcher runs. On another system the task writes nothing and exits with status 1.
+
+When the window can't find `cargo`, `gh`, or the agent program, add its folder to `PATH`. On macOS, set `PATH` in your shell's startup file. On Windows, set it in your account's environment variables.
+
+The task never changes a file that it finds. When the shortcut is already there, it stays. When anything else has its name, the task leaves it as it is and exits with status 1. The shortcut holds the path of this checkout, so after you move the checkout, remove the shortcut and write it again.

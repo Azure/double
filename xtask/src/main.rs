@@ -210,7 +210,9 @@ Tasks:
                  read as the check reads the list, and verifies nothing
   watch pr-watch <copilot | claude>
                  Start the unattended pull request watcher from a checkout of
-                 main";
+                 main. --shortcut [<directory>] writes a file on the desktop,
+                 or in <directory>, that opens it in a new terminal window
+                 instead, on macOS and Windows";
 
 #[expect(
     clippy::disallowed_methods,

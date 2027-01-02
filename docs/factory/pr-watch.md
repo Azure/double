@@ -12,7 +12,7 @@ From the root of a checkout of `main`, start the watcher with GitHub Copilot CLI
 cargo xtask watch pr-watch copilot
 ```
 
-The task builds the factory programs and starts `pr-watch watch`. [cargo xtask watch](../xtask.md#cargo-xtask-watch) describes it.
+The task builds the factory programs and starts `pr-watch watch`. On macOS and Windows, add `--shortcut` to put a file on your desktop that opens the watcher in a window of its own instead. [cargo xtask watch](../xtask.md#cargo-xtask-watch) describes both.
 
 Start the watcher this way or directly in a terminal, not by asking an agent session to run it. The watcher and its review agents never ask a question, but a session around them can turn a question in a posted review into one for you.
 
