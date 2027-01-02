@@ -793,3 +793,197 @@ fn a_script_that_writes_no_picture_leaves_the_old_one() {
     assert!(error.to_string().contains("didn't write"), "{error}");
     assert_eq!(repository.read(PICTURE), "committed");
 }
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::io;
+use std::rc::Rc;
+
+use super::records::Record;
+use super::{RECORD_WRITE, RecordWrite};
+
+const OTHER_PICTURE: &str = "docs/images/portal-other.png";
+const OTHER_RECORD: &str = "portal/screenshots/portal-other.json";
+const INJECTED: &str = "injected failure of the second record write";
+const SNAPSHOT: [&str; 4] = [RECORD, OTHER_RECORD, PICTURE, OTHER_PICTURE];
+
+/// A repository with two taken pictures from one script. Each record holds a stale fingerprint in
+/// hand-spaced JSON, and each picture holds its own local bytes; `PICTURE` is absent unless
+/// `overview` is set. Returns the fingerprint that a capture records for each record.
+fn two_records(overview: bool) -> (Repository, BTreeMap<String, String>) {
+    let repository = Repository::new();
+    for (record, picture, doc) in [
+        (RECORD, PICTURE, "docs/portal.md"),
+        (OTHER_RECORD, OTHER_PICTURE, "docs/other.md"),
+    ] {
+        repository.write(
+            record,
+            &format!(
+                "{{ \"file\" : \"{picture}\",  \"doc\" : \"{doc}\", \
+                 \"page\" : \"management.html\", \"script\" : \"portal/scripts/shots.mjs\", \
+                 \"fingerprint\" : \"stale\" }}\n"
+            ),
+        );
+    }
+    repository.write(PICTURE, "local overview");
+    repository.write(OTHER_PICTURE, "local other");
+    if !overview {
+        fs::remove_file(repository.root().join(PICTURE)).expect("the picture is removed");
+    }
+    let mut files = Files::new(repository.root(), Source::Tree).expect("the files are listed");
+    let mut fingerprints = BTreeMap::new();
+    for (path, record) in files.records().expect("the records are read") {
+        let fingerprint = files.fingerprint(&record).expect("a fingerprint");
+        fingerprints.insert(path, fingerprint);
+    }
+    assert_eq!(
+        fingerprints.keys().collect::<Vec<_>>(),
+        [OTHER_RECORD, RECORD],
+        "the fixture has both records"
+    );
+    (repository, fingerprints)
+}
+
+/// The exact bytes of both records and both pictures, or `None` for a missing file.
+fn snapshot(root: &Path) -> BTreeMap<&'static str, Option<Vec<u8>>> {
+    SNAPSHOT
+        .iter()
+        .map(|&path| (path, fs::read(root.join(path)).ok()))
+        .collect()
+}
+
+/// The fingerprint that the record on disk holds.
+fn recorded(root: &Path, record: &str) -> Option<String> {
+    let bytes = fs::read(root.join(record)).ok()?;
+    serde_json::from_slice::<Record>(&bytes).ok()?.fingerprint
+}
+
+/// What the files held when a record write began.
+#[derive(Debug)]
+struct Seen {
+    record: PathBuf,
+    pictures: [Option<Vec<u8>>; 2],
+    other_fingerprint: Option<String>,
+}
+
+/// Removes the record-write hook, even when the test fails.
+struct Injected;
+
+impl Drop for Injected {
+    fn drop(&mut self) {
+        RECORD_WRITE.with(|hook| *hook.borrow_mut() = None);
+    }
+}
+
+/// Lets every record write happen except the second, which fails once without touching the file.
+/// Each write first notes what the files held.
+fn fail_second_record_write(root: &Path) -> (Injected, Rc<RefCell<Vec<Seen>>>) {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&seen);
+    let root = root.to_owned();
+    let write: RecordWrite = Box::new(move |path: &Path| {
+        let mut log = log.borrow_mut();
+        log.push(Seen {
+            record: path.to_owned(),
+            pictures: [
+                fs::read(root.join(PICTURE)).ok(),
+                fs::read(root.join(OTHER_PICTURE)).ok(),
+            ],
+            other_fingerprint: recorded(&root, OTHER_RECORD),
+        });
+        (log.len() == 2).then(|| Err(io::Error::other(INJECTED)))
+    });
+    RECORD_WRITE.with(|hook| *hook.borrow_mut() = Some(write));
+    (Injected, seen)
+}
+
+#[test]
+fn a_failed_record_write_restores_selected_files() {
+    for overview in [true, false] {
+        let (repository, fingerprints) = two_records(overview);
+        let root = repository.root();
+        let before = snapshot(root);
+        let mut fake = repository.fake(false);
+        let mut out = Vec::new();
+
+        let (injected, seen) = fail_second_record_write(root);
+        let error = command(root, true, &mut fake, &mut out)
+            .expect_err("the second record write fails")
+            .to_string();
+        drop(injected);
+
+        let out = String::from_utf8(out).expect("UTF-8");
+        assert!(error.contains(INJECTED), "overview {overview}: {error}");
+        assert!(!out.contains("Wrote"), "overview {overview}: {out}");
+        assert_eq!(
+            fake.ran,
+            ["portal/scripts/shots.mjs"],
+            "overview {overview}"
+        );
+        let seen = seen.borrow();
+        assert!(seen.len() >= 2, "overview {overview}: {seen:?}");
+        let retaken = Some(b"retaken".to_vec());
+        assert_eq!(
+            seen[0].record,
+            root.join(OTHER_RECORD),
+            "overview {overview}"
+        );
+        assert_eq!(
+            seen[0].other_fingerprint.as_deref(),
+            Some("stale"),
+            "overview {overview}"
+        );
+        assert_eq!(seen[1].record, root.join(RECORD), "overview {overview}");
+        assert_eq!(
+            seen[1].pictures,
+            [retaken.clone(), retaken],
+            "overview {overview}: both captures succeeded before the failure"
+        );
+        assert_eq!(
+            seen[1].other_fingerprint.as_ref(),
+            Some(&fingerprints[OTHER_RECORD]),
+            "overview {overview}: the first record was written before the failure"
+        );
+        assert_eq!(
+            snapshot(root),
+            before,
+            "rollback snapshot must match after the late write failure"
+        );
+    }
+}
+
+#[test]
+fn successful_record_writes_keep_selected_captures() {
+    let (repository, fingerprints) = two_records(true);
+    let root = repository.root();
+    let mut fake = repository.fake(false);
+    let mut out = Vec::new();
+
+    command(root, true, &mut fake, &mut out).expect("both pictures are taken");
+
+    let out = String::from_utf8(out).expect("UTF-8");
+    assert_eq!(repository.read(PICTURE), "retaken");
+    assert_eq!(repository.read(OTHER_PICTURE), "retaken");
+    for (record, fingerprint) in &fingerprints {
+        assert_eq!(
+            recorded(root, record).as_ref(),
+            Some(fingerprint),
+            "{record}"
+        );
+    }
+    for picture in [PICTURE, OTHER_PICTURE] {
+        let wrote = format!("Wrote {picture}");
+        assert_eq!(
+            out.lines().filter(|line| *line == wrote).count(),
+            1,
+            "{out}"
+        );
+    }
+    assert_eq!(
+        out.lines()
+            .filter(|line| line.starts_with("Wrote "))
+            .count(),
+        2,
+        "{out}"
+    );
+}

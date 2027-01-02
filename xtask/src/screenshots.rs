@@ -117,7 +117,7 @@ fn command(
             list(selected.values())
         )
     })?;
-    for written in take(root, selected, generator, out)? {
+    for written in take(root, &selected, generator, out)? {
         writeln!(out, "Wrote {written}")?;
     }
     Ok(())
@@ -187,6 +187,17 @@ fn remove(path: &Path) -> Result<(), Box<dyn Error>> {
     }
 }
 
+fn restore(root: &Path, path: &str, bytes: Option<&[u8]>) -> Result<(), Box<dyn Error>> {
+    let file = root.join(path);
+    match bytes {
+        None => remove(&file),
+        Some(bytes) if fs::read(&file).as_deref().ok() != Some(bytes) => {
+            fs::write(&file, bytes).map_err(|error| format!("can't restore {path}: {error}").into())
+        }
+        Some(_) => Ok(()),
+    }
+}
+
 /// Every picture in the documentation's picture folders, with its bytes.
 fn pictures(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> {
     let mut folders = vec!["docs/images".to_owned()];
@@ -212,12 +223,32 @@ fn pictures(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> {
     Ok(found)
 }
 
+fn picture_snapshot(
+    root: &Path,
+    wanted: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> {
+    let mut before = pictures(root)?;
+    for &path in wanted {
+        if !before.contains_key(path) {
+            // A folder that can't be listed may still contain a readable selected picture.
+            match fs::read(root.join(path)) {
+                Ok(bytes) => {
+                    before.insert(path.to_owned(), bytes);
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("can't read {path}: {error}").into()),
+            }
+        }
+    }
+    Ok(before)
+}
+
 /// Runs each script that takes one of the `selected` pictures, keeps only those pictures, and
-/// records their fingerprints. Returns the pictures written. A failure leaves every picture as it
-/// was.
+/// records their fingerprints. Returns the pictures written. If a record write fails, restores
+/// the selected records and pictures.
 fn take(
     root: &Path,
-    selected: BTreeMap<String, Record>,
+    selected: &BTreeMap<String, Record>,
     generator: &mut dyn Generator,
     out: &mut dyn Write,
 ) -> Result<Vec<String>, Box<dyn Error>> {
@@ -227,8 +258,16 @@ fn take(
             return Err(fault.into());
         }
     }
-    let before = pictures(root)?;
+    let records_before = selected
+        .keys()
+        .map(|path| {
+            fs::read(root.join(path))
+                .map(|bytes| (path.as_str(), bytes))
+                .map_err(|error| format!("can't read {path}: {error}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let wanted: BTreeSet<&str> = selected.values().map(|r| r.file.as_str()).collect();
+    let before = picture_snapshot(root, &wanted)?;
     let scripts: BTreeSet<&str> = selected
         .values()
         .filter_map(|r| r.script.as_deref())
@@ -264,20 +303,17 @@ fn take(
     // the others from going back.
     let mut unrestored = Ok(());
     for (path, bytes) in &before {
-        let file = root.join(path);
-        let restore = ran.is_err() || !wanted.contains(path.as_str());
-        if restore
-            && fs::read(&file).ok().as_ref() != Some(bytes)
-            && let Err(error) = fs::write(&file, bytes)
+        if (ran.is_err() || !wanted.contains(path.as_str()))
+            && let Err(error) = restore(root, path, Some(bytes.as_slice()))
         {
-            unrestored = Err(format!("can't restore {path}: {error}"));
+            unrestored = Err(error);
         }
     }
     // A failed capture leaves no picture that wasn't there before it.
     if ran.is_err() {
         for path in wanted.iter().filter(|path| !before.contains_key(**path)) {
-            if let Err(error) = remove(&root.join(path)) {
-                unrestored = Err(error.to_string());
+            if let Err(error) = restore(root, path, None) {
+                unrestored = Err(error);
             }
         }
     }
@@ -294,12 +330,48 @@ fn take(
     ran?;
     let mut files = Files::new(root, Source::Tree)?;
     let mut written = Vec::new();
-    for (path, mut record) in selected {
+    for (path, record) in selected {
+        let mut record = record.clone();
         record.fingerprint = Some(files.fingerprint(&record)?);
-        fs::write(root.join(&path), record.render()?)?;
+        if let Err(error) = write_record(&root.join(path), record.render()?.as_bytes()) {
+            let mut errors = vec![format!("can't write {path}: {error}")];
+            let records = records_before
+                .iter()
+                .map(|(path, bytes)| (*path, Some(bytes.as_slice())));
+            let pictures = wanted
+                .iter()
+                .map(|&path| (path, before.get(path).map(Vec::as_slice)));
+            for (path, bytes) in records.chain(pictures) {
+                if let Err(error) = restore(root, path, bytes) {
+                    errors.push(error.to_string());
+                }
+            }
+            return Err(errors.join("\n").into());
+        }
         written.push(record.file);
     }
     Ok(written)
+}
+
+/// A test's view of each record write, which may fail the write instead of letting it happen.
+#[cfg(test)]
+type RecordWrite = Box<dyn FnMut(&Path) -> Option<io::Result<()>>>;
+
+#[cfg(test)]
+thread_local! {
+    static RECORD_WRITE: std::cell::RefCell<Option<RecordWrite>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Writes a taken picture's record.
+fn write_record(path: &Path, contents: &[u8]) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(result) =
+        RECORD_WRITE.with(|hook| hook.borrow_mut().as_mut().and_then(|hook| hook(path)))
+    {
+        return result;
+    }
+    fs::write(path, contents)
 }
 
 /// Lists each picture whose inputs differ from the ones it was taken from, or that has no
