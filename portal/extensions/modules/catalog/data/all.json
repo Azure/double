@@ -2827,8 +2827,8 @@
         "tests/acceptance/storage/update/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 134,
-        "passedRecorded": 43,
+        "requiredScenarios": 136,
+        "passedRecorded": 45,
         "clients": [
           "Azure.Storage.Common 12.29.1",
           "Azure.Storage.Queues 12.28.2",
@@ -2836,6 +2836,7 @@
           "@azure/storage-blob 12.34.0",
           "Azure.ResourceManager.Storage 1.9.0",
           "Azure.Storage.Blobs 12.30.2",
+          "storage-blob-2026-02-06 12.31.0",
           "@azure/storage-queue 12.32.0",
           "@azure/data-tables 13.3.2",
           "azure-cli 2.94.1",
@@ -3219,6 +3220,32 @@
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-version-2026-02-06",
+          "name": "Blob version 2026 02 06",
+          "apiVersion": "2026-02-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/versioning-for-the-azure-storage-services",
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "storage",
+          "id": "blob-sas-version-2026-02-06",
+          "name": "Blob sas version 2026 02 06",
+          "apiVersion": "2026-02-06",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/version-2026-04-06",
           "acceptance": {
             "result": "scenario-only",
             "clients": []

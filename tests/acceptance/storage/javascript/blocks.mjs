@@ -11,18 +11,18 @@ const withBlob = (test) =>
     await test({ blob, containerClient, service });
   });
 
-const stage = (blob, name, content) => blob.stageBlock(id(name), content, content.length);
+export const stage = (blob, name, content) => blob.stageBlock(id(name), content, content.length);
 
-const commit = (blob, names, options) => blob.commitBlockList(names.map(id), options);
+export const commit = (blob, names, options) => blob.commitBlockList(names.map(id), options);
 
-const text = async (blob) => {
+export const text = async (blob) => {
   const chunks = [];
   for await (const chunk of (await blob.download()).readableStreamBody) chunks.push(chunk);
   return Buffer.concat(chunks).toString();
 };
 
 // The status and the code of each refusal.
-async function refusals(...operations) {
+export async function refusals(...operations) {
   const answers = [];
   for (const operation of operations) {
     const error = await refusal(operation);

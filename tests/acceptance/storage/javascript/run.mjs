@@ -15,12 +15,14 @@ import { ACCOUNT, BLOB_ENDPOINT, get, ON_AZURE, QUEUE_ENDPOINT, signatures, wait
 import * as queue from "./queue.mjs";
 import * as sas from "./sas.mjs";
 import * as table from "./table.mjs";
+import * as versions from "./versions.mjs";
 
 const TIMEOUT = 120_000;
 const suites = [
   ["blob.mjs", blob.tests, false],
   ["sas.mjs", sas.tests, false],
   ["blocks.mjs", blocks.tests, false],
+  ["versions.mjs", versions.tests, false],
   ["queue.mjs", queue.tests, false],
   ["tests/acceptance/storage/javascript/table.mjs", table.tests, true],
 ];
@@ -48,7 +50,7 @@ function signedDetail(error) {
   const failed = error instanceof assert.AssertionError
     ? `An assertion failed. It got ${whole(error.actual)} and expected ${whole(error.expected)}.`
     : `The test failed with ${Number.isInteger(error?.statusCode) ? `status ${error.statusCode}` : "no status"}.`;
-  const lines = String(error?.stack).matchAll(/\/(blob|blocks|fixture|run|sas)\.mjs:(\d{1,4}):\d/g);
+  const lines = String(error?.stack).matchAll(/\/(blob|blocks|fixture|run|sas|versions)\.mjs:(\d{1,4}):\d/g);
   const places = Array.from(lines, ([, file, line]) => `${file}.mjs:${line}`).slice(0, 10);
   return `${failed} Lines: ${places.join(", ") || "none"}. The error isn't shown, because it could hold a signature.`;
 }
@@ -213,7 +215,7 @@ if (first === "--versions") {
   if (ON_AZURE) {
     report.started = await waitForAccount();
     report.versions = {};
-    for (const name of ["@azure/storage-blob", "@azure/storage-queue"]) report.versions[name] = await version(name);
+    for (const name of ["@azure/storage-blob", "storage-blob-2026-02-06", "@azure/storage-queue"]) report.versions[name] = await version(name);
   }
   await record(scenarios, rest[0], report);
   // A test that timed out can leave a request open.

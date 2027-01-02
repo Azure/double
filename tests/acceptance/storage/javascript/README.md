@@ -4,6 +4,8 @@ This suite ports tests of [Azurite](https://github.com/Azure/Azurite/tree/b84d40
 
 [sas.mjs](sas.mjs) is not from Azurite. It holds Azure Double's own tests of [shared access signatures](../../../../docs/services/storage/README.md#use-a-shared-access-signature) for a blob or a container, and their cases link Microsoft's documentation. The released client makes each signature. [blocks.mjs](blocks.mjs) isn't from Azurite either. It tests [blobs uploaded in blocks](../../../../docs/services/storage/README.md#upload-a-blob-in-blocks) in the same way.
 
+[versions.mjs](versions.mjs) tests `@azure/storage-blob` 12.31.0, which sends service version `2026-02-06`. `@actions/cache` 6.3.0 uses that release. [package.json](package.json) installs it beside 12.34.0 under the name `storage-blob-2026-02-06`. The first case calls Blob Storage with the account key. The second signs addresses, and shows that permission `c` writes blocks only from version `2026-04-06`.
+
 ## Differences from Azurite
 
 - In a run against Azure Double, each test uses a storage account that it creates [through Resource Manager](../../../../docs/services/storage/README.md#storage-accounts). Azurite's tests use its development account.

@@ -11,7 +11,7 @@ use base64::engine::general_purpose::STANDARD;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::blob::API_VERSION;
+use super::blob::API_VERSIONS;
 use super::wire::{self, Account, Query};
 
 /// The query parameters of an emulated signature.
@@ -24,6 +24,8 @@ const PERMISSIONS: &str = "racwdxltmeop";
 
 /// A signature whose form Azure Double emulates. Nothing in it is verified yet.
 pub(super) struct ServiceSas<'a> {
+    /// `sv`, the version by which Azure reads the other fields.
+    version: &'a str,
     permissions: &'a str,
     /// `st` and `se` as the request has them, which is how they were signed.
     signed_start: &'a str,
@@ -46,9 +48,10 @@ impl<'a> ServiceSas<'a> {
             .map(String::as_str)
             .all(|name| FIELDS.contains(&name) || name == "timeout" || parameters.contains(&name));
         let field = |name| query.get(name).map(String::as_str);
-        if !modeled || field("sv") != Some(API_VERSION) {
+        if !modeled {
             return None;
         }
+        let version = field("sv").filter(|version| API_VERSIONS.contains(version))?;
         let container = match field("sr")? {
             "b" => false,
             "c" => true,
@@ -70,6 +73,7 @@ impl<'a> ServiceSas<'a> {
         };
         let signed_expiry = field("se")?;
         Some(Self {
+            version,
             permissions,
             signed_start,
             signed_expiry,
@@ -78,6 +82,11 @@ impl<'a> ServiceSas<'a> {
             container,
             signature: field("sig")?,
         })
+    }
+
+    /// The version of the signature, which is also the version of a request that names none.
+    pub(super) fn version(&self) -> &str {
+        self.version
     }
 
     /// Checks that a key of `account` signed this for `blob` of `container`, or for the container
@@ -135,6 +144,7 @@ impl<'a> ServiceSas<'a> {
             ("b", format!("/{blob}"))
         };
         let Self {
+            version,
             permissions,
             signed_start,
             signed_expiry,
@@ -143,15 +153,17 @@ impl<'a> ServiceSas<'a> {
         // The policy, the addresses, and the protocols come before the version. The snapshot, the
         // encryption scope, and the five response headers come after the kind.
         format!(
-            "{permissions}\n{signed_start}\n{signed_expiry}\n/blob/{account}/{container}{blob}\n\n\n\n{API_VERSION}\n{kind}\n\n\n\n\n\n\n"
+            "{permissions}\n{signed_start}\n{signed_expiry}\n/blob/{account}/{container}{blob}\n\n\n\n{version}\n{kind}\n\n\n\n\n\n\n"
         )
     }
 
     /// Refuses `action` unless [the permissions](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#permissions-for-a-directory-container-or-blob)
-    /// grant it. No service signature creates or deletes a container.
+    /// grant it. No service signature creates or deletes a container. Permission `c` writes blocks
+    /// only [from version 2026-04-06](https://learn.microsoft.com/en-us/rest/api/storageservices/version-2026-04-06).
     pub(super) fn permit(&self, action: &str) -> Result<(), Response> {
         let granting: &[char] = match action {
             "download" | "properties" => &['r'],
+            "stage-block" | "commit-block-list" if self.version < "2026-04-06" => &['w'],
             "upload" | "stage-block" | "commit-block-list" => &['c', 'w'],
             "delete-blob" => &['d'],
             "list-blobs" => &['l'],

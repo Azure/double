@@ -1013,6 +1013,50 @@
   },
   {
    "case": {
+    "id": "blob-version-2026-02-06",
+    "kind": "positive",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.31.0 uploads, downloads, lists, and deletes a blob, and replaces it from a block, with the account key.",
+    "expected_result": "Each operation succeeds, and each answer names version 2026-02-06.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/versioning-for-the-azure-storage-services",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "A request with Shared Key names its service version in x-ms-version, and the answer names the version that ran it."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-02-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.31.0"
+    }
+   }
+  },
+  {
+   "case": {
+    "id": "blob-sas-version-2026-02-06",
+    "kind": "negative",
+    "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",
+    "action": "The released @azure/storage-blob 12.31.0 signs for a blob with permission c, w, and r. It uploads the blob and stages and commits blocks, and Node's HTTP client gets the address without an x-ms-version header.",
+    "expected_result": "Permission c uploads the blob and is refused for blocks, and w writes blocks. The plain GET answers 200 at version 2026-02-06.",
+    "source": {
+     "location": "https://learn.microsoft.com/en-us/rest/api/storageservices/version-2026-04-06",
+     "license": "CC-BY-4.0",
+     "retrieved_on": "2027-01-01",
+     "content": "From version 2026-04-06, create permission can be used with Put Block and Put Block List."
+    },
+    "comparison_rules": "Compare statuses, error codes, names, and bytes. Names that the test generates and server values such as ETags and request IDs differ on each run.",
+    "api_version": "2026-02-06",
+    "conditions": "No outbound network, no Azure subscription, and no patched client. Path-style URI http://127.0.0.1:<blob-port>/<account>.",
+    "client": {
+     "name": "@azure/storage-blob",
+     "version": "12.31.0"
+    }
+   }
+  },
+  {
+   "case": {
     "id": "queue-message-lifecycle-defaults",
     "kind": "positive",
     "initial_state": "Azure Double runs with its Blob and Queue Storage listeners, and the test creates the storage account through Azure Resource Manager and reads its key1.",

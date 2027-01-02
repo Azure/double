@@ -91,24 +91,24 @@ export function key() {
 // Queue client writes its default timeout into the options it is given.
 const options = () => ({ retryOptions: { maxTries: 1 }, keepAliveOptions: { enable: false } });
 
-export async function blobService({ name = ACCOUNT, secret, credential } = {}) {
+export async function blobService({ name = ACCOUNT, secret, credential, library = blob } = {}) {
   // Every test creates the account first, so a test that expects a refusal runs against a
   // product that holds the account.
   const real = await key();
-  credential ??= new blob.StorageSharedKeyCredential(name, secret ?? real);
-  return new blob.BlobServiceClient(BLOB_ENDPOINT, blob.newPipeline(credential, options()));
+  credential ??= new library.StorageSharedKeyCredential(name, secret ?? real);
+  return new library.BlobServiceClient(BLOB_ENDPOINT, library.newPipeline(credential, options()));
 }
 
 // The signature of each shared access signature this run made. Each is a credential.
 export const signatures = [];
 
 // The address of the container `containerClient`, or of its blob `blobName`, with a shared access
-// signature that the released client makes with the account key or `secret`. It works for an hour
-// unless `values` says otherwise.
-export async function sasUrl(containerClient, { permissions, secret, ...values }) {
-  const credential = new blob.StorageSharedKeyCredential(ACCOUNT, secret ?? (await key()));
-  const kind = values.blobName ? blob.BlobSASPermissions : blob.ContainerSASPermissions;
-  const signature = blob.generateBlobSASQueryParameters(
+// signature that the released client `library` makes with the account key or `secret`. It works for an
+// hour unless `values` says otherwise.
+export async function sasUrl(containerClient, { permissions, secret, library = blob, ...values }) {
+  const credential = new library.StorageSharedKeyCredential(ACCOUNT, secret ?? (await key()));
+  const kind = values.blobName ? library.BlobSASPermissions : library.ContainerSASPermissions;
+  const signature = library.generateBlobSASQueryParameters(
     {
       containerName: containerClient.containerName,
       expiresOn: new Date(Date.now() + 60 * 60 * 1000),
@@ -124,9 +124,10 @@ export async function sasUrl(containerClient, { permissions, secret, ...values }
 
 // A client of the container that has no key, only the signature that `sasUrl` makes of `values`.
 export async function signedContainer(containerClient, values) {
+  const { library = blob } = values;
   const { search } = new URL(await sasUrl(containerClient, values));
-  const pipeline = blob.newPipeline(new blob.AnonymousCredential(), options());
-  return new blob.ContainerClient(`${containerClient.url}${search}`, pipeline);
+  const pipeline = library.newPipeline(new library.AnonymousCredential(), options());
+  return new library.ContainerClient(`${containerClient.url}${search}`, pipeline);
 }
 
 // The answer to a GET of `url` with no header of a Storage client.
