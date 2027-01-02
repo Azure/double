@@ -6,18 +6,18 @@
 //! stands in for the task.
 use crate::engine::{
     BREAK, CHECKED, CRATES_FAIL, CSHARP_ERROR, FAIL_CREATED, MOVE, NO_CARGO, NOT_FOUND,
-    PROVISIONED, STAND_IN_IMAGE, committed_pins, options,
+    PROVISIONED, RESTORE_FAILS, SDK_PULL_FAILS, STAND_IN_IMAGE, committed_pins, options,
 };
 use crate::owned::{
     check_claim, check_claim_from, check_claim_integrated, check_claim_under, check_claim_with,
-    check_under, check_waiting, commit, git, pin_graph, unpin_graph,
+    check_under, check_waiting, commit, git, pin_graph, unpin_graph, validation_under,
 };
 use crate::support::{Checked, Tree, repo};
 use serde_json::{Value, json};
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output, Stdio},
 };
 
 /// The task's check, as the container and the host's cargo receive it.
@@ -1562,6 +1562,301 @@ pub(crate) fn a_missing_locked_input_is_not_the_builds_failure() {
     assert_eq!(result.code, Some(6), "{}", result.stderr);
     assert!(result.stderr.contains(unreachable), "{}", result.stderr);
     assert_eq!(sdk_containers(&tree), Vec::<String>::new());
+}
+
+/// What Podman prints when it can't pull the SDK image because the registry doesn't answer.
+const PULL_FAILED: &str = "Error: initializing source docker://mcr.microsoft.com/dotnet/sdk:10.0.405: pinging container registry mcr.microsoft.com: Get \"https://mcr.microsoft.com/v2/\": dial tcp: lookup mcr.microsoft.com: no such host";
+
+/// What a locked `dotnet restore` prints when it can't reach the package feed to download a
+/// package the lock file names.
+const FEED_FAILED: &str = "/build/tests/acceptance/graph/dotnet/Client.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json.";
+
+/// What a locked `dotnet restore` prints when the committed lock file doesn't match the project.
+const LOCK_STALE: &str = "/build/tests/acceptance/graph/dotnet/Client.csproj : error NU1004: The packages lock file is inconsistent with the project dependencies so restore can't be run in locked mode. Disable the RestoreLockedMode MSBuild property or pass an explicit `--force-evaluate` option to run restore to update the lock file.";
+
+/// A statement that compiles.
+const COMPILING: &str = "int answer = 42;";
+
+/// Checks a committed client test program that would compile, with `var` set to `said` for the
+/// stand-in engine, and asserts that the check exits `code` with a `finding` line that keeps what
+/// the engine or `dotnet` said, and no line of the other kind.
+fn client_setup_fails(name: &str, (var, said): (&str, &str), code: i32) {
+    let (unprovisioned, failed) = ("environment-unprovisioned", "client-tests-build-failed");
+    let tree = Tree::new(name);
+    tree.install_engine();
+    let from = format!("FROM {SDK}");
+    let (base, own) = client_project(&tree, "graph", &from, "dotnet/Client.csproj", COMPILING);
+    let result = check_under(&tree, &base, &own, "graph", "58", &[(var, said)]);
+    assert_eq!(result.code, Some(code), "{name}: {}", result.stderr);
+    let (found, not) = if code == 6 {
+        (unprovisioned, failed)
+    } else {
+        (failed, unprovisioned)
+    };
+    let line = format!("build-the-fake: {found}: ");
+    assert!(result.stderr.contains(&line), "{name}: {}", result.stderr);
+    assert!(!result.stderr.contains(not), "{name}: {}", result.stderr);
+    assert!(result.stderr.contains(said), "{name}: {}", result.stderr);
+}
+
+/// A committed client test program that would compile, whose pinned SDK image the engine can't
+/// pull before it starts the SDK container, makes the check exit 6 with
+/// `environment-unprovisioned` and the engine's words, not `client-tests-build-failed`.
+pub(crate) fn a_client_sdk_image_the_engine_cannot_pull_is_not_the_builds_failure() {
+    client_setup_fails("client-pull-fails", (SDK_PULL_FAILS, PULL_FAILED), 6);
+}
+
+/// A committed client test program that would compile, whose locked restore in the pinned SDK
+/// can't download a package before anything compiles, makes the check exit 6 with
+/// `environment-unprovisioned` and the restore's words, not `client-tests-build-failed`.
+pub(crate) fn a_client_package_the_restore_cannot_download_is_not_the_builds_failure() {
+    client_setup_fails("client-feed-fails", (RESTORE_FAILS, FEED_FAILED), 6);
+}
+
+/// A lock file the build committed that doesn't match its project stays the build's failure,
+/// `client-tests-build-failed` with the restore's words and exit status 1, and so does a restore
+/// that only prints what a failed pull prints: what the program prints doesn't decide the kind.
+/// A defect the check did find still sends the build back when the engine can't pull the SDK.
+pub(crate) fn a_client_restore_defect_stays_the_builds_failure() {
+    client_setup_fails("client-lock-stale", (RESTORE_FAILS, LOCK_STALE), 1);
+    client_setup_fails("client-restore-says-pull", (RESTORE_FAILS, PULL_FAILED), 1);
+    let tree = Tree::new("client-pull-fails-unowned");
+    tree.install_engine();
+    let from = format!("FROM {SDK}");
+    let (base, _) = client_project(&tree, "graph", &from, "dotnet/Client.csproj", COMPILING);
+    fs::write(tree.work().join("unowned.txt"), "").unwrap();
+    let own = commit(&tree.work(), "Change a file the build doesn't own");
+    let result = check_under(
+        &tree,
+        &base,
+        &own,
+        "graph",
+        "58",
+        &[(SDK_PULL_FAILS, PULL_FAILED)],
+    );
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    for said in ["path-not-owned: unowned.txt", PULL_FAILED] {
+        assert!(result.stderr.contains(said), "{}", result.stderr);
+    }
+}
+
+/// A one-step workflow under the real runner: its agent, the stand-in dispatch program, returns
+/// the build that [`client_project`] commits, and its validation is the workflow's build-the-fake
+/// check under contract 58, with two attempts.
+struct ClientFlow {
+    tree: Tree,
+    workflow: PathBuf,
+    script: PathBuf,
+    scope: PathBuf,
+}
+
+impl ClientFlow {
+    /// The run's ID.
+    const RUN: &'static str = "client";
+
+    fn new(name: &str, statement: &str) -> Self {
+        let tree = Tree::new(name);
+        tree.install_engine();
+        let from = format!("FROM {SDK}");
+        let (base, own) = client_project(&tree, "graph", &from, "dotnet/Client.csproj", statement);
+        let (build, validation) = validation_under(&tree, (&base, &own), "graph", "58");
+        let step = "build-the-fake";
+        let command = [vec!["prompts".to_owned()], validation].concat();
+        let flows = tree.root.join("flow");
+        fs::create_dir_all(&flows).unwrap();
+        let flow = json!({
+            "name": "client-flow",
+            "inputs": ["scope"],
+            "required_checks": ["build"],
+            "start": step,
+            "steps": [{
+                "id": step,
+                "kind": "agent",
+                "agent": "Rowan",
+                "inputs": ["scope"],
+                "output_schema": "client-flow.schema.json",
+                "validation": command,
+                "checks": ["build"],
+                "transitions": { "success": "complete", "failure": step },
+                "limits": { "attempts": 2, "minutes": 5, "spending": 5 },
+                "after_interruption": { "mode": "rerun" }
+            }]
+        });
+        let workflow = flows.join("client-flow.yaml");
+        fs::write(&workflow, flow.to_string()).unwrap();
+        fs::write(
+            flows.join("client-flow.schema.json"),
+            r#"{"type":"object"}"#,
+        )
+        .unwrap();
+        let script = tree.write("answers", &json!({ step: [build] }));
+        let scope = tree.write_text("scope", "graph\n");
+        Self {
+            tree,
+            workflow,
+            script,
+            scope,
+        }
+    }
+
+    /// The runner, in the tree's environment with `vars` after it.
+    fn runner(&self, vars: &[(&str, &str)]) -> Command {
+        let mut command = Command::new(crate::walk::build_runner());
+        self.tree.environment(&mut command);
+        command
+            .env("HOME", &self.tree.root)
+            .env("USERPROFILE", &self.tree.root)
+            .env_remove("FACTORY_RUNNER_MINUTE")
+            .envs(vars.iter().copied())
+            .current_dir(self.tree.work())
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// Starts the run with `vars` in the environment and runs it until it stops.
+    fn start(&self, vars: &[(&str, &str)]) -> Output {
+        let mut command = self.runner(vars);
+        command
+            .args(["run", "--run", Self::RUN, "--state"])
+            .arg(self.tree.root.join("state"))
+            .arg("--workflow")
+            .arg(&self.workflow)
+            .args(["--budget", "100", "--workdir"])
+            .arg(self.tree.work())
+            .args(["--input", &format!("scope={}", self.scope.display())]);
+        self.dispatching(&mut command)
+    }
+
+    /// Resumes the run, as `runner run` does once the environment is repaired.
+    fn resume(&self) -> Output {
+        let mut command = self.runner(&[]);
+        command
+            .args(["run", "--run", Self::RUN, "--state"])
+            .arg(self.tree.root.join("state"));
+        self.dispatching(&mut command)
+    }
+
+    fn dispatching(&self, command: &mut Command) -> Output {
+        command
+            .arg("--")
+            .arg(env::current_exe().unwrap())
+            .arg("dispatch")
+            .arg(&self.script)
+            .output()
+            .unwrap()
+    }
+
+    /// The run record.
+    fn status(&self) -> Value {
+        let out = self
+            .runner(&[])
+            .args(["status", "--run", Self::RUN, "--state"])
+            .arg(self.tree.root.join("state"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", shown(&out));
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    /// How many times the runner dispatched the build.
+    fn dispatched(&self) -> usize {
+        fs::read_to_string(self.script.with_extension("json.log"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    }
+}
+
+/// A finished program's standard output and error.
+fn shown(out: &Output) -> String {
+    format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// Under the real runner, a build whose client test program's setup can't be provisioned, with
+/// `var` set to `said` for the stand-in engine, blocks the run with cause `environment` and exit
+/// status 3, keeps the build's output unchecked, and records no attempt. Once the machine
+/// provisions it again, resuming checks the same output without dispatching the build again and
+/// records its success as attempt 1.
+fn client_setup_parks(name: &str, (var, said): (&str, &str)) {
+    let flow = ClientFlow::new(name, COMPILING);
+    let out = flow.start(&[(var, said)]);
+    assert_eq!(out.status.code(), Some(3), "{name}: {}", shown(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let last: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        last["blocked"]["cause"],
+        "environment",
+        "{name}: {}",
+        shown(&out)
+    );
+    let record = flow.status();
+    assert_eq!(record["status"], "blocked", "{name}: {record}");
+    assert_eq!(
+        record["blocked"]["cause"], "environment",
+        "{name}: {record}"
+    );
+    assert_eq!(record["results"], json!([]), "{name}: {record}");
+    let kept = record["pending"]["checking"]["output"].as_str();
+    let kept = kept.unwrap_or_else(|| panic!("{name}: no unchecked output: {record}"));
+    let kept = flow.tree.root.join("state").join(kept);
+    assert!(kept.is_file(), "{name}: {}", kept.display());
+    assert_eq!(flow.dispatched(), 1, "{name}");
+
+    let out = flow.resume();
+    assert!(out.status.success(), "{name}: {}", shown(&out));
+    assert_eq!(flow.dispatched(), 1, "{name}");
+    let record = flow.status();
+    assert_eq!(record["status"], "complete", "{name}: {record}");
+    let results = record["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1, "{name}: {record}");
+    assert_eq!(results[0]["attempt"], 1, "{name}: {record}");
+    assert_eq!(results[0]["passed"], true, "{name}: {record}");
+}
+
+/// Under the real runner, an SDK image the engine can't pull parks the build without an
+/// attempt, and resuming once the engine can pull records success on attempt 1.
+pub(crate) fn a_client_sdk_pull_failure_parks_the_build_without_an_attempt() {
+    client_setup_parks("client-pull-parks", (SDK_PULL_FAILS, PULL_FAILED));
+}
+
+/// Under the real runner, a package the locked restore can't download parks the build without
+/// an attempt, and resuming once it can download records success on attempt 1.
+pub(crate) fn a_client_package_download_failure_parks_the_build_without_an_attempt() {
+    client_setup_parks("client-feed-parks", (RESTORE_FAILS, FEED_FAILED));
+}
+
+/// Under the real runner, a lock file the build committed that doesn't match its project, and a
+/// client test program that doesn't compile, each fail the build's check as an ordinary counted
+/// attempt: the run isn't blocked on its environment, and the build is dispatched again.
+pub(crate) fn a_client_build_defect_under_the_runner_counts_an_attempt() {
+    for (name, vars, statement) in [
+        (
+            "client-lock-counts",
+            &[(RESTORE_FAILS, LOCK_STALE)][..],
+            COMPILING,
+        ),
+        ("client-compile-counts", &[][..], CSHARP_ERROR),
+    ] {
+        let flow = ClientFlow::new(name, statement);
+        let out = flow.start(vars);
+        assert!(!out.status.success(), "{name}: {}", shown(&out));
+        let record = flow.status();
+        assert_ne!(
+            record["blocked"]["cause"], "environment",
+            "{name}: {record}"
+        );
+        let results = record["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2, "{name}: {record}");
+        for (at, result) in results.iter().enumerate() {
+            assert_eq!(result["attempt"], at + 1, "{name}: {record}");
+            assert_eq!(result["passed"], false, "{name}: {record}");
+        }
+        assert_eq!(flow.dispatched(), 2, "{name}");
+    }
 }
 
 /// Package builds of two fixtures whose packages share a name, run with a shared target folder,

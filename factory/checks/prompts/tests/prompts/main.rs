@@ -318,6 +318,30 @@ const TESTS: &[harness::Test] = &[
         image::a_missing_locked_input_is_not_the_builds_failure,
     ),
     (
+        "a_client_sdk_image_the_engine_cannot_pull_is_not_the_builds_failure",
+        image::a_client_sdk_image_the_engine_cannot_pull_is_not_the_builds_failure,
+    ),
+    (
+        "a_client_package_the_restore_cannot_download_is_not_the_builds_failure",
+        image::a_client_package_the_restore_cannot_download_is_not_the_builds_failure,
+    ),
+    (
+        "a_client_restore_defect_stays_the_builds_failure",
+        image::a_client_restore_defect_stays_the_builds_failure,
+    ),
+    (
+        "a_client_sdk_pull_failure_parks_the_build_without_an_attempt",
+        image::a_client_sdk_pull_failure_parks_the_build_without_an_attempt,
+    ),
+    (
+        "a_client_package_download_failure_parks_the_build_without_an_attempt",
+        image::a_client_package_download_failure_parks_the_build_without_an_attempt,
+    ),
+    (
+        "a_client_build_defect_under_the_runner_counts_an_attempt",
+        image::a_client_build_defect_under_the_runner_counts_an_attempt,
+    ),
+    (
         "package_builds_keep_out_of_a_shared_target_folder",
         image::package_builds_keep_out_of_a_shared_target_folder,
     ),

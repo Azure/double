@@ -1739,6 +1739,35 @@ pub(crate) fn check_waiting(tree: &Tree, base: &str, head: &str, operation: &str
     validate_against(tree, &build, &listed, "14", "graph", &[])
 }
 
+/// The build that [`check_under`] checks, as the file the check reads, and the arguments of its
+/// validation command with `{output}` in place of that file's path, as a runner's workflow gives
+/// them.
+pub(crate) fn validation_under(
+    tree: &Tree,
+    (base, head): (&str, &str),
+    service: &str,
+    contract: &str,
+) -> (Value, Vec<String>) {
+    let mut build = recorded();
+    build["base"] = json!(base);
+    build["commit"] = json!(head);
+    let registration = json!({ "service": service, "base": base, "commit": base });
+    let based = Based {
+        target: base,
+        crates: base,
+        registration: Some(&registration),
+    };
+    let mut args = arguments(tree, &build, &build, contract, service, &based);
+    let output = tree.root.join("files").join("build-the-fake.json");
+    let written = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+    for arg in &mut args {
+        if Path::new(arg.as_str()) == output {
+            "{output}".clone_into(arg);
+        }
+    }
+    (written, args)
+}
+
 /// Runs the check as [`check_claim`] does, with `vars` in its environment.
 pub(crate) fn check_claim_under(
     tree: &Tree,

@@ -7,8 +7,13 @@
 
 use crate::dotnet::{DOTNET_SDK, dotnet_run, pinned_image};
 use crate::late::git;
+use crate::operations::{UNPROVISIONED, both};
 use crate::{Defect, defect};
-use std::{collections::BTreeMap, path::Path, process::Stdio};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    process::{Output, Stdio},
+};
 
 /// The contract from which the build-the-fake check compiles the client test programs.
 pub(crate) const CLIENT_TESTS: u8 = 58;
@@ -23,9 +28,8 @@ const SUITES: &str = "tests/acceptance";
 /// one whose .NET harness `cargo xtask acceptance-suite` compiles.
 const DEFAULT_SUITE: &str = "tests/acceptance/key-vault";
 
-/// A [`CODE`] defect for each .NET project that `commit` holds under [`SUITES`] in the paths
-/// `patterns` gives the service, and that doesn't compile. Each compiles in a copy of the
-/// committed files, so nothing uncommitted takes part.
+/// Findings for .NET projects that `commit` holds under [`SUITES`] in the paths `patterns` gives
+/// the service. Each compiles in a copy of the committed files, so nothing uncommitted takes part.
 pub(crate) fn build(root: &Path, commit: &str, patterns: &[String]) -> Vec<Defect> {
     compile(root, commit, patterns).unwrap_or_else(|error| vec![defect(CODE, error)])
 }
@@ -79,33 +83,96 @@ fn compile(root: &Path, commit: &str, patterns: &[String]) -> Result<Vec<Defect>
     let copy = crate::crates::snapshot(&scratch.0, root, commit)?;
     Ok(projects
         .into_iter()
-        .filter_map(|project| {
-            program(root, &entries, &copy.0, project)
-                .err()
-                .map(|error| defect(CODE, format!("{project}: {error}")))
-        })
+        .filter_map(|project| program(root, &entries, &copy.0, project).err())
         .collect())
 }
 
+/// Separates build output from restore diagnostics, even when the build prints a `NuGet` error.
+const BUILD_STARTED: &str = ".NET client build started.";
+
 /// Compiles the project at `project` in the files at `tree`, in the `Test` configuration: the
 /// suites that compile code only there publish it, and a project without one still builds.
-fn program(root: &Path, entries: &Entries<'_>, tree: &Path, project: &str) -> Result<(), String> {
+fn program(root: &Path, entries: &Entries<'_>, tree: &Path, project: &str) -> Result<(), Defect> {
+    let finding = |code, detail| defect(code, format!("{project}: {detail}"));
+    let failed = |detail| finding(CODE, detail);
     let (folder, file) = project.rsplit_once('/').unwrap_or(("", project));
-    let (containerfile, sdk) = sdk(root, entries, folder)?;
+    let (containerfile, sdk) = sdk(root, entries, folder).map_err(failed)?;
     let build = "dotnet build --no-restore -c Test \"./$2\"";
-    let output = dotnet_run("podman", &sdk, tree, folder, Some(file), None, build)
-        .map_err(|error| format!("`{containerfile}`: {error}"))?
+    let script = format!("printf '\\n%s\\n' '{BUILD_STARTED}' && {build}");
+    let output = dotnet_run("podman", &sdk, tree, folder, Some(file), None, &script)
+        .map_err(|error| failed(format!("`{containerfile}`: {error}")))?
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| format!("cannot run podman: {error}"))?;
+        .map_err(|error| failed(format!("cannot run podman: {error}")))?;
     if output.status.success() {
         return Ok(());
     }
-    Err(format!(
-        "`dotnet restore --locked-mode && {build}` failed on `{file}` with {}:\n{}",
-        output.status,
-        crate::operations::both(&output.stdout, &output.stderr)
+    let text = both(&output.stdout, &output.stderr);
+    let code = if sdk_pull_failed(&output, &sdk) || package_feed_unavailable(&output, &text) {
+        UNPROVISIONED
+    } else {
+        CODE
+    };
+    Err(finding(
+        code,
+        format!(
+            "`dotnet restore --locked-mode && {build}` failed on `{file}` with {}:\n{text}",
+            output.status
+        ),
     ))
+}
+
+/// Podman's own error status is also used for failures unrelated to pulling the image. Require
+/// its registry connection diagnostic on standard error and no output from the SDK container.
+fn sdk_pull_failed(output: &Output, sdk: &str) -> bool {
+    if output.status.code() != Some(125) || !output.stdout.is_empty() {
+        return false;
+    }
+    let registry = sdk.split('/').next().unwrap_or_default();
+    let ping = format!(": pinging container registry {registry}: ");
+    String::from_utf8_lossy(&output.stderr).lines().any(|line| {
+        line.starts_with("Error: ")
+            && line.contains("initializing source docker://")
+            && line.split_once(&ping).is_some_and(|(_, cause)| {
+                cause.contains(": dial tcp:") || cause.contains(": TLS handshake timeout")
+            })
+    })
+}
+
+/// A failing restore that reports it can't load `NuGet`'s public service index. Other sources
+/// can be misconfigured in the candidate, and another error can independently fail the restore.
+fn package_feed_unavailable(output: &Output, text: &str) -> bool {
+    if output.status.code() != Some(1) || text.lines().any(|line| line == BUILD_STARTED) {
+        return false;
+    }
+    let service_index =
+        "Unable to load the service index for source https://api.nuget.org/v3/index.json";
+    let errors = text.lines().filter_map(|line| {
+        line.split_once(": error ").or_else(|| {
+            line.trim_start()
+                .strip_prefix("error ")
+                .map(|error| ("", error))
+        })
+    });
+    let mut unavailable = false;
+    for (source, error) in errors {
+        let Some(message) = error.strip_prefix("NU1301: ") else {
+            return false;
+        };
+        // NuGet repeats the code on indented lines of connection details.
+        if message.starts_with(' ') {
+            continue;
+        }
+        let source = source.trim();
+        if !source.starts_with("/build/")
+            || !source.ends_with(".csproj")
+            || message.strip_suffix('.').unwrap_or(message) != service_index
+        {
+            return false;
+        }
+        unavailable = true;
+    }
+    unavailable
 }
 
 /// The SDK image of the nearest `Client.Containerfile`, from `folder` up to the suite's own

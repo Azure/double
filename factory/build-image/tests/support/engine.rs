@@ -325,14 +325,29 @@ fn listed(command: &str) -> ExitCode {
 /// The one type error the stand-in's .NET compiler knows.
 pub(crate) const CSHARP_ERROR: &str = "int answer = \"forty-two\";";
 
+/// Set, the engine can't pull the SDK image: it prints the value on standard error and exits
+/// with 125, the status of Podman's own errors, before it starts a container.
+pub(crate) const SDK_PULL_FAILS: &str = "BUILD_IMAGE_TEST_SDK_PULL_FAILS";
+/// Set, the SDK container starts and its `dotnet restore` fails before anything compiles: it
+/// prints the value on standard output, as `dotnet` prints its errors, and exits with 1.
+pub(crate) const RESTORE_FAILS: &str = "BUILD_IMAGE_TEST_RESTORE_FAILS";
+
 /// Plays the SDK container that restores and compiles a .NET program of the tree mounted at
 /// `/source`: it fails when a C# source in the program's folder holds [`CSHARP_ERROR`]. It reads
 /// its script and arguments as `bash` would. As the engine and `dotnet` do, it prints pull
 /// progress to standard error and compile errors to standard output, needs a project named in a
 /// folder with several, and compiles what `#if AZURE_DOUBLE_TEST` holds only in the `Test`
-/// configuration.
+/// configuration. [`SDK_PULL_FAILS`] fails the pull, and [`RESTORE_FAILS`] the restore.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn sdk_container(args: &[String]) -> ExitCode {
     say(&mut io::stderr(), "Trying to pull the SDK image...");
+    if let Ok(said) = env::var(SDK_PULL_FAILS) {
+        say(&mut io::stderr(), &said);
+        return ExitCode::from(125);
+    }
     let volumes = options(args, "--volume");
     let source = volumes
         .iter()
@@ -400,6 +415,10 @@ fn sdk_container(args: &[String]) -> ExitCode {
             &mut io::stdout(),
             "MSBUILD : error MSB1011: more than one project file",
         );
+        return ExitCode::from(1);
+    }
+    if let Ok(said) = env::var(RESTORE_FAILS) {
+        say(&mut io::stdout(), &said);
         return ExitCode::from(1);
     }
     let test = build.windows(2).any(|pair| pair == ["-c", "Test"]);
