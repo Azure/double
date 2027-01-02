@@ -1,7 +1,9 @@
 //! Pagination for the secrets and deleted-secrets listing operations: `maxresults` bounds,
 //! `continuation` offsets and the `nextLink` the published REST spec's examples carry.
 
-use azure_double_provider::{Call, Response, http::StatusCode};
+use std::num::NonZeroUsize;
+
+use azure_double_provider::{Call, Response, http::StatusCode, paging};
 use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
 
@@ -28,33 +30,35 @@ pub(crate) fn page(vault: &KeyVault, call: &Call<'_>, items: Vec<Value>) -> Resp
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(0);
     let raw_max = query(call, "maxresults");
-    if let Some(raw_max) = &raw_max {
-        let in_range = raw_max
-            .parse::<usize>()
-            .is_ok_and(|value| (1..=25).contains(&value));
-        if !in_range {
-            return vault.response(
-                StatusCode::BAD_REQUEST,
-                &json!({"error":{"code":"BadParameter","message":"The value for parameter maxresults is invalid. It must be between 1 and 25."}}),
-            );
-        }
-    }
-    let max = raw_max
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(25);
+    let max = raw_max.map_or(NonZeroUsize::new(25), |raw| {
+        raw.parse::<NonZeroUsize>()
+            .ok()
+            .filter(|max| max.get() <= 25)
+    });
+    let Some(max) = max else {
+        return vault.response(
+            StatusCode::BAD_REQUEST,
+            &json!({"error":{"code":"BadParameter","message":"The value for parameter maxresults is invalid. It must be between 1 and 25."}}),
+        );
+    };
     let total = items.len();
-    let page = items.into_iter().skip(offset).take(max).collect::<Vec<_>>();
-    let has_next = offset.saturating_add(page.len()) < total;
+    // Key Vault answers an offset past the end with an empty last page.
+    let bounds = paging::page(total, offset.min(total), max)
+        .expect("an offset no larger than the count has a page");
+    let page = items
+        .into_iter()
+        .skip(bounds.start)
+        .take(bounds.end - bounds.start)
+        .collect::<Vec<_>>();
     let mut body = json!({"value": page, "nextLink": null});
-    if has_next {
+    if let Some(next) = bounds.next {
         let page_size = query(call, "maxresults")
             .map_or_else(String::new, |size| format!("&maxresults={size}"));
         body["nextLink"] = Value::String(format!(
-            "{}{}?api-version={}{page_size}&continuation={}",
+            "{}{}?api-version={}{page_size}&continuation={next}",
             vault.origin(call),
             call.request.uri().path().trim_start_matches('/'),
-            query(call, "api-version").unwrap_or_default(),
-            offset + max
+            query(call, "api-version").unwrap_or_default()
         ));
     }
     vault.response(StatusCode::OK, &body)

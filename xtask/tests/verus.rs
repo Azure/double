@@ -19,11 +19,11 @@ use pilot::{PINS, SAMPLE, SAMPLE_TARGET, Scratch};
 
 const DECISION: &str = "azure_double_state::Precondition::check";
 const STATE_PROOF: &str = "azure-double-state-proof";
-const GRAPH_PAGE: &str = "azure_double::graph::range::page";
-const GRAPH_SOURCE: &str = "crates/azure-double/src/graph/range.rs";
-const GRAPH_PROOF: &str = "azure-double-graph-proof";
-/// The name Verus reports for [`GRAPH_PAGE`], from the proof package's library.
-const GRAPH_REPORTED: &str = "azure_double_graph_range::page";
+const PAGE: &str = "azure_double_provider::paging::page";
+const PAGE_SOURCE: &str = "crates/azure-double-provider/src/paging.rs";
+const PAGE_PROOF: &str = "azure-double-paging-proof";
+/// The name Verus reports for [`PAGE`], from the proof package's library.
+const PAGE_REPORTED: &str = "azure_double_provider_paging::page";
 const SAMPLE_PROOF: &str = "proof-sample-proof";
 
 fn pins(pilot: &Scratch) -> toml::Table {
@@ -80,7 +80,7 @@ fn targets(result: &Value) -> Vec<(String, Vec<String>)> {
 fn listed_targets() -> Vec<(String, Vec<String>)> {
     vec![
         (STATE_PROOF.to_owned(), vec![DECISION.to_owned()]),
-        (GRAPH_PROOF.to_owned(), vec![GRAPH_PAGE.to_owned()]),
+        (PAGE_PROOF.to_owned(), vec![PAGE.to_owned()]),
     ]
 }
 
@@ -191,9 +191,9 @@ fn verus_rejects_each_fault() {
         "found.0 != version.0",
         "postcondition",
     );
-    // A continuation after an exact final page breaks the Graph page contract.
+    // A continuation after an exact final page breaks the page contract.
     pilot.rejects(
-        GRAPH_SOURCE,
+        PAGE_SOURCE,
         "if count - start > limit {",
         "if count - start >= limit {",
         "postcondition",
@@ -256,10 +256,10 @@ fn listed_reports(version: &str) -> Scratch {
     )
     .expect("the state store report");
     fs::write(
-        reports.path("crates_azure-double_verus_Cargo.toml"),
-        report::with(version, &[GRAPH_REPORTED]).to_string(),
+        reports.path("crates_azure-double-provider_verus_Cargo.toml"),
+        report::with(version, &[PAGE_REPORTED]).to_string(),
     )
-    .expect("the Graph report");
+    .expect("the page report");
     reports
 }
 

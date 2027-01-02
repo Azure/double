@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "azure-double-graph-proof"
+name = "azure-double-paging-proof"
 version = "0.1.0"
 dependencies = [
  "vstd",

@@ -1,30 +1,31 @@
-//! The positions that one page of a Graph collection holds, and the offset of the next page.
+//! The positions that one page of a collection holds, and the offset of the next page.
 //!
-//! A proof package also builds this file as its own library, and Verus checks [`page`] against
-//! its contract for every count, offset and page size. Filtering, ordering, link encoding,
-//! authorization and HTTP stay with the caller.
+//! Microsoft Graph collections and Key Vault secret lists share this calculation. A proof package
+//! also builds this file as its own library, and Verus checks [`page`] against its contract for
+//! every count, offset and page size. Filtering, ordering, link encoding, authorization and HTTP
+//! stay with the caller, as does the answer to an offset past the end.
 
 #[cfg(feature = "verus")]
 use vstd::prelude::*;
 
 use std::num::NonZeroUsize;
 
-/// The positions `start..end` of the filtered results that one page holds, and the offset of the
-/// next page when results remain after it.
+/// The positions `start..end` of the results that one page holds, and the offset of the next
+/// page when results remain after it.
 #[cfg_attr(feature = "verus", vstd::prelude::verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Page {
+pub struct Page {
     /// The first position on the page.
-    pub(crate) start: usize,
+    pub start: usize,
     /// The position after the last one on the page.
-    pub(crate) end: usize,
+    pub end: usize,
     /// The offset of the next page, which is `end` when results remain. It is always past
     /// `start`, so each request for a next page advances or ends the walk.
-    pub(crate) next: Option<usize>,
+    pub next: Option<usize>,
 }
 
-/// The page of `count` filtered results that starts at offset `start` and holds at most `limit`
-/// of them, or `None` when `start` is past the end.
+/// The page of `count` results that starts at offset `start` and holds at most `limit` of them,
+/// or `None` when `start` is past the end.
 #[cfg_attr(feature = "verus", vstd::prelude::verus_spec(result =>
     ensures
         match result {
@@ -43,7 +44,8 @@ pub(crate) struct Page {
                 },
         },
 ))]
-pub(crate) fn page(count: usize, start: usize, limit: NonZeroUsize) -> Option<Page> {
+#[must_use]
+pub fn page(count: usize, start: usize, limit: NonZeroUsize) -> Option<Page> {
     if start > count {
         return None;
     }

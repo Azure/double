@@ -1,7 +1,7 @@
 [package]
-name = "azure-double-graph-proof"
+name = "azure-double-paging-proof"
 version = "0.1.0"
-description = "Verify Microsoft Graph page ranges with Verus"
+description = "Verify the providers' shared page ranges with Verus"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -10,8 +10,8 @@ publish = false
 verify = true
 
 [lib]
-name = "azure_double_graph_range"
-path = "../src/graph/range.rs"
+name = "azure_double_provider_paging"
+path = "../src/paging.rs"
 
 [features]
 default = ["verus"]
