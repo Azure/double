@@ -406,6 +406,14 @@ const TESTS: &[harness::Test] = &[
         shipped::build_agent_gets_the_draft_check,
     ),
     (
+        "build_package_check_uses_the_saved_agent_contract",
+        shipped::build_package_check_uses_the_saved_agent_contract,
+    ),
+    (
+        "build_package_check_uses_the_current_runner_contract",
+        shipped::build_package_check_uses_the_current_runner_contract,
+    ),
+    (
         "build_removes_its_not_emulated_entry_from_contract_54",
         shipped::build_removes_its_not_emulated_entry_from_contract_54,
     ),
