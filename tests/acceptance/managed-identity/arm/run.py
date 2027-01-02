@@ -1,4 +1,4 @@
-"""User-assigned managed identities through the synchronous Azure SDK on an isolated network."""
+"""User-assigned managed identities and their federated credentials through the synchronous Azure SDK on an isolated network."""
 
 from importlib.metadata import version
 from pathlib import Path
@@ -7,7 +7,7 @@ import unittest
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
-from azure.core.exceptions import ResourceNotFoundError
+from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
 from azure.core.pipeline.transport import RequestsTransport
 from azure.identity import ClientSecretCredential
 from azure.mgmt.msi import ManagedServiceIdentityClient
@@ -16,6 +16,9 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "arm"))
 from locations_product import Product, SCOPE, Tenant
+
+ISSUER = "https://token.actions.githubusercontent.com"
+AUDIENCE = "api://AzureADTokenExchange"
 
 
 class Identities(unittest.TestCase):
@@ -47,7 +50,9 @@ class Identities(unittest.TestCase):
         groups = client(ResourceManagementClient, api_version="2024-11-01").resource_groups
         for name in ("workers", "archive"):
             groups.create_or_update(name, {"location": "westus"})
-        self.identities = client(ManagedServiceIdentityClient).user_assigned_identities
+        msi = client(ManagedServiceIdentityClient)
+        self.identities = msi.user_assigned_identities
+        self.credentials = msi.federated_identity_credentials
         self.calls.clear()
 
     def transport(self, observer=None):
@@ -138,6 +143,77 @@ class Identities(unittest.TestCase):
         self.assertEqual([call[:2] for call in self.calls], [("GET", 200)] * 2)
         self.assertEqual(self.calls[1][2], self.calls[0][3])
         self.assertFalse(self.calls[1][3])
+
+    def federate(self, name, subject):
+        return self.credentials.create_or_update("workers", "builder", name, {"properties": {
+            "issuer": ISSUER, "subject": subject, "audiences": [AUDIENCE]}})
+
+    def test_credential_create_read_and_replace(self):
+        identity = self.create("builder")
+        created = self.federate("main", "repo:contoso/app:ref:refs/heads/main")
+        self.assertEqual(self.calls[-1][:2], ("PUT", 201))
+        self.assertEqual(
+            created.id.lower(), f"{identity.id}/federatedIdentityCredentials/main".lower())
+        self.assertEqual(created.name, "main")
+        self.assertEqual(created.type.lower(), (
+            "Microsoft.ManagedIdentity/userAssignedIdentities/"
+            "federatedIdentityCredentials").lower())
+        self.assertEqual(
+            (created.issuer, created.subject, created.audiences),
+            (ISSUER, "repo:contoso/app:ref:refs/heads/main", [AUDIENCE]))
+        read = self.credentials.get("workers", "builder", "main")
+        self.assertEqual(self.calls[-1][:2], ("GET", 200))
+        self.assertEqual(read.as_dict(), created.as_dict())
+        replaced = self.federate("main", "repo:contoso/app:environment:production")
+        self.assertEqual(self.calls[-1][:2], ("PUT", 200))
+        self.assertEqual(replaced.subject, "repo:contoso/app:environment:production")
+        self.assertEqual(
+            self.credentials.get("workers", "builder", "main").as_dict(), replaced.as_dict())
+
+    def test_credential_list(self):
+        self.create("builder")
+        names = ["main", "production", "staging"]
+        for name in names:
+            self.federate(name, name)
+        self.calls.clear()
+        listed = [item.name for item in self.credentials.list("workers", "builder")]
+        self.assertCountEqual(listed, names)
+        self.assertEqual([call[:2] for call in self.calls], [("GET", 200)])
+
+    def test_credential_list_pages(self):
+        self.create("builder")
+        names = ["main", "production", "staging"]
+        for name in names:
+            self.federate(name, name)
+        self.calls.clear()
+        pages = [list(page) for page in self.credentials.list("workers", "builder", top=2).by_page()]
+        self.assertEqual([len(page) for page in pages], [2, 1])
+        self.assertCountEqual([item.name for page in pages for item in page], names)
+        self.assertEqual([call[:2] for call in self.calls], [("GET", 200)] * 2)
+        self.assertEqual(self.calls[1][2], self.calls[0][3])
+        self.assertFalse(self.calls[1][3])
+
+    def test_credential_delete_and_confirm(self):
+        self.create("builder")
+        self.federate("main", "main")
+        self.credentials.delete("workers", "builder", "main")
+        self.assertEqual(self.calls[-1][:2], ("DELETE", 200))
+        with self.assertRaises(ResourceNotFoundError):
+            self.credentials.get("workers", "builder", "main")
+        self.credentials.delete("workers", "builder", "main")
+        self.assertEqual(self.calls[-1][:2], ("DELETE", 204))
+
+    def test_credential_duplicate_refused(self):
+        self.create("builder")
+        self.federate("main", "main")
+        with self.assertRaises(HttpResponseError) as raised:
+            self.federate("other", "main")
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(
+            raised.exception.error.message,
+            "Issuer and subject combination already exists for this Managed Identity.")
+        self.assertEqual(
+            [item.name for item in self.credentials.list("workers", "builder")], ["main"])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,11 @@ required = [
     "list-by-resource-group",
     "list-by-subscription",
     "list-pages",
+    "credential-create-read-and-replace",
+    "credential-list",
+    "credential-list-pages",
+    "credential-delete-and-confirm",
+    "credential-duplicate-refused",
 ]
 
 [product]

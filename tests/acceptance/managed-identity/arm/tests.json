@@ -16,5 +16,20 @@
   ],
   "list-pages": [
     "tests/acceptance/managed-identity/arm/run.py::test_list_pages"
+  ],
+  "credential-create-read-and-replace": [
+    "tests/acceptance/managed-identity/arm/run.py::test_credential_create_read_and_replace"
+  ],
+  "credential-list": [
+    "tests/acceptance/managed-identity/arm/run.py::test_credential_list"
+  ],
+  "credential-list-pages": [
+    "tests/acceptance/managed-identity/arm/run.py::test_credential_list_pages"
+  ],
+  "credential-delete-and-confirm": [
+    "tests/acceptance/managed-identity/arm/run.py::test_credential_delete_and_confirm"
+  ],
+  "credential-duplicate-refused": [
+    "tests/acceptance/managed-identity/arm/run.py::test_credential_duplicate_refused"
   ]
 }
