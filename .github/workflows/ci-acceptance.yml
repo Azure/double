@@ -31,6 +31,7 @@ jobs:
           - { suite: service-bus/python }
           - { suite: storage }
           - { suite: storage/blob }
+          - { suite: storage/artifact }
           - { suite: storage/javascript }
           - { suite: storage/lifecycle }
           - { suite: storage/listing }
